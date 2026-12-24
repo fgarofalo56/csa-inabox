@@ -607,9 +607,9 @@ export const RESOURCE_REQUESTS = [
   stored('DELETE', 'items/operations-agent/[id]/rules', { query: { ruleId: RANDOM } }),
 
   // Storage and the SQL engines that read it
-  ask('duckdb/query', 'POST', 'names a table in a container no lakehouse has, which the storage rule refuses too', {
+  ask('duckdb/query', 'POST', 'names a table in a container no lakehouse has, which the storage rule refuses', {
     body: { source: { container: RANDOM, path: RANDOM, format: 'iceberg' } },
-    ...refuse(403, { code: 'iceberg_admin_only', unsure: ['invalid_source', 'lake_not_configured'] }),
+    ...refuse(403, { code: 'endpoint_refused', unsure: ['invalid_source', 'lake_not_configured'] }),
   }),
   ask('flightsql/session', 'POST', 'asks for a ticket that lasts 0 seconds; the handler answers 400', {
     body: { ttlSeconds: 0 }, ...refuse(403, { code: 'free_sql_admin_only' }),

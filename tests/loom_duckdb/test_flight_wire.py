@@ -1,4 +1,5 @@
 """Flight SQL protobuf codec + short-lived ticket verification (N3)."""
+
 from __future__ import annotations
 
 import base64
@@ -96,7 +97,6 @@ class TestTicketVerification:
         assert principal.upn == "analyst@contoso.com"
         assert principal.tenant_id == "tenant-1"
         assert principal.ticket_id == "ticket-1"
-        assert principal.unverified is False
         assert principal.scope == ("abfss://gold@acct.dfs.core.windows.net/sales",)
 
     def test_bearer_prefix_is_accepted(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -130,7 +130,21 @@ class TestTicketVerification:
             tickets.verify_ticket("")
         assert "Connect tab" in str(err.value)
 
-    def test_unsigned_deployment_reports_unverified_rather_than_trusting_silently(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    @pytest.mark.parametrize("value", [None, "", "  "])
+    def test_without_a_key_no_ticket_is_accepted(self, monkeypatch: pytest.MonkeyPatch, value: str | None) -> None:
         monkeypatch.delenv("LOOM_FLIGHT_TICKET_SECRET", raising=False)
-        principal = tickets.verify_ticket(mint(valid_payload(), None))
-        assert principal.unverified is True
+        if value is not None:
+            monkeypatch.setenv("LOOM_FLIGHT_TICKET_SECRET", value)
+        for token in (mint(valid_payload(), None), mint(valid_payload(), "s3cret")):
+            with pytest.raises(tickets.TicketKeyMissingError):
+                tickets.verify_ticket(token)
+
+    def test_a_console_signature_is_not_a_flight_ticket_and_the_reverse(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("LOOM_FLIGHT_TICKET_SECRET", "s3cret")
+        digest = hashlib.sha256(b"{}").hexdigest()
+        console = mint(valid_payload(aud="loom-duckdb-http", bsh=digest), "s3cret")
+        tickets.verify_console_call(console, b"{}")
+        with pytest.raises(tickets.TicketInvalidError):
+            tickets.verify_ticket(console)
+        with pytest.raises(tickets.TicketInvalidError):
+            tickets.verify_console_call(mint(valid_payload(bsh=digest), "s3cret"), b"{}")

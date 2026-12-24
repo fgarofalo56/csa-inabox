@@ -12,9 +12,10 @@ embedded engine:
     engines. Same DuckDB process, same Arrow batches, no re-serialization.
 
 Auth to the lake is the container's USER-ASSIGNED MANAGED IDENTITY. There are no
-storage keys and no secrets in app settings. Internal ingress only: the console
-BFF is the sole door for HTTP, and Flight requires a short-lived, Entra-scoped
-ticket the BFF mints and audits.
+storage keys and no secrets in app settings. Internal ingress only: `/query` and
+`/explain` answer only a request the Console signed (`x-loom-caller`), and Flight
+requires a short-lived, Entra-scoped ticket the Console mints and audits. Without
+the shared key (`LOOM_FLIGHT_TICKET_SECRET`) neither runs anything.
 
 Endpoints
 ---------
@@ -25,6 +26,7 @@ Endpoints
 
 No Microsoft Fabric / OneLake / Power BI is contacted from any path.
 """
+
 from __future__ import annotations
 
 import logging
@@ -35,11 +37,13 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
 from fastapi import FastAPI, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 
 from .engine import ENGINE, arrow_ipc_bytes, env_enabled
 from .sqlguard import SqlNotAllowedError
+from .tickets import CONSOLE_HEADER, TicketInvalidError, TicketKeyMissingError, signing_key, verify_console_call
 
 logging.basicConfig(level=os.environ.get("LOOM_DUCKDB_LOG_LEVEL", "INFO"))
 log = logging.getLogger("loom-duckdb")
@@ -174,7 +178,7 @@ def capabilities() -> dict[str, object]:
         "error": FLIGHT.error,
         "port": int(os.environ.get("LOOM_FLIGHT_PORT", "8815")),
         "ticketRequired": True,
-        "ticketSigned": bool((os.environ.get("LOOM_FLIGHT_TICKET_SECRET") or "").strip()),
+        "ticketSigned": bool(signing_key()),
         # Whether `DoGet(Ticket(b"SELECT ..."))` is served without the
         # plan->handle handshake. Reported so the posture is discoverable
         # instead of implied (#2577).
@@ -183,8 +187,30 @@ def capabilities() -> dict[str, object]:
     return {"ok": True, **caps}
 
 
+async def _refuse_caller(request: Request) -> Response | None:
+    """The refusal for a request the Console did not sign, or None."""
+    try:
+        verify_console_call(request.headers.get(CONSOLE_HEADER) or "", await request.body())
+    except TicketKeyMissingError as exc:
+        return JSONResponse({"ok": False, "error": str(exc), "code": "caller_key_missing"}, status_code=503)
+    except TicketInvalidError as exc:
+        log.warning("refused %s: %s", request.url.path, exc)
+        return JSONResponse(
+            {
+                "ok": False,
+                "error": "This engine answers only the Loom Console, and this request does not carry its signature.",
+                "code": "caller_not_verified",
+            },
+            status_code=401,
+        )
+    return None
+
+
 @app.post("/query")
 async def query(body: QueryRequest, request: Request) -> Response:
+    refusal = await _refuse_caller(request)
+    if refusal is not None:
+        return refusal
     accept = (request.headers.get("accept") or "").lower()
     try:
         result = ENGINE.run(body.sql, max_rows=body.maxRows)
@@ -214,9 +240,12 @@ async def query(body: QueryRequest, request: Request) -> Response:
 
 
 @app.post("/explain")
-def explain(body: ExplainRequest) -> Response:
+async def explain(body: ExplainRequest, request: Request) -> Response:
+    refusal = await _refuse_caller(request)
+    if refusal is not None:
+        return refusal
     try:
-        result = ENGINE.run(f"EXPLAIN {body.sql}")
+        result = await run_in_threadpool(ENGINE.run, f"EXPLAIN {body.sql}")
     except SqlNotAllowedError as exc:
         return JSONResponse({"ok": False, "error": str(exc), "code": "read_only"}, status_code=400)
     except Exception as exc:

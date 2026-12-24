@@ -33,7 +33,7 @@ export const DIRECT_LAKE_SQL_SURFACE: QueryScopeSurface = {
   files: 'the files of the lakehouses in the model\'s workspace',
   selectRemediation:
     'Write a SELECT (optionally with a WITH clause) that reads a lakehouse in the model\'s workspace through '
-    + "OPENROWSET(BULK 'https://<account>.dfs.<suffix>/<container>/<lakehouse root>/…'), or query the "
+    + "OPENROWSET(BULK N'https://<account>.dfs.<suffix>/<container>/<lakehouse root>/…'), or query the "
     + 'INFORMATION_SCHEMA views. A tenant admin can run other statements.',
   dataSource:
     'no external data source is scoped to the model\'s workspace; name each file by its full URL under a lakehouse root',

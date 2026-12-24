@@ -1098,7 +1098,7 @@ export async function runMirrorAdfCopy(
   // `undefined` when Loom did not read one.
   const tables: MirrorTableResult[] = tableSpecsResolved.map((t) => {
     const folderUrl = pathToHttpsUrl(BRONZE, `${basePath}/${t.schema}.${t.table}/`);
-    const openrowset = `SELECT TOP 100 * FROM OPENROWSET(BULK '${folderUrl}', FORMAT = 'PARQUET') AS rows`;
+    const openrowset = `SELECT TOP 100 * FROM OPENROWSET(BULK N'${folderUrl}', FORMAT = 'PARQUET') AS rows`;
     const counters = adfCopyCounters(outcome.activities, adfSafeName(`Copy_${t.schema}_${t.table}`));
 
     // The per-activity status is the truth for THIS table. A run can succeed

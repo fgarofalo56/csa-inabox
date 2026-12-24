@@ -237,6 +237,31 @@ describe('running', () => {
   });
 });
 
+describe('the run history of a data-change run that did not start', () => {
+  const runs = () => h.items.get('i1').state.runs;
+  it('has one failed entry with the reason, and keeps the earlier runs', async () => {
+    const earlier = { runId: 'old', startedAt: 'x', mode: 'full', status: 'succeeded', rowsRead: 5, upserts: 5, deletes: 0, errors: 0 };
+    await save(spec(MINE));
+    h.items.get('i1').state.runs = [earlier];
+    h.items.get('i1').state.lastSyncedVersion = 7;
+    h.readers.clear();
+    const r = await scheduled();
+    expect(r).toMatchObject({ ok: false, status: 403, run: { status: 'failed' } });
+    expect(runs()).toEqual([expect.objectContaining({ status: 'failed', rowsRead: 0, errors: 1, detail: r.error }), earlier]);
+    // Breaks if the refusal repeats: the good run would leave the bounded history.
+    await scheduled();
+    expect(runs().map((x: any) => x.status)).toEqual(['failed', 'succeeded']);
+    expect(runs()[0].runId).not.toBe(r.run!.runId);
+    // Breaks if the refusal moves the watermark or drops the record.
+    expect(h.items.get('i1').state).toMatchObject({ lastSyncedVersion: 7, sourceAuthorization: { oid: 'ann' } });
+  });
+  it('stays as it is when a signed-in user is refused, who reads it on screen', async () => {
+    h.items.get('i1').state = spec(MINE);
+    expect(await executeActivationRun(h.session, 'i1', 'full')).toMatchObject({ ok: false, status: 403 });
+    expect(runs()).toBeUndefined();
+  });
+});
+
 describe('the column picker', () => {
   const get = (path: string) => SCHEMA(req('GET', undefined, `?kind=source&container=bronze&path=${encodeURIComponent(path)}`), ctx);
   it('reads a source the caller can open, and no other', async () => {

@@ -384,7 +384,7 @@ async function writeCsvSnapshot(
     ? ` WITH (${columns.map((c) => `${bracket(String(c))} VARCHAR(8000)`).join(', ')})`
     : '';
   const openrowset =
-    `SELECT TOP 100 * FROM OPENROWSET(BULK '${folderUrl}', ` +
+    `SELECT TOP 100 * FROM OPENROWSET(BULK N'${folderUrl}', ` +
     `FORMAT = 'CSV', PARSER_VERSION = '2.0', HEADER_ROW = TRUE)${withClause} AS rows`;
   return {
     schema, table, status: 'replicated', mode: 'snapshot', rows: landed.length,
@@ -419,7 +419,7 @@ async function writeDeltaCsv(
 
   const folderUrl = pathToHttpsUrl(BRONZE, `${folder}/`);
   const openrowset =
-    `SELECT TOP 100 * FROM OPENROWSET(BULK '${folderUrl}', ` +
+    `SELECT TOP 100 * FROM OPENROWSET(BULK N'${folderUrl}', ` +
     `FORMAT = 'CSV', PARSER_VERSION = '2.0', HEADER_ROW = TRUE) AS rows`;
   return {
     schema, table, status: 'replicated', mode: 'incremental', rows: landed.length,
@@ -548,7 +548,7 @@ async function snapshotTableIncremental(
   if (!rows.length) {
     const folderUrl = pathToHttpsUrl(BRONZE, `${basePath}/${t.schema}.${t.table}/`);
     const openrowset =
-      `SELECT TOP 100 * FROM OPENROWSET(BULK '${folderUrl}', ` +
+      `SELECT TOP 100 * FROM OPENROWSET(BULK N'${folderUrl}', ` +
       `FORMAT = 'CSV', PARSER_VERSION = '2.0', HEADER_ROW = TRUE) AS rows`;
     return { schema: t.schema, table: t.table, status: 'replicated', mode: 'incremental', rows: 0, bytes: 0, truncated: false, lastSync, path: folderUrl, openrowset, syncVersion: newVersion, note: 'No changes since the last sync.' };
   }
@@ -664,7 +664,7 @@ async function snapshotTable(
               src.server, src.database, t.schema, t.table, col.column, col.isTimestamp, saved.watermark, src.pgAuth);
             if (!rows.length) {
               const folderUrl = pathToHttpsUrl(BRONZE, `${basePath}/${t.schema}.${t.table}/`);
-              const openrowset = `SELECT TOP 100 * FROM OPENROWSET(BULK '${folderUrl}', FORMAT = 'CSV', PARSER_VERSION = '2.0', HEADER_ROW = TRUE) AS rows`;
+              const openrowset = `SELECT TOP 100 * FROM OPENROWSET(BULK N'${folderUrl}', FORMAT = 'CSV', PARSER_VERSION = '2.0', HEADER_ROW = TRUE) AS rows`;
               return { schema: t.schema, table: t.table, status: 'replicated', mode: 'incremental', rows: 0, bytes: 0, truncated: false, lastSync, path: folderUrl, openrowset, watermark: newWatermark, watermarkColumn: col.column, note: 'No changes since the last sync.' };
             }
             const result = await writeDeltaCsv(basePath, t.schema, t.table, columns, rows, lastSync, enforce);
@@ -713,7 +713,7 @@ async function snapshotTable(
           const newWatermark = rows.length ? cosmosMaxTs(rows) : saved.watermark;
           if (!rows.length) {
             const folderUrl = pathToHttpsUrl(BRONZE, `${basePath}/cosmos.${t.table}/`);
-            const openrowset = `SELECT TOP 100 * FROM OPENROWSET(BULK '${folderUrl}', FORMAT = 'CSV', PARSER_VERSION = '2.0', HEADER_ROW = TRUE) AS rows`;
+            const openrowset = `SELECT TOP 100 * FROM OPENROWSET(BULK N'${folderUrl}', FORMAT = 'CSV', PARSER_VERSION = '2.0', HEADER_ROW = TRUE) AS rows`;
             return { schema: 'cosmos', table: t.table, status: 'replicated', mode: 'incremental', rows: 0, bytes: 0, truncated: false, lastSync, path: folderUrl, openrowset, watermark: newWatermark, note: 'No changes since the last sync.' };
           }
           const colSet = new Set<string>();
@@ -1040,7 +1040,7 @@ export async function runMirrorAdfCdc(
   // anything. `pending` is what is actually established: the load was started.
   const tables: MirrorTableResult[] = tableSpecs.map((t) => {
     const folderUrl = pathToHttpsUrl(BRONZE, `${basePath}/${t.schema}.${t.table}/`);
-    const openrowset = `SELECT TOP 100 * FROM OPENROWSET(BULK '${folderUrl}', FORMAT = 'DELTA') AS rows`;
+    const openrowset = `SELECT TOP 100 * FROM OPENROWSET(BULK N'${folderUrl}', FORMAT = 'DELTA') AS rows`;
     return {
       schema: t.schema, table: t.table, status: 'pending', mode: 'snapshot',
       truncated: false, lastSync, path: folderUrl, openrowset,
@@ -1372,7 +1372,7 @@ export function openMirrorDeltaAbfss(workspaceId: string, mirrorId: string): str
 /** Synapse Serverless OPENROWSET SELECT COUNT(*) over a managed Delta table. */
 export function openMirrorOpenrowset(workspaceId: string, mirrorId: string, tableName: string): string {
   const url = pathToHttpsUrl(BRONZE, `mirrors/${workspaceId}/${mirrorId}/Tables/${tableName}`);
-  return `SELECT COUNT(*) AS row_count FROM OPENROWSET(BULK '${url}', FORMAT = 'DELTA') AS rows`;
+  return `SELECT COUNT(*) AS row_count FROM OPENROWSET(BULK N'${url}', FORMAT = 'DELTA') AS rows`;
 }
 
 /**

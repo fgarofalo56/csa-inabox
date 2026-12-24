@@ -33,7 +33,7 @@ import {
 import { executeQuery, serverlessTarget } from './synapse-sql-client';
 import { trimSlashes } from '@/lib/util/trim';
 
-export type TableFormat = 'delta' | 'parquet' | 'unknown';
+export type TableFormat = 'delta' | 'iceberg' | 'parquet' | 'unknown';
 export type TableStatus = 'ok' | 'empty' | 'broken';
 
 export interface CatalogTable {
@@ -118,6 +118,7 @@ async function probeTable(container: string, tablePath: string, maxEntries: numb
   const iter = fs.listPaths({ path: tablePath, recursive: true });
 
   let hasDeltaLog = false;
+  let hasIcebergMetadata = false;
   let commitMax: number | null = null;
   let dataBytes = 0;
   let hasParquetData = false;
@@ -141,6 +142,8 @@ async function probeTable(container: string, tablePath: string, maxEntries: numb
       continue; // log files are not counted as data
     }
 
+    if (rel.startsWith('metadata/') && rel.endsWith('.metadata.json')) hasIcebergMetadata = true;
+
     // Data file (parquet under the table root or partition subdirs).
     const size = typeof p.contentLength === 'number' ? p.contentLength : Number(p.contentLength ?? 0);
     if (Number.isFinite(size)) dataBytes += size;
@@ -157,6 +160,9 @@ async function probeTable(container: string, tablePath: string, maxEntries: numb
     format = 'delta';
     // Delta log dir present but no parseable commit json → broken table.
     status = commitMax === null ? 'broken' : 'ok';
+  } else if (hasIcebergMetadata) {
+    format = 'iceberg';
+    status = 'ok';
   } else if (hasParquetData) {
     format = 'parquet';
     status = 'ok';
@@ -177,7 +183,7 @@ async function probeTable(container: string, tablePath: string, maxEntries: numb
 async function countRows(container: string, tablePath: string, timeoutMs: number): Promise<number | null> {
   try {
     const bulk = pathToHttpsUrl(container, tablePath);
-    const sql = `SELECT COUNT_BIG(*) AS n FROM OPENROWSET(BULK '${bulk}', FORMAT = 'DELTA') AS r;`;
+    const sql = `SELECT COUNT_BIG(*) AS n FROM OPENROWSET(BULK N'${bulk}', FORMAT = 'DELTA') AS r;`;
     const res = await executeQuery(serverlessTarget(), sql, timeoutMs);
     const v = res.rows?.[0]?.[0];
     const n = typeof v === 'bigint' ? Number(v) : Number(v);

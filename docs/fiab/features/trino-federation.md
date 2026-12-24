@@ -108,9 +108,11 @@ here rather than left implied by "internal ingress".
    lake through that catalog.
 2. Open a **SQL Lab** item and pick **Federated SQL (Trino)** in the engine
    picker.
-3. **Write one statement across sources.** A Loom Iceberg table joined to an
-   external PostgreSQL, MySQL, Kafka or MongoDB connector registered on the
-   cluster.
+3. **Read or join.** A tenant admin writes one statement across sources: a Loom
+   Iceberg table joined to an external PostgreSQL, MySQL, Kafka or MongoDB
+   connector registered on the cluster. Everyone else picks a table of an external
+   catalog they were granted, and Loom writes the statement. They read an Iceberg
+   table of a lakehouse with the DuckDB engine (see below).
 4. **Read the status bar** for the engine and timing, exactly as on the DuckDB
    tier.
 5. **Check the audit rows.** A federated query is an external data-access event:
@@ -189,9 +191,11 @@ identity.** The route resolves the signed-in Loom caller (`oid` / Entra
 statement that references anything outside it (403), before the coordinator is
 touched** — an audited security event.
 
+* **Free SQL** is for tenant admins. The engine reads with its own identity, and
+  the text decides what it reads.
 * **Built-in catalogs** — `system`, `jmx`, `memory`, and the Loom lake catalog
-  (`iceberg`) — are open to any signed-in caller. They are the deployment's own
-  resources, exactly like the DuckDB / Synapse-Serverless SQL Lab tiers.
+  (`iceberg`) — are for tenant admins, and a policy entry does not open them. The
+  lake catalog holds the tables of every lakehouse.
 * **External federation catalogs** (an operator-wired Postgres/MySQL/Kafka
   source) are **deny-by-default**. Wiring a source is not the same as
   authorizing every user to read it. Grant it in `LOOM_TRINO_CATALOG_POLICY`
@@ -206,12 +210,24 @@ touched** — an audited security event.
   A fresh install has no external catalogs, so no policy is needed day one — this
   is never a day-one gate.
 
-A statement that is not fully catalog-qualified (a bare `schema.table` that
-resolves against the session catalog) is allowed only for a caller who may
-already reach every configured catalog; a **restricted** caller must fully
-qualify every table (`"catalog"."schema"."table"`) or use the structured
-cross-source join, so authorization can be enforced — otherwise it is denied
-fail-closed.
+Everyone who is not a tenant admin sends `{ table }` or `{ join }` to
+`POST /api/sql/trino`. Loom checks the catalog of each table and builds the
+statement from names only. `GET /api/sql/trino` lists the catalogs they may read,
+and with `?catalog=` the tables of one.
+
+### Iceberg tables for people who are not tenant admins
+
+In SQL Lab, on the DuckDB engine, choose a lakehouse you can open and one of its
+Iceberg tables. Iceberg metadata holds the full address of every file, so Loom
+reads the metadata itself, checks that each address is a file inside the table's
+folder, and gives DuckDB that list of Parquet files
+(`lib/azure/iceberg-table-files.ts`). The engine opens no Iceberg metadata.
+
+It needs the DuckDB tier; Synapse Serverless does not read Iceberg. Loom refuses a
+table, and says why, when its files alone would show wrong rows: row-level delete
+files, renamed or replaced columns, format version 3, data files that are not
+Parquet, or a partitioned table with a name mapping. It also refuses more than
+5,000 data files.
 
 **2. Engine (`apps/loom-trino/docker-entrypoint.sh`) — the deny-by-default
 floor for a DIRECT in-VNet caller that bypasses the BFF.** The entrypoint renders

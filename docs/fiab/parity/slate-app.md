@@ -315,7 +315,7 @@ annotated with what has actually landed:
 |---|---|
 | Query: REST/DAB | Data API Builder / APIM REST (`fetch` with session creds) |
 | Query: KQL | `kusto-client` → Azure Data Explorer (ADX) |
-| Query: SQL | `synapse-sql-client` → Synapse serverless SQL |
+| Query: SQL | `synapse-sql-client` → Synapse serverless SQL. A tenant admin runs any statement. Others run one SELECT over the files of the lakehouses in the app's workspace (`OPENROWSET(BULK …)`), without parameters |
 | Query: object-set | bound ontology → DAB/warehouse (Synapse pool) |
 | Write-back action | `synapse-sql-client` → Synapse SQL pool (shared with WorkshopApp `/run-action`) |
 | Variable substitution | server-side parameterized binding (injection-safe helpers) |

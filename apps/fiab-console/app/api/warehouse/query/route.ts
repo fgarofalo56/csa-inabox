@@ -7,10 +7,14 @@
  * runs the SAME real path as the warehouse editor's /api/items/warehouse/[id]/
  * query route: synapse-sql-client.executeQuery against the dedicated pool, with
  * a pool-online check and an honest config gate when Synapse isn't provisioned.
+ *
+ * For tenant admins: the request names no item, so nothing says who may read the
+ * shared pool. Others use the query route of their warehouse item.
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { tenantScopeId } from '@/lib/auth/session';
 import { withSession } from '@/lib/api/route-toolkit';
+import { isTenantAdmin } from '@/lib/auth/feature-gate';
 import { enforceRateLimit } from '@/lib/azure/rate-limiter';
 import { dedicatedTarget, executeQuery } from '@/lib/azure/synapse-sql-client';
 import { getPoolState } from '@/lib/azure/synapse-pool-arm';
@@ -20,6 +24,13 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export const POST = withSession(async (req: NextRequest, { session }) => {
+  if (!isTenantAdmin(session)) {
+    return NextResponse.json({
+      ok: false,
+      code: 'tenant_admin_only',
+      error: 'SQL on the shared dedicated pool without an item is for tenant admins. To query a warehouse you have access to, open its item.',
+    }, { status: 403 });
+  }
   const limited = await enforceRateLimit(session, 'query');
   if (limited) return limited;
 

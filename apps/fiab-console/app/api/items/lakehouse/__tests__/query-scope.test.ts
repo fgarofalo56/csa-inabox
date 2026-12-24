@@ -17,6 +17,7 @@ import {
 } from '../_lib/query-scope';
 import { LAKEHOUSE_COLUMNS_SQL } from '@/lib/components/shared/entity-diagram-sources';
 import { lexTsql } from '@/lib/sql/tsql-lexer';
+import { scanSql } from '@/lib/azure/delta-sql-scan';
 
 const IN = 'https://acct1.dfs.core.windows.net/gold/lakehouses/sales-1/Tables/orders';
 const OTHER_ACCOUNT = 'https://acct2.dfs.core.windows.net/gold/lakehouses/sales-1/Tables/orders';
@@ -466,15 +467,24 @@ describe('analyzeLakehouseQuery — refused queries name the construct', () => {
     ['EXEC as a later part of a dotted name', "SELECT t.EXEC('x')", 'EXEC'],
     ['OPENQUERY as a later part of a dotted name', "SELECT * FROM x.OPENQUERY(srv, 'SELECT 1')", 'OPENQUERY'],
     // `1.` is one number token, so the word after it is not a later name part.
-    ['EXEC straight after a number and a dot', "SELECT 1.EXEC('x')", 'EXEC'],
+    ['DROP straight after a number and a dot', 'SELECT 1.DROP', 'DROP'],
+    // `1.E` may be a number too, so where it ends is not certain.
+    ['EXEC straight after a number and a dot', "SELECT 1.EXEC('x')", 'the text at character 11'],
+    ...([['1eFROM', 10], ['1e+FROM', 11], ['0x1FROM', 12], ['$1FROM', 10], ['$FROM', 8]] as const).map(([x, at]): [string, string, string] => [
+      `${x} with no space`, `SELECT ${x} dbo.v`, `the text at character ${at}`]),
+    ...['\u0000', '\u0001', '\u000b', '\u000c', '\u001f', '\u00a0', '\u200b', '\u2028'].map((c): [string, string, string] => [
+      `U+${c.charCodeAt(0).toString(16)} between words`, `SELECT 1 FROM${c}dbo.v`, 'the text at character 14']),
+    ['{call}', '{call dbo.p}', 'the text at character 1'],
+    ['{?=call}', '{?=call p}', 'the text at character 1'],
+    ['a procedure name after an empty statement', '; dbo.p', 'a statement starting with ;'],
+    ['a procedure name', 'dbo.p', 'a statement starting with dbo'],
     // A dot after `)` does not make a dotted name: the exception needs a name before the dot.
     ['DROP after a parenthesis and a dot', 'SELECT (x).DROP', 'DROP'],
     // comment splitting and lexer boundaries
     ['OPEN/**/ROWSET split by a comment', `SELECT * FROM OPEN/**/ROWSET(BULK '${IN}') AS r`, 'OPEN'],
-    ['EXEC after a line comment ended by a form feed', "SELECT 1 -- note\fEXEC('x')", 'EXEC'],
-    // U+2028 ends the comment too, and is then refused itself as a non-ASCII character outside a string.
-    ['text after a line comment ended by U+2028', "SELECT 1 -- note\u2028EXEC('x')", 'the text at character 17'],
-    ['EXEC after a line comment ended by CR', "SELECT 1 -- note\rEXEC('x')", 'EXEC'],
+    ['EXEC after a form feed in a line comment', "SELECT 1 -- note\fEXEC('x')", 'the text at character 17'],
+    ['text after U+2028 in a line comment', "SELECT 1 -- note\u2028EXEC('x')", 'the text at character 17'],
+    ['EXEC after a CR in a line comment', "SELECT 1 -- note\rEXEC('x')", 'the text at character 17'],
     ['an unterminated block comment', 'SELECT 1 /* open', 'the text at character 10'],
     ['an unterminated string', "SELECT 'open", 'the text at character 8'],
     ['an unterminated N-string', "SELECT N'open", 'the text at character 8'],
@@ -1069,6 +1079,38 @@ describe('analyzeLakehouseQuery — ordinary names in other scripts are accepted
   }
 });
 
+describe('a location with characters outside ASCII', () => {
+  const at = (name: string, file = '') => `https://acct1.dfs.core.windows.net/gold/lakehouses/${name}/Files/a${file}.csv`;
+  const root = (name: string): ItemStorageLocation => ({ ...BOUND, abfss: `abfss://gold@acct1.dfs.core.windows.net/lakehouses/${name}`, root: `lakehouses/${name}` });
+  const formats = ["'CSV', PARSER_VERSION = '2.0'", "'PARQUET'", "'DELTA'"];
+
+  // Breaks if a literal the server may change is confined as written: another lakehouse could be read.
+  it.each([
+    ...formats.map((f) => `SELECT * FROM OPENROWSET(BULK '${at('t\u0142')}', FORMAT = ${f}) AS r`),
+    `SELECT * FROM OPENROWSET(BULK '${at('tl', '\uff0f')}', FORMAT = 'CSV') AS r`,
+    `SELECT * FROM OPENROWSET(BULK (N'${at('t\u0142')}', '${at('t\u0142')}'), FORMAT = 'CSV') AS r`,
+    `SELECT * FROM OPENROWSET(BULK ('${at('tl')}', '${at('t\u0142')}'), FORMAT = 'CSV') AS r`,
+  ])('is refused without N: %s', (sql) => {
+    const out = analyzeLakehouseQuery(sql, { database: 'master' });
+    expect(out).toMatchObject({ ok: false, status: 400, remediation: "Write N before the quote: BULK N'...'." });
+    expect(!out.ok && out.error).toContain('characters outside ASCII and no N');
+  });
+
+  it.each(formats)('is followed with N to the lakehouse it names, FORMAT = %s', (f) => {
+    const out = analyzeLakehouseQuery(`SELECT * FROM OPENROWSET(BULK N'${at('t\u0142')}', FORMAT = ${f}) AS r`, { database: 'master' });
+    expect(out).toEqual({ ok: true, locations: [at('t\u0142')] });
+    expect(confineQueryLocation(at('t\u0142'), root('t\u0142')).ok).toBe(true);
+    // Breaks if the comparison folds letters.
+    expect(confineQueryLocation(at('t\u0142'), root('tl')).ok).toBe(false);
+  });
+
+  it.each(['', 'N'])('plain ASCII is accepted, also as a percent-escape, written %s\'...\'', (n) => {
+    for (const url of [at('tl'), at('t%C5%82')]) {
+      expect(analyzeLakehouseQuery(`SELECT * FROM OPENROWSET(BULK ${n}'${url}', FORMAT = 'CSV') AS r`, { database: 'master' })).toEqual({ ok: true, locations: [url] });
+    }
+  });
+});
+
 describe('confineQueryLocation', () => {
   const P = 'https://acct1.dfs.core.windows.net/gold/lakehouses';
   const accepted: Array<[string, string, ItemStorageLocation]> = [
@@ -1156,9 +1198,33 @@ describe('lexTsql', () => {
   });
 
   it('lexes 1. as one number, so a word after it is not a dotted-name part', () => {
-    const r = lexTsql('SELECT 1.EXEC');
+    const r = lexTsql('SELECT 1.DROP');
     expect(r.ok).toBe(true);
     if (!r.ok) return;
-    expect(r.tokens.map((t) => [t.kind, t.text])).toEqual([['word', 'SELECT'], ['number', '1.'], ['word', 'EXEC']]);
+    expect(r.tokens.map((t) => [t.kind, t.text])).toEqual([['word', 'SELECT'], ['number', '1.'], ['word', 'DROP']]);
+  });
+
+  // Breaks if this classifier and the Delta file check (`delta-sql-scan.ts`) split a text differently: what the
+  // one accepts, the other must refuse or follow to the same names.
+  it('accepts a changed SELECT only when the file check still follows its names', () => {
+    const texts = ['SELECT 1 FROM dbo.v', 'SELECT a.x FROM v AS a JOIN w ON 1 = 1', 'WITH c AS (SELECT * FROM v) SELECT * FROM c, w', 'SELECT 1 a UNION ALL SELECT 2 FROM v ORDER BY a'];
+    const changes = [...Array.from({ length: 32 }, (_x, i) => String.fromCharCode(i)), '\u0085', '\u00a0', '\u200b', '\u2028', '1', '1.', '1.0', '.5', '1e', '1e5', '0x1', '$', '$1', ';', '{', '.'];
+    const names = (sql: string) => new Set(scanSql(sql).objects.map((o) => o.name));
+    let accepted = 0;
+    for (const sql of texts) {
+      const want = names(sql);
+      expect(want.size).toBeGreaterThan(0);
+      for (const at of [...sql.matchAll(/\b(?=\w)|(?<=\w)\b/g)].map((m) => m.index)) {
+        for (const c of changes) {
+          // FROM1 is another word.
+          if (/^[\w$]/.test(c) && /\w/.test(sql[at - 1] ?? '')) continue;
+          const text = sql.slice(0, at) + c + sql.slice(at);
+          if (!analyzeLakehouseQuery(text, { database: 'master' }).ok || scanSql(text).refusals.length) continue;
+          accepted += 1;
+          expect([...want].filter((n) => !names(text).has(n)), JSON.stringify(text)).toEqual([]);
+        }
+      }
+    }
+    expect(accepted).toBeGreaterThan(100);
   });
 });

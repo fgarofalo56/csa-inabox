@@ -53,7 +53,7 @@ import type {
   ShortcutEngine,
   ShortcutCredentialRef,
 } from './lakehouse-shortcuts';
-import { escapeSqlLiteral, sqlLiteralAt } from '@/lib/sql/quoting';
+import { escapeSqlLiteral, nationalPrefix, sqlLiteralAt } from '@/lib/sql/quoting';
 
 /**
  * Every value interpolated into a T-SQL literal in this file goes through
@@ -721,10 +721,10 @@ export async function createTablesShortcut(args: {
       `IF EXISTS (SELECT 1 FROM sys.external_data_sources WHERE name = '${sqlLiteralAt(dsName, 1)}') DROP EXTERNAL DATA SOURCE ${dsName};\n` +
       `IF EXISTS (SELECT 1 FROM sys.database_scoped_credentials WHERE name = '${sqlLiteralAt(cred, 1)}') DROP DATABASE SCOPED CREDENTIAL ${cred};\n` +
       `CREATE DATABASE SCOPED CREDENTIAL ${cred} WITH IDENTITY = 'SHARED ACCESS SIGNATURE', SECRET = '${sasSecret}';\n` +
-      `CREATE EXTERNAL DATA SOURCE ${dsName} WITH (LOCATION = '${sqlLiteralAt(location, 1)}', CREDENTIAL = ${cred});\n` +
+      `CREATE EXTERNAL DATA SOURCE ${dsName} WITH (LOCATION = ${nationalPrefix(location)}'${sqlLiteralAt(location, 1)}', CREDENTIAL = ${cred});\n` +
       `IF SCHEMA_ID('shortcuts') IS NULL EXEC('CREATE SCHEMA shortcuts');\n` +
       `IF OBJECT_ID('${sqlLiteralAt(obj, 1)}','V') IS NOT NULL DROP VIEW ${obj};\n` +
-      `EXEC('CREATE VIEW ${sqlLiteralAt(obj, 1)} AS SELECT * FROM OPENROWSET(BULK ''${key}'', ` +
+      `EXEC(N'CREATE VIEW ${sqlLiteralAt(obj, 1)} AS SELECT * FROM OPENROWSET(BULK N''${key}'', ` +
       `DATA_SOURCE = ''${sqlLiteralAt(dsName, 2)}'', FORMAT = ''${sqlLiteralAt(fmt, 2)}''${csvOpts}) AS r');`;
     await ensureServerlessDb();
     await executeQuery(serverlessTarget(serverlessDb()), ddl);
@@ -758,7 +758,7 @@ export async function createTablesShortcut(args: {
       const ddl =
         `IF SCHEMA_ID('shortcuts') IS NULL EXEC('CREATE SCHEMA shortcuts');\n` +
         `IF OBJECT_ID('${sqlLiteralAt(obj, 1)}','V') IS NOT NULL DROP VIEW ${obj};\n` +
-        `EXEC('CREATE VIEW ${sqlLiteralAt(obj, 1)} AS SELECT * FROM OPENROWSET(BULK ''${key}'', ` +
+        `EXEC(N'CREATE VIEW ${sqlLiteralAt(obj, 1)} AS SELECT * FROM OPENROWSET(BULK N''${key}'', ` +
         `DATA_SOURCE = ''${sqlLiteralAt(args.external.synapseDataSource, 2)}'', FORMAT = ''${sqlLiteralAt(fmt, 2)}''${csvOpts}) AS r');`;
       await ensureServerlessDb();
       await executeQuery(serverlessTarget(serverlessDb()), ddl);
@@ -777,7 +777,7 @@ export async function createTablesShortcut(args: {
     const ddl =
       `IF SCHEMA_ID('shortcuts') IS NULL EXEC('CREATE SCHEMA shortcuts');\n` +
       `IF OBJECT_ID('${sqlLiteralAt(obj, 1)}','V') IS NOT NULL DROP VIEW ${obj};\n` +
-      `EXEC('CREATE VIEW ${sqlLiteralAt(obj, 1)} AS SELECT * FROM OPENROWSET(BULK ''${sqlLiteralAt(bulkUrl, 2)}'', FORMAT = ''${sqlLiteralAt(fmt, 2)}''${csvOpts}) AS r');`;
+      `EXEC(N'CREATE VIEW ${sqlLiteralAt(obj, 1)} AS SELECT * FROM OPENROWSET(BULK N''${sqlLiteralAt(bulkUrl, 2)}'', FORMAT = ''${sqlLiteralAt(fmt, 2)}''${csvOpts}) AS r');`;
     await ensureServerlessDb();
     await executeQuery(serverlessTarget(serverlessDb()), ddl);
     return { engine, engineObject: synapseQualified(obj) };
@@ -1302,7 +1302,7 @@ export async function bindExternalSource(args: {
       `CREATE DATABASE SCOPED CREDENTIAL ${cred} ` +
       `WITH IDENTITY = 'S3 Access Key', SECRET = '${sqlLiteralAt(secret.trim(), 1)}';\n` +
       `CREATE EXTERNAL DATA SOURCE ${dsName} ` +
-      `WITH (LOCATION = '${sqlLiteralAt(obj.prefix, 1)}', CREDENTIAL = ${cred});`;
+      `WITH (LOCATION = ${nationalPrefix(obj.prefix)}'${sqlLiteralAt(obj.prefix, 1)}', CREDENTIAL = ${cred});`;
     await ensureServerlessDb();
     await executeQuery(serverlessTarget(serverlessDb()), ddl);
     return { readUri: targetUri, synapse: { dataSource: dsName, scopedCredential: cred } };

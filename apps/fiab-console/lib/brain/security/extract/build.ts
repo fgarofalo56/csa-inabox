@@ -211,7 +211,8 @@ export function buildSecurityGraphExtraction(input: BuildInput): SecurityGraphEx
   //
   // Sorted here rather than in the CLI so the property holds for every caller,
   // and by the same comparison `inputsDigest` already uses.
-  const files = [...input.files].sort((a, b) =>
+  // Lines are compared by offset, so a CRLF checkout must read like an LF one.
+  const files = input.files.map((f) => ({ ...f, text: f.text.replace(/\r\n/g, '\n') })).sort((a, b) =>
     a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
   );
 

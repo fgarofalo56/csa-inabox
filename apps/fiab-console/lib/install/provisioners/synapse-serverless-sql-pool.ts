@@ -325,7 +325,7 @@ export const synapseSqlPoolProvisioner: Provisioner = async (input): Promise<Pro
       const viewDdl =
         `CREATE OR ALTER VIEW [dbo].[${viewName}] AS\n` +
         `SELECT * FROM OPENROWSET(\n` +
-        `  BULK '${bulk}', DATA_SOURCE = '${DS}',\n` +
+        `  BULK N'${bulk}', DATA_SOURCE = '${DS}',\n` +
         `  FORMAT = 'CSV', PARSER_VERSION = '2.0', HEADER_ROW = TRUE\n` +
         `) AS rows;`;
       try {
@@ -525,11 +525,11 @@ async function provisionDatabricksMirror(
       ds && relative !== null
         ? `CREATE OR ALTER VIEW [dbo].[${viewName}] AS\n` +
           `SELECT * FROM OPENROWSET(\n` +
-          `  BULK '${escapeSqlLiteral(relative)}', DATA_SOURCE = '${ds}', FORMAT = 'delta'\n` +
+          `  BULK N'${escapeSqlLiteral(relative)}', DATA_SOURCE = '${ds}', FORMAT = 'delta'\n` +
           `) AS rows;`
         : `CREATE OR ALTER VIEW [dbo].[${viewName}] AS\n` +
           `SELECT * FROM OPENROWSET(\n` +
-          `  BULK '${escapeSqlLiteral(t.storageLocation)}', FORMAT = 'delta'\n` +
+          `  BULK N'${escapeSqlLiteral(t.storageLocation)}', FORMAT = 'delta'\n` +
           `) AS rows;`;
     try {
       await synapseExec(userTarget, viewDdl);

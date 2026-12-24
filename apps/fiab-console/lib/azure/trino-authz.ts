@@ -124,9 +124,11 @@ export interface CatalogPolicy {
 export const CATALOG_POLICY_ENV = 'LOOM_TRINO_CATALOG_POLICY';
 
 /**
- * Built-in, always-configured catalogs — the deployment's OWN resources, open to
- * any signed-in caller. `system`/`jmx`/`memory` are in-process; the lake catalog
- * name is deployment-configurable (defaults to `iceberg`).
+ * Built-in, always-configured catalogs, for tenant admins. `system`/`jmx`/`memory`
+ * are in-process; the lake catalog reads every table of the Iceberg catalog with
+ * the engine's identity, and its name is deployment-configurable (defaults to
+ * `iceberg`). Everyone else reads an Iceberg table of a lakehouse they can open
+ * through `POST /api/duckdb/query`.
  */
 export function builtinOpenCatalogs(icebergCatalog?: string): Set<string> {
   const lake = (icebergCatalog || 'iceberg').trim().toLowerCase() || 'iceberg';
@@ -213,9 +215,9 @@ export function configuredCatalogs(policy: CatalogPolicy, builtins: Set<string>)
 }
 
 /**
- * The set of catalogs THIS principal may reach: the built-ins (open to any
- * signed-in caller) plus every policy catalog whose rule the principal matches.
- * A tenant admin reaches every configured catalog.
+ * The set of catalogs THIS principal may reach. A tenant admin reaches every
+ * configured catalog; everyone else the external catalogs whose rule they match.
+ * A rule does not open a built-in catalog.
  */
 export function resolveAllowedCatalogs(
   principal: TrinoPrincipal,
@@ -223,9 +225,9 @@ export function resolveAllowedCatalogs(
   builtins: Set<string>,
 ): Set<string> {
   if (principal.tenantAdmin) return configuredCatalogs(policy, builtins);
-  const allowed = new Set<string>(builtins);
+  const allowed = new Set<string>();
   for (const [name, rule] of Object.entries(policy.catalogs)) {
-    if (principalMatchesRule(principal, rule)) allowed.add(name);
+    if (!builtins.has(name) && principalMatchesRule(principal, rule)) allowed.add(name);
   }
   return allowed;
 }
@@ -383,8 +385,9 @@ export function authorizeTrinoCatalogs(args: {
         catalog: c,
         code: 'catalog_forbidden',
         reason:
-          `Not authorized to query catalog "${c}". Built-in catalogs (system, jmx, memory, and your Loom `
-          + `lake catalog) are open to any signed-in user; external federation catalogs are deny-by-default `
+          `Not authorized to query catalog "${c}". The built-in catalogs (system, jmx, memory, and the Loom `
+          + `lake catalog) are for tenant admins. To read an Iceberg table, choose it from its lakehouse with the `
+          + `DuckDB engine. External federation catalogs are deny-by-default `
           + `and must be granted in ${CATALOG_POLICY_ENV}. Your access is scoped to: ${allowedList.join(', ') || '(none)'}.`,
         allowed: allowedList,
       };

@@ -1202,6 +1202,9 @@ jobs:
           # them, so the bicep apply carried them on :v0.1 forever and every
           # build's overwrite reached them at their next cold start.
           # loom-prpt-renderer (#5524) is the bicep-owned paginated-report renderer.
+          # An image roll applies no template, so the key that the Console signs
+          # its loom-duckdb calls with is put on both apps here first.
+          node scripts/csa-loom/ensure-flight-ticket-secret.mjs --rg "$RG" --console loom-console
           APPS=(loom-console loom-mcp loom-setup-orchestrator loom-activator loom-mirroring loom-direct-lake-shim loom-mcp-bridge loom-wrangler-host loom-dbt-runner loom-transform-runner loom-duckdb loom-migrate loom-prpt-renderer)
           # RETRY WITH CLASSIFICATION + AN HONEST EXISTENCE PROBE.
           #
@@ -1217,7 +1220,14 @@ jobs:
           # "container app $app not found in $RG - skipping", and the roll could
           # report success having rolled a SUBSET (deploy-integrity.md R7).
           # Absence is now claimed only when ARM answered ResourceNotFound.
+          # loom-duckdb answers only calls that the Console signs, so it is rolled
+          # after a Console of the same run (loom-console is first in APPS).
+          CONSOLE_ROLLED=false
           for app in "${APPS[@]}"; do
+            if [[ "$app" == "loom-duckdb" && "$CONSOLE_ROLLED" != "true" ]]; then
+              echo "::warning::loom-duckdb was not rolled, because loom-console was not rolled in this run. It stays on the image it runs now. Roll both in one run."
+              continue
+            fi
             if [[ "${{ inputs.skip_build }}" != "true" && " ${ROLLABLE:-} " != *" $app "* ]]; then
               echo "::warning::$app has no :$ROLL_TAG image from this run (verify-images found none) — not rolled; it stays on the image it runs now."
               continue
@@ -1249,6 +1259,7 @@ jobs:
                 --step "az containerapp update ($app)" \
                 --artifact "$GITHUB_WORKSPACE/deploy-failure.json" \
                 -- az containerapp update -g "$RG" -n "$app" --image "$ACR/$app:$ROLL_TAG" --revision-suffix "$SUFFIX" -o none
+              if [[ "$app" == "loom-console" ]]; then CONSOLE_ROLLED=true; fi
             else
               echo "dormant+stopped: $app image not rolled (no replicas; roll it when #5799 un-dormants it)"
             fi

@@ -4,7 +4,9 @@
  * Two request forms:
  *   `source` — a table or file of a lakehouse. Loom writes the statement. The
  *              caller needs to be able to open the lakehouse that holds it
- *              (`admitStorageRead`). Iceberg tables are for tenant admins.
+ *              (`admitStorageRead`). For an Iceberg table Loom reads the
+ *              metadata itself and names each data file (`icebergTableFiles`).
+ *              For a tenant admin the engine reads the Iceberg table.
  *   `sql`    — a free statement, for tenant admins: the engine reads the lake
  *              with its own identity, and the text decides which files.
  *
@@ -38,15 +40,16 @@ import { withSession } from '@/lib/api/route-toolkit';
 import { admitStorageRead } from '@/app/api/lakehouse/_lib/storage-read';
 import { isTenantAdmin } from '@/lib/auth/feature-gate';
 import { EndpointRefusedError } from '@/lib/azure/endpoint-host-policy';
+import { icebergTableFiles } from '@/lib/azure/iceberg-table-files';
 import { recordQueryRun } from '@/lib/finops/query-run';
 import {
   ARROW_STREAM_MIME,
   DuckDbError,
+  buildIcebergFilesSql,
   buildLakeScanSql,
   buildServerlessScanSql,
   duckdbQueryArrow,
   isDuckDbConfigured,
-  inferLakeFormat,
   logDuckDbAccess,
   runSqlLabQuery,
   type LakeSourceFormat,
@@ -90,11 +93,11 @@ export const POST = withSession(async (req, { session }) => {
       // Checks the form of the source before anything is looked up.
       const build = isDuckDbConfigured() ? buildLakeScanSql : buildServerlessScanSql;
       build(getAccountName(), source);
-      if (!admin && (source.format || inferLakeFormat(source.path)) === 'iceberg') {
-        return apiError('Reading an Iceberg table here is for tenant admins. Choose a Delta, Parquet or CSV source.', 403, { code: 'iceberg_admin_only' });
-      }
       const read = await admitStorageRead(`${source.container}/${source.path}`, session);
-      sql = build(read.account, { ...source, container: read.container, path: read.path });
+      const admitted = { ...source, container: read.container, path: read.path };
+      sql = !admin && source.format === 'iceberg'
+        ? buildIcebergFilesSql(read.account, admitted, await icebergTableFiles(read.account, read.container, read.path))
+        : build(read.account, admitted);
     } catch (e) {
       if (e instanceof DuckDbError || e instanceof EndpointRefusedError) return apiError(e.message, e.status, { code: e.code });
       return apiError('That lake source could not be resolved.', 400, { code: 'invalid_source' });

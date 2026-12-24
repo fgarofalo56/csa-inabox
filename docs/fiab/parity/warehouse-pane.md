@@ -41,8 +41,8 @@ content per tab — no dead/empty tabs remain.
 
 | Control | Backend |
 |---|---|
-| Run query | `POST /api/warehouse/query` → `synapse-sql-client.executeQuery` (TDS, dedicated pool) |
-| Explain plan | `POST /api/warehouse/explain` → `synapse-sql-client.explainQuery` (`EXPLAIN WITH_RECOMMENDATIONS`) |
+| Run query | `POST /api/warehouse/query` → `synapse-sql-client.executeQuery` (TDS, dedicated pool). For tenant admins; others query a warehouse from its item |
+| Explain plan | `POST /api/warehouse/explain` → `synapse-sql-client.explainQuery` (`EXPLAIN WITH_RECOMMENDATIONS`). For tenant admins |
 | History (lazy + Refresh) | `GET /api/warehouse/history` → `executeQuery(synapseRecentRequestsSql(3600))` on `sys.dm_pdw_exec_requests` |
 | Pool-online check | `synapse-pool-arm.getPoolState` (ARM) — 409 when Paused |
 

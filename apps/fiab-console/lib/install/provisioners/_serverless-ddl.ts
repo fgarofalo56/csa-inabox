@@ -8,7 +8,7 @@
  * inside one. A bracketed identifier inside a literal doubles `]` for the
  * identifier and then each quote per literal level (`bracketAt`).
  */
-import { bracket, bracketAt, sqlLiteralAt } from '@/lib/sql/quoting';
+import { bracket, bracketAt, nationalPrefix, sqlLiteralAt } from '@/lib/sql/quoting';
 
 /** The fixed OPENROWSET options for a shortcut dataset file, written for their place inside `EXEC('…')`. */
 const FILE_FORMAT_CLAUSE: Record<'csv' | 'json', string> = {
@@ -25,7 +25,7 @@ export function shortcutFileViewDdl(obj: string, httpsUrl: string, fmt: 'csv' | 
   return (
     `IF SCHEMA_ID('lakehouse') IS NULL EXEC('CREATE SCHEMA lakehouse');\n` +
     `IF OBJECT_ID('${sqlLiteralAt(obj, 1)}','V') IS NOT NULL DROP VIEW ${obj};\n` +
-    `EXEC('CREATE VIEW ${sqlLiteralAt(obj, 1)} AS SELECT * FROM OPENROWSET(BULK ''${sqlLiteralAt(httpsUrl, 2)}'', ` +
+    `EXEC(N'CREATE VIEW ${sqlLiteralAt(obj, 1)} AS SELECT * FROM OPENROWSET(BULK N''${sqlLiteralAt(httpsUrl, 2)}'', ` +
     `${FILE_FORMAT_CLAUSE[fmt]}) AS r');`
   );
 }
@@ -40,17 +40,21 @@ export function deltaTableViewDdl(schema: string, leaf: string, httpsUrl: string
   return (
     `IF SCHEMA_ID('${sqlLiteralAt(schema, 1)}') IS NULL EXEC('CREATE SCHEMA ${bracketAt(schema, 1)}');\n` +
     `IF OBJECT_ID('${objInLiteral}','V') IS NOT NULL DROP VIEW ${bracket(schema)}.${bracket(leaf)};\n` +
-    `EXEC('CREATE VIEW ${objInLiteral} AS SELECT * FROM OPENROWSET(BULK ''${sqlLiteralAt(httpsUrl, 2)}'', ` +
+    `EXEC(N'CREATE VIEW ${objInLiteral} AS SELECT * FROM OPENROWSET(BULK N''${sqlLiteralAt(httpsUrl, 2)}'', ` +
     `FORMAT = ''DELTA'') AS r');`
   );
 }
 
-/** (Re)create the external data source `name` over `location` with the workspace-identity credential. */
+/**
+ * (Re)create the external data source `name` over `location` with the
+ * workspace-identity credential. Both literals get N when `location` needs it.
+ */
 export function externalDataSourceDdl(name: string, location: string): string {
+  const n = nationalPrefix(location);
   return (
     `IF EXISTS (SELECT 1 FROM sys.external_data_sources WHERE name = N'${sqlLiteralAt(name, 1)}')\n` +
     `  EXEC('DROP EXTERNAL DATA SOURCE ${bracketAt(name, 1)}');\n` +
-    `EXEC('CREATE EXTERNAL DATA SOURCE ${bracketAt(name, 1)} WITH (LOCATION = ''${sqlLiteralAt(location, 2)}'', ` +
+    `EXEC(${n}'CREATE EXTERNAL DATA SOURCE ${bracketAt(name, 1)} WITH (LOCATION = ${n}''${sqlLiteralAt(location, 2)}'', ` +
     `CREDENTIAL = [WorkspaceIdentity])');`
   );
 }

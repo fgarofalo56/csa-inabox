@@ -224,7 +224,6 @@ describe('Synapse workspace objects', () => {
     ['trigger start', { mod: () => import('@/app/api/synapse/triggers/route'), verb: 'POST', body: { name: 't1', action: 'start' } }],
     ['SQL script delete', { mod: () => import('@/app/api/synapse/sqlscripts/route'), verb: 'DELETE', query: 'name=s1' }],
     ['KQL script delete', { mod: () => import('@/app/api/synapse/kqlscripts/route'), verb: 'DELETE', query: 'name=k1' }],
-    ['KQL script run', { mod: () => import('@/app/api/synapse/kqlscripts/[name]/run/route'), verb: 'POST', body: { query: 'T', pool: 'pool1', database: 'db' }, params: { name: 'k1' } }],
     ['Spark job delete', { mod: () => import('@/app/api/synapse/sparkjobdefinitions/route'), verb: 'DELETE', query: 'name=j1' }],
     ['Spark job run', { mod: () => import('@/app/api/synapse/sparkjobdefinitions/[name]/run/route'), verb: 'POST', params: { name: 'j1' } }],
     ['integration runtime stop', { mod: () => import('@/app/api/synapse/integration-runtimes/route'), verb: 'POST', body: { name: 'ir', action: 'stop' } }],
@@ -248,6 +247,18 @@ describe('Synapse workspace objects', () => {
       await refused({ ...c, item: 'data-pipeline/etl' });
     }
     h.oid = 'user';
+    await reaches(c);
+  });
+
+  // Breaking input: let the owner of the script run it on a pool of the workspace.
+  it('running a KQL script needs a tenant admin, also for the item that created the script', async () => {
+    const c: Call = { mod: () => import('@/app/api/synapse/kqlscripts/[name]/run/route'), verb: 'POST', body: { query: 'T', pool: 'pool1', database: 'db' }, params: { name: 'k1' } };
+    for (const oid of ['user', 'viewer', 'other']) {
+      h.oid = oid;
+      const r = await run({ ...c, item: 'data-pipeline/mine' });
+      expect({ status: r.status, code: (await r.json()).code, sent, tokens: h.tokens }).toEqual({ status: 403, code: 'admin_only', sent: [], tokens: 0 });
+    }
+    h.oid = 'admin';
     await reaches(c);
   });
 

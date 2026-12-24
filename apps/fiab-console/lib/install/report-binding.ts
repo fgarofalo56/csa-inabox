@@ -400,7 +400,7 @@ export function buildDenormalizedSelect(
   const relation = (t: SeedTable, alias: string): string => {
     const withCols = t.columns.map((c) => `${bq(c.name)} ${c.sqlType}`).join(', ');
     const url = escapeSqlLiteral(httpsUrlFor(t.name));
-    return `OPENROWSET(BULK '${url}', FORMAT = 'CSV', PARSER_VERSION = '2.0', HEADER_ROW = TRUE) WITH (${withCols}) AS ${alias}`;
+    return `OPENROWSET(BULK N'${url}', FORMAT = 'CSV', PARSER_VERSION = '2.0', HEADER_ROW = TRUE) WITH (${withCols}) AS ${alias}`;
   };
 
   // Fact columns first — projected under their own names.

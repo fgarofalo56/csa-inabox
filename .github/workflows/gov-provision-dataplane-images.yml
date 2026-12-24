@@ -93,6 +93,9 @@ jobs:
     runs-on: ${{ fromJSON(startsWith(vars.CI_RUNNER, '[') && vars.CI_RUNNER || '["ubuntu-latest"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
+        with:
+          # The Console check below looks up the commit the running Console was built from.
+          fetch-depth: 0
 
       - name: Azure Gov Login
         uses: Azure/login@v2
@@ -152,6 +155,11 @@ jobs:
           echo "::notice::TEMPLATE PULLS  $ACR_LOGIN/loom-duckdb:$TAG"
           echo "::notice::THIS LANE PUSHES $ACR_LOGIN/loom-duckdb:$TAG, :$SHA_TAG — tags match."
           [ -n "$CAE_ID" ] && [ -n "$UAMI_ID" ] || { echo "::error::missing CAE/UAMI — is loom-console deployed in $RG?"; exit 1; }
+
+      # loom-duckdb answers only calls that the Console signs: Console first, then the engine.
+      - name: Stop when the running Console does not sign its queries
+        if: ${{ inputs.apply == 'true' }}
+        run: node scripts/csa-loom/assert-console-signs-queries.mjs --rg "$RG" --console "$APP"
 
       - name: Build loom-duckdb on the Gov ACR
         if: ${{ inputs.apply == 'true' }}
@@ -384,6 +392,11 @@ jobs:
           bash scripts/ci/assert-acr-image-tags.sh --acr "$ACR" --rg "$RG" --lease \
             "loom-duckdb:$TAG" "loom-trino:$TAG" "loom-directlake:$TAG" "loom-prpt-renderer:$TAG"
 
+      # Computed from the token the estate keeps, as admin-plane/main.bicep does.
+      # Masks the value itself, so its stdout must not be redirected.
+      - name: Read the key the Console and loom-duckdb share
+        run: node scripts/csa-loom/ensure-flight-ticket-secret.mjs --github-env --rg "$RG" --console "$APP"
+
       - name: What-if the loom-duckdb Container App (never touches other resources)
         run: |
           set -euo pipefail
@@ -394,9 +407,12 @@ jobs:
            "minReplicas":0,"cpu":"1.0","memory":"2Gi"}
           JSON
           )
+          # The step that reads the key puts it in the job environment.
+          # unset-var-ok: LOOM_FLIGHT_TICKET_SECRET
           az deployment group what-if -g "$RG" \
             -f platform/fiab/bicep/modules/data-plane/duckdb-aca.bicep \
             -p location="$LOCATION" duckdbConfig="$CFG" \
+               ticketSecret="$LOOM_FLIGHT_TICKET_SECRET" \
                complianceTags='{"env":"gov","boundary":"'"${{ inputs.boundary }}"'","app":"loom-duckdb"}' \
             --mode Incremental 2>&1 | tee whatif.txt || true
           echo "::notice::what-if above — apply only creates/updates loom-duckdb."
@@ -412,10 +428,13 @@ jobs:
            "minReplicas":0,"cpu":"1.0","memory":"2Gi"}
           JSON
           )
+          # The step that reads the key puts it in the job environment.
+          # unset-var-ok: LOOM_FLIGHT_TICKET_SECRET
           az deployment group create -g "$RG" \
             -n "loom-duckdb-$(date -u +%Y%m%d%H%M%S)" \
             -f platform/fiab/bicep/modules/data-plane/duckdb-aca.bicep \
             -p location="$LOCATION" duckdbConfig="$CFG" \
+               ticketSecret="$LOOM_FLIGHT_TICKET_SECRET" \
                complianceTags='{"env":"gov","boundary":"'"${{ inputs.boundary }}"'","app":"loom-duckdb"}' \
             --mode Incremental -o none
           FQDN=$(az containerapp show -n loom-duckdb -g "$RG" --query properties.configuration.ingress.fqdn -o tsv | tr -d '\r')
@@ -428,6 +447,7 @@ jobs:
           set -euo pipefail
           [ -n "${DUCKDB_URL:-}" ] || { echo "::error::no DuckDB URL"; exit 1; }
           HOST="${DUCKDB_URL#https://}"
+          node scripts/csa-loom/ensure-flight-ticket-secret.mjs --rg "$RG" --console "$APP"
           az containerapp update -n "$APP" -g "$RG" \
             --set-env-vars "LOOM_DUCKDB_URL=$DUCKDB_URL" "LOOM_FLIGHTSQL_URL=grpc://$HOST:8815" -o none
           echo "::notice::svc-loom-duckdb wired — svc-ducklake-catalog can now run its ATTACH. Re-run gov-selfaudit to confirm."

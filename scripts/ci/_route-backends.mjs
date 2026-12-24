@@ -305,12 +305,6 @@ export const HOST_SUFFIX_BACKEND = new Map([
   ['graph.microsoft.com', 'Microsoft Graph'],
   ['sentinel.microsoft.com', 'Microsoft Sentinel'],
   ['prices.azure.com', 'Retail Prices API'],
-  // The Container Apps managed-ingress namespace. `data-agent-client.ts:82`
-  // uses it as an SSRF ALLOWLIST (`AGENT_INVOKE_HOST_SUFFIXES`) and then fetches
-  // `https://${host}/invoke` on a host that passes it — so it is a real endpoint
-  // namespace, not a classification token.
-  ['azurecontainerapps.io', 'Container Apps'],
-  ['azurecontainerapps.us', 'Container Apps'],
   // The Bot Framework Direct Line token endpoint — `copilot-studio-client.ts:1478`
   // (`LOOM_DIRECTLINE_TOKEN_URL` default) and `:1529`. A live authenticated call.
   ['directline.botframework.com', 'Direct Line'],

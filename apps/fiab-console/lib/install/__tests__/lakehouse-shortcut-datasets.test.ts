@@ -192,9 +192,9 @@ describe('lakehouse shortcut dataset provisioning (no-vaporware)', () => {
     const view = synapseDdl.find((s) => s.includes('CREATE VIEW lakehouse.shortcut_quoted'));
     expect(view, synapseDdl.join(' | ')).toBeTruthy();
     const createLine = view!.split('\n')[2];
-    const exec = literalAfter(createLine, 'EXEC(');
+    const exec = literalAfter(createLine, 'EXEC(N');
     expect(createLine.slice(exec.end)).toBe(');');
-    expect(literalAfter(exec.value, 'BULK ').value).toBe(`https://acct.dfs.core.windows.net/landing/${upload!.path}`);
+    expect(literalAfter(exec.value, 'BULK N').value).toBe(`https://acct.dfs.core.windows.net/landing/${upload!.path}`);
   });
 
   it('honest-gates a repoDataset that is missing from the deployed image (pending, not silent success)', { timeout: COLD_TRANSFORM_TIMEOUT_MS }, async () => {

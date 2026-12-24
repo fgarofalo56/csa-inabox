@@ -10,6 +10,7 @@ artifact, not a debug aid).
 Covers the gap in #2543: before this file the Flight surface had zero tests, so
 a pyarrow major bump (#2504) had no automated signal.
 """
+
 from __future__ import annotations
 
 import base64
@@ -106,9 +107,7 @@ def wire(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> Iterator[Wire]:
 
 # ── auth middleware ──────────────────────────────────────────────────────────
 class TestAuthMiddleware:
-    def test_a_call_with_no_ticket_is_rejected_and_says_where_to_get_one(
-        self, wire: Wire
-    ) -> None:
+    def test_a_call_with_no_ticket_is_rejected_and_says_where_to_get_one(self, wire: Wire) -> None:
         with pytest.raises(flight.FlightUnauthenticatedError) as err:
             wire.client.get_flight_info(statement_descriptor("SELECT 1"))
         assert "Connect tab" in str(err.value)
@@ -142,9 +141,7 @@ class TestAuthMiddleware:
 
 # ── GetFlightInfo (planning) ─────────────────────────────────────────────────
 class TestGetFlightInfo:
-    def test_planning_returns_the_result_schema_and_a_redeemable_ticket(
-        self, wire: Wire
-    ) -> None:
+    def test_planning_returns_the_result_schema_and_a_redeemable_ticket(self, wire: Wire) -> None:
         info = wire.plan("SELECT 42 AS answer, 'x' AS label")
         assert info.schema.names == ["answer", "label"]
         assert len(info.endpoints) == 1
@@ -168,46 +165,30 @@ class TestGetFlightInfo:
         wire.plan("SELECT * FROM range(50000) t(i)")
         assert calls == [1]
 
-    def test_a_bare_sql_descriptor_from_a_simple_client_is_accepted(
-        self, wire: Wire
-    ) -> None:
+    def test_a_bare_sql_descriptor_from_a_simple_client_is_accepted(self, wire: Wire) -> None:
         descriptor = flight.FlightDescriptor.for_command(b"SELECT 7 AS n")
         info = wire.client.get_flight_info(descriptor, auth(mint()))
         assert info.schema.names == ["n"]
 
-    def test_get_sql_info_answers_with_the_correctly_typed_empty_table(
-        self, wire: Wire
-    ) -> None:
-        info = wire.client.get_flight_info(
-            command_descriptor(pbcodec.TYPE_GET_SQL_INFO), auth(mint())
-        )
+    def test_get_sql_info_answers_with_the_correctly_typed_empty_table(self, wire: Wire) -> None:
+        info = wire.client.get_flight_info(command_descriptor(pbcodec.TYPE_GET_SQL_INFO), auth(mint()))
         assert info.schema.names == ["info_name", "value"]
         assert info.schema.field("info_name").type == pa.uint32()
         assert info.endpoints == []
 
-    def test_an_unserved_command_is_unimplemented_not_a_fabricated_empty_success(
-        self, wire: Wire
-    ) -> None:
+    def test_an_unserved_command_is_unimplemented_not_a_fabricated_empty_success(self, wire: Wire) -> None:
         with pytest.raises(flight.FlightUnavailableError) as err:
-            wire.client.get_flight_info(
-                command_descriptor(pbcodec.TYPE_GET_TABLES), auth(mint())
-            )
+            wire.client.get_flight_info(command_descriptor(pbcodec.TYPE_GET_TABLES), auth(mint()))
         assert "CommandGetTables" in str(err.value)
         assert "CommandStatementQuery" in str(err.value)
 
-    def test_a_write_is_refused_with_the_read_only_reason_and_audited(
-        self, wire: Wire
-    ) -> None:
+    def test_a_write_is_refused_with_the_read_only_reason_and_audited(self, wire: Wire) -> None:
         with pytest.raises(flight.FlightServerError) as err:
             wire.plan("DROP TABLE sales")
         assert "read-only" in str(err.value)
-        assert [(r["operation"], r["outcome"]) for r in wire.audit] == [
-            ("flight.getFlightInfo", "refused")
-        ]
+        assert [(r["operation"], r["outcome"]) for r in wire.audit] == [("flight.getFlightInfo", "refused")]
 
-    def test_a_broken_query_reports_planning_failure_and_is_audited(
-        self, wire: Wire
-    ) -> None:
+    def test_a_broken_query_reports_planning_failure_and_is_audited(self, wire: Wire) -> None:
         with pytest.raises(flight.FlightServerError) as err:
             wire.plan("SELECT * FROM no_such_table")
         assert "Query planning failed" in str(err.value)
@@ -249,9 +230,7 @@ class TestDoGet:
             wire.fetch(ticket)
         assert "unknown or already redeemed" in str(err.value)
 
-    def test_an_unknown_handle_is_refused_rather_than_silently_empty(
-        self, wire: Wire
-    ) -> None:
+    def test_an_unknown_handle_is_refused_rather_than_silently_empty(self, wire: Wire) -> None:
         forged = flight.Ticket(pbcodec.encode_ticket_statement_query(b"deadbeef"))
         with pytest.raises(flight.FlightServerError):
             wire.fetch(forged)
@@ -272,9 +251,7 @@ class TestDoGet:
         assert wire.audit[-1]["operation"] == flightsql.BARE_SQL_OPERATION
         assert wire.audit[-1]["outcome"] == "success"
 
-    def test_the_bare_sql_path_is_distinguishable_from_a_redeemed_handle(
-        self, wire: Wire
-    ) -> None:
+    def test_the_bare_sql_path_is_distinguishable_from_a_redeemed_handle(self, wire: Wire) -> None:
         # BUG CAUGHT (#2577, audit half): both paths used to log
         # `operation: "flight.doGet"` with an identical row shape, so the access
         # log — the ATO artifact — could not answer "did this caller go through
@@ -321,9 +298,7 @@ class TestDoGet:
         info = wire.plan("SELECT i FROM range(20) t(i)")
         assert wire.fetch(info.endpoints[0].ticket).num_rows == 20
 
-    def test_do_get_streams_the_full_result_not_the_one_row_plan(
-        self, wire: Wire
-    ) -> None:
+    def test_do_get_streams_the_full_result_not_the_one_row_plan(self, wire: Wire) -> None:
         # The complement of the planning-bound test: the plan fetches 1 row,
         # the fetch must return every row.
         info = wire.plan("SELECT * FROM range(1234) t(i)")
@@ -357,21 +332,13 @@ class TestDoGet:
 
 # ── GetSchema + catalog surface ──────────────────────────────────────────────
 class TestSchemaAndCatalog:
-    def test_get_schema_returns_the_result_schema_without_a_handle(
-        self, wire: Wire
-    ) -> None:
-        schema = wire.client.get_schema(
-            statement_descriptor("SELECT 1 AS a, 2.5 AS b"), auth(mint())
-        ).schema
+    def test_get_schema_returns_the_result_schema_without_a_handle(self, wire: Wire) -> None:
+        schema = wire.client.get_schema(statement_descriptor("SELECT 1 AS a, 2.5 AS b"), auth(mint())).schema
         assert schema.names == ["a", "b"]
         assert wire.audit[-1]["operation"] == "flight.getSchema"
 
-    def test_get_schema_for_sql_info_returns_the_dense_union_schema(
-        self, wire: Wire
-    ) -> None:
-        schema = wire.client.get_schema(
-            command_descriptor(pbcodec.TYPE_GET_SQL_INFO), auth(mint())
-        ).schema
+    def test_get_schema_for_sql_info_returns_the_dense_union_schema(self, wire: Wire) -> None:
+        schema = wire.client.get_schema(command_descriptor(pbcodec.TYPE_GET_SQL_INFO), auth(mint())).schema
         assert schema.names == ["info_name", "value"]
         assert pa.types.is_union(schema.field("value").type)
 
@@ -382,9 +349,7 @@ class TestSchemaAndCatalog:
 
 # ── audit log (the ATO artifact) ─────────────────────────────────────────────
 class TestAuditLog:
-    def test_every_redemption_records_the_principal_and_the_ticket_id(
-        self, wire: Wire
-    ) -> None:
+    def test_every_redemption_records_the_principal_and_the_ticket_id(self, wire: Wire) -> None:
         info = wire.plan("SELECT 1 AS n")
         wire.fetch(info.endpoints[0].ticket)
         row = wire.audit[-1]
@@ -400,14 +365,15 @@ class TestAuditLog:
         assert "1 rows in" in row["detail"]
         assert row["at"].endswith("Z")
 
-    def test_an_unsigned_deployment_is_logged_as_unverified_not_as_trusted(
-        self, monkeypatch: pytest.MonkeyPatch, wire: Wire
-    ) -> None:
-        # In-VNet trust mode: the call still works, but the access log must not
-        # claim the principal was cryptographically verified.
+    def test_a_deployment_without_a_key_runs_nothing(self, monkeypatch: pytest.MonkeyPatch, wire: Wire) -> None:
+        # Breaks if a missing key means "accept": the same call works with the key.
+        wire.plan("SELECT 1")
+        rows = len(wire.audit)
         monkeypatch.delenv("LOOM_FLIGHT_TICKET_SECRET", raising=False)
-        wire.plan("SELECT 1", token=mint(secret=None))
-        assert wire.audit[-1]["ticketVerified"] is False
+        for token in (mint(secret=None), mint()):
+            with pytest.raises(flight.FlightUnauthenticatedError):
+                wire.plan("SELECT 1", token=token)
+        assert len(wire.audit) == rows
 
     def test_a_long_statement_is_truncated_in_the_access_log(self, wire: Wire) -> None:
         # The log ships to Log Analytics; an unbounded statement field is how a

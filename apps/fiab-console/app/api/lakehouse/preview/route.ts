@@ -165,11 +165,11 @@ export const GET = withSession(async (req: NextRequest, { session }) => {
   let sqlText: string;
   if (fmt === 'CSV') {
     sqlText = `SELECT TOP ${top} *
-FROM OPENROWSET(BULK '${safeUrl}', FORMAT = 'CSV', PARSER_VERSION = '2.0',
+FROM OPENROWSET(BULK N'${safeUrl}', FORMAT = 'CSV', PARSER_VERSION = '2.0',
   HEADER_ROW = TRUE, FIELDTERMINATOR = ',', FIELDQUOTE = '"') AS r;`;
   } else {
     sqlText = `SELECT TOP ${top} *
-FROM OPENROWSET(BULK '${safeUrl}', FORMAT = '${fmt}') AS r;`;
+FROM OPENROWSET(BULK N'${safeUrl}', FORMAT = '${fmt}') AS r;`;
   }
 
   try {

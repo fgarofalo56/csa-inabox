@@ -52,8 +52,9 @@
  * editor" rather than naming one of them.
  *
  * WHAT THIS DOES NOT COVER, stated rather than implied: views and external
- * tables already defined in `master` run as whatever they were defined to read,
- * and built-in functions are not restricted. A per-item serverless database
+ * tables already defined in `master` read what they were defined to read,
+ * although the files of a Delta table behind one are checked
+ * (`lib/azure/delta-log-check.ts`), and built-in functions are not restricted. A per-item serverless database
  * with an external data source rooted at the item root (#4821) is the durable
  * form of this boundary and lifts these restrictions.
  */
@@ -88,7 +89,7 @@ export const SQL_POOL_EDITOR: QueryScopeSurface = {
   files: 'the files of the lakehouses in this workspace',
   selectRemediation:
     'Write a SELECT (optionally with a WITH clause) that reads a lakehouse in this workspace through '
-    + "OPENROWSET(BULK 'https://<account>.dfs.<suffix>/<container>/<lakehouse root>/…'), or query the "
+    + "OPENROWSET(BULK N'https://<account>.dfs.<suffix>/<container>/<lakehouse root>/…'), or query the "
     + 'INFORMATION_SCHEMA views. A tenant admin can run other statements.',
   dataSource:
     'no external data source is scoped to this workspace; name each file by its full URL under a lakehouse root',

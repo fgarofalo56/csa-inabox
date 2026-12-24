@@ -103,7 +103,6 @@ interface MintedTicket {
   expiresAt: string;
   ttlSeconds: number;
   signed: boolean;
-  signingNote?: string;
 }
 
 async function fetchConnect(sampleSql?: string): Promise<ConnectPayload> {
@@ -263,7 +262,7 @@ export function ConnectTab({ surface, sampleSql, scope, itemId }: ConnectTabProp
           <ShieldCheckmark20Regular />
           <Subtitle2>Your access ticket</Subtitle2>
           {ticket && <Badge appearance="tint" color={ticket.signed ? 'success' : 'informative'}>
-            {ticket.signed ? 'Signed' : 'In-VNet trust'}
+            {ticket.signed ? 'Signed' : 'Not signed'}
           </Badge>}
         </div>
         <Body1>
@@ -297,11 +296,6 @@ export function ConnectTab({ surface, sampleSql, scope, itemId }: ConnectTabProp
               A ticket runs free SQL on the engine, so only a tenant admin can create one. Ask a tenant admin, or read
               the tables you can open in SQL Lab.
             </MessageBarBody>
-          </MessageBar>
-        )}
-        {ticket?.signingNote && (
-          <MessageBar intent="info" layout="multiline">
-            <MessageBarBody>{ticket.signingNote}</MessageBarBody>
           </MessageBar>
         )}
         {mintError && (

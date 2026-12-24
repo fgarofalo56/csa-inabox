@@ -376,7 +376,7 @@ export function SynapseServerlessSqlPoolEditor({ item, id }: { item: FabricItemT
           + `JOIN sys.external_data_sources ds ON ds.data_source_id = t.data_source_id;\n\n`
           + `-- Or query files directly without defining a table:\n`
           + `-- SELECT TOP 100 * FROM OPENROWSET(\n`
-          + `--   BULK 'https://<account>.dfs.core.windows.net/<container>/<path>/*.parquet',\n`
+          + `--   BULK N'https://<account>.dfs.core.windows.net/<container>/<path>/*.parquet',\n`
           + `--   FORMAT = 'PARQUET') AS rows;`,
         ) },
       ]},

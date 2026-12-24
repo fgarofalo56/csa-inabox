@@ -77,6 +77,17 @@ describe('externalDataSourceDdl (synapse-serverless-sql-pool.ts: workspace data 
   });
 });
 
+describe('externalDataSourceDdl over a location with letters outside ASCII', () => {
+  // Breaks if either literal lacks N: the server may then change the letters.
+  it('writes N at both levels and decodes to the same location', () => {
+    const location = "abfss://u@a.dfs.core.windows.net/lakehouses/Caf\u00e9 o'n";
+    const line = externalDataSourceDdl('ds', location).split('\n')[2];
+    const exec = literalAfter(line, 'EXEC(N');
+    expect(line.slice(exec.end)).toBe(');');
+    expect(literalAfter(exec.value, 'LOCATION = N').value).toBe(location);
+  });
+});
+
 describe('deltaTableViewDdl (lakehouse.ts: per-table Delta view)', () => {
   const SCHEMA = "s]o'k";
   const LEAF = "l'e]f";
@@ -101,11 +112,11 @@ describe('deltaTableViewDdl (lakehouse.ts: per-table Delta view)', () => {
     const dropped = twoPart(l2.slice(l2.indexOf('DROP VIEW ') + 'DROP VIEW '.length));
     expect([dropped.schema, dropped.leaf]).toEqual([SCHEMA, LEAF]);
 
-    const cv = literalAfter(l3, 'EXEC(');
+    const cv = literalAfter(l3, 'EXEC(N');
     expect(l3.slice(cv.end)).toBe(');');
     const created = twoPart(cv.value.slice('CREATE VIEW '.length));
     expect([created.schema, created.leaf]).toEqual([SCHEMA, LEAF]);
-    const bulk = literalAfter(cv.value, 'BULK ');
+    const bulk = literalAfter(cv.value, 'BULK N');
     expect(bulk.value).toBe(URL);
     expect(cv.value.slice(bulk.end)).toBe(", FORMAT = 'DELTA') AS r");
   });
@@ -114,7 +125,7 @@ describe('deltaTableViewDdl (lakehouse.ts: per-table Delta view)', () => {
     expect(deltaTableViewDdl('2024_q1', 'orders', 'https://acct.dfs.core.windows.net/bronze/t/orders')).toBe(
       "IF SCHEMA_ID('2024_q1') IS NULL EXEC('CREATE SCHEMA [2024_q1]');\n" +
         "IF OBJECT_ID('[2024_q1].[orders]','V') IS NOT NULL DROP VIEW [2024_q1].[orders];\n" +
-        "EXEC('CREATE VIEW [2024_q1].[orders] AS SELECT * FROM OPENROWSET(BULK ''https://acct.dfs.core.windows.net/bronze/t/orders'', FORMAT = ''DELTA'') AS r');",
+        "EXEC(N'CREATE VIEW [2024_q1].[orders] AS SELECT * FROM OPENROWSET(BULK N''https://acct.dfs.core.windows.net/bronze/t/orders'', FORMAT = ''DELTA'') AS r');",
     );
   });
 });
@@ -131,10 +142,10 @@ describe('shortcutFileViewDdl (lakehouse.ts: shortcut dataset view)', () => {
     const oid = literalAfter(l2, 'OBJECT_ID(');
     expect(oid.value).toBe(OBJ);
 
-    const cv = literalAfter(l3, 'EXEC(');
+    const cv = literalAfter(l3, 'EXEC(N');
     expect(l3.slice(cv.end)).toBe(');');
-    expect(cv.value.startsWith(`CREATE VIEW ${OBJ} AS SELECT * FROM OPENROWSET(BULK `)).toBe(true);
-    const bulk = literalAfter(cv.value, 'BULK ');
+    expect(cv.value.startsWith(`CREATE VIEW ${OBJ} AS SELECT * FROM OPENROWSET(BULK N`)).toBe(true);
+    const bulk = literalAfter(cv.value, 'BULK N');
     expect(bulk.value).toBe(URL);
     expect(cv.value.slice(bulk.end)).toBe(tail);
   });
@@ -143,7 +154,7 @@ describe('shortcutFileViewDdl (lakehouse.ts: shortcut dataset view)', () => {
     expect(shortcutFileViewDdl(OBJ, 'https://acct.dfs.core.windows.net/landing/f.csv', 'csv')).toBe(
       "IF SCHEMA_ID('lakehouse') IS NULL EXEC('CREATE SCHEMA lakehouse');\n" +
         `IF OBJECT_ID('${OBJ}','V') IS NOT NULL DROP VIEW ${OBJ};\n` +
-        `EXEC('CREATE VIEW ${OBJ} AS SELECT * FROM OPENROWSET(BULK ''https://acct.dfs.core.windows.net/landing/f.csv'', ` +
+        `EXEC(N'CREATE VIEW ${OBJ} AS SELECT * FROM OPENROWSET(BULK N''https://acct.dfs.core.windows.net/landing/f.csv'', ` +
         "FORMAT = ''CSV'', PARSER_VERSION = ''2.0'', HEADER_ROW = TRUE) AS r');",
     );
   });

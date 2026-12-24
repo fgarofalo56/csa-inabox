@@ -41,6 +41,8 @@ import { auditLogContainer } from '@/lib/azure/cosmos-client';
 import { dfsSuffix } from '@/lib/azure/cloud-endpoints';
 import { emitAuditEvent } from '@/lib/admin/audit-stream';
 import { fetchWithTimeout } from '@/lib/azure/fetch-with-timeout';
+import { engineCallerHeader } from '@/lib/azure/flight-sql-client';
+import { escapeSqlLiteral, quoteIdent } from '@/lib/sql/quoting';
 
 /** Registry gate id — mirrors the ENV_CHECKS spec in env-checks/data-plane.ts. */
 export const DUCKDB_GATE_ID = 'svc-loom-duckdb';
@@ -121,15 +123,14 @@ interface DuckDbJsonResponse {
   extensions?: string[];
 }
 
-/** POST /query on the serving tier, JSON shape. Throws {@link DuckDbError}. */
-export async function duckdbQueryJson(sql: string, maxRows?: number): Promise<DuckDbJsonResponse> {
-  const url = duckdbUrl('query');
-  let res: Response;
+/** POST /query, signed: the tier answers only this console. */
+async function postQuery(sql: string, maxRows: number | undefined, accept: string): Promise<Response> {
+  const body = JSON.stringify({ sql, maxRows });
   try {
-    res = await fetchWithTimeout(url, {
+    return await fetchWithTimeout(duckdbUrl('query'), {
       method: 'POST',
-      headers: { 'content-type': 'application/json', accept: 'application/json' },
-      body: JSON.stringify({ sql, maxRows }),
+      headers: { 'content-type': 'application/json', accept, ...engineCallerHeader(body) },
+      body,
     });
   } catch (e) {
     throw new DuckDbError(
@@ -138,13 +139,21 @@ export async function duckdbQueryJson(sql: string, maxRows?: number): Promise<Du
       'unreachable',
     );
   }
+}
+
+/** The tier's 401 is about this console, not about the user's sign-in. */
+const tierStatus = (status: number) => (status === 401 ? 502 : status);
+
+/** POST /query on the serving tier, JSON shape. Throws {@link DuckDbError}. */
+export async function duckdbQueryJson(sql: string, maxRows?: number): Promise<DuckDbJsonResponse> {
+  const res = await postQuery(sql, maxRows, 'application/json');
   const text = await res.text();
   let body: DuckDbJsonResponse | null = null;
   try { body = text ? (JSON.parse(text) as DuckDbJsonResponse) : null; } catch { body = null; }
   if (!res.ok || body?.ok !== true) {
     throw new DuckDbError(
       body?.error || text.slice(0, 400) || `DuckDB query failed (HTTP ${res.status})`,
-      res.ok ? 502 : res.status,
+      res.ok ? 502 : tierStatus(res.status),
       body?.code || 'query_failed',
     );
   }
@@ -160,28 +169,14 @@ export async function duckdbQueryArrow(
   sql: string,
   maxRows?: number,
 ): Promise<{ arrow: ArrayBuffer; rowCount: number; elapsedMs: number; truncated: boolean; bytes: number }> {
-  const url = duckdbUrl('query');
-  let res: Response;
-  try {
-    res = await fetchWithTimeout(url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', accept: ARROW_STREAM_MIME },
-      body: JSON.stringify({ sql, maxRows }),
-    });
-  } catch (e) {
-    throw new DuckDbError(
-      `The DuckDB serving tier at ${duckdbBase()} was unreachable: ${(e as Error)?.message || String(e)}`,
-      502,
-      'unreachable',
-    );
-  }
+  const res = await postQuery(sql, maxRows, ARROW_STREAM_MIME);
   if (!res.ok) {
     const text = await res.text();
     let body: DuckDbJsonResponse | null = null;
     try { body = JSON.parse(text) as DuckDbJsonResponse; } catch { /* non-JSON upstream */ }
     throw new DuckDbError(
       body?.error || text.slice(0, 400) || `DuckDB query failed (HTTP ${res.status})`,
-      res.status,
+      tierStatus(res.status),
       body?.code || 'query_failed',
     );
   }
@@ -312,6 +307,22 @@ export function buildLakeScanSql(account: string, source: LakeSource): string {
   return `SELECT * FROM ${READER[format](uri)} LIMIT ${limit}`;
 }
 
+/**
+ * Read exactly these files of an Iceberg table, by the names of its current
+ * columns (`icebergTableFiles`). A file written before a column was added gives
+ * NULL for it. The engine opens no Iceberg metadata.
+ */
+export function buildIcebergFilesSql(
+  account: string, source: LakeSource, table: { files: string[]; columns: string[] },
+): string {
+  const { container, limit } = checkedSource(account, source);
+  const names = table.columns.map((c) => quoteIdent(c, 'postgres'));
+  if (!table.files.length) return `SELECT ${names.map((n) => `NULL AS ${n}`).join(', ')} LIMIT 0`;
+  const base = `abfss://${container}@${account}.${dfsSuffix()}`;
+  const files = table.files.map((f) => `'${escapeSqlLiteral(`${base}/${f}`)}'`).join(', ');
+  return `SELECT ${names.join(', ')} FROM read_parquet([${files}], union_by_name=true, hive_partitioning=false) LIMIT ${limit}`;
+}
+
 /** The same scan for Synapse Serverless, which answers when the DuckDB tier is not deployed. */
 export function buildServerlessScanSql(account: string, source: LakeSource): string {
   const { container, path, format, limit } = checkedSource(account, source);
@@ -319,7 +330,7 @@ export function buildServerlessScanSql(account: string, source: LakeSource): str
     throw new DuckDbError('Synapse Serverless does not read Iceberg tables. Deploy the loom-duckdb tier (LOOM_DUCKDB_URL) to read one here.', 400, 'invalid_source');
   }
   const options = format === 'csv' ? "FORMAT = 'CSV', PARSER_VERSION = '2.0', HEADER_ROW = TRUE" : `FORMAT = '${format.toUpperCase()}'`;
-  return `SELECT TOP ${limit} * FROM OPENROWSET(BULK 'https://${account}.${dfsSuffix()}/${container}/${path}', ${options}) AS r`;
+  return `SELECT TOP ${limit} * FROM OPENROWSET(BULK N'https://${account}.${dfsSuffix()}/${container}/${path}', ${options}) AS r`;
 }
 
 /** The checked parts of a lake source. */

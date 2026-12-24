@@ -125,6 +125,27 @@ describe('buildSecurityGraphArtifact is order-independent', () => {
   });
 });
 
+describe('line endings', () => {
+  // A check is read as part of an `if` only when it starts within 60 characters of it, so a CRLF counted as two
+  // characters gives another answer near that distance.
+  const file = (lines: number): SourceFile => ({
+    path: 'apps/fiab-console/app/api/delta/route.ts',
+    text: `export const POST = async (req) => {\n  if (${'\n'.repeat(lines)}await enforceCapability(s, 'x')) return no();\n  await c.items.upsert({ v: 1 });\n};`,
+  });
+
+  it('gives the same graph for a CRLF and an LF checkout, at any distance', () => {
+    const seen = new Set<string>();
+    for (let lines = 0; lines <= 70; lines += 1) {
+      const lf = file(lines);
+      const one = build([...FILES, lf]);
+      expect(identity(build([...FILES, { ...lf, text: lf.text.replace(/\n/g, '\r\n') }])), `${lines} lines`).toBe(identity(one));
+      seen.add(JSON.stringify(one.graph).replace(/"(?:line|endLine)":\d+/g, ''));
+    }
+    // The distance does change the answer in this range; otherwise the loop above shows nothing.
+    expect(seen.size).toBeGreaterThan(1);
+  });
+});
+
 describe('the fixture corpus actually exercises what it claims to', () => {
   const artifact = build(FILES);
 

@@ -52,8 +52,20 @@ vi.mock('@/lib/azure/synapse-sql-client', () => ({
 // Lake account resolution (the route builds the scan SQL server-side).
 vi.mock('@/lib/azure/adls-client', () => ({ getAccountName: () => 'stloom' }));
 
+// The files of an Iceberg table (`iceberg-table-files.test.ts` covers how they are found).
+vi.mock('@/lib/azure/iceberg-table-files', () => ({
+  icebergTableFiles: async (...args: string[]) => {
+    h.iceberg.push(args.join('|'));
+    if (h.icebergError) {
+      const { EndpointRefusedError } = await import('@/lib/azure/endpoint-host-policy');
+      throw new EndpointRefusedError(h.icebergError);
+    }
+    return { files: [`${args[2]}/data/a.parquet`], columns: ['id'] };
+  },
+}));
+
 // Which lake folders a member may read.
-const h = vi.hoisted(() => ({ admitted: [] as string[] }));
+const h = vi.hoisted(() => ({ admitted: [] as string[], iceberg: [] as string[], icebergError: '' }));
 vi.mock('@/app/api/lakehouse/_lib/storage-read', () => {
   return {
     admitStorageRead: async (raw: string, session: any) => {
@@ -314,9 +326,29 @@ describe('POST /api/duckdb/query — a caller who is not a tenant admin', () => 
     nothingRan();
   });
 
-  it('does not read Iceberg, and refuses a format it does not know', async () => {
+  // Breaks if the engine is given the table folder, if the lakehouse is not checked, or if a refused table still runs.
+  it('reads an Iceberg table by the files Loom found in it', async () => {
     process.env.LOOM_DUCKDB_URL = BASE;
-    expect((await post({ source: { ...MINE, format: 'iceberg' } })).status).toBe(403);
+    const source = { ...MINE, format: 'iceberg', limit: 7 };
+    expect((await post({ source })).status).toBe(200);
+    expect(JSON.parse(String(upstream[0].init.body)).sql).toBe(
+      `SELECT "id" FROM read_parquet(['abfss://gold@stloom.dfs.core.windows.net/${MINE.path}/data/a.parquet'], union_by_name=true, hive_partitioning=false) LIMIT 7`,
+    );
+    expect(h.iceberg).toEqual([`stloom|gold|${MINE.path}`]);
+    upstream.length = 0;
+    expect((await post({ source: { ...source, path: 'lakehouses/theirs/Tables/sales' } })).status).toBe(403);
+    expect(h.iceberg).toHaveLength(1);
+    h.icebergError = 'outside the folder';
+    try {
+      const res = await post({ source });
+      expect([res.status, (await res.json()).error]).toEqual([403, 'outside the folder']);
+    } finally { h.icebergError = ''; }
+    nothingRan();
+  });
+
+  it('refuses a format it does not know, and Iceberg without the DuckDB tier', async () => {
+    expect((await post({ source: { ...MINE, format: 'iceberg' } })).status).toBe(400);
+    process.env.LOOM_DUCKDB_URL = BASE;
     for (const format of ['constructor', 'json']) expect((await post({ source: { ...MINE, format } })).status).toBe(400);
     nothingRan();
   });
@@ -324,7 +356,7 @@ describe('POST /api/duckdb/query — a caller who is not a tenant admin', () => 
   it('reads the table on Serverless, in its own syntax, when the tier is unset', async () => {
     expect((await post({ source: { ...MINE, limit: 50 } })).status).toBe(200);
     expect(synapseQueries).toEqual([
-      "SELECT TOP 50 * FROM OPENROWSET(BULK 'https://stloom.dfs.core.windows.net/gold/lakehouses/mine/Tables/sales', FORMAT = 'DELTA') AS r",
+      "SELECT TOP 50 * FROM OPENROWSET(BULK N'https://stloom.dfs.core.windows.net/gold/lakehouses/mine/Tables/sales', FORMAT = 'DELTA') AS r",
     ]);
   });
 

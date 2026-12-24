@@ -221,7 +221,7 @@ export async function tryConnectionCacheRead(
   // the SAME proven shape `makeFileExecutor` uses for an ADLS Delta read.
   const u = escapeSqlLiteral(deltaUrl);
   const sqlSource: SqlSource = {
-    from: { kind: 'derived', sql: `SELECT * FROM OPENROWSET(BULK '${u}', FORMAT='DELTA') AS r` },
+    from: { kind: 'derived', sql: `SELECT * FROM OPENROWSET(BULK N'${u}', FORMAT='DELTA') AS r` },
     columns,
     measures: [],
     dialect: 'synapse',

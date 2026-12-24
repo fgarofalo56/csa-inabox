@@ -25,12 +25,14 @@ import { downloadFile, getAccountName } from '@/lib/azure/adls-client';
 import { dfsSuffix } from '@/lib/azure/cloud-endpoints';
 import { EndpointRefusedError, requestSession } from '@/lib/azure/endpoint-host-policy';
 import { dispatchAlert } from '@/lib/azure/alert-dispatch';
+import { updateItemState } from '@/lib/azure/item-state-update';
 import { auditLogContainer } from '@/lib/azure/cosmos-client';
 import { writeToDataverse } from './dataverse-sink';
 import { sendWebhook, sendEventGrid, sendServiceBus } from './destinations';
 import { runActivationSync, type SyncEngineDeps } from './sync-engine';
 import { commitFileName } from './cdf-planner';
 import { admitActivationSource } from './source-authorization';
+import type { WorkspaceItem } from '@/lib/types/workspace';
 import {
   coerceSpec, validateForRun, MAX_RUN_HISTORY,
   type ActivationMode, type ActivationRun, type ActivationSyncSpec,
@@ -110,11 +112,16 @@ export async function executeActivationRun(
 
   // The Console reads the source, so the configuration needs its record, and the
   // source is checked for the person who pressed Run or, with none, the recorded one.
+  const user = requestSession();
   try {
-    spec.source = { ...spec.source!, ...(await admitActivationSource(item, spec.source!, requestSession())) };
+    spec.source = { ...spec.source!, ...(await admitActivationSource(item, spec.source!, user)) };
   } catch (e) {
-    if (e instanceof EndpointRefusedError) return { ok: false, status: e.status, code: e.code, error: e.message };
-    throw e;
+    if (!(e instanceof EndpointRefusedError)) throw e;
+    const refused = { ok: false, status: e.status, code: e.code, error: e.message };
+    // The person who pressed Run reads the message on screen. A data-change run
+    // has nobody watching, so the owner finds it in the run history.
+    if (user) return refused;
+    return { ...refused, run: await recordRefusal(session, item, mode, e.message) };
   }
 
   const outcome = await runActivationSync(deps, { itemId, spec, mode });
@@ -132,6 +139,28 @@ export async function executeActivationRun(
   await writeAudit(session, item.workspaceId, itemId, run).catch(() => { /* audit is best-effort */ });
 
   return { ok: run.status !== 'failed', status: run.status === 'failed' ? 502 : 200, run, spec: nextSpec };
+}
+
+/**
+ * Write a failed entry for a run that did not start to the history of the item
+ * as it is now, and audit it. The same refusal on every trigger keeps one entry,
+ * the latest, so it does not push the earlier runs out.
+ */
+async function recordRefusal(
+  session: SessionPayload, item: Pick<WorkspaceItem, 'id' | 'workspaceId' | 'state'>, mode: ActivationMode, detail: string,
+): Promise<ActivationRun> {
+  const now = new Date().toISOString();
+  const run: ActivationRun = {
+    runId: globalThis.crypto.randomUUID(), startedAt: now, finishedAt: now, mode, status: 'failed',
+    rowsRead: 0, upserts: 0, deletes: 0, errors: 1, detail,
+  };
+  await updateItemState(item, (state) => {
+    const runs = coerceSpec(state).runs || [];
+    const repeated = runs[0]?.status === 'failed' && runs[0].detail === detail;
+    return { ...state, runs: [run, ...(repeated ? runs.slice(1) : runs)].slice(0, MAX_RUN_HISTORY) };
+  });
+  await writeAudit(session, item.workspaceId, item.id, run).catch(() => { /* audit is best-effort */ });
+  return run;
 }
 
 async function writeAudit(

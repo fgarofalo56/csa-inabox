@@ -164,7 +164,7 @@ export class ReportAccelError extends Error {
  */
 export function extractDeltaUrl(from: SqlSourceFrom): string | null {
   if (from.kind !== 'derived') return null;
-  const m = /OPENROWSET\(\s*BULK\s*'((?:[^']|'')+)'\s*,\s*FORMAT\s*=\s*'DELTA'\s*\)/i.exec(from.sql);
+  const m = /OPENROWSET\(\s*BULK\s*N?'((?:[^']|'')+)'\s*,\s*FORMAT\s*=\s*'DELTA'\s*\)/i.exec(from.sql);
   if (!m) return null;
   // Un-double any escaped single quotes the resolver doubled for the T-SQL literal.
   return m[1].replace(/''/g, "'");

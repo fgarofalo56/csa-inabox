@@ -227,7 +227,7 @@ const REGISTRY: Record<string, LearnEntry> = {
     summary: 'A pay-per-query T-SQL endpoint that reads Parquet, Delta, and CSV directly from ADLS Gen2 without provisioning compute.',
     steps: [
       'Browse to Run query and paste a SELECT. The first ~1 TB scanned each month is free in many regions; charges apply after that.',
-      'Reference files using OPENROWSET(BULK \'https://<storage>.dfs.core.windows.net/container/folder/*.parquet\', FORMAT=\'PARQUET\').',
+      'Reference files using OPENROWSET(BULK N\'https://<storage>.dfs.core.windows.net/container/folder/*.parquet\', FORMAT=\'PARQUET\').',
       'For Delta tables, use OPENROWSET with FORMAT=\'DELTA\' — Synapse Serverless reads the Delta log directly.',
       'Save reusable views in lakehouse-shared-views to share definitions with teammates.',
     ],

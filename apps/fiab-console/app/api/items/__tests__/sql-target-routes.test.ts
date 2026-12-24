@@ -258,13 +258,13 @@ describe('sqldb without a saved item', () => {
     nothingSent();
   });
 
-  it('for an id that is not a Loom item, needs the workspace and ignores a server in the request', async () => {
+  it('an id that is not a Loom item reaches no database, whatever the request names', async () => {
     process.env.LOOM_AZURE_SQL_DEFAULT_SERVER = 'dflt';
     process.env.LOOM_AZURE_SQL_DEFAULT_DB = 'shared';
     expect((await list(`id=fab&workspaceId=w2&server=${MINE}&database=app`)).status).toBe(404);
     nothingSent();
-    expect((await list(`id=fab&workspaceId=w1&server=${MINE}&database=app`)).status).toBe(200);
-    expect(new Set(h.pools.map((p) => `${p.server}/${p.database}`))).toEqual(new Set(['dflt.database.windows.net/shared']));
+    expect((await list(`id=fab&workspaceId=w1&server=${MINE}&database=app`)).status).toBe(404);
+    nothingSent();
   });
 
   it('uses the deployment default for an unbound item', async () => {

@@ -8,11 +8,14 @@ it is what a duckdb-wasm / ADBC client actually does with the body.
 The Flight thread is disabled by env in most tests so nothing binds a port;
 the startup wiring itself is tested separately with `serve_forever` replaced.
 """
+
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import sys
 import threading
+import time
 import warnings
 from collections.abc import Iterator
 from pathlib import Path
@@ -32,6 +35,27 @@ import pyarrow as pa
 from fastapi.testclient import TestClient
 
 from .conftest import PACKAGE, load
+from .test_flight_wire import mint
+
+SECRET = "http-tier-key"
+
+
+def console_signature(body: bytes, secret: str | None = SECRET, **over: Any) -> str:
+    """What `lib/azure/flight-sql-client.ts` sends as `x-loom-caller`."""
+    claims = {"aud": "loom-duckdb-http", "exp": int(time.time()) + 60, "bsh": hashlib.sha256(body).hexdigest()}
+    return mint({**claims, **over}, secret)
+
+
+def signing_client(app: Any) -> TestClient:
+    """A client that signs every request the way the Console does."""
+
+    def sign(request: Any) -> None:
+        request.headers.setdefault("x-loom-caller", console_signature(request.read()))
+
+    test_client = TestClient(app)
+    test_client.event_hooks["request"] = [sign]
+    return test_client
+
 
 ARROW = "application/vnd.apache.arrow.stream"
 
@@ -40,13 +64,69 @@ ARROW = "application/vnd.apache.arrow.stream"
 def app_module(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
     monkeypatch.setenv("LOOM_FLIGHT_ENABLED", "0")
     monkeypatch.setenv("LOOM_DUCKDB_EXT_DIR", str(tmp_path))
+    monkeypatch.setenv("LOOM_FLIGHT_TICKET_SECRET", SECRET)
     return load("main")
 
 
 @pytest.fixture
 def client(app_module: Any) -> Iterator[TestClient]:
-    with TestClient(app_module.app) as test_client:
+    with signing_client(app_module.app) as test_client:
         yield test_client
+
+
+class TestCaller:
+    """`/query` and `/explain` run only a request the Console signed."""
+
+    BODY = b'{"sql":"SELECT 42 AS answer"}'
+
+    def post(self, app_module: Any, path: str, header: str | None, body: bytes = BODY) -> Any:
+        headers = {"content-type": "application/json"}
+        if header is not None:
+            headers["x-loom-caller"] = header
+        return TestClient(app_module.app).post(path, content=body, headers=headers)
+
+    @pytest.fixture(autouse=True)
+    def runs(self, app_module: Any, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+        seen: list[str] = []
+        real = app_module.ENGINE.run
+
+        def spy(sql: str, **kw: Any) -> Any:
+            seen.append(sql)
+            return real(sql, **kw)
+
+        monkeypatch.setattr(app_module.ENGINE, "run", spy)
+        return seen
+
+    @pytest.mark.parametrize("path", ["/query", "/explain"])
+    def test_a_signed_request_runs_and_the_others_do_not(self, app_module: Any, runs: list[str], path: str) -> None:
+        assert self.post(app_module, path, console_signature(self.BODY)).status_code == 200
+        assert len(runs) == 1
+        bad = {
+            "no signature": None,
+            "an empty signature": "",
+            "another key": console_signature(self.BODY, "other"),
+            "no key": console_signature(self.BODY, None),
+            "another body": console_signature(b'{"sql":"SELECT 1"}'),
+            "no body hash": console_signature(self.BODY, bsh=None),
+            "an old signature": console_signature(self.BODY, exp=int(time.time()) - 1),
+            "a Flight ticket": console_signature(self.BODY, aud="loom-flightsql"),
+            "text": "v1.x.y",
+        }
+        for name, header in bad.items():
+            response = self.post(app_module, path, header)
+            assert (response.status_code, response.json()["code"]) == (401, "caller_not_verified"), name
+        assert len(runs) == 1
+
+    @pytest.mark.parametrize("path", ["/query", "/explain"])
+    def test_without_a_key_nothing_runs(
+        self, app_module: Any, runs: list[str], monkeypatch: pytest.MonkeyPatch, path: str
+    ) -> None:
+        monkeypatch.delenv("LOOM_FLIGHT_TICKET_SECRET")
+        for header in (None, console_signature(self.BODY), console_signature(self.BODY, None)):
+            response = self.post(app_module, path, header)
+            assert (response.status_code, response.json()["code"]) == (503, "caller_key_missing")
+            assert "LOOM_FLIGHT_TICKET_SECRET" in response.json()["error"]
+        assert runs == []
 
 
 class _ThreadingShim:
@@ -101,9 +181,7 @@ class TestHealthAndCapabilities:
         assert response.status_code == 200
         assert response.json() == {"ok": True}
 
-    def test_capabilities_reports_the_real_engine_version_and_caps(
-        self, client: TestClient
-    ) -> None:
+    def test_capabilities_reports_the_real_engine_version_and_caps(self, client: TestClient) -> None:
         body = client.get("/capabilities").json()
         assert body["ok"] is True
         assert body["engine"] == "duckdb"
@@ -118,9 +196,7 @@ class TestHealthAndCapabilities:
         assert body["authMode"] == "none"
         assert "LOOM_LAKE_ACCOUNT" in body["setupNote"]
 
-    def test_capabilities_reports_the_flight_wire_honestly_when_disabled(
-        self, client: TestClient
-    ) -> None:
+    def test_capabilities_reports_the_flight_wire_honestly_when_disabled(self, client: TestClient) -> None:
         flight = client.get("/capabilities").json()["flight"]
         assert flight["enabled"] is False
         assert flight["ticketRequired"] is True
@@ -158,20 +234,14 @@ class TestQueryJson:
         response = client.post("/query", json={"sql": "SELECT 1"})
         assert response.headers["content-type"].startswith("application/json")
 
-    def test_max_rows_bounds_the_response_and_flags_truncation(
-        self, client: TestClient
-    ) -> None:
-        body = client.post(
-            "/query", json={"sql": "SELECT * FROM range(500) t(i)", "maxRows": 25}
-        ).json()
+    def test_max_rows_bounds_the_response_and_flags_truncation(self, client: TestClient) -> None:
+        body = client.post("/query", json={"sql": "SELECT * FROM range(500) t(i)", "maxRows": 25}).json()
         assert body["rowCount"] == 25
         assert len(body["rows"]) == 25
         assert body["truncated"] is True
         assert body["maxRows"] == 25
 
-    def test_a_snake_case_max_rows_is_rejected_rather_than_silently_unbounding(
-        self, client: TestClient
-    ) -> None:
+    def test_a_snake_case_max_rows_is_rejected_rather_than_silently_unbounding(self, client: TestClient) -> None:
         # BUG CAUGHT (#2576): `maxRows` is the wire contract; the BFF sends
         # camelCase. Under Pydantic's default `extra='ignore'` a client that
         # typed `max_rows` got 200 with an UNBOUNDED result (bounded only by
@@ -179,23 +249,17 @@ class TestQueryJson:
         # silently became a full-table scan against the serving tier. Drop
         # `model_config = ConfigDict(extra='forbid')` from `QueryRequest` and
         # this returns 200 with rowCount 30 again.
-        response = client.post(
-            "/query", json={"sql": "SELECT * FROM range(30) t(i)", "max_rows": 5}
-        )
+        response = client.post("/query", json={"sql": "SELECT * FROM range(30) t(i)", "max_rows": 5})
         assert response.status_code == 422
         detail = response.json()["detail"]
         # The 422 must NAME the offending key, or the caller cannot fix the typo.
         assert any("max_rows" in str(item.get("loc", "")) for item in detail), detail
 
-    def test_the_camel_case_contract_the_bff_actually_sends_still_works(
-        self, client: TestClient
-    ) -> None:
+    def test_the_camel_case_contract_the_bff_actually_sends_still_works(self, client: TestClient) -> None:
         # The complement of the test above: `extra='forbid'` must reject the
         # typo WITHOUT rejecting the real contract. This is the exact body
         # `apps/fiab-console/lib/azure/duckdb-client.ts` posts.
-        body = client.post(
-            "/query", json={"sql": "SELECT * FROM range(30) t(i)", "maxRows": 5}
-        ).json()
+        body = client.post("/query", json={"sql": "SELECT * FROM range(30) t(i)", "maxRows": 5}).json()
         assert body["ok"] is True
         assert body["rowCount"] == 5
         assert body["truncated"] is True
@@ -209,9 +273,7 @@ class TestQueryJson:
 
 # ── POST /query — Arrow IPC ──────────────────────────────────────────────────
 class TestQueryArrowStream:
-    def test_an_arrow_accept_header_returns_a_readable_ipc_stream(
-        self, client: TestClient
-    ) -> None:
+    def test_an_arrow_accept_header_returns_a_readable_ipc_stream(self, client: TestClient) -> None:
         response = client.post(
             "/query",
             json={"sql": "SELECT i, i * 2 AS doubled FROM range(300) t(i)"},
@@ -224,9 +286,7 @@ class TestQueryArrowStream:
         assert table.schema.names == ["i", "doubled"]
         assert table.to_pylist()[9] == {"i": 9, "doubled": 18}
 
-    def test_stats_travel_in_headers_so_the_body_stays_pure_arrow(
-        self, client: TestClient
-    ) -> None:
+    def test_stats_travel_in_headers_so_the_body_stays_pure_arrow(self, client: TestClient) -> None:
         response = client.post(
             "/query",
             json={"sql": "SELECT * FROM range(500) t(i)", "maxRows": 40},
@@ -242,9 +302,7 @@ class TestQueryArrowStream:
         assert arrow_table(response.content).num_rows == 40
 
     def test_an_untruncated_arrow_response_says_so(self, client: TestClient) -> None:
-        response = client.post(
-            "/query", json={"sql": "SELECT 1 AS n"}, headers={"accept": ARROW}
-        )
+        response = client.post("/query", json={"sql": "SELECT 1 AS n"}, headers={"accept": ARROW})
         assert response.headers["x-loom-truncated"] == "false"
 
     def test_a_negotiated_accept_list_still_selects_arrow(self, client: TestClient) -> None:
@@ -255,12 +313,8 @@ class TestQueryArrowStream:
         )
         assert response.headers["content-type"] == ARROW
 
-    def test_an_empty_result_still_returns_a_schema_bearing_stream(
-        self, client: TestClient
-    ) -> None:
-        response = client.post(
-            "/query", json={"sql": "SELECT 1 AS a WHERE false"}, headers={"accept": ARROW}
-        )
+    def test_an_empty_result_still_returns_a_schema_bearing_stream(self, client: TestClient) -> None:
+        response = client.post("/query", json={"sql": "SELECT 1 AS a WHERE false"}, headers={"accept": ARROW})
         table = arrow_table(response.content)
         assert table.num_rows == 0
         assert table.schema.names == ["a"]
@@ -268,9 +322,7 @@ class TestQueryArrowStream:
 
 # ── error paths ──────────────────────────────────────────────────────────────
 class TestQueryErrors:
-    def test_a_write_is_refused_with_a_typed_read_only_error(
-        self, client: TestClient
-    ) -> None:
+    def test_a_write_is_refused_with_a_typed_read_only_error(self, client: TestClient) -> None:
         response = client.post("/query", json={"sql": "DROP TABLE sales"})
         assert response.status_code == 400
         body = response.json()
@@ -278,19 +330,13 @@ class TestQueryErrors:
         assert body["code"] == "read_only"
         assert "read-only" in body["error"]
 
-    def test_a_write_is_refused_even_when_arrow_was_requested(
-        self, client: TestClient
-    ) -> None:
+    def test_a_write_is_refused_even_when_arrow_was_requested(self, client: TestClient) -> None:
         # The refusal must be JSON, not a half-written Arrow stream.
-        response = client.post(
-            "/query", json={"sql": "INSERT INTO t VALUES (1)"}, headers={"accept": ARROW}
-        )
+        response = client.post("/query", json={"sql": "INSERT INTO t VALUES (1)"}, headers={"accept": ARROW})
         assert response.status_code == 400
         assert response.json()["code"] == "read_only"
 
-    def test_a_broken_query_reports_the_real_duckdb_message(
-        self, client: TestClient
-    ) -> None:
+    def test_a_broken_query_reports_the_real_duckdb_message(self, client: TestClient) -> None:
         response = client.post("/query", json={"sql": "SELECT * FROM no_such_table"})
         assert response.status_code == 400
         body = response.json()
@@ -302,14 +348,10 @@ class TestQueryErrors:
         assert body["code"] == "read_only"
         assert "empty" in body["error"].lower()
 
-    def test_a_body_without_sql_fails_the_schema_not_the_engine(
-        self, client: TestClient
-    ) -> None:
+    def test_a_body_without_sql_fails_the_schema_not_the_engine(self, client: TestClient) -> None:
         assert client.post("/query", json={}).status_code == 422
 
-    def test_a_write_hidden_after_a_read_refuses_the_whole_script(
-        self, client: TestClient
-    ) -> None:
+    def test_a_write_hidden_after_a_read_refuses_the_whole_script(self, client: TestClient) -> None:
         body = client.post("/query", json={"sql": "SELECT 1; DELETE FROM sales"}).json()
         assert body["code"] == "read_only"
         assert "DELETE" in body["error"]
@@ -326,9 +368,7 @@ class TestExplain:
         ]
         assert body["plan"]["rowCount"] >= 1
 
-    def test_explain_plans_the_query_without_ever_executing_it(
-        self, client: TestClient, app_module: Any
-    ) -> None:
+    def test_explain_plans_the_query_without_ever_executing_it(self, client: TestClient, app_module: Any) -> None:
         # The previous version of this test asserted only that 'PROJECTION'
         # appeared in the plan text — which says nothing about execution, since
         # the sentinel literal appears in EXPLAIN's own plan text either way.
@@ -345,22 +385,16 @@ class TestExplain:
             return 1
 
         connection = app_module.ENGINE.connection()
-        connection.create_function(
-            "loom_explain_probe", probe, [], "BIGINT", side_effects=True
-        )
+        connection.create_function("loom_explain_probe", probe, [], "BIGINT", side_effects=True)
         try:
-            planned = client.post(
-                "/explain", json={"sql": "SELECT loom_explain_probe() AS sentinel"}
-            )
+            planned = client.post("/explain", json={"sql": "SELECT loom_explain_probe() AS sentinel"})
             assert planned.status_code == 200
             assert calls == []  # planned, never executed
             assert "PROJECTION" in str(planned.json()["plan"]["rows"]).upper()
 
             # The control: the SAME statement through /query DOES execute it,
             # so the counter is proven capable of moving.
-            executed = client.post(
-                "/query", json={"sql": "SELECT loom_explain_probe() AS sentinel"}
-            )
+            executed = client.post("/query", json={"sql": "SELECT loom_explain_probe() AS sentinel"})
             assert executed.status_code == 200
             assert executed.json()["rows"] == [[1]]
             assert calls == [1]
@@ -555,7 +589,9 @@ class TestCapabilitiesTracksFlightLiveness:
         monkeypatch.setenv("LOOM_FLIGHT_ENABLED", "1")
         monkeypatch.setattr(load("flightsql"), "serve_forever", lambda: None)
         monkeypatch.setattr(
-            app_module, "threading", _ThreadingShim(app_module.threading, _WontStart),
+            app_module,
+            "threading",
+            _ThreadingShim(app_module.threading, _WontStart),
         )
 
         app_module._start_flight()  # must not raise
@@ -565,9 +601,7 @@ class TestCapabilitiesTracksFlightLiveness:
         assert flight["enabled"] is False
         assert "can't start new thread" in flight["error"]
 
-    def test_a_disabled_wire_reports_no_error_rather_than_a_fabricated_one(
-        self, client: TestClient
-    ) -> None:
+    def test_a_disabled_wire_reports_no_error_rather_than_a_fabricated_one(self, client: TestClient) -> None:
         # The `client` fixture starts the app with LOOM_FLIGHT_ENABLED=0.
         # "Turned off" and "crashed" must not look the same to the console.
         flight = client.get("/capabilities").json()["flight"]
@@ -578,7 +612,7 @@ class TestCapabilitiesTracksFlightLiveness:
             "error": None,
             "port": 8815,
             "ticketRequired": True,
-            "ticketSigned": False,
+            "ticketSigned": True,
             "bareSqlTickets": True,
         }
 
@@ -595,9 +629,7 @@ class TestCapabilitiesTracksFlightLiveness:
 
 # ── lifespan migration (#2579) ───────────────────────────────────────────────
 class TestLifespanWiring:
-    def test_the_app_module_constructs_with_no_deprecated_startup_hook(
-        self, app_module: Any
-    ) -> None:
+    def test_the_app_module_constructs_with_no_deprecated_startup_hook(self, app_module: Any) -> None:
         # BUG CAUGHT (#2579): `app/main.py` used `@app.on_event("startup")`,
         # deprecated since FastAPI 0.93 and removed in starlette 1.x. Under
         # `-W error::DeprecationWarning` the decorator RAISES, so re-executing
@@ -628,7 +660,9 @@ class TestLifespanWiring:
         assert probe.app.title == "loom-duckdb"
 
     def test_the_lifespan_handler_is_what_starts_the_flight_thread(
-        self, app_module: Any, monkeypatch: pytest.MonkeyPatch,
+        self,
+        app_module: Any,
+        monkeypatch: pytest.MonkeyPatch,
         flight_threads: list[threading.Thread],
     ) -> None:
         # The migration is only done if startup is still WIRED. This drives the
@@ -638,7 +672,7 @@ class TestLifespanWiring:
         entered = threading.Event()
         monkeypatch.setenv("LOOM_FLIGHT_ENABLED", "1")
         monkeypatch.setattr(load("flightsql"), "serve_forever", entered.set)
-        with TestClient(app_module.app) as started:
+        with signing_client(app_module.app) as started:
             assert started.get("/health").status_code == 200
             assert [t.name for t in flight_threads] == ["flight-sql"]
             assert entered.wait(timeout=5)

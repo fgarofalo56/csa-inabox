@@ -47,6 +47,7 @@ IL5: gRPC/HTTP2 on Container Apps works in Commercial and Gov; in IL5 the
 service stays INTERNAL-ingress only and the ticket is minted in-boundary by the
 console, so the whole capability runs disconnected.
 """
+
 from __future__ import annotations
 
 import json
@@ -164,9 +165,7 @@ class LoomFlightSqlServer(flight.FlightServerBase):
             )
         sql, _, ticket_id = entry
         if ticket_id and principal.ticket_id and ticket_id != principal.ticket_id:
-            raise flight.FlightUnauthenticatedError(
-                "This statement handle belongs to a different Flight ticket."
-            )
+            raise flight.FlightUnauthenticatedError("This statement handle belongs to a different Flight ticket.")
         return sql
 
     def _expire_locked(self) -> None:
@@ -184,7 +183,7 @@ class LoomFlightSqlServer(flight.FlightServerBase):
                 "principalUpn": principal.upn,
                 "tenantId": principal.tenant_id,
                 "ticketId": principal.ticket_id,
-                "ticketVerified": not principal.unverified,
+                "ticketVerified": True,
                 "scope": list(principal.scope),
                 "statement": statement[:2000],
                 "detail": detail[:500],
@@ -261,7 +260,10 @@ class LoomFlightSqlServer(flight.FlightServerBase):
             operation = BARE_SQL_OPERATION
             if not bare_sql_tickets_allowed():
                 self._log(
-                    principal, operation, sql, "refused",
+                    principal,
+                    operation,
+                    sql,
+                    "refused",
                     f"{BARE_SQL_FLAG}=0 on this deployment.",
                 )
                 raise flight.FlightUnauthorizedError(

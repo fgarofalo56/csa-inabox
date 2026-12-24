@@ -21639,6 +21639,41 @@
           }
         },
         {
+          "id": "sec:authorizer:apps/fiab-console/app/api/items/scorecard/[id]/metric-value/route.ts#GET",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "GET /api/items/scorecard/[id]/metric-value",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "GET /api/items/scorecard/[id]/metric-value",
+            "params": [
+              "id"
+            ],
+            "resourceScoped": true,
+            "callerNamedResourceInputs": [
+              "id",
+              "goalId"
+            ],
+            "allowPaths": [
+              {
+                "id": "get:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": true,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": true,
+            "privilegedSinkKinds": [
+              "cosmos-cross-partition-read",
+              "cosmos-write"
+            ]
+          }
+        },
+        {
           "id": "sec:verdict-call:apps/fiab-console/app/api/items/semantic-model/[id]/datasource/route.ts#POST:authorizeItemWorkspace:7",
           "kind": "verdict-call",
           "provenance": "declared",
@@ -22015,6 +22050,37 @@
             "allowlistPremiseTested": false,
             "sinkPrivileged": false,
             "sinkKind": "none"
+          }
+        },
+        {
+          "id": "sec:authorizer:apps/fiab-console/app/api/items/slate-app/[id]/query/run/route.ts#POST",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "POST /api/items/slate-app/[id]/query/run",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "POST /api/items/slate-app/[id]/query/run",
+            "params": [
+              "id"
+            ],
+            "resourceScoped": true,
+            "callerNamedResourceInputs": [
+              "id"
+            ],
+            "allowPaths": [
+              {
+                "id": "post:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": true,
+                "ownsResolver": "loadOwnedItem"
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
           }
         },
         {
@@ -24460,33 +24526,6 @@
           }
         },
         {
-          "id": "sec:authorizer:apps/fiab-console/app/api/sql/trino/route.ts#POST",
-          "kind": "authorizer",
-          "provenance": "declared",
-          "label": "POST /api/sql/trino",
-          "facet": {
-            "kind": "authorizer",
-            "fnName": "POST /api/sql/trino",
-            "params": [],
-            "resourceScoped": false,
-            "callerNamedResourceInputs": [],
-            "allowPaths": [
-              {
-                "id": "post:admin-claim",
-                "conditionPredicates": [
-                  "isTenantAdmin"
-                ],
-                "scopeLiterals": [],
-                "mentionsVerdict": false,
-                "impliedByOwnsVerdict": false,
-                "ownsResolver": null
-              }
-            ],
-            "reachesPrivilegedSink": false,
-            "privilegedSinkKinds": []
-          }
-        },
-        {
           "id": "sec:authorizer:apps/fiab-console/app/api/synapse/integration-runtimes/route.ts#POST",
           "kind": "authorizer",
           "provenance": "declared",
@@ -24530,6 +24569,37 @@
             "allowlistPremiseTested": false,
             "sinkPrivileged": false,
             "sinkKind": "none"
+          }
+        },
+        {
+          "id": "sec:authorizer:apps/fiab-console/app/api/synapse/kqlscripts/[name]/run/route.ts#POST",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "POST /api/synapse/kqlscripts/[name]/run",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "POST /api/synapse/kqlscripts/[name]/run",
+            "params": [
+              "name"
+            ],
+            "resourceScoped": true,
+            "callerNamedResourceInputs": [
+              "name"
+            ],
+            "allowPaths": [
+              {
+                "id": "post:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
           }
         },
         {
@@ -24599,6 +24669,60 @@
             "allowlistPremiseTested": false,
             "sinkPrivileged": false,
             "sinkKind": "none"
+          }
+        },
+        {
+          "id": "sec:authorizer:apps/fiab-console/app/api/warehouse/explain/route.ts#POST",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "POST /api/warehouse/explain",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "POST /api/warehouse/explain",
+            "params": [],
+            "resourceScoped": false,
+            "callerNamedResourceInputs": [],
+            "allowPaths": [
+              {
+                "id": "post:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:authorizer:apps/fiab-console/app/api/warehouse/query/route.ts#POST",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "POST /api/warehouse/query",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "POST /api/warehouse/query",
+            "params": [],
+            "resourceScoped": false,
+            "callerNamedResourceInputs": [],
+            "allowPaths": [
+              {
+                "id": "post:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
           }
         },
         {
@@ -31700,7 +31824,7 @@
             "declaredSinkCount": 32,
             "sinks": [
               {
-                "id": "console:member:2269",
+                "id": "console:member:2272",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -31710,7 +31834,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2273",
+                "id": "console:member:2276",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -31720,27 +31844,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2280",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:2288",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:2289",
+                "id": "console:member:2283",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -31760,7 +31864,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2297",
+                "id": "console:member:2292",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -31770,7 +31874,17 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2310",
+                "id": "console:member:2294",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:2300",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -31790,7 +31904,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2314",
+                "id": "console:member:2316",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -31800,7 +31914,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2315",
+                "id": "console:member:2317",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -31810,7 +31924,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2320",
+                "id": "console:member:2318",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -31830,7 +31944,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2324",
+                "id": "console:member:2326",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -31840,7 +31954,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2329",
+                "id": "console:member:2327",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -31850,7 +31964,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2330",
+                "id": "console:member:2332",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -31860,7 +31974,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2331",
+                "id": "console:member:2333",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -31870,17 +31984,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2336",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:2338",
+                "id": "console:member:2334",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -31900,7 +32004,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2340",
+                "id": "console:member:2341",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -31910,7 +32014,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2345",
+                "id": "console:member:2342",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -31920,7 +32024,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2347",
+                "id": "console:member:2343",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -31940,7 +32044,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2349",
+                "id": "console:member:2350",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -31950,7 +32054,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2350",
+                "id": "console:member:2351",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -31971,16 +32075,6 @@
               },
               {
                 "id": "console:member:2353",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:2354",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -32011,6 +32105,36 @@
               },
               {
                 "id": "console:member:2357",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:2358",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:2359",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:2360",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -44496,7 +44620,7 @@
             "declaredSinkCount": 25,
             "sinks": [
               {
-                "id": "console:member:7186",
+                "id": "console:member:7208",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -44506,7 +44630,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:7305",
+                "id": "console:member:7327",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -44516,7 +44640,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:7309",
+                "id": "console:member:7331",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -44526,7 +44650,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:7316",
+                "id": "console:member:7338",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -44536,7 +44660,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:7323",
+                "id": "console:member:7345",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -44546,7 +44670,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:7329",
+                "id": "console:member:7351",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -44556,7 +44680,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:7337",
+                "id": "console:member:7359",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -44566,7 +44690,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:7347",
+                "id": "console:member:7369",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -44576,7 +44700,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:7358",
+                "id": "console:member:7380",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -44586,7 +44710,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:7368",
+                "id": "console:member:7390",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -44596,7 +44720,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:7395",
+                "id": "console:member:7417",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -44606,7 +44730,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:7399",
+                "id": "console:member:7421",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -44616,7 +44740,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:7401",
+                "id": "console:member:7423",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -44626,47 +44750,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:7409",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:7418",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:7428",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:7435",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:7436",
+                "id": "console:member:7431",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -44686,7 +44770,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:7441",
+                "id": "console:member:7450",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -44696,7 +44780,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:7442",
+                "id": "console:member:7457",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -44706,7 +44790,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:7443",
+                "id": "console:member:7458",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -44716,7 +44800,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:7444",
+                "id": "console:member:7462",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -44726,7 +44810,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:7445",
+                "id": "console:member:7463",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -44736,7 +44820,47 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:7449",
+                "id": "console:member:7464",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:7465",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:7466",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:7467",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:7471",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -50921,6 +51045,39 @@
           }
         },
         {
+          "id": "sec:publication:scripts/csa-loom/assert-console-signs-queries.mjs#module",
+          "kind": "publication",
+          "provenance": "declared",
+          "label": "scripts/csa-loom/assert-console-signs-queries.mjs",
+          "facet": {
+            "kind": "publication",
+            "module": "scripts/csa-loom/assert-console-signs-queries.mjs",
+            "declaredSinkCount": 2,
+            "sinks": [
+              {
+                "id": "console:member:59",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:61",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              }
+            ]
+          }
+        },
+        {
           "id": "sec:publication:scripts/csa-loom/backfill-workspace-tid.mjs#module",
           "kind": "publication",
           "provenance": "declared",
@@ -52579,6 +52736,39 @@
               {
                 "id": "stdout:member:168",
                 "surface": "stdout",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              }
+            ]
+          }
+        },
+        {
+          "id": "sec:publication:scripts/csa-loom/ensure-flight-ticket-secret.mjs#module",
+          "kind": "publication",
+          "provenance": "declared",
+          "label": "scripts/csa-loom/ensure-flight-ticket-secret.mjs",
+          "facet": {
+            "kind": "publication",
+            "module": "scripts/csa-loom/ensure-flight-ticket-secret.mjs",
+            "declaredSinkCount": 2,
+            "sinks": [
+              {
+                "id": "stdout:member:97",
+                "surface": "stdout",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "stderr:member:50",
+                "surface": "stderr",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
                 "boundary": null,
@@ -62657,6 +62847,11 @@
           "deployedAs": "loom-console"
         },
         {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/items/scorecard/[id]/metric-value/route.ts#GET",
+          "codeModuleId": "code:apps/fiab-console/app/api/items/scorecard/[id]/metric-value/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
           "nodeId": "sec:verdict-call:apps/fiab-console/app/api/items/semantic-model/[id]/datasource/route.ts#POST:authorizeItemWorkspace:7",
           "codeModuleId": "code:apps/fiab-console/app/api/items/semantic-model/[id]/datasource/route.ts",
           "deployedAs": "loom-console"
@@ -62744,6 +62939,11 @@
         {
           "nodeId": "sec:verdict-call:apps/fiab-console/app/api/items/service-bus-namespace/route.ts#DELETE:requireTenantAdmin:16",
           "codeModuleId": "code:apps/fiab-console/app/api/items/service-bus-namespace/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/items/slate-app/[id]/query/run/route.ts#POST",
+          "codeModuleId": "code:apps/fiab-console/app/api/items/slate-app/[id]/query/run/route.ts",
           "deployedAs": "loom-console"
         },
         {
@@ -63242,11 +63442,6 @@
           "deployedAs": "loom-console"
         },
         {
-          "nodeId": "sec:authorizer:apps/fiab-console/app/api/sql/trino/route.ts#POST",
-          "codeModuleId": "code:apps/fiab-console/app/api/sql/trino/route.ts",
-          "deployedAs": "loom-console"
-        },
-        {
           "nodeId": "sec:authorizer:apps/fiab-console/app/api/synapse/integration-runtimes/route.ts#POST",
           "codeModuleId": "code:apps/fiab-console/app/api/synapse/integration-runtimes/route.ts",
           "deployedAs": "loom-console"
@@ -63254,6 +63449,11 @@
         {
           "nodeId": "sec:verdict-call:apps/fiab-console/app/api/synapse/integration-runtimes/route.ts#POST:requireTenantAdmin:15",
           "codeModuleId": "code:apps/fiab-console/app/api/synapse/integration-runtimes/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/synapse/kqlscripts/[name]/run/route.ts#POST",
+          "codeModuleId": "code:apps/fiab-console/app/api/synapse/kqlscripts/[name]/run/route.ts",
           "deployedAs": "loom-console"
         },
         {
@@ -63269,6 +63469,16 @@
         {
           "nodeId": "sec:verdict-call:apps/fiab-console/app/api/thread/kql-query-to-dashboard-tile/route.ts#POST:authorizeWorkspace:137",
           "codeModuleId": "code:apps/fiab-console/app/api/thread/kql-query-to-dashboard-tile/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/warehouse/explain/route.ts#POST",
+          "codeModuleId": "code:apps/fiab-console/app/api/warehouse/explain/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/warehouse/query/route.ts#POST",
+          "codeModuleId": "code:apps/fiab-console/app/api/warehouse/query/route.ts",
           "deployedAs": "loom-console"
         },
         {
@@ -64509,6 +64719,11 @@
           "reason": "repository tooling — run by a developer or by CI, never by a deployed Loom service."
         },
         {
+          "nodeId": "sec:publication:scripts/csa-loom/assert-console-signs-queries.mjs#module",
+          "codeModuleId": "code:scripts/csa-loom/assert-console-signs-queries.mjs",
+          "reason": "repository tooling — run by a developer or by CI, never by a deployed Loom service."
+        },
+        {
           "nodeId": "sec:publication:scripts/csa-loom/backfill-workspace-tid.mjs#module",
           "codeModuleId": "code:scripts/csa-loom/backfill-workspace-tid.mjs",
           "reason": "repository tooling — run by a developer or by CI, never by a deployed Loom service."
@@ -64571,6 +64786,11 @@
         {
           "nodeId": "sec:publication:scripts/csa-loom/ensure-estate-power-role.mjs#module",
           "codeModuleId": "code:scripts/csa-loom/ensure-estate-power-role.mjs",
+          "reason": "repository tooling — run by a developer or by CI, never by a deployed Loom service."
+        },
+        {
+          "nodeId": "sec:publication:scripts/csa-loom/ensure-flight-ticket-secret.mjs#module",
+          "codeModuleId": "code:scripts/csa-loom/ensure-flight-ticket-secret.mjs",
           "reason": "repository tooling — run by a developer or by CI, never by a deployed Loom service."
         },
         {
@@ -65922,6 +66142,10 @@
           "reason": "module declares no PUBLICATION-SINKS marker, so C4's declared-count drift check is INERT for it (declaredSinkCount is set to the observed 4). Recorded so the inertness is countable rather than invisible — a check that cannot fail must not be mistaken for a check that passed."
         },
         {
+          "subject": "scripts/csa-loom/assert-console-signs-queries.mjs",
+          "reason": "module declares no PUBLICATION-SINKS marker, so C4's declared-count drift check is INERT for it (declaredSinkCount is set to the observed 2). Recorded so the inertness is countable rather than invisible — a check that cannot fail must not be mistaken for a check that passed."
+        },
+        {
           "subject": "scripts/csa-loom/backfill-workspace-tid.mjs",
           "reason": "module declares no PUBLICATION-SINKS marker, so C4's declared-count drift check is INERT for it (declaredSinkCount is set to the observed 8). Recorded so the inertness is countable rather than invisible — a check that cannot fail must not be mistaken for a check that passed."
         },
@@ -65972,6 +66196,10 @@
         {
           "subject": "scripts/csa-loom/ensure-estate-power-role.mjs",
           "reason": "module declares no PUBLICATION-SINKS marker, so C4's declared-count drift check is INERT for it (declaredSinkCount is set to the observed 1). Recorded so the inertness is countable rather than invisible — a check that cannot fail must not be mistaken for a check that passed."
+        },
+        {
+          "subject": "scripts/csa-loom/ensure-flight-ticket-secret.mjs",
+          "reason": "module declares no PUBLICATION-SINKS marker, so C4's declared-count drift check is INERT for it (declaredSinkCount is set to the observed 2). Recorded so the inertness is countable rather than invisible — a check that cannot fail must not be mistaken for a check that passed."
         },
         {
           "subject": "scripts/csa-loom/exercise-services.mjs",

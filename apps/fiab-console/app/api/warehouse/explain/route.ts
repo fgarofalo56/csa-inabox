@@ -7,21 +7,28 @@
  * TDS path as the query route (synapse-sql-client.explainQuery), with a
  * pool-online check and an honest config gate when Synapse isn't provisioned.
  *
+ * For tenant admins, as `/api/warehouse/query`: the request names no item.
+ *
  * This is the SSMS "Display Estimated Execution Plan" parity for the /warehouse
  * pane's Explain plan tab — distinct from Copilot's optimize path.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withSession } from '@/lib/api/route-toolkit';
+import { isTenantAdmin } from '@/lib/auth/feature-gate';
 import { dedicatedTarget, explainQuery } from '@/lib/azure/synapse-sql-client';
 import { getPoolState } from '@/lib/azure/synapse-pool-arm';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-
+export const POST = withSession(async (req: NextRequest, { session }) => {
+  if (!isTenantAdmin(session)) {
+    return NextResponse.json({
+      ok: false,
+      code: 'tenant_admin_only',
+      error: 'SQL on the shared dedicated pool without an item is for tenant admins. To query a warehouse you have access to, open its item.',
+    }, { status: 403 });
+  }
   const body = await req.json().catch(() => ({}));
   const sqlText = (body?.sql || '').toString().trim();
   if (!sqlText) return NextResponse.json({ ok: false, error: 'sql is required' }, { status: 400 });
@@ -62,4 +69,4 @@ export async function POST(req: NextRequest) {
       { status: 502 },
     );
   }
-}
+});

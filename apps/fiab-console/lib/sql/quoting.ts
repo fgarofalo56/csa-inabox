@@ -245,6 +245,15 @@ export function bracket(name: string): string {
 }
 
 /**
+ * `N` for a literal around a `value` with characters outside ASCII, else ''.
+ * The server may change those characters in a literal without N. For places
+ * where a plain literal is the documented form, such as LOCATION.
+ */
+export function nationalPrefix(value: string): 'N' | '' {
+  return /[^\x00-\x7f]/.test(value) ? 'N' : '';
+}
+
+/**
  * Escape `value` for placement inside `levels` nested T-SQL string literals.
  * One level (`'…'`) doubles each quote. A literal inside `EXEC('…')` is two
  * levels, so each quote becomes four: the outer literal decodes `''''` to

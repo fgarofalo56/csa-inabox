@@ -2,6 +2,7 @@
  * N2b — DuckDB serving-tier client: the honest fallback, the audit row, and the
  * server-built lake-scan SQL (a browser never invents a storage URL).
  */
+import { createHash, createHmac } from 'node:crypto';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const auditRows: any[] = [];
@@ -34,6 +35,7 @@ import {
   confinedDeltaScan,
   duckdbBase,
   duckdbConfigGate,
+  duckdbQueryArrow,
   inferLakeFormat,
   isDuckDbConfigured,
   logDuckDbAccess,
@@ -75,6 +77,39 @@ describe('runSqlLabQuery', () => {
     expect(result.extensions).toEqual(['delta']);
     expect(upstream[0].url).toBe('https://tier.internal/query');
     expect(synapse).toHaveLength(0);
+  });
+
+  // Breaks if a call leaves unsigned, or signs other bytes than it sends (test_http_tier.py holds the engine's half).
+  it('signs exactly the body it sends, for a minute', async () => {
+    process.env.LOOM_DUCKDB_URL = 'https://tier.internal';
+    process.env.LOOM_FLIGHT_TICKET_SECRET = 'unit-test-signing-key';
+    try {
+      const before = Math.floor(Date.now() / 1000);
+      respond = () => new Response(JSON.stringify({ ok: true }), { status: 200 });
+      await runSqlLabQuery("SELECT 'é' AS n", { tenantId: 't', maxRows: 5 });
+      await duckdbQueryArrow("SELECT 'é' AS n", 5);
+      expect(upstream).toHaveLength(2);
+      for (const { init } of upstream) {
+        expect(JSON.parse(init.body)).toEqual({ sql: "SELECT 'é' AS n", maxRows: 5 });
+        const [version, payload, mac] = init.headers['x-loom-caller'].split('.');
+        expect(version).toBe('v1');
+        expect(mac).toBe(createHmac('sha256', 'unit-test-signing-key').update(`v1.${payload}`).digest('base64url'));
+        const claims = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+        expect(claims).toMatchObject({ aud: 'loom-duckdb-http', bsh: createHash('sha256').update(init.body, 'utf8').digest('hex') });
+        expect(claims.exp - before).toBeGreaterThanOrEqual(60);
+        expect(claims.exp - before).toBeLessThan(75);
+      }
+    } finally {
+      delete process.env.LOOM_FLIGHT_TICKET_SECRET;
+    }
+  });
+
+  it('does not pass the tier\'s 401 on as the user\'s own', async () => {
+    process.env.LOOM_DUCKDB_URL = 'https://tier.internal';
+    respond = () => new Response(JSON.stringify({ ok: false, error: 'not signed', code: 'caller_not_verified' }), { status: 401 });
+    for (const call of [runSqlLabQuery('SELECT 1', { tenantId: 't' }), duckdbQueryArrow('SELECT 1')]) {
+      await expect(call).rejects.toMatchObject({ status: 502, code: 'caller_not_verified', message: 'not signed' });
+    }
   });
 
   it('falls back to Synapse Serverless with the SAME statement and says why', async () => {

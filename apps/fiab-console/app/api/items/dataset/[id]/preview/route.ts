@@ -138,8 +138,8 @@ export const GET = withSession<{ id: string }>(async (req: NextRequest, { sessio
   const url = known ? pathToHttpsUrl(parsed.container, normalizeBulk(parsed.path, fmt)) : pathToHttpsUrlFor(parsed.account, parsed.container, normalizeBulk(parsed.path, fmt));
   const safeUrl = escapeSqlLiteral(url);
   const sql = fmt === 'CSV'
-    ? `SELECT TOP ${top} * FROM OPENROWSET(BULK '${safeUrl}', FORMAT='CSV', PARSER_VERSION='2.0', HEADER_ROW=TRUE) AS r;`
-    : `SELECT TOP ${top} * FROM OPENROWSET(BULK '${safeUrl}', FORMAT='${fmt}') AS r;`;
+    ? `SELECT TOP ${top} * FROM OPENROWSET(BULK N'${safeUrl}', FORMAT='CSV', PARSER_VERSION='2.0', HEADER_ROW=TRUE) AS r;`
+    : `SELECT TOP ${top} * FROM OPENROWSET(BULK N'${safeUrl}', FORMAT='${fmt}') AS r;`;
 
   let target;
   try { target = serverlessTarget('master'); }

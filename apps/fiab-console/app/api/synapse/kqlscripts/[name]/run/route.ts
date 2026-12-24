@@ -13,21 +13,27 @@
  * editor shows a precise MessageBar instead of a 500. The pool is a
  * workspace-scoped Synapse Kusto pool — Azure-native, no Fabric, no separate ADX.
  *
+ * For tenant admins: the pool belongs to the whole deployment, the Console's
+ * identity runs the query, and no Loom item says who may read which database.
+ *
  * Real Synapse Kusto pool v1 query REST. Honest 503 gate when
  * LOOM_SYNAPSE_WORKSPACE unset. No mocks.
  */
 
-import { NextRequest, NextResponse } from 'next/server';
-import { denySynapseObject } from '@/lib/api/synapse-access';
+import { NextResponse } from 'next/server';
+import { withTenantAdmin } from '@/lib/api/route-toolkit';
 import { EndpointRefusedError } from '@/lib/azure/endpoint-host-policy';
 import {
   synapseConfigGate, getKqlScript, runKqlOnPool,
 } from '@/lib/azure/synapse-artifacts-client';
-import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
+const ADMIN_ONLY = {
+  reason: 'Running a KQL script on a Synapse workspace pool is for tenant admins.',
+  remediation: 'To query data you have access to, open its KQL database or eventhouse item.',
+};
 const NAME_RE = /^[A-Za-z0-9_]{1,260}$/;
 
 function gate() {
@@ -41,11 +47,10 @@ function gate() {
   return null;
 }
 
-export const POST = withSession<{ name: string }>(async (req: NextRequest, { session, params }) => {
+export const POST = withTenantAdmin<{ name: string }>(async (req, { params }) => {
   const g = gate(); if (g) return g;
   const name = decodeURIComponent(params.name).trim();
   if (!NAME_RE.test(name)) return NextResponse.json({ ok: false, error: 'invalid KQL script name' }, { status: 400 });
-  const denied = await denySynapseObject(session, 'kqlscript', name); if (denied) return denied;
 
   const body = await req.json().catch(() => ({}));
   let query: string = typeof body?.query === 'string' ? body.query : '';
@@ -90,4 +95,4 @@ export const POST = withSession<{ name: string }>(async (req: NextRequest, { ses
     }
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-});
+}, ADMIN_ONLY);

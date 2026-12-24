@@ -884,6 +884,10 @@ var loomInternalToken = empty(loomInternalTokenValue)
 //   - loomCiToken    : the Bearer operators give an Azure DevOps / GitHub
 //                      Actions agent for /api/deployment-pipelines/loom/**
 //                      → Console env LOOM_CI_TOKEN.
+// The key the Console signs its loom-duckdb calls and Flight tickets with. It
+// comes from the token the estate keeps, so scripts/csa-loom/
+// ensure-flight-ticket-secret.mjs computes the same value on an image roll.
+var loomFlightTicketSecret = guid(loomInternalToken, 'loom-flight-ticket-v1')
 var loomIqMcpToken = guid(loomGeneratedSecretSeed, 'loom-iq-mcp-token-v1')
 var loomCiToken = guid(loomGeneratedSecretSeed, 'loom-ci-token-v1')
 
@@ -1136,7 +1140,7 @@ var trinoConsoleAudience = trinoAuthPosture == 'entra' ? 'api://${trinoAudienceC
 // loomBackends.trinoCatalogPolicy is the deployment's per-catalog grant table,
 // forwarded to the Console as LOOM_TRINO_CATALOG_POLICY and enforced by the BFF
 // (lib/azure/trino-authz.ts): built-in catalogs (system/jmx/memory + the Loom
-// lake) are open to any signed-in caller; each EXTERNAL federation catalog is
+// lake) are for tenant admins; each EXTERNAL federation catalog is
 // DENY-BY-DEFAULT and reachable only through an explicit grant here — "signed-in"
 // (any authenticated user) or a {groups|oids|upns} principal set. The engine's
 // own file-based access control (apps/loom-trino/docker-entrypoint.sh) is the
@@ -5482,8 +5486,8 @@ module appDeployments 'app-deployments.bicep' = if (containerPlatform == 'contai
             { name: 'LOOM_TRINO_AUTH_MODE', value: trinoEngineActive ? trinoAuthPosture : '' }
             { name: 'LOOM_TRINO_AUDIENCE', value: trinoEngineActive ? trinoConsoleAudience : '' }
             // #2678: the per-catalog grant table the BFF enforces
-            // (trino-authz.ts). Built-in catalogs are open to any signed-in
-            // caller; external federation catalogs are deny-by-default and need a
+            // (trino-authz.ts). Built-in catalogs are for tenant admins;
+            // external federation catalogs are deny-by-default and need a
             // grant here. Empty on a fresh install (no external catalog yet).
             { name: 'LOOM_TRINO_CATALOG_POLICY', value: trinoEngineActive ? trinoCatalogPolicy : '' }
             // #3012: the ONE Trino user every Loom principal is mapped onto
@@ -7015,6 +7019,10 @@ module appDeployments 'app-deployments.bicep' = if (containerPlatform == 'contai
             { name: 'LOOM_DUCKDB_URL', value: 'https://${duckdbTier!.outputs.fqdn}' }
             { name: 'LOOM_FLIGHTSQL_URL', value: duckdbTier!.outputs.flightEndpoint }
           ] : [],
+          [
+            { name: 'LOOM_FLIGHT_TICKET_SECRET', secretRef: 'flight-ticket-secret' }
+            { name: 'LOOM_FLIGHT_TICKET_KEY_ID', value: uniqueString(loomFlightTicketSecret) }
+          ],
           // N7a streaming tier — the Postgres-wire credential the BFF presents to
           // loom-risingwave. A secretRef, NEVER `value:`: this is the only thing
           // that distinguishes the Console from loom-script-runner and
@@ -7163,6 +7171,10 @@ module appDeployments 'app-deployments.bicep' = if (containerPlatform == 'contai
           // a live revision still references what this run decided to drop.
           [
             { name: 'loom-internal-token', value: loomInternalToken }
+          ],
+          // Always declared, for the same reason.
+          [
+            { name: 'flight-ticket-secret', value: loomFlightTicketSecret }
           ],
           // LU-7 — the DEDICATED secret the loom-trino engine presents when it
           // pulls its governance-compiled authorization from
@@ -7754,6 +7766,7 @@ module duckdbTier '../data-plane/duckdb-aca.bicep' = if (duckdbTierActive) {
       cpu: '1.0'
       memory: '2Gi'
     }
+    ticketSecret: loomFlightTicketSecret
     complianceTags: complianceTags
   }
 }

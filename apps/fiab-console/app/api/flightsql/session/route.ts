@@ -8,7 +8,7 @@
  *     lake with its own identity (the rule of /api/duckdb/query),
  *   • carries the caller's Entra oid / upn / tid and the scope they asked for,
  *   • expires in minutes (default 300s, hard-capped at 3600s by the minter),
- *   • is HMAC-signed with a Key-Vault-injected key that never leaves the
+ *   • is HMAC-signed with a deployment-injected key that never leaves the
  *     boundary, and is single-audience so it cannot be replayed elsewhere, and
  *   • is NEVER a long-lived secret — there is no "service account token" path.
  *
@@ -31,6 +31,7 @@ import { apiError, apiOk } from '@/lib/api/respond';
 import { withSession } from '@/lib/api/route-toolkit';
 import { isTenantAdmin } from '@/lib/auth/feature-gate';
 import {
+  isTicketKeySet,
   logFlightAccess,
   mintFlightTicket,
   resolveFlightEndpoint,
@@ -48,6 +49,13 @@ interface Body {
 export const POST = withSession(async (req, { session }) => {
   if (!isTenantAdmin(session)) {
     return apiError('A Flight SQL ticket runs free SQL on the engine, so only a tenant admin can create one.', 403, { code: 'free_sql_admin_only' });
+  }
+  if (!isTicketKeySet()) {
+    return apiError(
+      'This deployment has no key to sign Flight tickets with (LOOM_FLIGHT_TICKET_SECRET), and the engine accepts only signed ones. '
+        + 'The deployment sets the key on the Console and on loom-duckdb: run full-app-deploy-commercial (Commercial) or gov-provision-dataplane-images (Government).',
+      503, { code: 'flight_key_missing' },
+    );
   }
   const body = (await req.json().catch(() => ({}))) as Body;
 
@@ -102,13 +110,5 @@ export const POST = withSession(async (req, { session }) => {
       exposure: endpoint.exposure,
       note: endpoint.note,
     },
-    // Honest note when no signing key is wired: the ticket is still short-lived
-    // and audited, but the serving tier is trusting the VNet rather than a
-    // signature. Never presented as if it were verified.
-    signingNote: minted.signed
-      ? undefined
-      : 'No Flight ticket signing key is configured (LOOM_FLIGHT_TICKET_SECRET). The serving tier '
-        + 'accepts this ticket on in-VNet trust and marks every access row ticketVerified:false. Wire '
-        + 'the Key Vault secret on the loom-duckdb Container App to get cryptographic verification.',
   });
 });

@@ -15,7 +15,8 @@
  * The BFF mints a ticket ONLY from a verified Entra session. The token carries
  * the caller's Entra identity (oid / upn / tid), the granted scope, a ticket id
  * and an expiry of minutes (default 5, hard-capped at 60). It is HMAC-SHA256
- * signed with a Key-Vault-injected key that never leaves the boundary, and it is
+ * signed with a key the deployment gives this console and the engine
+ * (LOOM_FLIGHT_TICKET_SECRET), and it is
  * single-audience (`loom-flightsql`) so it cannot be replayed elsewhere.
  *
  * Issuance AND session creation are audited ({@link logFlightAccess}); the
@@ -39,7 +40,7 @@
  * console, so the whole capability runs disconnected.
  */
 
-import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { auditLogContainer } from '@/lib/azure/cosmos-client';
 import { emitAuditEvent } from '@/lib/admin/audit-stream';
 
@@ -154,7 +155,7 @@ export interface FlightTicketClaims {
 export interface MintedTicket {
   token: string;
   claims: FlightTicketClaims;
-  /** True when a signing key was configured (otherwise: in-VNet trust). */
+  /** True when a signing key was configured. The engine accepts no other ticket. */
   signed: boolean;
   expiresAt: string;
   ttlSeconds: number;
@@ -166,6 +167,30 @@ function b64url(input: Buffer | string): string {
 
 function signingKey(): string {
   return (process.env.LOOM_FLIGHT_TICKET_SECRET || '').trim();
+}
+
+/** Did the deployment give this console the key it shares with the engine? */
+export function isTicketKeySet(): boolean {
+  return !!signingKey();
+}
+
+function signClaims(claims: object): string {
+  const signed = `${TICKET_VERSION}.${b64url(JSON.stringify(claims))}`;
+  const key = signingKey();
+  return `${signed}.${b64url(key ? createHmac('sha256', key).update(signed).digest() : Buffer.alloc(0))}`;
+}
+
+/**
+ * The header that tells the engine this console sent exactly `body`
+ * (`verify_console_call` in `apps/loom-duckdb/app/tickets.py`). Good for a minute.
+ */
+export function engineCallerHeader(body: string, now = Date.now()): Record<string, string> {
+  const claims = {
+    aud: 'loom-duckdb-http',
+    bsh: createHash('sha256').update(body, 'utf8').digest('hex'),
+    exp: Math.floor(now / 1000) + 60,
+  };
+  return { 'x-loom-caller': signClaims(claims) };
 }
 
 /**
@@ -196,14 +221,10 @@ export function mintFlightTicket(principal: {
     iat: now,
     exp: now + ttlSeconds,
   };
-  const payload = b64url(JSON.stringify(claims));
-  const signed = `${TICKET_VERSION}.${payload}`;
-  const key = signingKey();
-  const mac = key ? createHmac('sha256', key).update(signed).digest() : Buffer.alloc(0);
   return {
-    token: `${signed}.${b64url(mac)}`,
+    token: signClaims(claims),
     claims,
-    signed: !!key,
+    signed: isTicketKeySet(),
     expiresAt: new Date(claims.exp * 1000).toISOString(),
     ttlSeconds,
   };
@@ -212,18 +233,17 @@ export function mintFlightTicket(principal: {
 /**
  * Verify a ticket this console minted (used by the Connect tab's "check my
  * ticket" affordance and by the tests that pin the shared grammar). Returns the
- * claims, or null when the token is malformed, unsigned-but-required, expired
+ * claims, or null when the token is malformed, not signed with the key, expired
  * or minted for another audience.
  */
 export function verifyFlightTicket(token: string, now = Date.now()): FlightTicketClaims | null {
   const parts = String(token || '').trim().replace(/^bearer\s+/i, '').split('.');
   if (parts.length !== 3 || parts[0] !== TICKET_VERSION) return null;
   const key = signingKey();
-  if (key) {
-    const expected = createHmac('sha256', key).update(`${TICKET_VERSION}.${parts[1]}`).digest();
-    const presented = Buffer.from(parts[2], 'base64url');
-    if (presented.length !== expected.length || !timingSafeEqual(presented, expected)) return null;
-  }
+  if (!key) return null;
+  const expected = createHmac('sha256', key).update(`${TICKET_VERSION}.${parts[1]}`).digest();
+  const presented = Buffer.from(parts[2], 'base64url');
+  if (presented.length !== expected.length || !timingSafeEqual(presented, expected)) return null;
   let claims: FlightTicketClaims;
   try {
     claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')) as FlightTicketClaims;
@@ -395,7 +415,7 @@ export async function logFlightAccess(ev: FlightAccessEvent): Promise<void> {
   const at = new Date().toISOString();
   const summary =
     `Flight SQL ${ev.operation} for ${ev.actorUpn} (ticket ${ev.ticketId}, ${ev.ttlSeconds}s`
-    + `${ev.signed ? ', signed' : ', in-VNet trust'})`
+    + `${ev.signed ? ', signed' : ', not signed'})`
     + (ev.outcome === 'failure' ? ` — FAILED: ${(ev.detail || '').slice(0, 200)}` : '');
 
   try {

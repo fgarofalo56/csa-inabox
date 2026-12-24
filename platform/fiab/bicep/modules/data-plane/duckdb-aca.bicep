@@ -13,16 +13,18 @@
 // OneLake, no Power BI, no SaaS query service (.claude/rules/no-fabric-dependency.md).
 //
 // SECURITY POSTURE
-//   - INTERNAL ingress only. HTTP is reached solely by the Console BFF
-//     (/api/duckdb/*), which authenticates the caller and writes a data-access
-//     audit row per query. Flight requires a short-lived, Entra-scoped ticket
-//     the BFF mints (and audits) — there is no anonymous path.
+//   - INTERNAL ingress only, and the engine checks each caller. HTTP /query and
+//     /explain run only a request the Console BFF signed (it authenticates the
+//     user and writes a data-access audit row per query). Flight requires a
+//     short-lived, Entra-scoped ticket the BFF mints (and audits).
 //   - IDENTITY-BASED storage auth: a user-assigned managed identity with
 //     **Storage Blob Data Reader** on the DLZ lake. NO storage keys, NO SAS, NO
 //     connection strings. The engine is read-only by construction
 //     (app/sqlguard.py). The GRANT is NOT made here — see BIND vs GRANT below.
-//   - The Flight ticket signing key is injected as a Key Vault secretRef, never
-//     as a literal app setting.
+//   - The key for both comes from this deployment (`ticketSecret`) as a Container
+//     Apps secret, the same value on the Console. Without it the engine runs
+//     nothing. LOOM_FLIGHT_TICKET_KEY_ID changes with the key, because a secret
+//     change alone does not start a new revision.
 //
 // BIND vs GRANT (#3357). This module BINDS the lake — LOOM_LAKE_ACCOUNT below is
 // a plain string, so the engine is wired to its account on EVERY topology — and
@@ -55,7 +57,8 @@
 //        duckdbConfig='{ "environmentId": "<cae-id>", "uamiId": "<uami-id>", \
 //                        "acrLoginServer": "<acr>.azurecr.io", \
 //                        "image": "<acr>.azurecr.io/loom-duckdb:<tag>", \
-//                        "lakeStorageAccountName": "<dlz-adls-account>" }'
+//                        "lakeStorageAccountName": "<dlz-adls-account>" }' \
+//        ticketSecret="$LOOM_FLIGHT_TICKET_SECRET"
 
 targetScope = 'resourceGroup'
 
@@ -85,15 +88,17 @@ Optional keys:
                          served, which makes the single-use/TTL statement handle a
                          real replay boundary. Conformant Flight SQL / ADBC / JDBC
                          clients are unaffected either way.
-  ticketSecretUri        Key Vault secret URI holding the Flight ticket HMAC key.
-                         Empty => Flight runs on in-VNet trust and every access
-                         row is honestly marked ticketVerified:false.
   maxRows                Hard per-response row cap (default 200000).
   threads / memoryLimit  Engine sizing (defaults 4 / '3GB').
   minReplicas            Default 1 — the serving tier is interactive (never scale-to-zero).
   maxReplicas            Default 3.
   cpu / memory           Container resources (default 2.0 vCPU / 4Gi).''')
 param duckdbConfig object
+
+@description('The key the Console signs its calls and Flight tickets with. The same value goes to the Console as LOOM_FLIGHT_TICKET_SECRET. Out-of-band callers read it with scripts/csa-loom/ensure-flight-ticket-secret.mjs --github-env.')
+@secure()
+@minLength(32)
+param ticketSecret string
 
 @description('Compliance/cost tags. The loom-next-level tag is unioned in.')
 param complianceTags object = {}
@@ -108,7 +113,6 @@ var targetPort = int(duckdbConfig.?targetPort ?? 8080)
 var flightPort = int(duckdbConfig.?flightPort ?? 8815)
 var flightEnabled = bool(duckdbConfig.?flightEnabled ?? true)
 var flightAllowBareSql = bool(duckdbConfig.?flightAllowBareSql ?? true)
-var ticketSecretUri = string(duckdbConfig.?ticketSecretUri ?? '')
 var maxRows = int(duckdbConfig.?maxRows ?? 200000)
 var threads = int(duckdbConfig.?threads ?? 4)
 var memoryLimit = string(duckdbConfig.?memoryLimit ?? '3GB')
@@ -141,7 +145,7 @@ var tags = union(complianceTags, { 'loom-next-level': 'true' })
 // data-plane/serving-tier-lake-rbac.bicep, which the orchestrator invokes with
 // an explicit `scope: resourceGroup(<lakeRg>)`.
 
-var baseEnv = [
+var envVars = [
   // Identity-based ADLS access — DuckDB's CREDENTIAL_CHAIN Azure secret
   // authenticates as the UAMI via IMDS. No account key, no SAS anywhere.
   { name: 'LOOM_LAKE_ACCOUNT', value: lakeStorageAccountName }
@@ -152,11 +156,9 @@ var baseEnv = [
   { name: 'LOOM_FLIGHT_ENABLED', value: flightEnabled ? '1' : '0' }
   { name: 'LOOM_FLIGHT_ALLOW_BARE_SQL', value: flightAllowBareSql ? '1' : '0' }
   { name: 'LOOM_FLIGHT_PORT', value: string(flightPort) }
-]
-
-var envVars = empty(ticketSecretUri) ? baseEnv : concat(baseEnv, [
   { name: 'LOOM_FLIGHT_TICKET_SECRET', secretRef: 'flight-ticket-secret' }
-])
+  { name: 'LOOM_FLIGHT_TICKET_KEY_ID', value: uniqueString(ticketSecret) }
+]
 
 // Pinned to the same Container Apps api-version the sibling ACA modules use.
 resource app 'Microsoft.App/containerApps@2025-02-02-preview' = {
@@ -173,12 +175,8 @@ resource app 'Microsoft.App/containerApps@2025-02-02-preview' = {
     environmentId: environmentId
     configuration: {
       activeRevisionsMode: 'Single'
-      secrets: empty(ticketSecretUri) ? [] : [
-        {
-          name: 'flight-ticket-secret'
-          keyVaultUrl: ticketSecretUri
-          identity: uamiId
-        }
+      secrets: [
+        { name: 'flight-ticket-secret', value: ticketSecret }
       ]
       ingress: {
         // INTERNAL only — the Console BFF is the sole door. `http2` transport so
@@ -253,6 +251,3 @@ output flightEndpoint string = flightEnabled ? 'grpc://${app.properties.configur
 
 @description('Container App resource id.')
 output appId string = app.id
-
-@description('True when Flight tickets are cryptographically verified (a Key Vault signing key is wired). False => in-VNet trust, and every access row says so.')
-output flightTicketsVerified bool = !empty(ticketSecretUri)

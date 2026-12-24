@@ -38,7 +38,7 @@ and redeem.
    Entra session**. The ticket carries the caller's Entra identity (object id,
    UPN, tenant), the granted scope, a ticket id, and an expiry in minutes
    (default 5, hard-capped at 60). It is HMAC-SHA256 signed with a
-   Key-Vault-injected key that never leaves the boundary, and it is
+   key that never leaves the boundary, and it is
    single-audience so it cannot be replayed elsewhere.
 4. **Copy the ticket.** The tab shows its expiry and copies it to the clipboard.
    This is the only credential in the flow.
@@ -74,9 +74,12 @@ can never drift.
 - **Internal-only endpoint.** Set `LOOM_FLIGHTSQL_PUBLIC_URL` when you publish an
   externally reachable listener so the tab can hand out a directly usable URI
   instead of explaining that the endpoint is in-VNet only.
-- **Ticket verification.** Set `LOOM_FLIGHT_TICKET_SECRET` (a Key Vault secret
-  reference, on **both** the Console and the `loom-duckdb` app) so minted tickets
-  are cryptographically verified rather than accepted on in-VNet trust alone.
+- **Ticket verification.** The deployment sets `LOOM_FLIGHT_TICKET_SECRET` to the
+  same value on the Console and on `loom-duckdb`. The engine accepts only tickets
+  signed with it, and runs an HTTP query only when the Console signed the request.
+  Without the key the Console creates no ticket (503) and the engine runs nothing.
+  Deploy the Console first, then the engine, in both clouds; do not roll the
+  Console back alone afterwards.
 
 Related tuning on the same tier: `LOOM_DUCKDB_MAX_ROWS` (per-response row cap,
 default 200000) and `LOOM_FLIGHT_ROW_THRESHOLD` (rows past which Loom's own grids

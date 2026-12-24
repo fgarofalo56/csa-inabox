@@ -972,7 +972,7 @@ export async function startCopyIn(
 
   const objects: CopyObjectResult[] = plan.objects.map((o) => {
     const folderUrl = pathToHttpsUrl(BRONZE, `${basePathSeg}/${o.landingSegment}/`);
-    const readBack = `SELECT TOP 100 * FROM OPENROWSET(BULK '${folderUrl}', FORMAT = 'PARQUET') AS rows`;
+    const readBack = `SELECT TOP 100 * FROM OPENROWSET(BULK N'${folderUrl}', FORMAT = 'PARQUET') AS rows`;
     return {
       source: o.landingSegment,
       targetTable: o.targetTable,
@@ -1105,7 +1105,7 @@ export async function materializeDelta(
       await sleep(3000);
     }
   }
-  const readBack = `SELECT COUNT(*) AS rows FROM OPENROWSET(BULK 'https://${account}.${dfsSuffix()}/${BRONZE}/Tables/${obj.targetTable}/', FORMAT = 'DELTA') AS d`;
+  const readBack = `SELECT COUNT(*) AS rows FROM OPENROWSET(BULK N'https://${account}.${dfsSuffix()}/${BRONZE}/Tables/${obj.targetTable}/', FORMAT = 'DELTA') AS d`;
   return { ...obj, status: 'succeeded', rows, readBack, note };
 }
 

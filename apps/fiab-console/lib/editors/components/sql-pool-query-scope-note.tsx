@@ -67,7 +67,7 @@ export function SqlPoolQueryScopeNote({ adminOnlyEntries = [] }: { adminOnlyEntr
       <MessageBarBody className={s.wrapText}>
         <MessageBarTitle>What you can query here</MessageBarTitle>
         Read-only SELECT queries over the files of the lakehouses in this workspace, named by
-        their full URL in OPENROWSET(BULK &apos;https://&lt;account&gt;.dfs.&lt;suffix&gt;/&lt;container&gt;/&lt;lakehouse root&gt;/…&apos;),
+        their full URL in OPENROWSET(BULK N&apos;https://&lt;account&gt;.dfs.&lt;suffix&gt;/&lt;container&gt;/&lt;lakehouse root&gt;/…&apos;),
         and the INFORMATION_SCHEMA views. Queries run in master; the Connect to database applies
         to tenant admins only, who can also run other statements.
         {adminOnlyEntries.length > 0 && (
