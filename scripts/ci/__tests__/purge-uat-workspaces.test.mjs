@@ -7,6 +7,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -176,8 +177,30 @@ test('the switch is one line: SCHEDULED_APPLY=true makes the schedule apply', ()
   assert.equal(decideApply({ EVENT: 'schedule', DISPATCH_DRY_RUN: '', SCHEDULED_APPLY: 'true' }), 'true');
 });
 
-test('dry-run summary lists names capped at 50 and states the total', () => {
-  assert.match(wf(), /head -n 50/);
-  assert.match(wf(), /Selected for purge/);
-  assert.match(wf(), /GITHUB_STEP_SUMMARY/);
+/** Run the summary block of the workflow, lifted from the file, on a log with `n` selected workspaces. */
+function summary(n) {
+  const block = /\n( *\{\n *echo "### UAT workspace purge[\s\S]*?\n *\} >> "\$GITHUB_STEP_SUMMARY")/.exec(wf());
+  assert.ok(block, 'the purge workflow has no summary block');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'purge-summary-'));
+  try {
+    const rows = Array.from({ length: n }, (_, i) => `  uat-nocuts-${i}  id=${i}  age=9d  ${'x'.repeat(200)}`);
+    fs.writeFileSync(path.join(dir, 'purge.log'),
+      [`Workspaces total (all partitions): ${n}`, `Selected for purge               : ${n}`, ...rows, 'done', ''].join('\n'));
+    const r = spawnSync('bash', ['-c', `set -euo pipefail\n${block[1]}`], {
+      cwd: dir, encoding: 'utf8',
+      env: { ...process.env, APPLY: 'false', LOG: 'purge.log', GITHUB_STEP_SUMMARY: 'summary.md' },
+    });
+    return { status: r.status, stderr: r.stderr, text: fs.readFileSync(path.join(dir, 'summary.md'), 'utf8') };
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test('dry-run summary lists names capped at 50 and states the total (input: `grep | head -n 50`, which fails on a long list)', () => {
+  for (const [n, shown] of [[0, 0], [3, 3], [2000, 50]]) {
+    const r = summary(n);
+    assert.equal(r.status, 0, `${n} workspaces: ${r.stderr}`);
+    assert.match(r.text, new RegExp(`Selected for purge +: ${n}\\n`));
+    assert.equal(r.text.split('\n').filter((l) => /^ {2}uat-nocuts-/.test(l)).length, shown);
+  }
 });

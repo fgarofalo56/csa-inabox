@@ -165,8 +165,8 @@ jobs:
             grep -E '^(Workspaces total|Selected for purge|Matched but)' "$LOG"
             echo ""
             echo "Workspaces selected (first 50 shown; the total is the Selected count above):"
-            # grep exit 1 = no selected workspaces (a valid, empty list); >1 is a real error.
-            { grep -E '^  .+  id=' "$LOG" || test $? -eq 1; } | head -n 50
+            # awk reads the whole log: a head that stops early breaks the pipe and fails the step.
+            awk '/^  .+  id=/ && n++ < 50' "$LOG"
           } >> "$GITHUB_STEP_SUMMARY"
 
       # A separate step, after the purge, so that nothing it reads or prints can
