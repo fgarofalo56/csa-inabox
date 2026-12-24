@@ -576,6 +576,53 @@ test('release: one failed read during a busy wait is re-read, not fatal', () => 
   assert.equal(r.code, 0, r.msg);
   assert.match(r.msg, /read-back count=0/);
 });
+/** A pool at count 2 whose run list is `runs`; the update sets the count to 0. */
+function listedAz(runs, { queue = 0, failSucceeded = false } = {}) {
+  let count = 2;
+  const calls = [];
+  const az = (args) => {
+    calls.push(args.join(' '));
+    const c = args.slice(0, 3).join(' ');
+    if (c === 'acr agentpool update') { count = 0; return { ok: true, value: {} }; }
+    if (c === 'acr agentpool list') return { ok: true, value: [{ name: 'p', count, provisioningState: 'Succeeded' }] };
+    if (c === 'acr agentpool show') return { ok: true, value: args.includes('--queue-count') ? { count: queue } : { name: 'p', count, provisioningState: 'Succeeded' } };
+    if (c === 'acr task list-runs') {
+      const state = args[args.indexOf('--run-status') + 1];
+      if (failSucceeded && state === 'Succeeded') return { ok: false, err: 'throttled' };
+      return { ok: true, value: runs.filter((r) => r.status === state) };
+    }
+    return { ok: false, err: `unexpected ${c}` };
+  };
+  return { az, calls };
+}
+const row = (runId, status, createTime, agentPoolName = 'p') => ({ runId, status, createTime, agentPoolName });
+const OLD = row('cjat9', 'Queued', '2026-12-23T16:40:56.937592+00:00');
+const NEWER = '2026-12-24T01:45:59.708363+00:00';
+
+test('release: a Queued run that the pool passed over does not hold it (cjat9 held four builds for 30 min each)', () => {
+  const { az, calls } = listedAz([OLD, row('cjavy', 'Succeeded', NEWER)]);
+  const r = release('a', 'p', az);
+  assert.equal(r.code, 0, r.msg);
+  assert.ok(updated(calls), 'the pool must be scaled to 0');
+});
+
+test('release: a Queued run is NOT passed over, and the pool stays up, when any one condition is missing', () => {
+  const cases = {
+    'nothing succeeded after it': [[OLD, row('x', 'Succeeded', '2026-12-23T15:00:00Z')]],
+    'the later run succeeded on another pool': [[OLD, row('x', 'Succeeded', NEWER, 'q')]],
+    'a run is Running on the pool': [[OLD, row('x', 'Succeeded', NEWER), row('y', 'Running', '2026-12-23T20:00:00Z')]],
+    'a second Queued run is newer than every finished one': [[OLD, row('x', 'Succeeded', NEWER), row('z', 'Queued', '2026-12-24T02:00:00Z')]],
+    'its create time is unreadable': [[row('cjat9', 'Queued', undefined), row('x', 'Succeeded', NEWER)]],
+    'the finished runs are unreadable': [[OLD, row('x', 'Succeeded', NEWER)], { failSucceeded: true }],
+    'the pool queue is not empty': [[OLD, row('x', 'Succeeded', NEWER)], { queue: 1 }],
+  };
+  for (const [name, args] of Object.entries(cases)) {
+    const { az, calls } = listedAz(...args);
+    release('a', 'p', az, { settleSeconds: 0 });
+    assert.ok(!updated(calls), name);
+  }
+});
+
 test('CLI: release passes the wall clock and annotates a left-up pool', () => {
   // Breaking input: `now` not passed (budget back to sleeps only) or the warn branch removed.
   const src = readFileSync(join(ROOT, 'scripts', 'ci', 'acr-build-pool.mjs'), 'utf8');
