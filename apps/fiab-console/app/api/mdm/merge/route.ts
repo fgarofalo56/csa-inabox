@@ -13,6 +13,7 @@ import { runMerge, mdmConfigGate } from '@/lib/azure/mdm-match-merge';
 import { apiServerError } from '@/lib/api/respond';
 import { WarehouseResolutionError, warehouseErrorBody, warehouseErrorStatus } from '@/lib/azure/databricks-sql-warehouse';
 import { withSession } from '@/lib/api/route-toolkit';
+import { denyTables, fullTableName } from '@/lib/api/databricks-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -34,6 +35,9 @@ export const POST = withSession(async (req: NextRequest, { session: s }) => {
   if (!model) return NextResponse.json({ ok: false, error: 'model not found' }, { status: 404 });
 
   try {
+    const denied = await denyTables(s, [fullTableName(model.sourceTable, model.catalog, model.schema)], 'read')
+      ?? await denyTables(s, [fullTableName(model.goldenTable, model.catalog, model.schema)], 'write');
+    if (denied) return denied;
     const crosswalk = await listCrosswalk(tenantId, model.id);
     const result = await runMerge(model, undefined, crosswalk);
     const cwNote = crosswalk.length ? ` (incl. ${crosswalk.length} steward-approved pair${crosswalk.length === 1 ? '' : 's'})` : '';

@@ -37,6 +37,7 @@ import { withSession } from '@/lib/api/route-toolkit';
 import {
   METRIC_VIEW_ITEM_TYPES,
   createDatabricksObject, deleteDatabricksObject, denyDatabricksObject, denyDatabricksWork, mayChangeDatabricksObject,
+  usableWarehouse,
 } from '@/lib/api/databricks-access';
 
 export const runtime = 'nodejs';
@@ -61,13 +62,7 @@ function resolveGate(): Gate | null {
   return null;
 }
 
-async function resolveWarehouseId(requested?: string): Promise<string> {
-  if (requested) return requested;
-  const warehouses = await listWarehouses();
-  const running = warehouses.find((w) => w.state === 'RUNNING') || warehouses[0];
-  if (!running) throw new Error('No SQL warehouse found. Create or start a DBR 17.3+ SQL warehouse in the Databricks workspace.');
-  return running.id;
-}
+const NO_WAREHOUSE = 'No SQL warehouse found. Create or start a DBR 17.3+ SQL warehouse in the Databricks workspace.';
 
 /** Parse a client body into a validated MetricViewSpec (identifier/expression
  *  validation happens in the builder — this only shapes the object). */
@@ -109,7 +104,10 @@ export const GET = withSession(async (req: NextRequest, { session }) => {
 
   let warehouseId: string;
   try {
-    warehouseId = await resolveWarehouseId(req.nextUrl.searchParams.get('warehouseId')?.trim() || undefined);
+    const warehouse = await usableWarehouse(session, req.nextUrl.searchParams.get('warehouseId')?.trim() || undefined);
+    if (!warehouse) throw new Error(NO_WAREHOUSE);
+    if (warehouse.denied) return warehouse.denied;
+    warehouseId = warehouse.id;
   } catch (e: any) {
     return NextResponse.json({ ok: false, gated: true, error: e?.message || String(e) }, { status: 200 });
   }
@@ -137,7 +135,10 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
 
   let warehouseId: string;
   try {
-    warehouseId = await resolveWarehouseId(body?.warehouseId ? String(body.warehouseId).trim() : undefined);
+    const warehouse = await usableWarehouse(session, body?.warehouseId ? String(body.warehouseId).trim() : undefined);
+    if (!warehouse) throw new Error(NO_WAREHOUSE);
+    if (warehouse.denied) return warehouse.denied;
+    warehouseId = warehouse.id;
   } catch (e: any) {
     return NextResponse.json({ ok: false, gated: true, error: e?.message || String(e) }, { status: 200 });
   }

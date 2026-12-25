@@ -85,3 +85,12 @@ export function sharingErrorResponse(e: any): NextResponse {
     { status: typeof e?.status === 'number' ? e.status : 500 },
   );
 }
+
+/** A catalog created from an inbound Delta Share carries either the explicit
+ *  DELTASHARING_CATALOG type OR the provider_name/share_name pair the REST API
+ *  returns. We check both so this works across workspace versions. */
+export function isShareCatalog(c: any): boolean {
+  const type = String(c?.catalog_type || '').toUpperCase();
+  if (type.includes('DELTASHARING')) return true;
+  return !!(c?.provider_name || c?.share_name);
+}

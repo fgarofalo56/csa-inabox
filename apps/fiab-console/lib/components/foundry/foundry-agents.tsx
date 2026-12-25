@@ -1,5 +1,6 @@
 'use client';
 
+import { refusalText } from '@/lib/util/admin-refusal';
 import { clientFetch } from '@/lib/client-fetch';
 /**
  * FoundryAgentsPanel — the flagship "Agents" surface of the new Microsoft
@@ -339,7 +340,7 @@ export function FoundryAgentsPanel({ active, nonce = 0, acct = null }: { active:
         setSaveMsg({ intent: 'error', text: 'Foundry Agent Service not configured — see the gate above.' });
         return;
       }
-      if (!j.ok) { setSaveMsg({ intent: 'error', text: j.error || `HTTP ${res.status}` }); return; }
+      if (!j.ok) { setSaveMsg({ intent: 'error', text: refusalText(j, res.status) }); return; }
       setSaveMsg({ intent: 'success', text: `Agent "${name}" saved.` });
       setSelected(name);
       setPgAgent(name);
@@ -360,7 +361,7 @@ export function FoundryAgentsPanel({ active, nonce = 0, acct = null }: { active:
         setGate({ msg: j?.error || 'Foundry Agent Service not configured.', hint: j?.hint });
         return;
       }
-      if (!j.ok) { setSaveMsg({ intent: 'error', text: j.error || `delete failed` }); return; }
+      if (!j.ok) { setSaveMsg({ intent: 'error', text: refusalText(j, res.status) }); return; }
       if (selected === name) resetForm();
       if (pgAgent === name) setPgAgent('');
       await loadAgents();

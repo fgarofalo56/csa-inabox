@@ -688,7 +688,7 @@ export async function submitCiJob(opts: {
   const name = `loom-nb-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
   const computeId =
     `/subscriptions/${t.subscriptionId}/resourceGroups/${t.resourceGroup}` +
-    `/providers/Microsoft.MachineLearningServices/workspaces/${t.workspace}/computes/${opts.ciName}`;
+    `/providers/Microsoft.MachineLearningServices/workspaces/${t.workspace}/computes/${encodeURIComponent(opts.ciName)}`;
   const command = opts.lang === 'r'
     ? `Rscript -e ${shellQuote(opts.code)}`
     : `python -c ${shellQuote(opts.code)}`;
@@ -707,7 +707,8 @@ export async function submitCiJob(opts: {
     body: JSON.stringify(armBody),
   });
   const j = await readAmlJson<any>(res, 'submitCiJob');
-  return j ? shapeJob(j) : { name, status: 'NotStarted', jobType: 'Command' };
+  if (!j) throw new AmlError(404, undefined, 'The job was not submitted: Azure ML has no such workspace, environment or compute.');
+  return shapeJob(j);
 }
 
 /**
@@ -748,7 +749,8 @@ export async function submitServerlessJob(opts: {
     body: JSON.stringify(armBody),
   });
   const j = await readAmlJson<any>(res, 'submitServerlessJob');
-  return j ? shapeJob(j) : { name, status: 'NotStarted', jobType: 'Command' };
+  if (!j) throw new AmlError(404, undefined, 'The job was not submitted: Azure ML has no such workspace, environment or compute.');
+  return shapeJob(j);
 }
 
 /** Poll a Command job's status. Null on 404. */

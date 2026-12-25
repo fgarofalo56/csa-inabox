@@ -32,7 +32,9 @@ const listOwnedItemsMock = vi.fn(async (..._a: any[]) => [
   { id: 'b', displayName: 'Orders REST API', state: { dabConfig: dabConfig(['Order', 'Customer']) } },
   { id: 'a', displayName: 'Sales GraphQL API', state: { dabConfig: dabConfig(['Product']) } },
 ] as any);
-vi.mock('@/app/api/items/_lib/item-crud', () => ({ listOwnedItems: (...a: any[]) => listOwnedItemsMock(...a) }));
+vi.mock('@/app/api/items/_lib/item-crud', () => ({
+  listOwnedItemsBounded: async (...a: any[]) => { const items = await listOwnedItemsMock(...a); return { items, truncated: false, scanned: items.length }; },
+}));
 
 const updateContainerAppEnvMock = vi.fn(async (..._a: any[]) => ({ name: 'dab-loom-xyz', provisioningState: 'Updating', changed: [], secretsChanged: ['DAB_CONFIG_B64'] }));
 vi.mock('@/lib/azure/container-apps-arm-client', () => {
@@ -81,12 +83,13 @@ describe('dab apply-to-runtime route', () => {
     expect(j.gate.missing).toBe('LOOM_DAB_PREVIEW_URL');
   });
 
-  it('409 when no DAB entities are authored on any item', async () => {
+  it('applies an empty set, which takes removed entities off the runtime', async () => {
+    // Breaking input: stop when no item has entities, which keeps the last configuration.
     listOwnedItemsMock.mockResolvedValue([{ id: 'b', displayName: 'Empty', state: { dabConfig: dabConfig([]) } }] as any);
     const res = await POST(req(), ctx());
-    const j = await res.json();
-    expect(res.status).toBe(409);
-    expect(j.code).toBe('no_entities');
+    expect({ status: res.status, applied: (await res.json()).entitiesApplied }).toEqual({ status: 200, applied: [] });
+    const { secrets } = (updateContainerAppEnvMock.mock.calls[0] as any)[2];
+    expect(JSON.parse(Buffer.from(secrets.DAB_CONFIG_B64, 'base64').toString('utf-8')).entities).toEqual({});
   });
 
   it('503 honest gate when the ACA/ARM target is unconfigured', async () => {

@@ -29,6 +29,7 @@
  * deploy. (See .claude/rules/no-vaporware.md.)
  */
 import { admitServiceEndpoint, EndpointRefusedError } from './endpoint-host-policy';
+import { armRequestUrlProblem } from '@/lib/azure/arm-request-guard';
 import { fetchWithTimeout } from '@/lib/azure/fetch-with-timeout';
 import {
   DefaultAzureCredential,
@@ -133,6 +134,8 @@ async function agentFetch(
   if (!token?.token) throw new Error('Failed to acquire token for Foundry Agent Service');
   const sep = path.includes('?') ? '&' : '?';
   const url = `${endpoint}${path}${sep}api-version=${apiVersion}`;
+  const problem = armRequestUrlProblem(url);
+  if (problem) throw new FoundryAgentError(400, undefined, `Agent request refused: ${problem}.`);
   return fetchWithTimeout(url, {
     ...init,
     headers: {
@@ -157,6 +160,12 @@ async function readJson<T>(res: Response): Promise<T | null> {
     throw new FoundryAgentError(res.status, parsed, msg);
   }
   return (parsed as T) ?? ({} as T);
+}
+
+/** The answer to a write. Without one, the project does not exist and nothing was saved. */
+function written<T>(answer: T | null): T {
+  if (!answer) throw new FoundryAgentError(404, undefined, 'The agent was not saved: the Foundry project was not found.');
+  return answer;
 }
 
 /**
@@ -230,15 +239,13 @@ export async function createOrUpdateAgent(
       method: 'PATCH',
       body: JSON.stringify(payload),
     });
-    const j = await readJson<any>(res);
-    return { ...(j || {}), name, projectId };
+    return { ...written(await readJson<any>(res)), name, projectId };
   }
   const res = await agentFetch(`/agents`, {
     method: 'POST',
     body: JSON.stringify(payload),
   });
-  const j = await readJson<any>(res);
-  return { ...(j || {}), name, projectId };
+  return { ...written(await readJson<any>(res)), name, projectId };
 }
 
 export async function getAgent(

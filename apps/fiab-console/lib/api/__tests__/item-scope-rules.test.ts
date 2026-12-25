@@ -101,6 +101,7 @@ vi.mock('@/lib/azure/cosmos-client', async (orig) => ({
         fetchAll: async () => {
           const arg = (n: string) => q.parameters?.find((p: any) => p.name === n)?.value;
           const all = Object.keys(h.items).map(doc);
+          if (arg('@refs')) return { resources: all.filter((i) => arg('@refs').some((r: string) => i.state.sharedObjectsCreated?.includes(r))) };
           if (arg('@e')) return { resources: all.filter((i) => i.state.sharedObjectsCreated?.includes(arg('@e'))) };
           if (/AS dabConfig/.test(q.query)) return { resources: all.filter((i) => i.itemType === arg('@t')).map((i) => ({ id: i.id, dabConfig: i.state.dabConfig })) };
           if (/itemType = 'lakehouse'/.test(q.query)) return { resources: all.filter((i) => i.itemType === 'lakehouse').map((i) => ({ ...i, ...i.state })) };
@@ -299,7 +300,9 @@ describe('alert rules', () => {
     await works(item('DELETE', 'a-2'));
     expect(h.items['warehouse/wh'].state.sharedObjectsCreated).toEqual(['alert:mine', 'dbx-alert:a-1']);
     // Creating one records it.
-    h.reply = (m, p) => (m === 'POST' ? { id: p.endsWith('/alerts') ? 'a-9' : 'q-9' } : undefined);
+    const warehouse = { id: 'w', name: 'wh', tags: { custom_tags: [{ key: 'loom_item_id', value: 'sw' }] } };
+    h.reply = (m, p) => (m === 'POST' ? { id: p.endsWith('/alerts') ? 'a-9' : 'q-9' } : warehouse);
+    h.items['databricks-sql-warehouse/sw'] = { state: {} };
     await works(item('POST', undefined, { ...change, sql: 'SELECT 1', warehouseId: 'w' }));
     expect(h.items['warehouse/wh'].state.sharedObjectsCreated).toContain('dbx-alert:a-9');
   });
@@ -550,12 +553,17 @@ describe('the Data API preview', () => {
     h.items['data-api-builder/d1'] = { state: { dabConfig: { entities: [entity('Book', ['anonymous', 'editor']), entity('Shared', ['editor'])] } } };
     h.items['data-api-builder/d2'] = { state: { dabConfig: { entities: [entity('Payroll', ['hr'], '/payroll'), entity('shared', ['hr'], '/other')] } } };
   });
-  it.each(CALLS)('%s needs access to the item', async (_n, call) => {
+  it.each(CALLS)('%s needs access to the item', async (name, call) => {
     as('other');
     await denied(call('d1'), 404);
     as('user');
     await denied(call('r1'), 404);
-    for (const oid of ['viewer', 'user', 'admin']) { as(oid); await works(call('d1')); }
+    for (const oid of ['viewer', 'user', 'admin']) {
+      as(oid);
+      // A GraphQL query can name every entity of the runtime, so reading the item is not enough.
+      if (oid === 'viewer' && name === 'GraphQL') await denied(call('d1'));
+      else await works(call('d1'));
+    }
   });
   it('a REST read runs as anonymous unless the item grants the role', async () => {
     // Breaking input: send the role of the request.

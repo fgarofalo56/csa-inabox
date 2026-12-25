@@ -18,6 +18,7 @@
 
 import { useCallback, useState } from 'react';
 import { clientFetch } from '@/lib/client-fetch';
+import { refusalText } from '@/lib/util/admin-refusal';
 import {
   Card, Caption1, Subtitle2, Body1, Badge, Button, Input, Field, Spinner,
   Tab, TabList, Dropdown, Option, Radio, RadioGroup,
@@ -115,7 +116,7 @@ function ClonePanel({ id, s }: { id: string; s: ReturnType<typeof useStyles> }) 
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload),
       });
       const j = await r.json();
-      if (!j.ok) { setError(j.error || `HTTP ${r.status}`); return; }
+      if (!j.ok) { setError(refusalText(j, r.status)); return; }
       setResult(j);
     } catch (e: any) { setError(e?.message || String(e)); }
     finally { setBusy(false); }
@@ -201,7 +202,7 @@ function TimeTravelPanel({ id, s }: { id: string; s: ReturnType<typeof useStyles
     try {
       const r = await clientFetch(`/api/items/warehouse/${encodeURIComponent(id)}/time-travel?container=${encodeURIComponent(container)}&tablePath=${encodeURIComponent(tablePath)}`);
       const j = await r.json();
-      if (!j.ok) { setError(j.error || `HTTP ${r.status}`); return; }
+      if (!j.ok) { setError(refusalText(j, r.status)); return; }
       setVersions(j.versions || []);
     } catch (e: any) { setError(e?.message || String(e)); }
     finally { setLoadingList(false); }
@@ -217,7 +218,7 @@ function TimeTravelPanel({ id, s }: { id: string; s: ReturnType<typeof useStyles
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload),
       });
       const j = await r.json();
-      if (!j.ok) { setError(j.error || `HTTP ${r.status}`); return; }
+      if (!j.ok) { setError(refusalText(j, r.status)); return; }
       setPreview(j);
     } catch (e: any) { setError(e?.message || String(e)); }
     finally { setBusy(false); }
@@ -323,7 +324,7 @@ function RestorePointsPanel({ id, s }: { id: string; s: ReturnType<typeof useSty
     try {
       const r = await clientFetch(`/api/items/warehouse/${encodeURIComponent(id)}/restore-points`);
       const j = await r.json();
-      if (!j.ok) { setError(j.error || `HTTP ${r.status}`); setPoints([]); return; }
+      if (!j.ok) { setError(refusalText(j, r.status)); setPoints([]); return; }
       setPoints(j.restorePoints || []); setPoolState(j.poolState || '');
     } catch (e: any) { setError(e?.message || String(e)); }
     finally { setLoading(false); }
@@ -336,7 +337,7 @@ function RestorePointsPanel({ id, s }: { id: string; s: ReturnType<typeof useSty
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload),
       });
       const j = await r.json();
-      if (!j.ok) { setError(j.error || `HTTP ${r.status}`); return; }
+      if (!j.ok) { setError(refusalText(j, r.status)); return; }
       setNote(j.note || successNote); setLabel('');
       await load();
     } catch (e: any) { setError(e?.message || String(e)); }
@@ -429,7 +430,7 @@ function CopyIntoPanel({ id, s }: { id: string; s: ReturnType<typeof useStyles> 
     try {
       const r = await clientFetch(`/api/items/warehouse/${encodeURIComponent(id)}/copy-into?container=${encodeURIComponent(container)}&prefix=${encodeURIComponent(nextPrefix)}`);
       const j = await r.json();
-      if (!j.ok) { setError(j.error || `HTTP ${r.status}`); return; }
+      if (!j.ok) { setError(refusalText(j, r.status)); return; }
       setEntries(j.entries || []); setPrefix(nextPrefix);
     } catch (e: any) { setError(e?.message || String(e)); }
     finally { setBrowsing(false); }
@@ -443,7 +444,7 @@ function CopyIntoPanel({ id, s }: { id: string; s: ReturnType<typeof useStyles> 
         body: JSON.stringify({ targetSchema, targetTable, container, sourcePath: prefix, fileType, firstRow: Number(firstRow), fieldTerminator, rowTerminator, encoding }),
       });
       const j = await r.json();
-      if (!j.ok) { setError(j.error || `HTTP ${r.status}`); return; }
+      if (!j.ok) { setError(refusalText(j, r.status)); return; }
       setResult(j);
     } catch (e: any) { setError(e?.message || String(e)); }
     finally { setBusy(false); }
@@ -544,7 +545,7 @@ function SnapshotsPanel({ id, s }: { id: string; s: ReturnType<typeof useStyles>
     try {
       const r = await clientFetch(`/api/items/warehouse/${encodeURIComponent(id)}/snapshots?container=${encodeURIComponent(container)}&tablePath=${encodeURIComponent(tablePath)}`);
       const j = await r.json();
-      if (!j.ok) { setError(j.error || `HTTP ${r.status}`); return; }
+      if (!j.ok) { setError(refusalText(j, r.status)); return; }
       setData(j);
     } catch (e: any) { setError(e?.message || String(e)); }
     finally { setLoading(false); }
@@ -558,7 +559,7 @@ function SnapshotsPanel({ id, s }: { id: string; s: ReturnType<typeof useStyles>
         body: JSON.stringify({ container, tablePath, ...(version !== undefined ? { version } : {}) }),
       });
       const j = await r.json();
-      if (!j.ok) { setError(j.error || `HTTP ${r.status}`); return; }
+      if (!j.ok) { setError(refusalText(j, r.status)); return; }
       setNote(`Snapshot created: ${j.snapshot}`);
     } catch (e: any) { setError(e?.message || String(e)); }
     finally { setBusy(false); }

@@ -226,7 +226,7 @@ describe('POST /api/lakehouse/history', () => {
   it('preview runs SELECT … VERSION AS OF and returns rows', async () => {
     (getSession as any).mockReturnValue(ADMIN);
     (databricksConfigGate as any).mockReturnValue(null);
-    (listWarehouses as any).mockResolvedValue([{ id: 'wh1', name: 'w', state: 'RUNNING' }]);
+    (listWarehouses as any).mockResolvedValue([{ id: 'wh1', name: 'loom-default', state: 'RUNNING' }]);
     (executeStatement as any).mockResolvedValue({ columns: ['id'], rows: [[1]], rowCount: 1, executionMs: 7, truncated: false });
     const res = await POST(postReq({ container: 'bronze', tablePath: 'Tables/x', version: 3, action: 'preview' }));
     expect(res.status).toBe(200);
@@ -242,7 +242,7 @@ describe('POST /api/lakehouse/history', () => {
   it('restore runs RESTORE TABLE … TO VERSION AS OF', async () => {
     (getSession as any).mockReturnValue(ADMIN);
     (databricksConfigGate as any).mockReturnValue(null);
-    (listWarehouses as any).mockResolvedValue([{ id: 'wh1', name: 'w', state: 'STOPPED' }]);
+    (listWarehouses as any).mockResolvedValue([{ id: 'wh1', name: 'loom-default', state: 'STOPPED' }]);
     (executeStatement as any).mockResolvedValue({ columns: ['num_restored_files'], rows: [[5]], rowCount: 1, executionMs: 20, truncated: false });
     const res = await POST(postReq({ container: 'bronze', tablePath: 'Tables/x', version: 2, action: 'restore' }));
     expect(res.status).toBe(200);
@@ -257,7 +257,7 @@ describe('POST /api/lakehouse/history', () => {
   it('502 structured error when backend throws', async () => {
     (getSession as any).mockReturnValue(ADMIN);
     (databricksConfigGate as any).mockReturnValue(null);
-    (listWarehouses as any).mockResolvedValue([{ id: 'wh1', name: 'w', state: 'RUNNING' }]);
+    (listWarehouses as any).mockResolvedValue([{ id: 'wh1', name: 'loom-default', state: 'RUNNING' }]);
     (executeStatement as any).mockRejectedValue(Object.assign(new Error('VACUUM removed files'), { code: 'DELTA_VERSION' }));
     const res = await POST(postReq({ container: 'bronze', tablePath: 'Tables/x', version: 0, action: 'restore' }));
     expect(res.status).toBe(502);
@@ -317,7 +317,7 @@ describe('/api/lakehouse/history — item form and storage-form access', () => {
   it('POST refuses a restore from a read-only caller, with no statement run', async () => {
     (getSession as any).mockReturnValue(MEMBER);
     (databricksConfigGate as any).mockReturnValue(null);
-    (listWarehouses as any).mockResolvedValue([{ id: 'wh1', name: 'w', state: 'RUNNING' }]);
+    (listWarehouses as any).mockResolvedValue([{ id: 'wh1', name: 'loom-default', state: 'RUNNING' }]);
     const res = await POST(postReq({ lakehouseId: LH, container: CONTAINER, tablePath: TABLE, version: 1, action: 'restore' }));
     expect(res.status).toBe(403);
     expect((executeStatement as any).mock.calls).toEqual([]);
@@ -329,7 +329,7 @@ describe('/api/lakehouse/history — item form and storage-form access', () => {
   it('POST previews a version for a read-only caller, against the item table', async () => {
     (getSession as any).mockReturnValue(MEMBER);
     (databricksConfigGate as any).mockReturnValue(null);
-    (listWarehouses as any).mockResolvedValue([{ id: 'wh1', name: 'w', state: 'RUNNING' }]);
+    (listWarehouses as any).mockResolvedValue([{ id: 'wh1', name: 'loom-default', state: 'RUNNING' }]);
     (executeStatement as any).mockResolvedValue({ columns: ['id'], rows: [[1]], rowCount: 1, executionMs: 1, truncated: false });
     const res = await POST(postReq({ lakehouseId: LH, container: CONTAINER, tablePath: TABLE, version: 1, action: 'preview' }));
     expect(res.status).toBe(200);
@@ -344,7 +344,7 @@ describe('/api/lakehouse/history — item form and storage-form access', () => {
     process.env.LOOM_CLOUD = 'gcc-high';
     (getSession as any).mockReturnValue(MEMBER);
     (databricksConfigGate as any).mockReturnValue(null);
-    (listWarehouses as any).mockResolvedValue([{ id: 'wh1', name: 'w', state: 'RUNNING' }]);
+    (listWarehouses as any).mockResolvedValue([{ id: 'wh1', name: 'loom-default', state: 'RUNNING' }]);
     (executeStatement as any).mockResolvedValue({ columns: ['id'], rows: [[1]], rowCount: 1, executionMs: 1, truncated: false });
     const res = await POST(postReq({ lakehouseId: LH, container: CONTAINER, tablePath: TABLE, version: 1, action: 'preview' }));
     expect(res.status).toBe(200);
@@ -373,7 +373,7 @@ describe('/api/lakehouse/history — item form and storage-form access', () => {
   it('POST refuses the storage form for a caller who is not a tenant admin', async () => {
     (getSession as any).mockReturnValue(MEMBER);
     (databricksConfigGate as any).mockReturnValue(null);
-    (listWarehouses as any).mockResolvedValue([{ id: 'wh1', name: 'w', state: 'RUNNING' }]);
+    (listWarehouses as any).mockResolvedValue([{ id: 'wh1', name: 'loom-default', state: 'RUNNING' }]);
     const res = await POST(postReq({ container: 'bronze', tablePath: 'Tables/x', version: 0, action: 'preview' }));
     expect(res.status).toBe(403);
     expect((executeStatement as any).mock.calls).toEqual([]);
@@ -384,7 +384,7 @@ describe('/api/lakehouse/history POST — the statement names exactly the checke
   function ready() {
     (getSession as any).mockReturnValue(MEMBER);
     (databricksConfigGate as any).mockReturnValue(null);
-    (listWarehouses as any).mockResolvedValue([{ id: 'wh1', name: 'w', state: 'RUNNING' }]);
+    (listWarehouses as any).mockResolvedValue([{ id: 'wh1', name: 'loom-default', state: 'RUNNING' }]);
     (executeStatement as any).mockResolvedValue({ columns: ['id'], rows: [[1]], rowCount: 1, executionMs: 1, truncated: false });
   }
 
@@ -478,7 +478,7 @@ describe('/api/lakehouse/history — the request is confined to the bound contai
   it('POST preview answers 403 for another container and runs nothing', async () => {
     (getSession as any).mockReturnValue(MEMBER);
     (databricksConfigGate as any).mockReturnValue(null);
-    (listWarehouses as any).mockResolvedValue([{ id: 'wh1', name: 'w', state: 'RUNNING' }]);
+    (listWarehouses as any).mockResolvedValue([{ id: 'wh1', name: 'loom-default', state: 'RUNNING' }]);
     (executeStatement as any).mockResolvedValue({ columns: ['id'], rows: [[1]], rowCount: 1, executionMs: 1, truncated: false });
     const res = await POST(postReq({ lakehouseId: LH, container: 'bronze', tablePath: TABLE, version: 1, action: 'preview' }));
     expect(res.status).toBe(403);
@@ -535,7 +535,7 @@ describe("/api/lakehouse/history — reads and writes the item's bound storage a
   it('POST names the bound account in the time-travel statement', async () => {
     (getSession as any).mockReturnValue(MEMBER);
     (databricksConfigGate as any).mockReturnValue(null);
-    (listWarehouses as any).mockResolvedValue([{ id: 'wh1', name: 'w', state: 'RUNNING' }]);
+    (listWarehouses as any).mockResolvedValue([{ id: 'wh1', name: 'loom-default', state: 'RUNNING' }]);
     (executeStatement as any).mockResolvedValue({ columns: ['id'], rows: [[1]], rowCount: 1, executionMs: 1, truncated: false });
     const res = await POST(postReq({ lakehouseId: LH, container: CONTAINER, tablePath: TABLE, version: 2, action: 'preview' }));
     expect(res.status).toBe(200);

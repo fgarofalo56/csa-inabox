@@ -1,16 +1,7 @@
 /**
- * Foundry dataset editor: what a caller without access to the dataset item sees.
- *
- * The dataset routes answer 404 with `dataset_item_not_found` when the caller
- * cannot read a dataset item with this id (item-to-asset mapping pending,
- * #4826). The editor shows an explanation with the issue link, not a bare
- * error; any other failure keeps the ordinary error bar.
- *
- * Each test names the change that turns it red:
- *   - the notice and its link render for the code: the editor showing the raw
- *     404 text instead, or the code constant drifting from the route's (the
- *     response here is built from the ROUTE's constant).
- *   - another 404 keeps the error bar: every failure turned into the notice.
+ * What the dataset editor shows to someone who cannot read the dataset item.
+ * Breaks if the editor shows the raw 404 text for the code, or the notice for any
+ * other failure.
  */
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -41,12 +32,10 @@ async function open() {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe('DatasetEditor — dataset item access', () => {
-  it('explains the pending item-to-asset mapping, with the issue link', async () => {
+  it('says that the asset opens through its dataset item', async () => {
     installFetch({ status: 404, body: { ok: false, code: DATASET_ITEM_NOT_FOUND, error: 'No dataset item you can read has this id.' } });
     await open();
     expect(await screen.findByText('This data asset opens through a Loom dataset item', {}, { timeout: 5000 })).toBeInTheDocument();
-    const link = screen.getByRole('link', { name: 'issue #4826' });
-    expect(link.getAttribute('href')).toBe('https://github.com/fgarofalo56/csa-inabox/issues/4826');
     expect(screen.queryByText('No dataset item you can read has this id.')).toBeNull();
   });
 

@@ -102,8 +102,16 @@ describe('ml-model: no recorded modelName => display name is never a delete targ
     expect(rows(out)[0].result).toBe('skipped');
   });
   it('POSITIVE', async () => {
-    await cascade(mk('ml-model', prov({ modelName: 'ws1_churn' }), 'item-1', 'churn'));
+    const both = ['dbx-model:ws1_churn', 'dbx-endpoint:ws1_churn'];
+    await cascade(mk('ml-model', { ...prov({ modelName: 'ws1_churn' }), sharedObjectsCreated: both }, 'item-1', 'churn'));
     expect(deleteRegisteredModel).toHaveBeenCalledWith('ws1_churn');
+    expect(deleteServingEndpoint).toHaveBeenCalledWith('ws1_churn');
+  });
+  it('NEGATIVE: a named model or endpoint without a record that the item created it is retained', async () => {
+    const out = await cascade(mk('ml-model', { ...prov({ modelName: 'ws1_churn' }), sharedObjectsCreated: ['dbx-model:other'] }, 'item-1', 'churn'));
+    expect(deleteRegisteredModel).not.toHaveBeenCalled();
+    expect(deleteServingEndpoint).not.toHaveBeenCalled();
+    expect(rows(out).map((x) => x.result)).toEqual(['skipped', 'skipped']);
   });
 });
 

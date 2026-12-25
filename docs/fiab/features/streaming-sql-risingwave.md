@@ -62,6 +62,22 @@ disconnected in an air-gapped enclave.
 The container has **internal ingress**. The Console BFF is the sole door, and
 every statement flows through the audited routes.
 
+## Who can use a view, source or sink
+
+All items share one engine. A query needs read access to the streaming SQL item
+you work in, and a change needs edit access.
+
+Each view, source and sink belongs to the item that created it. To read one, in
+a query or as the input of a new view or sink, you need access to that item. To
+drop a view you need edit access to it. A new object cannot take a name that is
+in use. A sink writes only to a folder of a lakehouse you can edit.
+
+A query is a plain `SELECT` over your own sources and views. It can use `WITH`,
+joins, `TUMBLE` and `HOP` windows, and the standard functions for totals, dates,
+text, numbers, JSON and arrays. A view is made with one
+`CREATE MATERIALIZED VIEW ... AS SELECT` and removed with one
+`DROP MATERIALIZED VIEW`. Other statements need a tenant admin.
+
 ## Deployment (default ON) and honest gates
 
 **`LOOM_RISINGWAVE_URL` is set by the deployment itself.** Since 2026-07-28

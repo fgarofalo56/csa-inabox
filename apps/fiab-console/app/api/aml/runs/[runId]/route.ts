@@ -10,6 +10,7 @@
  */
 import { NextResponse } from 'next/server';
 import { withSession } from '@/lib/api/route-toolkit';
+import { denyMlObject, mlWorkItem, recordMlObject } from '@/lib/api/ml-object-access';
 import {
   deleteRun, restoreRun, setRunTag, cloneRun,
   MlflowNotConfiguredError, MlflowError,
@@ -18,11 +19,15 @@ import {
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export const POST = withSession<{ runId: string }>(async (req, { params }) => {
+export const POST = withSession<{ runId: string }>(async (req, { session, params }) => {
   const runId = decodeURIComponent(params.runId);
   const body = await req.json().catch(() => ({}));
   const action = String(body?.action || '');
   try {
+    if (['delete', 'restore', 'archive'].includes(action)) {
+      const denied = await denyMlObject(session, 'aml-job', runId);
+      if (denied) return denied;
+    }
     if (action === 'delete') { await deleteRun(runId); return NextResponse.json({ ok: true, message: `Run ${runId} deleted.` }); }
     if (action === 'restore') { await restoreRun(runId); return NextResponse.json({ ok: true, message: `Run ${runId} restored.` }); }
     if (action === 'archive') {
@@ -30,7 +35,13 @@ export const POST = withSession<{ runId: string }>(async (req, { params }) => {
       await deleteRun(runId);
       return NextResponse.json({ ok: true, message: `Run ${runId} archived.` });
     }
-    if (action === 'clone') { const run = await cloneRun(runId); return NextResponse.json({ ok: true, run, message: `Cloned to run ${run.runId}.` }); }
+    if (action === 'clone') {
+      const work = await mlWorkItem(req, session);
+      if ('denied' in work) return work.denied;
+      const run = await cloneRun(runId);
+      await recordMlObject(work.item, 'aml-job', run.runId);
+      return NextResponse.json({ ok: true, run, message: `Cloned to run ${run.runId}.` });
+    }
     return NextResponse.json({ ok: false, error: `unknown action "${action}"` }, { status: 400 });
   } catch (e: any) {
     if (e instanceof MlflowNotConfiguredError) return NextResponse.json({ ok: true, configured: false, hint: e.hint, missing: e.missing });

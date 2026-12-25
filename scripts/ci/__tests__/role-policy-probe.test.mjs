@@ -275,7 +275,7 @@ test('every access request is sent as the non-admin with random names; no gap is
   const declared = ACCESS_UNMEASURED.length + 1 + lookups.length + PG_UNMEASURED.length
     + RESOURCE_UNMEASURED.length + SHARED_UNMEASURED.length;
   assert.equal(result.rows.filter((r) => r.declared).length, declared);
-  assert.equal(declared, 347);
+  assert.equal(declared, 409);
   assert.ok(summaryTable(result).includes(`${declared} unmeasured (${declared} of them declared gaps)`));
   assert.equal(accessPath({ route: 'ai-search/indexes', query: { service: 'PROBE' } }, 'n1'), '/api/ai-search/indexes?service=n1');
 });
@@ -527,16 +527,16 @@ test('the shared-service lists are the handlers of the named routes', () => {
   const under = listAccessHandlers().filter((h) => SHARED_ROUTES.includes(h.route));
   // Red when a route is dropped from the list, or a handler has no request and no gap.
   assert.deepEqual(under.map(access).sort(), [...SHARED_REQUESTS, ...SHARED_UNMEASURED].map(access).sort());
-  assert.equal(SHARED_ROUTES.length, 124);
-  assert.equal(new Set(SHARED_ROUTES).size, 124);
-  assert.equal(SHARED_REQUESTS.length, 118);
-  assert.equal(SHARED_UNMEASURED.length, 123);
+  assert.equal(SHARED_ROUTES.length, 170);
+  assert.equal(new Set(SHARED_ROUTES).size, 170);
+  assert.equal(SHARED_REQUESTS.length, 142);
+  assert.equal(SHARED_UNMEASURED.length, 170);
   for (const g of SHARED_UNMEASURED) assert.ok(g.reason, access(g));
 });
 
 test('every route that imports a shared-service access rule is listed', () => {
   const rule = new RegExp("from '@/lib/(api/(apim-access|messaging-entity-access|synapse-access|marketplace-access|deployment-scope"
-    + "|page-item-access|recorded-object-access|serving-endpoint-access|compute-instance-access|stream-analytics-access|apim-call-access)|scheduler/schedule-access|azure/created-objects)'");
+    + "|page-item-access|recorded-object-access|serving-endpoint-access|compute-instance-access|stream-analytics-access|apim-call-access|ml-object-access|dq-access|streaming-sql-access)|scheduler/schedule-access|azure/created-objects)'");
   const importers = readdirSync(API, { recursive: true, withFileTypes: true })
     .filter((e) => e.isFile() && e.name === 'route.ts')
     .filter((e) => rule.test(readFileSync(join(e.parentPath, e.name), 'utf8')))
@@ -563,9 +563,10 @@ test('the open item goes in x-loom-item with a random id, only where the rule re
     'POST /api/synapse/linkedservices/test linked-service',
     'POST /api/synapse/notebooks/X/run-cell notebook',
     'POST /api/items/synapse-spark-pool/X/submit synapse-spark-pool',
+    'POST /api/items/ml-experiment/submit ml-experiment',
   ]);
   for (const c of named) assert.match(c.item, /^[a-z-]+\/role-policy-probe-[0-9a-f]{8}$/);
-  assert.equal(new Set(named.map((c) => c.item.split('/')[1])).size, 3);
+  assert.equal(new Set(named.map((c) => c.item.split('/')[1])).size, 4);
 });
 
 test('a Synapse object is named without a dash, which its handlers answer 400 to', () => {
@@ -583,7 +584,7 @@ test('a missing setting is unmeasured where it can answer before the rule, and a
     return [row.verdict, row.declared];
   };
   const early = SHARED_REQUESTS.filter((q) => q.gated);
-  assert.equal(early.length, 17);
+  assert.equal(early.length, 23);
   for (const q of early) {
     for (const [status, body, want] of [
       [503, { ok: false, code: 'not_configured' }, 'UNMEASURED'],

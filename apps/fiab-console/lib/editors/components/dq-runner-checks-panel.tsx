@@ -39,8 +39,7 @@ interface Check {
 }
 interface Target {
   engine: Engine;
-  synapseServer?: string; databricksHost?: string; databricksHttpPath?: string;
-  catalog?: string; database?: string; duckdbPath?: string; fabricEndpoint?: string; schema?: string;
+  catalog?: string; database?: string; schema?: string;
 }
 interface CheckItem {
   checkId: string; table: string; status: 'pass' | 'fail' | 'error' | 'skipped';
@@ -166,22 +165,15 @@ export function DqRunnerChecksPanel({ id }: { id: string }) {
             </Dropdown>
           </Field>
           <Field label="Schema"><Input value={target.schema || ''} onChange={(_, d) => setTarget((p) => ({ ...p, schema: d.value }))} placeholder="analytics" /></Field>
-          {target.engine === 'synapse' && (<>
-            <Field label="Synapse server" hint="Blank = DBT_SYNAPSE_SERVER env"><Input value={target.synapseServer || ''} onChange={(_, d) => setTarget((p) => ({ ...p, synapseServer: d.value }))} /></Field>
-            <Field label="Database"><Input value={target.database || ''} onChange={(_, d) => setTarget((p) => ({ ...p, database: d.value }))} /></Field>
-          </>)}
-          {target.engine === 'databricks' && (<>
-            <Field label="Databricks host"><Input value={target.databricksHost || ''} onChange={(_, d) => setTarget((p) => ({ ...p, databricksHost: d.value }))} /></Field>
-            <Field label="HTTP path"><Input value={target.databricksHttpPath || ''} onChange={(_, d) => setTarget((p) => ({ ...p, databricksHttpPath: d.value }))} /></Field>
-            <Field label="Catalog"><Input value={target.catalog || ''} onChange={(_, d) => setTarget((p) => ({ ...p, catalog: d.value }))} /></Field>
-          </>)}
-          {target.engine === 'duckdb' && (
-            <Field label="DuckDB path" hint="Path under the mounted lake"><Input value={target.duckdbPath || ''} onChange={(_, d) => setTarget((p) => ({ ...p, duckdbPath: d.value }))} placeholder="loom.duckdb" /></Field>
-          )}
-          {target.engine === 'fabric' && (
-            <Field label="Fabric endpoint" hint="Opt-in only"><Input value={target.fabricEndpoint || ''} onChange={(_, d) => setTarget((p) => ({ ...p, fabricEndpoint: d.value }))} /></Field>
-          )}
+          {target.engine === 'databricks'
+            ? <Field label="Catalog"><Input value={target.catalog || ''} onChange={(_, d) => setTarget((p) => ({ ...p, catalog: d.value }))} placeholder="main" /></Field>
+            : target.engine !== 'duckdb' && (
+              <Field label="Database" hint={target.engine === 'synapse' ? 'Blank uses the dedicated SQL pool' : undefined}>
+                <Input value={target.database || ''} onChange={(_, d) => setTarget((p) => ({ ...p, database: d.value }))} />
+              </Field>
+            )}
         </div>
+        <Caption1 className={s.hint}>The checks read tables of an item you can open. DuckDB, Fabric and the shared dedicated pool need a tenant admin.</Caption1>
       </div>
 
       {/* Check builder */}

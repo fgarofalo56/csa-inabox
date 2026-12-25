@@ -13,25 +13,16 @@
  * when no workspace is bound or Delta Sharing is unavailable.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import { listCatalogs, deleteCatalog } from '@/lib/azure/unity-catalog-client';
-import { resolveShareHost, sharingErrorResponse } from '../_lib';
+import { requireTenantAdmin } from '@/lib/auth/feature-gate';
+import { SHARE_SUBSCRIPTIONS_ADMIN_ONLY } from '@/lib/api/databricks-access';
+import { isShareCatalog, resolveShareHost, sharingErrorResponse } from '../_lib';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-/** A catalog created from an inbound Delta Share carries either the explicit
- *  DELTASHARING_CATALOG type OR the provider_name/share_name pair the REST API
- *  returns. We check both so this works across workspace versions. */
-function isShareCatalog(c: any): boolean {
-  const type = String(c?.catalog_type || '').toUpperCase();
-  if (type.includes('DELTASHARING')) return true;
-  return !!(c?.provider_name || c?.share_name);
-}
-
-export async function GET(req: NextRequest) {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (req: NextRequest, { session: s }) => {
   try {
     const host = await resolveShareHost(req.nextUrl.searchParams.get('host'));
     const all = req.nextUrl.searchParams.get('all') === 'true';
@@ -49,7 +40,7 @@ export async function GET(req: NextRequest) {
   } catch (e) {
     return sharingErrorResponse(e);
   }
-}
+});
 
 /**
  * DELETE /api/marketplace/sharing/catalogs?name=<catalog>
@@ -57,9 +48,9 @@ export async function GET(req: NextRequest) {
  *   the workspace. No source data is touched (the share is a live pointer); this
  *   only removes the local mount so it stops appearing under "Subscribed shares".
  */
-export async function DELETE(req: NextRequest) {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const DELETE = withSession(async (req: NextRequest, { session: s }) => {
+  const denied = requireTenantAdmin(s, SHARE_SUBSCRIPTIONS_ADMIN_ONLY);
+  if (denied) return denied;
   const name = req.nextUrl.searchParams.get('name');
   if (!name) return NextResponse.json({ ok: false, error: 'name (catalog) is required' }, { status: 400 });
   try {
@@ -69,4 +60,4 @@ export async function DELETE(req: NextRequest) {
   } catch (e) {
     return sharingErrorResponse(e);
   }
-}
+});

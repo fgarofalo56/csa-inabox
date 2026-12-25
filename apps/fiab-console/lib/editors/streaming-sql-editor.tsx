@@ -41,6 +41,7 @@ import {
   Play20Regular, DataLine20Regular, Table20Regular, ArrowSync20Regular,
   Flow20Regular, CloudFlow20Regular,
 } from '@fluentui/react-icons';
+import { refusalText } from '@/lib/util/admin-refusal';
 import { clientFetch } from '@/lib/client-fetch';
 import { ItemEditorChrome } from './item-editor-chrome';
 import { EditorResultsSplit } from './components/editor-results-split';
@@ -190,7 +191,7 @@ export function StreamingSqlEditor({ item, id }: { item: FabricItemType; id: str
       const json = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string; command?: string };
       setDdlMsg(res.ok && json.ok
         ? { ok: true, text: `Materialized (${json.command || 'CREATE MATERIALIZED VIEW'}). RisingWave is now maintaining it incrementally.` }
-        : { ok: false, text: json.error || `HTTP ${res.status}` });
+        : { ok: false, text: refusalText(json, res.status) });
       if (res.ok && json.ok) void statusQ.refetch();
     } catch (e) {
       setDdlMsg({ ok: false, text: e instanceof Error ? e.message : String(e) });
@@ -205,7 +206,7 @@ export function StreamingSqlEditor({ item, id }: { item: FabricItemType; id: str
         body: JSON.stringify({ sql: previewSql, maxRows: 5000, itemId: id }),
       }, { timeoutHint: RISINGWAVE_TIMEOUT_HINT });
       const json = (await res.json().catch(() => ({}))) as QueryResponse;
-      setResult(res.ok && json.ok ? json : { ok: false, error: json.error || `HTTP ${res.status}` });
+      setResult(res.ok && json.ok ? json : { ok: false, error: refusalText(json, res.status) });
     } catch (e) {
       setResult({ ok: false, error: e instanceof Error ? e.message : String(e) });
     } finally { setBusy(false); }
@@ -219,7 +220,7 @@ export function StreamingSqlEditor({ item, id }: { item: FabricItemType; id: str
         body: JSON.stringify({ ...payload, itemId: id }),
       }, { timeoutHint: RISINGWAVE_TIMEOUT_HINT });
       const json = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
-      setDdlMsg(res.ok && json.ok ? { ok: true, text: `${label} created.` } : { ok: false, text: json.error || `HTTP ${res.status}` });
+      setDdlMsg(res.ok && json.ok ? { ok: true, text: `${label} created.` } : { ok: false, text: refusalText(json, res.status) });
       if (res.ok && json.ok) void statusQ.refetch();
     } catch (e) {
       setDdlMsg({ ok: false, text: e instanceof Error ? e.message : String(e) });

@@ -19,7 +19,7 @@
 
 import { LoomToolRegistry, type ToolDef } from '@/lib/azure/copilot-orchestrator';
 import { contextlessDatabaseRefusal } from '@/lib/azure/kql-workspace-db';
-import { ITEM_PARAM, kqlExecuteTool } from './data-service-tools';
+import { ITEM_PARAM, kqlExecuteTool, kqlLookupTool } from './data-service-tools';
 import {
   listDatabases,
   listTables,
@@ -76,13 +76,11 @@ export function buildKqlToolRegistry(): LoomToolRegistry {
       description:
         'List tables in an ADX database. Returns [{name, folder, docString}]. ' +
         'Use before kql_get_schema to confirm which tables exist.',
-      parameters: obj({ database: { ...S_STRING, description: 'ADX database name' } }, ['database']),
-      handler: async ({ database }: { database: string }) => {
+      parameters: obj({ database: { ...S_STRING, description: 'ADX database name' }, item: ITEM_PARAM }, ['database']),
+      handler: async (args: { database: string; item?: string }, ctx) => {
         const g = gate();
         if (g) return { gated: true, missing: g.missing };
-        const refused = contextlessDatabaseRefusal(database);
-        if (refused) return { ok: false, error: refused };
-        return listTables(String(database));
+        return kqlLookupTool(args, ctx, listTables);
       },
     },
     {
@@ -92,13 +90,11 @@ export function buildKqlToolRegistry(): LoomToolRegistry {
         'Get the full schema for an ADX database as JSON (tables, columns, column types). ' +
         'ALWAYS call this before generating any KQL so column names are real and correct. ' +
         'Returns the parsed schema from `.show database <db> schema as json`.',
-      parameters: obj({ database: { ...S_STRING, description: 'ADX database name' } }, ['database']),
-      handler: async ({ database }: { database: string }) => {
+      parameters: obj({ database: { ...S_STRING, description: 'ADX database name' }, item: ITEM_PARAM }, ['database']),
+      handler: async (args: { database: string; item?: string }, ctx) => {
         const g = gate();
         if (g) return { gated: true, missing: g.missing };
-        const refused = contextlessDatabaseRefusal(database);
-        if (refused) return { ok: false, error: refused };
-        return getDatabaseSchemaJson(String(database));
+        return kqlLookupTool(args, ctx, getDatabaseSchemaJson);
       },
     },
     {

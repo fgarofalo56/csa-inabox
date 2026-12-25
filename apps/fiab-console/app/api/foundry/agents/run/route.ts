@@ -21,6 +21,7 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { tenantScopeId } from '@/lib/auth/session';
+import { authorizeWorkspace } from '@/lib/auth/workspace-guard';
 import { withSession } from '@/lib/api/route-toolkit';
 import { FoundryAgentError } from '@/lib/azure/foundry-agent-client';
 import {
@@ -107,6 +108,12 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
   const model = typeof body?.model === 'string' ? body.model : undefined;
   if (!agent) return NextResponse.json({ ok: false, error: 'agent (agent name) required' }, { status: 400 });
   if (!question) return NextResponse.json({ ok: false, error: 'question required' }, { status: 400 });
+  // The agent's shared memory belongs to a workspace, so naming one needs a role in it.
+  const workspaceId = typeof body?.workspaceId === 'string' ? body.workspaceId.trim() : '';
+  if (workspaceId) {
+    const denied = await authorizeWorkspace(session, workspaceId, { allowReadRoles: true });
+    if (denied) return denied;
+  }
 
   try {
     // ── Durable memory injection (AIF-14) ──────────────────────────────────
@@ -124,7 +131,7 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
     const memActor: AgentMemoryActor = {
       userOid,
       tenantId: tenantScopeId(session),
-      workspaceId: typeof body?.workspaceId === 'string' ? body.workspaceId.trim() : '',
+      workspaceId,
     };
     const actorUpn = session.claims.upn || session.claims.email || userOid;
     if (memoryEnabled()) {

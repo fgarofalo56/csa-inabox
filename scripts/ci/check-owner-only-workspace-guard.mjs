@@ -275,6 +275,10 @@ const TOUCH_EXEMPT = new Map([
   // LIST shows is a separate question, not opened here.
   ['apps/fiab-console/app/api/onelake/recycle/route.ts',
    "#4692: POST/DELETE now thread `{ session }` to the canonical-ladder-backed restore/purge; the baselined occurrence is the GET list filter's owner-only cache, untouched — widening the LIST surface is a separate, undecided question"],
+  // The model item functions of this file use resolveItemAccessByOid. The one
+  // baselined occurrence is `loadModelItem`, which only the report routes call.
+  ['apps/fiab-console/lib/azure/model-binding.ts',
+   'the baselined occurrence is loadModelItem, the item lookup of the report routes; opening those to shared readers and editors is a separate change with its own tests'],
 ]);
 
 /** Owner-partition point read: `.item(<x>, <oid-ish>)` on a workspaces handle. */

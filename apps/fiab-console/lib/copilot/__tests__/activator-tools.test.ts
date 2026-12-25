@@ -24,6 +24,8 @@ vi.mock('@azure/identity', () => {
 /** The activator the rule belongs to — resolved WRITE-scoped by the tool before
  *  it provisions anything (PR #3693 review B2). */
 const ACTIVATOR = { id: 'act-1', workspaceId: 'ws-1', itemType: 'activator', displayName: 'security-reflex' };
+vi.mock('@/lib/auth/load-domains', () => ({ loadTenantDomains: async () => [] }));
+vi.mock('@/lib/azure/created-objects', async (orig) => ({ ...(await orig<object>()), itemsRecordingAny: async () => [] }));
 vi.mock('@/app/api/items/_lib/item-crud', () => ({
   loadOwnedItem: vi.fn(async (id: string, itemType: string) =>
     (id === ACTIVATOR.id && itemType === 'activator' ? ACTIVATOR : null)),
@@ -210,5 +212,7 @@ describe('activator_list_rules', () => {
     expect(Array.isArray(out)).toBe(true);
     expect(out[0].name).toBe('r1');
     expect(out[0].enabled).toBe(true);
+    // No item records the rule. Breaks when its query is given anyway.
+    expect(out[0].query).toBeUndefined();
   });
 });

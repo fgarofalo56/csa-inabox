@@ -2008,6 +2008,10 @@ const META = {
  * PR may modify a baselined file WITHOUT fixing its sites.
  */
 export const TOUCH_EXEMPT = new Map([
+  [
+    'apps/fiab-console/lib/editors/components/predict-wizard.tsx',
+    'shows the reason of a refusal; the input and output path fields need the lake picker and are unchanged here',
+  ],
   // Two pipeline and Spark surfaces: touched only to send the open item with
   // each request and to show the reason of a refusal. No input changed.
   [

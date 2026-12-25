@@ -14,18 +14,8 @@
  * `COPY INTO` data-ingestion statement.
  *   https://learn.microsoft.com/sql/t-sql/statements/copy-into-transact-sql?view=azure-sqldw-latest
  *
- * SECURITY — GHSA-v2g8-gp3r-rg4r. Both handlers ran under `withSession`, which
- * resolves a session and authorizes nobody against `[id]` — the id was not read
- * at all. POST then wrote rows into a CALLER-NAMED `targetSchema.targetTable` in
- * the ONE shared Synapse dedicated pool, as the Console UAMI.
- *
- * Layer 1 now authorizes the caller against the warehouse item: WRITE-scoped on
- * POST (it loads data), read-scoped on the GET source picker. Per
- * `_lib/synapse-item-scope.ts` the shared pool has no item→table ownership, so
- * the target table is still caller-named — a FLOOR, not a BOUND. The SOURCE side
- * was already bounded to the deployment lake by `isKnownContainer`, but the PATH
- * within it stays caller-chosen; that residual is in the ledger alongside the
- * eventhouse continuous-export one it matches.
+ * Access: write access to the warehouse item to load, read access to list the
+ * folders of the source.
  */
 
 import { trimSlashes } from '@/lib/util/trim';
@@ -105,7 +95,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   const tgtSchema = safeIdent(body?.targetSchema ?? 'dbo');
   const tgtTable = safeIdent(body?.targetTable);
   const container = String(body?.container || '');
-  const sourcePath = cleanTablePath(String(body?.sourcePath || '')) ?? '';
+  const wantedPath = trimSlashes(String(body?.sourcePath || '').trim());
+  const sourcePath = cleanTablePath(wantedPath) ?? '';
   const fileType = String(body?.fileType || 'CSV').toUpperCase();
   const encoding = String(body?.encoding || 'UTF8').toUpperCase();
   const firstRow = Number.isInteger(Number(body?.firstRow)) ? Math.max(1, Number(body.firstRow)) : 1;
@@ -114,6 +105,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
 
   if (!tgtSchema || !tgtTable) return apiError('targetSchema and targetTable are required', 400);
   if (!isKnownContainer(container)) return apiError(`unknown container: ${container}`, 404);
+  // Only an empty path means the whole container.
+  if (wantedPath && !sourcePath) return apiError('sourcePath cannot contain "..", a backtick or a control character', 400);
   if (!FILE_TYPES.has(fileType)) return apiError(`fileType must be one of ${[...FILE_TYPES].join(', ')}`, 400);
   if (!ENCODINGS.has(encoding)) return apiError('encoding must be UTF8 or UTF16', 400);
 

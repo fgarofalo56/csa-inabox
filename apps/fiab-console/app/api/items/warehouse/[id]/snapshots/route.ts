@@ -17,19 +17,17 @@
  */
 
 import { NextRequest } from 'next/server';
-import { getSession } from '@/lib/auth/session';
-import { apiOk, apiError, apiServerError, apiUnauthorized } from '@/lib/api/respond';
-import { databricksConfigGate, listWarehouses, executeStatement } from '@/lib/azure/databricks-client';
-import { getAccountName } from '@/lib/azure/adls-client';
-import { toAbfss } from '@/lib/azure/delta-source-uri';
+import { apiOk, apiError, apiServerError } from '@/lib/api/respond';
+import { usableWarehouse } from '@/lib/api/databricks-access';
+import { databricksConfigGate, executeStatement } from '@/lib/azure/databricks-client';
+import { admitLakePath } from '@/lib/api/dq-access';
 import { listDeltaVersions, listDeltaCheckpoints, cleanTablePath, isKnownContainer } from '@/lib/azure/delta-history';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET(req: NextRequest) {
-  const session = getSession();
-  if (!session) return apiUnauthorized();
+export const GET = withSession(async (req: NextRequest, { session }) => {
 
   const container = req.nextUrl.searchParams.get('container') || '';
   const tablePath = cleanTablePath(req.nextUrl.searchParams.get('tablePath') || '');
@@ -37,11 +35,13 @@ export async function GET(req: NextRequest) {
   if (!isKnownContainer(container)) return apiError(`unknown container: ${container}`, 404);
 
   try {
+    const table = await admitLakePath(session, container, tablePath);
+    if (table.denied) return table.denied;
     const [versions, checkpoints] = await Promise.all([
-      listDeltaVersions(container, tablePath),
-      listDeltaCheckpoints(container, tablePath).catch(() => []),
+      listDeltaVersions(container, table.at.path),
+      listDeltaCheckpoints(container, table.at.path).catch(() => []),
     ]);
-    return apiOk({ container, table: tablePath, versions, checkpoints });
+    return apiOk({ container, table: table.at.path, versions, checkpoints });
   } catch (e: any) {
     if (e?.statusCode === 404) {
       return apiError(
@@ -51,11 +51,9 @@ export async function GET(req: NextRequest) {
     }
     return apiServerError(e, 'Failed to list snapshots', 'list_failed');
   }
-}
+});
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return apiUnauthorized();
+export const POST = withSession(async (req: NextRequest, { session }) => {
 
   const body = await req.json().catch(() => ({}));
   const container = String(body?.container || '');
@@ -72,6 +70,10 @@ export async function POST(req: NextRequest) {
     ? cleanTablePath(String(body.targetPath))
     : `${tablePath}_snapshot_${new Date().toISOString().replace(/[^0-9]/g, '').slice(0, 14)}`;
   if (!targetPath) return apiError('invalid targetPath', 400);
+  const source = await admitLakePath(session, container, tablePath);
+  if (source.denied) return source.denied;
+  const target = await admitLakePath(session, container, targetPath, true);
+  if (target.denied) return target.denied;
 
   const gate = databricksConfigGate();
   if (gate) {
@@ -81,27 +83,23 @@ export async function POST(req: NextRequest) {
     );
   }
   let warehouseId: string;
-  let account: string;
   try {
-    const warehouses = await listWarehouses();
-    const wh = warehouses.find((w) => w.state === 'RUNNING') || warehouses[0];
+    const wh = await usableWarehouse(session);
     if (!wh) return apiError('Databricks has no SQL Warehouse to create the snapshot. Create one (Compute → SQL Warehouses).', 503, { gated: true, code: 'no_warehouse' });
+    if (wh.denied) return wh.denied;
     warehouseId = wh.id;
-    account = getAccountName();
   } catch (e) {
-    return apiServerError(e, 'Failed to resolve Databricks warehouse / storage account', 'setup_failed');
+    return apiServerError(e, 'Failed to resolve a Databricks warehouse', 'setup_failed');
   }
 
-  const srcUri = toAbfss({ account, container, path: tablePath }).replace(/`/g, '');
-  const tgtUri = toAbfss({ account, container, path: targetPath }).replace(/`/g, '');
   const asOf = version !== undefined ? ` VERSION AS OF ${version}` : '';
-  const sql = `CREATE TABLE delta.\`${tgtUri}\` SHALLOW CLONE delta.\`${srcUri}\`${asOf}`;
+  const sql = `CREATE TABLE delta.\`${target.at.abfss}\` SHALLOW CLONE delta.\`${source.at.abfss}\`${asOf}`;
   try {
     const result = await executeStatement(warehouseId, sql);
     return apiOk({
-      container, source: tablePath, snapshot: targetPath, version: version ?? null, sql, result,
+      container, source: source.at.path, snapshot: target.at.path, version: version ?? null, sql, result,
     });
   } catch (e) {
     return apiServerError(e, 'Snapshot creation failed', 'snapshot_failed');
   }
-}
+});

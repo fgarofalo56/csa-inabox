@@ -13,13 +13,15 @@
  *     body { action:'run', spec, limit? }
  *        → { ok, sql, columns, rows, rowCount, executionMs }  (Synapse Dedicated)
  *        → { ok:false, gated:true, error } when Synapse isn't configured (honest gate)
+ *        The pool is shared by every workspace, so this needs the Scale role.
  *
  * No new Azure resource — reuses the Synapse Dedicated pool the warehouse item
  * already provisions (LOOM_SYNAPSE_WORKSPACE + LOOM_SYNAPSE_DEDICATED_POOL).
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { denyIfNoDlzAccess } from '@/lib/auth/dlz-gate';
+import { requireTenantAdmin } from '@/lib/auth/feature-gate';
 import { executeQuery, dedicatedTarget } from '@/lib/azure/synapse-sql-client';
 import {
   MetricBuildError,
@@ -27,6 +29,7 @@ import {
   type MetricViewSpec, type MetricDimension, type MetricMeasure,
   type MetricAggregation, METRIC_AGGREGATIONS,
 } from '@/lib/sql/metric-view-builders';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -62,9 +65,7 @@ function synapseGate(): string | null {
   return null;
 }
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession(async (req: NextRequest, { session }) => {
 
   let body: any;
   try { body = await req.json(); } catch { return NextResponse.json({ ok: false, error: 'invalid JSON body' }, { status: 400 }); }
@@ -88,6 +89,12 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === 'run') {
+      // Its source and expressions can name any table of the shared pool, and no item owns one there.
+      const denied = requireTenantAdmin(session, {
+        reason: 'Running a metric view here reads the dedicated SQL pool that every workspace shares, so it needs the Scale role.',
+        remediation: 'Compile it and run the SQL from an item of your own, or ask a tenant admin.',
+      });
+      if (denied && await denyIfNoDlzAccess(session, 'scaling')) return denied;
       const gate = synapseGate();
       if (gate) return NextResponse.json({ ok: false, gated: true, error: gate }, { status: 200 });
       const limit = Number.isInteger(body?.limit) && body.limit > 0 ? Math.min(body.limit, 1000) : 200;
@@ -103,4 +110,4 @@ export async function POST(req: NextRequest) {
     const status = e instanceof MetricBuildError ? 400 : (e?.status || 502);
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status });
   }
-}
+});

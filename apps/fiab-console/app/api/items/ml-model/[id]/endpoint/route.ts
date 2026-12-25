@@ -48,7 +48,7 @@ export const GET = withSession<{ id: string }>(async (_req: NextRequest, { sessi
   const { id } = params;
   let binding;
   try {
-    binding = await resolveModelBinding(id, ML_MODEL_ITEM_TYPE, session.claims.oid);
+    binding = await resolveModelBinding(id, ML_MODEL_ITEM_TYPE, session, 'read');
   } catch (e) {
     const { status, body } = modelBindingErrorResponse(e);
     return NextResponse.json(body, { status });
@@ -70,7 +70,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
   const { id } = params;
   let binding;
   try {
-    binding = await resolveModelBinding(id, ML_MODEL_ITEM_TYPE, session.claims.oid);
+    binding = await resolveModelBinding(id, ML_MODEL_ITEM_TYPE, session, 'write');
   } catch (e) {
     const { status, body } = modelBindingErrorResponse(e);
     return NextResponse.json(body, { status });
@@ -114,7 +114,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
 export const PATCH = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
   const { id } = params;
   let binding;
-  try { binding = await resolveModelBinding(id, ML_MODEL_ITEM_TYPE, session.claims.oid); }
+  try { binding = await resolveModelBinding(id, ML_MODEL_ITEM_TYPE, session, 'write'); }
   catch (e) { const { status, body } = modelBindingErrorResponse(e); return NextResponse.json(body, { status }); }
   try {
     const body = await req.json().catch(() => ({}));
@@ -133,7 +133,7 @@ export const PATCH = withSession<{ id: string }>(async (req: NextRequest, { sess
 export const DELETE = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
   const { id } = params;
   let binding;
-  try { binding = await resolveModelBinding(id, ML_MODEL_ITEM_TYPE, session.claims.oid); }
+  try { binding = await resolveModelBinding(id, ML_MODEL_ITEM_TYPE, session, 'write'); }
   catch (e) { const { status, body } = modelBindingErrorResponse(e); return NextResponse.json(body, { status }); }
   const name = req.nextUrl.searchParams.get('endpoint');
   if (!name) return NextResponse.json({ ok: false, error: 'endpoint query param required' }, { status: 400 });

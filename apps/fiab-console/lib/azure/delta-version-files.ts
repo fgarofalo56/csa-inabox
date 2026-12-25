@@ -46,17 +46,7 @@ export function replayActiveFiles(commits: CommitFileActions[], targetVersion: n
   return Array.from(active);
 }
 
-/** Reject path traversal; trim slashes. Returns null if invalid. */
-export function cleanTablePath(p: string): string | null {
-  const raw = (p || '').trim();
-  let a = 0;
-  let b = raw.length;
-  while (a < b && raw.charCodeAt(a) === 47) a++;
-  while (b > a && raw.charCodeAt(b - 1) === 47) b--;
-  const t = raw.slice(a, b);
-  if (!t || t.includes('..')) return null;
-  return t;
-}
+export { cleanTablePath } from './delta-history';
 
 /** Read + parse every JSON commit file's add/remove actions for a table. */
 export async function readCommitActions(container: string, tablePath: string, cap = 2000): Promise<CommitFileActions[]> {

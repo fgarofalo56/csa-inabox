@@ -17,6 +17,7 @@
  */
 import { kqlEscapeDouble } from '@/lib/azure/kql-escape';
 import { armCountedFetch } from '@/lib/azure/arm-counted-fetch';
+import { armRequestUrlProblem } from '@/lib/azure/arm-request-guard';
 import {
   DefaultAzureCredential,
   ManagedIdentityCredential,
@@ -57,7 +58,7 @@ function foundryBase(): string {
   const sub = foundrySub();
   const rg = process.env.LOOM_FOUNDRY_RG || 'rg-csa-loom-admin-eastus2';
   const name = process.env.LOOM_FOUNDRY_NAME || 'aifoundry-csa-loom-eastus2';
-  return `${armBase()}/subscriptions/${sub}/resourceGroups/${rg}/providers/Microsoft.MachineLearningServices/workspaces/${name}`;
+  return `${armBase()}/subscriptions/${sub}/resourceGroups/${rg}/providers/Microsoft.MachineLearningServices/workspaces/${encodeURIComponent(name)}`;
 }
 
 export class FoundryError extends Error {
@@ -474,7 +475,7 @@ export async function setEndpointTraffic(endpointName: string, traffic: Record<s
   const armBody = { location, identity, properties: props };
   const res = await armFetch(path, { apiVersion: ML_API, method: 'PUT', body: JSON.stringify(armBody) });
   if (res.status === 202) return { id: '', name: endpointName, provisioningState: 'Updating', traffic };
-  const j = await readJson<any>(res);
+  const j = await readJsonOrThrow<any>(res);
   return shapeEndpoint(j);
 }
 
@@ -644,10 +645,7 @@ async function amlDataPlaneFetch(
   segment: string,
   init: RequestInit = {},
 ): Promise<Response> {
-  // The data-plane region MUST match where the AML workspace actually lives —
-  // a mismatch makes the data plane 404 "workspace not found". Resolve it from
-  // the AML target env (LOOM_AML_REGION → LOOM_FOUNDRY_REGION → LOOM_LOCATION),
-  // never a hard-coded eastus2 default.
+  // The region must be the one of the AML workspace, or the data plane answers "workspace not found".
   const region =
     process.env.LOOM_AML_REGION ||
     process.env.LOOM_FOUNDRY_REGION ||
@@ -656,6 +654,8 @@ async function amlDataPlaneFetch(
   const token = await credential.getToken(ARM_SCOPE);
   if (!token?.token) throw new Error('Failed to acquire ARM token for AML data plane');
   const url = `https://${amlDataPlaneHost(region)}${segment.startsWith('/') ? segment : '/' + segment}`;
+  const problem = armRequestUrlProblem(url);
+  if (problem) throw new FoundryError(400, null, `Azure ML request refused: ${problem}.`);
   return armCountedFetch(url, {
     ...init,
     headers: {
@@ -708,7 +708,7 @@ export function hubName(): string {
   return process.env.LOOM_FOUNDRY_HUB_NAME || process.env.LOOM_FOUNDRY_NAME || 'aifoundry-csa-loom-eastus2';
 }
 function hubResourceId(): string {
-  return `/subscriptions/${sub()}/resourceGroups/${rg()}/providers/Microsoft.MachineLearningServices/workspaces/${hubName()}`;
+  return `/subscriptions/${sub()}/resourceGroups/${rg()}/providers/Microsoft.MachineLearningServices/workspaces/${encodeURIComponent(hubName())}`;
 }
 
 // ---------------- Projects (child of Hub) ----------------
@@ -930,7 +930,7 @@ export async function createPromptFlow(projectName: string, body: { flowName: st
     const t = await res.text();
     throw new FoundryError(res.status, t, `Prompt Flow create failed (${res.status}): ${t.slice(0, 240)}`);
   }
-  return await res.json();
+  return res.json().then((flow) => ({ ...flow, flowId: flow?.flowId || flow?.id }));
 }
 
 export async function deletePromptFlow(projectName: string, flowId: string): Promise<void> {
@@ -2218,7 +2218,7 @@ export async function updateAmlComputeScale(name: string, body: {
   if (res.status === 202) {
     return { ...(existing as any), provisioningState: 'Updating' };
   }
-  const j = await readJson<any>(res);
+  const j = await readJsonOrThrow<any>(res);
   return shapeCompute(j);
 }
 
@@ -2348,7 +2348,7 @@ export async function createDataAsset(name: string, body: {
     },
   };
   const res = await armFetch(path, { apiVersion: ML_API, method: 'PUT', body: JSON.stringify(armBody) });
-  const j = await readJson<any>(res);
+  const j = await readJsonOrThrow<any>(res);
   return j;
 }
 
@@ -2378,7 +2378,7 @@ export async function registerModelVersion(name: string, body: {
     },
   };
   const res = await armFetch(path, { apiVersion: ML_API, method: 'PUT', body: JSON.stringify(armBody) });
-  const j = await readJson<any>(res);
+  const j = await readJsonOrThrow<any>(res);
   return shapeModelVersion(j);
 }
 
@@ -2413,7 +2413,7 @@ export async function createOnlineEndpoint(name: string, opts: { authMode?: 'Key
   const path = `${workspaceArmBase(opts.workspaceName)}/onlineEndpoints/${encodeURIComponent(name)}`;
   const res = await armFetch(path, { apiVersion: ML_API, method: 'PUT', body: JSON.stringify(armBody) });
   if (res.status === 202) return { id: '', name, authMode: opts.authMode || 'Key', provisioningState: 'Creating' };
-  const j = await readJson<any>(res);
+  const j = await readJsonOrThrow<any>(res);
   return shapeEndpoint(j);
 }
 
@@ -2442,7 +2442,7 @@ export async function createOnlineDeployment(endpointName: string, deploymentNam
     { apiVersion: ML_API, method: 'PUT', body: JSON.stringify(armBody) },
   );
   if (res.status === 202) return { id: '', name: deploymentName, endpointName, model: body.modelId, instanceType: body.instanceType, provisioningState: 'Creating' };
-  const j = await readJson<any>(res);
+  const j = await readJsonOrThrow<any>(res);
   return shapeDeployment(j, endpointName);
 }
 
@@ -2458,7 +2458,7 @@ export async function submitCommandJob(body: {
   computeId?: string;          // azureml:<compute-name>
   codeId?: string;             // optional code asset
 }): Promise<FoundryJob> {
-  const name = `job-${Date.now().toString(36)}`;
+  const name = `job-${Date.now().toString(36)}-${crypto.randomUUID()}`;
   const path = `${workspaceArmBase()}/jobs/${encodeURIComponent(name)}`;
   const armBody = {
     properties: {
@@ -2472,7 +2472,7 @@ export async function submitCommandJob(body: {
     },
   };
   const res = await armFetch(path, { apiVersion: ML_API, method: 'PUT', body: JSON.stringify(armBody) });
-  const j = await readJson<any>(res);
+  const j = await readJsonOrThrow<any>(res);
   return shapeJob(j);
 }
 
@@ -2659,7 +2659,7 @@ export async function createNotebookSchedule(name: string, body: {
   };
   const res = await armFetch(`${amlScheduleArmBase(cfg)}/${encodeURIComponent(name)}`,
     { apiVersion: ML_API, method: 'PUT', body: JSON.stringify(armBody) });
-  const j = await readJson<any>(res);
+  const j = await readJsonOrThrow<any>(res);
   if (!j) throw new FoundryError(res.status, null, 'Schedule create returned no body');
   return shapeSchedule(j);
 }
@@ -2680,7 +2680,7 @@ export async function setScheduleEnabled(name: string, isEnabled: boolean): Prom
   const { provisioningState: _ps, ...mutable } = props;
   const armBody = { properties: { ...mutable, isEnabled } };
   const putRes = await armFetch(path, { apiVersion: ML_API, method: 'PUT', body: JSON.stringify(armBody) });
-  const j = await readJson<any>(putRes);
+  const j = await readJsonOrThrow<any>(putRes);
   return shapeSchedule(j || { ...existing, properties: { ...mutable, isEnabled } });
 }
 

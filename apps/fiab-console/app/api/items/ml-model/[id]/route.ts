@@ -14,8 +14,8 @@
  * Real AML REST via foundry-client (ARM model registry under the bound
  * workspace). No mocks.
  */
-import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { NextResponse } from 'next/server';
+import { withSession } from '@/lib/api/route-toolkit';
 import { getModel, listModelVersions, FoundryError } from '@/lib/azure/foundry-client';
 import {
   resolveModelBinding, modelBindingErrorResponse, ML_MODEL_ITEM_TYPE,
@@ -24,13 +24,11 @@ import {
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { id } = await ctx.params;
+export const GET = withSession<{ id: string }>(async (_req, { session, params }) => {
+  const { id } = params;
   let binding;
   try {
-    binding = await resolveModelBinding(id, ML_MODEL_ITEM_TYPE, session.claims.oid);
+    binding = await resolveModelBinding(id, ML_MODEL_ITEM_TYPE, session, 'read');
   } catch (e) {
     const { status, body } = modelBindingErrorResponse(e);
     return NextResponse.json(body, { status });
@@ -55,4 +53,4 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
     const status = e instanceof FoundryError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
   }
-}
+});

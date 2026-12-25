@@ -24,6 +24,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { clientFetch } from '@/lib/client-fetch';
+import { refusalText } from '@/lib/util/admin-refusal';
 import {
   Badge, Body1, Button, Caption1, Card, Dropdown, Field, Input, Option, Spinner,
   Subtitle2, Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow,
@@ -216,7 +217,7 @@ export function PredictWizard({ apiBase, modelName, workspaceName, versions, def
   const pollOnce = useCallback(async (runId: string): Promise<void> => {
     const r = await clientFetch(`${apiBase}/predict/status?runId=${encodeURIComponent(runId)}`);
     const j = await r.json();
-    if (!j.ok) { setRun((prev) => prev ? { ...prev, done: true, ok: false, errorText: j.error || `HTTP ${r.status}` } : prev); return; }
+    if (!j.ok) { setRun((prev) => prev ? { ...prev, done: true, ok: false, errorText: refusalText(j, r.status) } : prev); return; }
     const out = j.output;
     const terminal = out != null || TERMINAL_SYNAPSE.includes(String(j.status)) || TERMINAL_AML.includes(String(j.status));
     const nextRunId: string = j.runId || runId;
@@ -254,7 +255,7 @@ export function PredictWizard({ apiBase, modelName, workspaceName, versions, def
         }),
       });
       const j = await r.json();
-      if (!j.ok) { setSubmitError(j.hint ? `${j.error} — ${j.hint}` : (j.error || `HTTP ${r.status}`)); setSubmitting(false); return; }
+      if (!j.ok) { setSubmitError(j.hint ? `${j.error} — ${j.hint}` : refusalText(j, r.status)); setSubmitting(false); return; }
       setStep(4);
       setRun({ runId: j.runId, backend: j.backend, status: j.status, outputRef: j.outputRef, done: false });
       setSubmitting(false);

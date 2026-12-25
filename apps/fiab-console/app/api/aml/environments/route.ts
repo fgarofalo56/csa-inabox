@@ -27,6 +27,7 @@
  */
 import { NextResponse } from 'next/server';
 import { withSession } from '@/lib/api/route-toolkit';
+import { createMlObject, mlWorkItem, nameInUse } from '@/lib/api/ml-object-access';
 import { apiHonestGateError } from '@/lib/api/gate-envelope';
 import { authorizeItemWorkspace } from '@/lib/auth/workspace-guard';
 import { itemsContainer } from '@/lib/azure/cosmos-client';
@@ -45,6 +46,8 @@ export const dynamic = 'force-dynamic';
 // (now { ok:false, gated:true, gate:{ id:'svc-aml', … } } with the back-compat
 // error/missing mirrors). The AmlEnvError (real backend error) branch is intact.
 function fail(e: any) {
+  const taken = nameInUse(e);
+  if (taken) return taken;
   if (e instanceof AmlEnvNotConfiguredError) {
     return apiHonestGateError('svc-aml', { missing: e.missing, message: e.message });
   }
@@ -66,21 +69,23 @@ export const GET = withSession(async (req) => {
   } catch (e: any) { return fail(e); }
 });
 
-export const POST = withSession(async (req) => {
+export const POST = withSession(async (req, { session }) => {
   const body = await req.json().catch(() => ({}));
   const name = String(body?.name || '').trim();
   const image = String(body?.image || '').trim();
   if (!name) return NextResponse.json({ ok: false, error: 'name required' }, { status: 400 });
   if (!image) return NextResponse.json({ ok: false, error: 'image (base image) required' }, { status: 400 });
   try {
-    const environment = await createEnvironment({
+    const work = await mlWorkItem(req, session);
+    if ('denied' in work) return work.denied;
+    const environment = await createMlObject(session, work.item, 'aml-env', name, undefined, async () => !!(await getEnvironment(name)), () => createEnvironment({
       name,
       version: body?.version ? String(body.version) : undefined,
       image,
       description: body?.description ? String(body.description) : undefined,
       condaPackages: Array.isArray(body?.condaPackages) ? body.condaPackages.map(String) : undefined,
       pipPackages: Array.isArray(body?.pipPackages) ? body.pipPackages.map(String) : undefined,
-    });
+    }));
     return NextResponse.json({ ok: true, environment });
   } catch (e: any) { return fail(e); }
 });

@@ -1,6 +1,7 @@
 'use client';
 
 import { clientFetch } from '@/lib/client-fetch';
+import { refusalText } from '@/lib/util/admin-refusal';
 /**
  * v2.5 — Azure AI Foundry sub-editors
  *
@@ -41,6 +42,7 @@ import { DeltaPreviewGrid, type ColStat } from './components/delta-preview-grid'
 import { EmptyState } from '@/lib/components/empty-state';
 import { HonestGate } from '@/lib/components/shared/honest-gate';
 import { ItemEditorChrome } from './item-editor-chrome';
+import { NewItemCreateGate } from './new-item-gate';
 import { DATASET_ITEM_NOT_FOUND, DatasetItemMappingNotice } from './dataset-item-mapping-notice';
 import type { FabricItemType } from '@/lib/catalog/fabric-item-types';
 import type { RibbonTab } from '@/lib/components/ribbon';
@@ -499,9 +501,9 @@ export function PromptFlowEditor({ item, id }: { item: FabricItemType; id: strin
         body: JSON.stringify({ project, flowName: newFlowName, flowType: 'standard', flowDefinition: serializeFlowDag(dag) }),
       });
       const j = await r.json();
-      if (!j.ok) { setSaveMsg({ intent: 'error', text: j.error || `HTTP ${r.status}` }); }
+      if (!j.ok) { setSaveMsg({ intent: 'error', text: refusalText(j, r.status) }); }
       else {
-        setSaveMsg({ intent: 'success', text: `Created flow ${newFlowName} in Foundry.` });
+        setSaveMsg({ intent: j.warning ? 'info' : 'success', text: j.warning || `Created flow ${newFlowName} in Foundry.` });
         setDirty(false); reload();
         const fid = j.flow?.flowId || j.flow?.flowName || newFlowName;
         setSelected(fid);
@@ -519,7 +521,7 @@ export function PromptFlowEditor({ item, id }: { item: FabricItemType; id: strin
         body: JSON.stringify({ flowDefinition: serializeFlowDag(dag) }),
       });
       const j = await r.json();
-      if (!j.ok) { setSaveMsg({ intent: 'error', text: j.error || `HTTP ${r.status}` }); }
+      if (!j.ok) { setSaveMsg({ intent: 'error', text: refusalText(j, r.status) }); }
       else { setSaveMsg({ intent: 'success', text: 'flow.dag.yaml saved to Foundry.' }); setDirty(false); }
     } catch (e: any) { setSaveMsg({ intent: 'error', text: e?.message || String(e) }); }
     finally { setSaving(false); }
@@ -607,7 +609,7 @@ export function PromptFlowEditor({ item, id }: { item: FabricItemType; id: strin
       {(isNew || selected) && (
         <>
           <div className={s.toolbar}>
-            {isNew && (
+            {(isNew || project) && (
               <>
                 <Field label="New flow name">
                   <Input value={newFlowName} onChange={(_, d) => setNewFlowName(d.value)} placeholder="my-flow" />
@@ -3547,17 +3549,16 @@ export function DatasetEditor({ item, id }: { item: FabricItemType; id: string }
   const isNew = id === 'new' || id === 'create';
   const [project, setProject] = useState<string>('');
   const listUrl = `/api/items/dataset${project ? `?project=${encodeURIComponent(project)}` : ''}`;
-  const [list, reload] = useApi<{ assets: any[] }>(isNew ? listUrl : null, [project]);
   const [detail, reloadDetail] = useApi<{ asset: any; versions: any[] }>(isNew ? null : `/api/items/dataset/${encodeURIComponent(id)}${project ? `?project=${encodeURIComponent(project)}` : ''}`, [id, project]);
+  const unlinked = !!detail.data && detail.data.asset === null;
+  const [list, reload] = useApi<{ assets: any[] }>(unlinked ? listUrl : null, [project]);
 
   // Datasets live under the Foundry project; deep-link to the project's data
   // surface when scoped, otherwise to the hub-level data tab.
   const ribbon = useMemo(() => {
-    const portalUrl = project
-      ? `https://ai.azure.com/projects/${encodeURIComponent(project)}/data`
-      : 'https://ai.azure.com/data';
-    return buildBaseRibbon(isNew ? reload : reloadDetail, portalUrl);
-  }, [isNew, reload, reloadDetail, project]);
+    const portalUrl = project ? `https://ai.azure.com/projects/${encodeURIComponent(project)}/data` : 'https://ai.azure.com/data';
+    return buildBaseRibbon(unlinked ? reload : reloadDetail, portalUrl);
+  }, [unlinked, reload, reloadDetail, project]);
 
   const [typeFilter, setTypeFilter] = useState<string>('');
   const [form, setForm] = useState({ name: '', dataType: 'uri_folder', dataUri: '', version: '1', description: '' });
@@ -3576,12 +3577,13 @@ export function DatasetEditor({ item, id }: { item: FabricItemType; id: string }
       body: JSON.stringify({ ...form, project: project || undefined }),
     });
     const j = await r.json();
-    if (!j.ok) setMsg(j.error); else { setMsg('Created'); reload(); }
+    if (!j.ok) setMsg(refusalText(j, r.status)); else { setMsg('Created'); reloadDetail(); }
   };
 
   const filtered = (list.data?.assets || []).filter((a: any) => !typeFilter || a.dataType === typeFilter);
 
-  if (isNew) {
+  if (isNew) return <NewItemCreateGate item={item} createLabel="Create dataset" intro="A dataset item stands for one Azure ML data asset. Create the item, then pick a file or folder in the lake or a registered datastore, and create the asset from it." />;
+  if (unlinked) {
     return <Shell item={item} id={id} ribbon={ribbon}>
       <div className={s.pad}>
         <SectionHead icon={<Database20Regular />}>Foundry datasets</SectionHead>

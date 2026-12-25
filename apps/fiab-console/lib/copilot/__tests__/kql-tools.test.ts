@@ -9,6 +9,9 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
+vi.hoisted(() => { process.env.LOOM_TENANT_ADMIN_OID = 'admin'; });
+const ADMIN = { userOid: 'admin' } as any;
+
 vi.mock('@azure/identity', () => {
   class Cred { async getToken() { return { token: 'tk', expiresOnTimestamp: Date.now() + 3600_000 }; } }
   return { DefaultAzureCredential: Cred, ManagedIdentityCredential: Cred, ChainedTokenCredential: Cred };
@@ -66,13 +69,22 @@ describe('buildKqlToolRegistry', () => {
   });
 
   it('kql_list_tables passes the database through to listTables()', async () => {
-    await tool('kql_list_tables').handler({ database: 'mydb' }, {} as any);
+    await tool('kql_list_tables').handler({ database: 'mydb' }, ADMIN);
     expect(kusto.listTables).toHaveBeenCalledWith('mydb');
   });
 
   it('kql_get_schema calls getDatabaseSchemaJson(database)', async () => {
-    await tool('kql_get_schema').handler({ database: 'mydb' }, {} as any);
+    await tool('kql_get_schema').handler({ database: 'mydb' }, ADMIN);
     expect(kusto.getDatabaseSchemaJson).toHaveBeenCalledWith('mydb');
+  });
+
+  it.each(['kql_list_tables', 'kql_get_schema'])('%s needs a KQL item, except for a tenant admin', async (name) => {
+    // Breaking input: read the database for a user who names no item, or for nobody.
+    for (const ctx of [{ userOid: 'someone' }, {}] as any[]) {
+      expect(await tool(name).handler({ database: 'mydb' }, ctx)).toMatchObject({ ok: false, error: expect.any(String) });
+    }
+    expect(kusto.listTables).not.toHaveBeenCalled();
+    expect(kusto.getDatabaseSchemaJson).not.toHaveBeenCalled();
   });
 
   it('returns an honest { gated, missing } when the cluster URI is unset', async () => {

@@ -50,6 +50,9 @@ import {
   FoundryError,
   NotDeployedError,
 } from '@/lib/azure/foundry-client';
+import { mlRef } from '@/lib/api/ml-object-access';
+import { suffixedArtifactName } from '@/lib/azure/backing-name';
+import { itemRecords, loadOwner, recordCreatedObject } from '@/lib/azure/created-objects';
 import type { Provisioner, ProvisionResult } from './types';
 import { resolveInfraResidual } from './types';
 
@@ -148,13 +151,22 @@ export const promptFlowProvisioner: Provisioner = async (input): Promise<Provisi
   };
 
   // Idempotency: reuse an existing flow with the same name.
-  const flowName = input.displayName;
+  const owner = await loadOwner(input.cosmosItemId, input.workspaceId);
+  const isOwn = (flowId: string) => itemRecords(owner, mlRef('prompt-flow', flowId, project))
+    || (owner.state?.provisioning?.status === 'created' && owner.state.provisioning.resourceId === flowId);
+  // A flow of another item keeps its content: this one then gets a name of its own.
+  let flowName = input.displayName;
   let existingId: string | undefined;
   try {
     const flows = await listPromptFlows(project);
-    const match = flows.find(
-      (f) => (f.flowName || '').toLowerCase() === flowName.toLowerCase(),
-    );
+    const named = () => flows.find((f) => (f.flowName || '').toLowerCase() === flowName.toLowerCase());
+    let match = named();
+    if (match?.flowId && !isOwn(match.flowId)) {
+      flowName = suffixedArtifactName(flowName, input.cosmosItemId);
+      steps.push(`Loom has no record that this item created the prompt flow "${input.displayName}", so this one is named "${flowName}".`);
+      match = named();
+      if (match?.flowId && !isOwn(match.flowId)) return nameTaken(project, flowName, steps);
+    }
     if (match?.flowId) {
       existingId = match.flowId;
       steps.push(`Found existing prompt flow ${match.flowId}; updating definition.`);
@@ -194,6 +206,7 @@ export const promptFlowProvisioner: Provisioner = async (input): Promise<Provisi
       description: `Installed from ${input.appId} — grounded RAG Q&A over the bundled AI Search corpus.`,
     });
     const newId = (created as any)?.flowId || (created as any)?.id;
+    if (newId) await recordCreatedObject(owner, mlRef('prompt-flow', newId, project));
     steps.push(`Created prompt flow ${newId}.`);
     return {
       status: 'created',
@@ -230,6 +243,17 @@ export const promptFlowProvisioner: Provisioner = async (input): Promise<Provisi
     return resolveInfraResidual(e, `Confirm LOOM_FOUNDRY_PROJECT names an existing AI Foundry project and grant the Console UAMI the data-plane role needed to author prompt flows on project '${project}'.`, { link: 'https://learn.microsoft.com/azure/ai-foundry/how-to/develop/evaluate-sdk', steps });
   }
 };
+
+function nameTaken(project: string, flowName: string, steps: string[]): ProvisionResult {
+  return {
+    status: 'remediation',
+    gate: {
+      reason: `Project '${project}' already has a prompt flow named "${flowName}" that Loom has no record of this item creating.`,
+      remediation: 'Rename the item and install it again, or ask a tenant admin to remove that flow.',
+    },
+    steps,
+  };
+}
 
 function remediation403(project: string, steps: string[]): ProvisionResult {
   return {

@@ -18,12 +18,13 @@ import { denyIfNoDlzAccess } from '@/lib/auth/dlz-gate';
 import { isTenantAdmin, requireTenantAdmin, type TenantAdminRefusal } from '@/lib/auth/feature-gate';
 import { resolveItemAccessByOid } from '@/lib/auth/item-access';
 import { pageItemAccess } from '@/lib/api/page-item-access';
-import { mayUseRecordedObject } from '@/lib/api/recorded-object-access';
+import { apiError } from '@/lib/api/respond';
+import { mayUseRecordedObject, readableRecords } from '@/lib/api/recorded-object-access';
 import { forgetObject, objectRef, recordCreatedObject } from '@/lib/azure/created-objects';
-import { dbxFetch, getDltPipeline, getJob } from '@/lib/azure/databricks-client';
+import { dbxFetch, getDltPipeline, getJob, listWarehouses } from '@/lib/azure/databricks-client';
 import { jobOwnerMarker } from '@/app/api/items/databricks-job/_lib/job-scope';
 import { pipelineOwnerMarker } from '@/app/api/items/databricks-pipeline/_lib/pipeline-scope';
-import { isDeploymentSharedWarehouse, resolveWarehouseItem } from '@/app/api/items/_lib/warehouse-item-binding';
+import { authorizeWarehouseTarget, isDeploymentSharedWarehouse, resolveWarehouseItem } from '@/app/api/items/_lib/warehouse-item-binding';
 
 /** Each kind with its name in messages. */
 const KINDS = {
@@ -52,6 +53,7 @@ const adminOnly = (what: string): TenantAdminRefusal => ({
 });
 export const CATALOGS_ADMIN_ONLY = adminOnly('Catalogs and their workspace bindings');
 export const SHARING_ADMIN_ONLY = adminOnly('Clean rooms, connections and foreign catalogs');
+export const SHARE_SUBSCRIPTIONS_ADMIN_ONLY = adminOnly('Share providers and the catalogs of subscribed shares');
 export const STORAGE_ADMIN_ONLY = adminOnly('External locations and storage credentials');
 export const POLICIES_ADMIN_ONLY = adminOnly('Governed tags and access policies');
 export const GIT_FOLDERS_ADMIN_ONLY = adminOnly('Git folders');
@@ -108,6 +110,37 @@ export async function denyDatabricksObject(session: SessionPayload, kind: Databr
   });
 }
 
+/** The name Databricks resolves when a form gives the catalog and schema beside the table. */
+export const fullTableName = (table: string, catalog?: string, schema?: string): string =>
+  (table.includes('.') ? table : [catalog, schema, table].filter(Boolean).join('.'));
+
+/**
+ * A refusal, or null when an item `session` can open (`read`) or edit (`write`)
+ * created each table, or the schema it is in.
+ */
+export async function denyTables(session: SessionPayload, tables: readonly string[], mode: 'read' | 'write'): Promise<NextResponse | null> {
+  if (isTenantAdmin(session)) return null;
+  for (const table of tables) {
+    const parts = table.split('.');
+    const schema = parts.length === 3 ? parts.slice(0, 2).join('.') : null;
+    if (await mayUseRecordedObject(session, refOf('table', table), mode)) continue;
+    if (schema && (await mayUseRecordedObject(session, refOf('schema', schema), mode))) continue;
+    return requireTenantAdmin(session, {
+      reason: `Loom has no record that an item you can ${mode === 'read' ? 'open' : 'edit'} created the table "${table}" or its schema, so only a tenant admin can use it here.`,
+      remediation: 'Use the full name (catalog.schema.table) of a table that your item created, or ask a tenant admin.',
+    });
+  }
+  return null;
+}
+
+/** Those of `tables` (full names) that an item `session` can open created, itself or its schema. All for a tenant admin. */
+export async function readableTables(session: SessionPayload, tables: readonly string[]): Promise<Set<string>> {
+  if (isTenantAdmin(session)) return new Set(tables);
+  const refs = (table: string) => [refOf('table', table), refOf('schema', table.split('.').slice(0, 2).join('.'))];
+  const open = tables.length ? await readableRecords(session, [...new Set(tables.flatMap(refs))]) : new Set<string>();
+  return new Set(tables.filter((t) => refs(t).some((r) => open.has(r))));
+}
+
 /** `denyDatabricksObject` for a workspace path that may not exist yet. */
 export async function denyExistingPath(session: SessionPayload, path: string): Promise<NextResponse | null> {
   const res = await dbxFetch(`/api/2.0/workspace/get-status?path=${encodeURIComponent(path)}`);
@@ -150,6 +183,44 @@ export async function deleteDatabricksObject<T>(kind: DatabricksKind, name: stri
   const result = await remove();
   await forgetObject(refOf(kind, name));
   return result;
+}
+
+/**
+ * A refusal, or null when `session` may run a query on the SQL warehouse: the
+ * one the deployment shares, or one linked to an item they can open.
+ */
+export async function denyWarehouseUse(session: SessionPayload, warehouseId: string): Promise<NextResponse | null> {
+  if (isTenantAdmin(session)) return null;
+  const linked = await resolveWarehouseItem(warehouseId);
+  if ('warehouse' in linked && isDeploymentSharedWarehouse(linked.warehouse)) return null;
+  const use = await authorizeWarehouseTarget(session, warehouseId);
+  return use.ok ? null : use.res;
+}
+
+/**
+ * The SQL warehouse to run on: the one asked for, else the first that `session`
+ * may use, a running one before a stopped one and a shared one before an item's.
+ * Null when the workspace has none.
+ */
+export async function usableWarehouse(
+  session: SessionPayload, requested?: string,
+): Promise<{ id: string; denied?: undefined } | { denied: NextResponse } | null> {
+  if (requested) {
+    const denied = await denyWarehouseUse(session, requested);
+    return denied ? { denied } : { id: requested };
+  }
+  const rank = (w: { id: string; name: string; state?: string }) => (w.state === 'RUNNING' ? 0 : 2) + (isDeploymentSharedWarehouse(w) ? 0 : 1);
+  const all = (await listWarehouses()).sort((a, b) => rank(a) - rank(b));
+  for (const w of all) {
+    if (isDeploymentSharedWarehouse(w) || !(await denyWarehouseUse(session, w.id))) return { id: w.id };
+  }
+  if (!all.length) return null;
+  return {
+    denied: apiError(
+      'No SQL warehouse here is shared with everyone or linked to an item you can open. Create a Databricks SQL warehouse item, or ask a tenant admin for access to one.',
+      403, { code: 'no_usable_warehouse' },
+    ),
+  };
 }
 
 /**

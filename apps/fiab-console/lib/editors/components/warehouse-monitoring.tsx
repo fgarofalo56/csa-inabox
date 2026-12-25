@@ -1,6 +1,7 @@
 'use client';
 
 import { clientFetch } from '@/lib/client-fetch';
+import { refusalText } from '@/lib/util/admin-refusal';
 /**
  * WarehouseMonitoringTab — the warehouse/dedicated-pool Monitoring surface.
  *
@@ -58,6 +59,7 @@ interface MonitoringData {
   code?: string;
   missing?: string;
   state?: string;
+  queryTextHidden?: true;
 }
 
 const WINDOWS: Array<{ label: string; secs: number }> = [
@@ -281,7 +283,7 @@ export function WarehouseMonitoringTab({
         <MessageBar intent="error">
           <MessageBarBody>
             <MessageBarTitle>Could not load monitoring</MessageBarTitle>
-            {data.error || 'Unknown error'}
+            {refusalText(data)}
           </MessageBarBody>
         </MessageBar>
       )}
@@ -349,6 +351,9 @@ export function WarehouseMonitoringTab({
           <Section
             title={headNode(<DocumentBulletList20Regular />, 'Recent queries', s.sectionHead, s.sectionIcon)}
           >
+            {data.queryTextHidden && (
+              <Caption1>Everyone shares this compute, so the user and text of each query are shown only to people with the Scale role.</Caption1>
+            )}
             <LoomDataTable<MonitoringQueryRow>
               columns={queryColumns}
               rows={queries}

@@ -8,6 +8,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { withSession } from '@/lib/api/route-toolkit';
+import { requireTenantAdmin } from '@/lib/auth/feature-gate';
 import { jerr } from '../../../../items/_lib/item-crud';
 import { dabPreviewItem, dabPreviewRole } from '../../../_lib/dab-preview-access';
 import { dabRuntimeGate, proxyGraphql } from '../../../_lib/dab-runtime';
@@ -17,6 +18,13 @@ export const dynamic = 'force-dynamic';
 
 export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
   const found = await dabPreviewItem(session, params.id); if ('denied' in found) return found.denied;
+  if (!found.preview.canWrite) {
+    const denied = requireTenantAdmin(session, {
+      reason: 'A GraphQL preview runs against the shared runtime, so it needs edit access to this Data API item.',
+      remediation: 'Use the REST preview, or ask the owner of the item for edit access.',
+    });
+    if (denied) return denied;
+  }
   const gate = dabRuntimeGate();
   if (gate) {
     return NextResponse.json({ ok: false, gate, error: `DAB runtime not provisioned: set ${gate.missing}.` }, { status: 503 });

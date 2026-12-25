@@ -13,9 +13,10 @@
  * See .claude/rules/no-vaporware.md.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { createMlObject, mlWorkItem, nameInUse } from '@/lib/api/ml-object-access';
 import {
   listAgents,
+  getAgent,
   createOrUpdateAgent,
   getProjectId,
   FoundryAgentNotConfiguredError,
@@ -23,6 +24,7 @@ import {
   type FoundryAgentBody,
 } from '@/lib/azure/foundry-agent-client';
 import { resolveWorkspaceFoundry } from '@/lib/azure/copilot-config-store';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -40,9 +42,7 @@ function errorResponse(e: any): NextResponse {
   return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
 }
 
-export async function GET(req?: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (req: NextRequest, { session }) => {
   try {
     // `?workspaceId=` targets the workspace's chosen Foundry project (workspace
     // cfg → tenant default → env). Absent → env / tenant default.
@@ -60,12 +60,12 @@ export async function GET(req?: NextRequest) {
   } catch (e: any) {
     return errorResponse(e);
   }
-}
+});
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession(async (req: NextRequest, { session }) => {
 
+  const work = await mlWorkItem(req, session);
+  if ('denied' in work) return work.denied;
   let body: any;
   try { body = await req.json(); } catch { body = {}; }
   const name = typeof body?.name === 'string' ? body.name.trim() : '';
@@ -87,9 +87,14 @@ export async function POST(req: NextRequest) {
 
   try {
     const projectId = getProjectId();
-    const agent = await createOrUpdateAgent(projectId, name, agentBody);
+    const agent = await createMlObject(
+      session, work.item, 'foundry-agent', name, undefined,
+      async () => !!(await getAgent(projectId, name)), () => createOrUpdateAgent(projectId, name, agentBody),
+    );
     return NextResponse.json({ ok: true, agent });
   } catch (e: any) {
+    const taken = nameInUse(e);
+    if (taken) return taken;
     return errorResponse(e);
   }
-}
+});

@@ -46,6 +46,7 @@ import { auditLogContainer } from '@/lib/azure/cosmos-client';
 import { emitAuditEvent } from '@/lib/admin/audit-stream';
 import { dfsSuffix, serviceBusSuffix } from '@/lib/azure/cloud-endpoints';
 import { quoteIdent, quoteLiteral } from '@/lib/sql/quoting';
+import { SYSTEM_NAME } from '@/lib/sql/streaming-sql-scope';
 import { trimSlashes } from '@/lib/util/trim';
 
 /** Registry gate id — mirrors the ENV_CHECKS spec in env-checks/data-plane.ts. */
@@ -407,6 +408,14 @@ export async function executeStreamingDdl(sql: string): Promise<StreamingSqlResu
   }
 }
 
+/** True when a materialized view, source or sink has this name. */
+export async function streamingObjectExists(name: string): Promise<boolean> {
+  const lookup = ['rw_materialized_views', 'rw_sources', 'rw_sinks']
+    .map((rel) => `SELECT name FROM rw_catalog.${rel} WHERE name = ${quoteLiteral(name)}`)
+    .join(' UNION ALL ');
+  return (await runStreamingQuery(lookup, { maxRows: 1 })).rowCount > 0;
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Materialized-view status (real rw_catalog reads)
 // ─────────────────────────────────────────────────────────────────────────────
@@ -539,6 +548,15 @@ export function assertStreamingIdent(name: string, what = 'identifier'): string 
   return n;
 }
 
+/** The name of a source, view or sink. The engine finds one that starts with `pg_` or `rw_` in its own catalogs. */
+export function assertStreamingObject(name: string, what: string): string {
+  const n = assertStreamingIdent(name, what);
+  if (SYSTEM_NAME.test(n)) {
+    throw new RisingWaveError(`"${n}" cannot be used as a ${what}: names that start with pg_ or rw_ belong to the engine.`, 400, 'invalid_identifier');
+  }
+  return n;
+}
+
 /** Auth mode for the Event Hubs Kafka source. */
 export type EventHubKafkaAuth =
   | { mode: 'sasl'; connectionString: string }
@@ -561,7 +579,8 @@ export interface EventHubSourceSpec {
   consumerGroup?: string;
 }
 
-const SQL_TYPE = /^[A-Za-z][A-Za-z0-9_ ()]*$/;
+/** One to five words, with a length or precision after any of them. */
+const SQL_TYPE = /^[A-Za-z]\w*(\(\d+\))?( [A-Za-z]\w*(\(\d+\))?){0,4}$/;
 
 function assertColumns(columns: Array<{ name: string; type: string }>): string {
   if (!Array.isArray(columns) || columns.length === 0) {
@@ -585,7 +604,7 @@ function assertColumns(columns: Array<{ name: string; type: string }>): string {
  * quoted via the shared sql-quoting helpers — never string-concatenated raw.
  */
 export function buildEventHubKafkaSourceSql(spec: EventHubSourceSpec, kafkaSuffix = serviceBusSuffix()): string {
-  const name = assertStreamingIdent(spec.name, 'source name');
+  const name = assertStreamingObject(spec.name, 'source name');
   const namespace = assertStreamingIdent(spec.namespace, 'namespace');
   const topic = String(spec.eventHub ?? '').trim();
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$/.test(topic)) {
@@ -595,6 +614,9 @@ export function buildEventHubKafkaSourceSql(spec: EventHubSourceSpec, kafkaSuffi
   const bootstrap = `${namespace}.${kafkaSuffix}:9093`;
   const group = (spec.consumerGroup || '$Default').trim() || '$Default';
   const format = spec.format || 'JSON';
+  if (!['JSON', 'AVRO', 'CSV'].includes(format)) {
+    throw new RisingWaveError(`"${format}" is not a payload format Loom supports (JSON, AVRO or CSV).`, 400, 'invalid_format');
+  }
 
   const props: string[] = [
     `  connector = 'kafka'`,
@@ -628,7 +650,7 @@ export interface MaterializedViewSpec {
  * validated to be a single read-only statement (no trailing DDL / injection).
  */
 export function buildMaterializedViewSql(spec: MaterializedViewSpec): string {
-  const name = assertStreamingIdent(spec.name, 'materialized view name');
+  const name = assertStreamingObject(spec.name, 'materialized view name');
   const select = assertReadOnlyStreamingSql(spec.selectSql);
   if (!/^(WITH|SELECT)\b/i.test(select)) {
     throw new RisingWaveError('A materialized view body must be a SELECT (or WITH … SELECT).', 400, 'invalid_mv_body');
@@ -652,8 +674,8 @@ export interface TwoStreamJoinSpec {
 }
 
 export function buildTwoStreamJoinMvSql(spec: TwoStreamJoinSpec): string {
-  const left = assertStreamingIdent(spec.left, 'left stream');
-  const right = assertStreamingIdent(spec.right, 'right stream');
+  const left = assertStreamingObject(spec.left, 'left stream');
+  const right = assertStreamingObject(spec.right, 'right stream');
   const lk = assertStreamingIdent(spec.leftKey, 'left key');
   const rk = assertStreamingIdent(spec.rightKey, 'right key');
   const cols = (spec.selectColumns && spec.selectColumns.length)
@@ -696,15 +718,15 @@ export interface LakeSinkSpec {
  * container's managed identity, not embedded here.
  */
 export function buildLakeSinkSql(spec: LakeSinkSpec, dfs = dfsSuffix()): string {
-  const name = assertStreamingIdent(spec.name, 'sink name');
-  const from = assertStreamingIdent(spec.from, 'source object');
+  const name = assertStreamingObject(spec.name, 'sink name');
+  const from = assertStreamingObject(spec.from, 'source object');
   const account = assertStreamingIdent(spec.account || process.env.LOOM_LAKE_ACCOUNT || '', 'storage account');
   const container = String(spec.container ?? '').trim();
   if (!/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(container)) {
     throw new RisingWaveError(`"${container}" is not a valid storage container name.`, 400, 'invalid_container');
   }
   const path = String(spec.path ?? '').trim().replace(/^\/+/, '');
-  if (!path || !/^[A-Za-z0-9._\-/=]+$/.test(path)) {
+  if (!path || path.includes('//') || !/^[A-Za-z0-9._\-/=]+$/.test(path)) {
     throw new RisingWaveError(`"${path}" is not a valid lake path.`, 400, 'invalid_path');
   }
   const location = `abfss://${container}@${account}.${dfs}/${path}`;

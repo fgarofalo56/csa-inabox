@@ -12,6 +12,7 @@ import { runMatch, mdmConfigGate } from '@/lib/azure/mdm-match-merge';
 import { apiServerError } from '@/lib/api/respond';
 import { WarehouseResolutionError, warehouseErrorBody, warehouseErrorStatus } from '@/lib/azure/databricks-sql-warehouse';
 import { withSession } from '@/lib/api/route-toolkit';
+import { denyTables, fullTableName } from '@/lib/api/databricks-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -35,6 +36,9 @@ export const POST = withSession(async (req: NextRequest, { session: s }) => {
   if (!model) return NextResponse.json({ ok: false, error: 'model not found' }, { status: 404 });
 
   try {
+    // The candidates carry values of the source rows.
+    const denied = await denyTables(s, [fullTableName(model.sourceTable, model.catalog, model.schema)], 'read');
+    if (denied) return denied;
     const { sql, candidates } = await runMatch(model, minScore);
     const rec: MdmRunRecord = {
       id: `mdm-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,

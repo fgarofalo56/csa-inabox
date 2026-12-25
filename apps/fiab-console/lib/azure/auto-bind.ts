@@ -1053,7 +1053,7 @@ export function stripLakehouseCreateState(state: Record<string, unknown> | null 
  * and `fineTuningJob` and `fineTuningDeployment`, the job Loom started for it
  * and the deployment of its model.
  */
-export const CREATE_CLEARED_STATE_KEYS = ['provisioning', 'storageAccount', 'adxCreatedDatabases', 'adxBinding', 'healthTenant', 'lakebase', 'sqlBinding', 'postgresBinding', 'sourceAuthorization', 'adfFactoryBinding', 'sharedObjectsCreated', 'fineTuningJob', 'fineTuningDeployment'] as const;
+export const CREATE_CLEARED_STATE_KEYS = ['provisioning', 'storageAccount', 'adxCreatedDatabases', 'adxBinding', 'healthTenant', 'lakebase', 'sqlBinding', 'postgresBinding', 'sourceAuthorization', 'adfFactoryBinding', 'sharedObjectsCreated', 'predictRuns', 'fineTuningJob', 'fineTuningDeployment'] as const;
 
 /**
  * `state` as a NEW item of `itemType` may start with: a lakehouse loses every

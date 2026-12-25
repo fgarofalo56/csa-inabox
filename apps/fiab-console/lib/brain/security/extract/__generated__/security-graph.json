@@ -14358,6 +14358,56 @@
           }
         },
         {
+          "id": "sec:authorizer:apps/fiab-console/app/api/dab/[id]/preview/graphql/route.ts#POST",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "POST /api/dab/[id]/preview/graphql",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "POST /api/dab/[id]/preview/graphql",
+            "params": [
+              "id"
+            ],
+            "resourceScoped": true,
+            "callerNamedResourceInputs": [
+              "id"
+            ],
+            "allowPaths": [
+              {
+                "id": "post:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/dab/[id]/preview/graphql/route.ts#POST:requireTenantAdmin:4",
+          "kind": "verdict-call",
+          "provenance": "declared",
+          "label": "POST /api/dab/[id]/preview/graphql -> requireTenantAdmin",
+          "facet": {
+            "kind": "verdict-call",
+            "callSite": "POST /api/dab/[id]/preview/graphql:4",
+            "symbol": "requireTenantAdmin",
+            "returnsVerdictUnion": true,
+            "pathsToPrivilegedSink": 0,
+            "pathsConsumingAsRefusal": 0,
+            "consumption": "returned",
+            "allowlisted": true,
+            "allowlistPremiseTested": false,
+            "sinkPrivileged": false,
+            "sinkKind": "none"
+          }
+        },
+        {
           "id": "sec:authorizer:apps/fiab-console/app/api/dab/[id]/publish/route.ts#POST",
           "kind": "authorizer",
           "provenance": "declared",
@@ -16244,6 +16294,25 @@
           }
         },
         {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/foundry/agents/run/route.ts#POST:authorizeWorkspace:18",
+          "kind": "verdict-call",
+          "provenance": "declared",
+          "label": "POST /api/foundry/agents/run -> authorizeWorkspace",
+          "facet": {
+            "kind": "verdict-call",
+            "callSite": "POST /api/foundry/agents/run:18",
+            "symbol": "authorizeWorkspace",
+            "returnsVerdictUnion": true,
+            "pathsToPrivilegedSink": 0,
+            "pathsConsumingAsRefusal": 0,
+            "consumption": "returned",
+            "allowlisted": true,
+            "allowlistPremiseTested": false,
+            "sinkPrivileged": false,
+            "sinkKind": "none"
+          }
+        },
+        {
           "id": "sec:verdict-call:apps/fiab-console/app/api/foundry/batch/[batchid]/route.ts#DELETE:withDlzAccess:1",
           "kind": "verdict-call",
           "provenance": "declared",
@@ -17516,6 +17585,44 @@
             ],
             "reachesPrivilegedSink": false,
             "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/items/[type]/[id]/monitoring/route.ts#GET:denyIfNoDlzAccess:35",
+          "kind": "verdict-call",
+          "provenance": "declared",
+          "label": "GET /api/items/[type]/[id]/monitoring -> denyIfNoDlzAccess",
+          "facet": {
+            "kind": "verdict-call",
+            "callSite": "GET /api/items/[type]/[id]/monitoring:35",
+            "symbol": "denyIfNoDlzAccess",
+            "returnsVerdictUnion": true,
+            "pathsToPrivilegedSink": 0,
+            "pathsConsumingAsRefusal": 0,
+            "consumption": "ignored",
+            "allowlisted": false,
+            "allowlistPremiseTested": false,
+            "sinkPrivileged": false,
+            "sinkKind": "none"
+          }
+        },
+        {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/items/[type]/[id]/monitoring/route.ts#GET:denyIfNoDlzAccess:74",
+          "kind": "verdict-call",
+          "provenance": "declared",
+          "label": "GET /api/items/[type]/[id]/monitoring -> denyIfNoDlzAccess",
+          "facet": {
+            "kind": "verdict-call",
+            "callSite": "GET /api/items/[type]/[id]/monitoring:74",
+            "symbol": "denyIfNoDlzAccess",
+            "returnsVerdictUnion": true,
+            "pathsToPrivilegedSink": 0,
+            "pathsConsumingAsRefusal": 0,
+            "consumption": "ignored",
+            "allowlisted": false,
+            "allowlistPremiseTested": false,
+            "sinkPrivileged": false,
+            "sinkKind": "none"
           }
         },
         {
@@ -20460,99 +20567,6 @@
           }
         },
         {
-          "id": "sec:authorizer:apps/fiab-console/app/api/items/dataset/[id]/lineage/route.ts#GET",
-          "kind": "authorizer",
-          "provenance": "declared",
-          "label": "GET /api/items/dataset/[id]/lineage",
-          "facet": {
-            "kind": "authorizer",
-            "fnName": "GET /api/items/dataset/[id]/lineage",
-            "params": [
-              "id"
-            ],
-            "resourceScoped": true,
-            "callerNamedResourceInputs": [
-              "id"
-            ],
-            "allowPaths": [
-              {
-                "id": "get:admin-claim",
-                "conditionPredicates": [
-                  "isTenantAdmin"
-                ],
-                "scopeLiterals": [],
-                "mentionsVerdict": false,
-                "impliedByOwnsVerdict": false,
-                "ownsResolver": null
-              }
-            ],
-            "reachesPrivilegedSink": false,
-            "privilegedSinkKinds": []
-          }
-        },
-        {
-          "id": "sec:authorizer:apps/fiab-console/app/api/items/dataset/[id]/preview/route.ts#GET",
-          "kind": "authorizer",
-          "provenance": "declared",
-          "label": "GET /api/items/dataset/[id]/preview",
-          "facet": {
-            "kind": "authorizer",
-            "fnName": "GET /api/items/dataset/[id]/preview",
-            "params": [
-              "id"
-            ],
-            "resourceScoped": true,
-            "callerNamedResourceInputs": [
-              "id"
-            ],
-            "allowPaths": [
-              {
-                "id": "get:admin-claim",
-                "conditionPredicates": [
-                  "isTenantAdmin"
-                ],
-                "scopeLiterals": [],
-                "mentionsVerdict": false,
-                "impliedByOwnsVerdict": false,
-                "ownsResolver": null
-              }
-            ],
-            "reachesPrivilegedSink": false,
-            "privilegedSinkKinds": []
-          }
-        },
-        {
-          "id": "sec:authorizer:apps/fiab-console/app/api/items/dataset/[id]/route.ts#GET",
-          "kind": "authorizer",
-          "provenance": "declared",
-          "label": "GET /api/items/dataset/[id]",
-          "facet": {
-            "kind": "authorizer",
-            "fnName": "GET /api/items/dataset/[id]",
-            "params": [
-              "id"
-            ],
-            "resourceScoped": true,
-            "callerNamedResourceInputs": [
-              "id"
-            ],
-            "allowPaths": [
-              {
-                "id": "get:admin-claim",
-                "conditionPredicates": [
-                  "isTenantAdmin"
-                ],
-                "scopeLiterals": [],
-                "mentionsVerdict": false,
-                "impliedByOwnsVerdict": false,
-                "ownsResolver": null
-              }
-            ],
-            "reachesPrivilegedSink": false,
-            "privilegedSinkKinds": []
-          }
-        },
-        {
           "id": "sec:verdict-call:apps/fiab-console/app/api/items/evaluation/route.ts#POST:withDlzAccess:1",
           "kind": "verdict-call",
           "provenance": "declared",
@@ -21453,6 +21467,77 @@
           }
         },
         {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/items/ml-model/[id]/bind/route.ts#POST:denyIfNoDlzAccess:19",
+          "kind": "verdict-call",
+          "provenance": "declared",
+          "label": "POST /api/items/ml-model/[id]/bind -> denyIfNoDlzAccess",
+          "facet": {
+            "kind": "verdict-call",
+            "callSite": "POST /api/items/ml-model/[id]/bind:19",
+            "symbol": "denyIfNoDlzAccess",
+            "returnsVerdictUnion": true,
+            "pathsToPrivilegedSink": 0,
+            "pathsConsumingAsRefusal": 0,
+            "consumption": "ignored",
+            "allowlisted": false,
+            "allowlistPremiseTested": false,
+            "sinkPrivileged": false,
+            "sinkKind": "none"
+          }
+        },
+        {
+          "id": "sec:authorizer:apps/fiab-console/app/api/items/ml-model/[id]/predict/route.ts#POST",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "POST /api/items/ml-model/[id]/predict",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "POST /api/items/ml-model/[id]/predict",
+            "params": [
+              "id"
+            ],
+            "resourceScoped": true,
+            "callerNamedResourceInputs": [
+              "id"
+            ],
+            "allowPaths": [
+              {
+                "id": "post:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": true,
+            "privilegedSinkKinds": [
+              "cosmos-write"
+            ]
+          }
+        },
+        {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/items/ml-model/[id]/predict/route.ts#POST:requireTenantAdmin:48",
+          "kind": "verdict-call",
+          "provenance": "declared",
+          "label": "POST /api/items/ml-model/[id]/predict -> requireTenantAdmin",
+          "facet": {
+            "kind": "verdict-call",
+            "callSite": "POST /api/items/ml-model/[id]/predict:48",
+            "symbol": "requireTenantAdmin",
+            "returnsVerdictUnion": true,
+            "pathsToPrivilegedSink": 2,
+            "pathsConsumingAsRefusal": 2,
+            "consumption": "returned",
+            "allowlisted": false,
+            "allowlistPremiseTested": false,
+            "sinkPrivileged": true,
+            "sinkKind": "cosmos-write"
+          }
+        },
+        {
           "id": "sec:verdict-call:apps/fiab-console/app/api/items/mounted-adf/[id]/route.ts#GET:authorizeItemWorkspace:9",
           "kind": "verdict-call",
           "provenance": "declared",
@@ -22042,25 +22127,6 @@
             "kind": "verdict-call",
             "callSite": "POST /api/items/postgres-flexible-server:76",
             "symbol": "requireTenantAdmin",
-            "returnsVerdictUnion": true,
-            "pathsToPrivilegedSink": 0,
-            "pathsConsumingAsRefusal": 0,
-            "consumption": "returned",
-            "allowlisted": false,
-            "allowlistPremiseTested": false,
-            "sinkPrivileged": false,
-            "sinkKind": "none"
-          }
-        },
-        {
-          "id": "sec:verdict-call:apps/fiab-console/app/api/items/prompt-flow/[id]/run/route.ts#POST:authorizeItemWorkspace:3",
-          "kind": "verdict-call",
-          "provenance": "declared",
-          "label": "POST /api/items/prompt-flow/[id]/run -> authorizeItemWorkspace",
-          "facet": {
-            "kind": "verdict-call",
-            "callSite": "POST /api/items/prompt-flow/[id]/run:3",
-            "symbol": "authorizeItemWorkspace",
             "returnsVerdictUnion": true,
             "pathsToPrivilegedSink": 0,
             "pathsConsumingAsRefusal": 0,
@@ -23050,6 +23116,25 @@
           }
         },
         {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/items/warehouse/[id]/query-acceleration/route.ts#POST:withDlzAccess:1",
+          "kind": "verdict-call",
+          "provenance": "declared",
+          "label": "POST /api/items/warehouse/[id]/query-acceleration -> withDlzAccess",
+          "facet": {
+            "kind": "verdict-call",
+            "callSite": "POST /api/items/warehouse/[id]/query-acceleration:1",
+            "symbol": "withDlzAccess",
+            "returnsVerdictUnion": true,
+            "pathsToPrivilegedSink": 1,
+            "pathsConsumingAsRefusal": 1,
+            "consumption": "returned",
+            "allowlisted": false,
+            "allowlistPremiseTested": false,
+            "sinkPrivileged": true,
+            "sinkKind": "cosmos-write"
+          }
+        },
+        {
           "id": "sec:verdict-call:apps/fiab-console/app/api/items/warehouse/[id]/restore-points/route.ts#POST:withDlzAccess:1",
           "kind": "verdict-call",
           "provenance": "declared",
@@ -23528,6 +23613,52 @@
           }
         },
         {
+          "id": "sec:authorizer:apps/fiab-console/app/api/marketplace/sharing/catalogs/route.ts#DELETE",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "DELETE /api/marketplace/sharing/catalogs",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "DELETE /api/marketplace/sharing/catalogs",
+            "params": [],
+            "resourceScoped": false,
+            "callerNamedResourceInputs": [],
+            "allowPaths": [
+              {
+                "id": "delete:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/marketplace/sharing/catalogs/route.ts#DELETE:requireTenantAdmin:2",
+          "kind": "verdict-call",
+          "provenance": "declared",
+          "label": "DELETE /api/marketplace/sharing/catalogs -> requireTenantAdmin",
+          "facet": {
+            "kind": "verdict-call",
+            "callSite": "DELETE /api/marketplace/sharing/catalogs:2",
+            "symbol": "requireTenantAdmin",
+            "returnsVerdictUnion": true,
+            "pathsToPrivilegedSink": 0,
+            "pathsConsumingAsRefusal": 0,
+            "consumption": "returned",
+            "allowlisted": true,
+            "allowlistPremiseTested": false,
+            "sinkPrivileged": false,
+            "sinkKind": "none"
+          }
+        },
+        {
           "id": "sec:authorizer:apps/fiab-console/app/api/marketplace/sharing/manifest/route.ts#GET",
           "kind": "authorizer",
           "provenance": "declared",
@@ -23552,6 +23683,152 @@
             ],
             "reachesPrivilegedSink": false,
             "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:authorizer:apps/fiab-console/app/api/marketplace/sharing/providers/[name]/route.ts#POST",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "POST /api/marketplace/sharing/providers/[name]",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "POST /api/marketplace/sharing/providers/[name]",
+            "params": [
+              "name"
+            ],
+            "resourceScoped": true,
+            "callerNamedResourceInputs": [
+              "name"
+            ],
+            "allowPaths": [
+              {
+                "id": "post:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/marketplace/sharing/providers/[name]/route.ts#POST:requireTenantAdmin:2",
+          "kind": "verdict-call",
+          "provenance": "declared",
+          "label": "POST /api/marketplace/sharing/providers/[name] -> requireTenantAdmin",
+          "facet": {
+            "kind": "verdict-call",
+            "callSite": "POST /api/marketplace/sharing/providers/[name]:2",
+            "symbol": "requireTenantAdmin",
+            "returnsVerdictUnion": true,
+            "pathsToPrivilegedSink": 0,
+            "pathsConsumingAsRefusal": 0,
+            "consumption": "returned",
+            "allowlisted": true,
+            "allowlistPremiseTested": false,
+            "sinkPrivileged": false,
+            "sinkKind": "none"
+          }
+        },
+        {
+          "id": "sec:authorizer:apps/fiab-console/app/api/marketplace/sharing/providers/[name]/route.ts#DELETE",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "DELETE /api/marketplace/sharing/providers/[name]",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "DELETE /api/marketplace/sharing/providers/[name]",
+            "params": [
+              "name"
+            ],
+            "resourceScoped": true,
+            "callerNamedResourceInputs": [
+              "name"
+            ],
+            "allowPaths": [
+              {
+                "id": "delete:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/marketplace/sharing/providers/[name]/route.ts#DELETE:requireTenantAdmin:2",
+          "kind": "verdict-call",
+          "provenance": "declared",
+          "label": "DELETE /api/marketplace/sharing/providers/[name] -> requireTenantAdmin",
+          "facet": {
+            "kind": "verdict-call",
+            "callSite": "DELETE /api/marketplace/sharing/providers/[name]:2",
+            "symbol": "requireTenantAdmin",
+            "returnsVerdictUnion": true,
+            "pathsToPrivilegedSink": 0,
+            "pathsConsumingAsRefusal": 0,
+            "consumption": "returned",
+            "allowlisted": true,
+            "allowlistPremiseTested": false,
+            "sinkPrivileged": false,
+            "sinkKind": "none"
+          }
+        },
+        {
+          "id": "sec:authorizer:apps/fiab-console/app/api/marketplace/sharing/providers/route.ts#POST",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "POST /api/marketplace/sharing/providers",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "POST /api/marketplace/sharing/providers",
+            "params": [],
+            "resourceScoped": false,
+            "callerNamedResourceInputs": [],
+            "allowPaths": [
+              {
+                "id": "post:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/marketplace/sharing/providers/route.ts#POST:requireTenantAdmin:4",
+          "kind": "verdict-call",
+          "provenance": "declared",
+          "label": "POST /api/marketplace/sharing/providers -> requireTenantAdmin",
+          "facet": {
+            "kind": "verdict-call",
+            "callSite": "POST /api/marketplace/sharing/providers:4",
+            "symbol": "requireTenantAdmin",
+            "returnsVerdictUnion": true,
+            "pathsToPrivilegedSink": 0,
+            "pathsConsumingAsRefusal": 0,
+            "consumption": "returned",
+            "allowlisted": true,
+            "allowlistPremiseTested": false,
+            "sinkPrivileged": false,
+            "sinkKind": "none"
           }
         },
         {
@@ -24420,6 +24697,52 @@
           }
         },
         {
+          "id": "sec:authorizer:apps/fiab-console/app/api/network/vpn-profile/route.ts#POST",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "POST /api/network/vpn-profile",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "POST /api/network/vpn-profile",
+            "params": [],
+            "resourceScoped": false,
+            "callerNamedResourceInputs": [],
+            "allowPaths": [
+              {
+                "id": "post:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/network/vpn-profile/route.ts#POST:requireTenantAdmin:2",
+          "kind": "verdict-call",
+          "provenance": "declared",
+          "label": "POST /api/network/vpn-profile -> requireTenantAdmin",
+          "facet": {
+            "kind": "verdict-call",
+            "callSite": "POST /api/network/vpn-profile:2",
+            "symbol": "requireTenantAdmin",
+            "returnsVerdictUnion": true,
+            "pathsToPrivilegedSink": 0,
+            "pathsConsumingAsRefusal": 0,
+            "consumption": "returned",
+            "allowlisted": true,
+            "allowlistPremiseTested": false,
+            "sinkPrivileged": false,
+            "sinkKind": "none"
+          }
+        },
+        {
           "id": "sec:verdict-call:apps/fiab-console/app/api/notebook/[id]/assist/route.ts#POST:authorizeItemWorkspace:22",
           "kind": "verdict-call",
           "provenance": "declared",
@@ -24869,6 +25192,71 @@
             "pathsConsumingAsRefusal": 0,
             "consumption": "returned",
             "allowlisted": true,
+            "allowlistPremiseTested": false,
+            "sinkPrivileged": false,
+            "sinkKind": "none"
+          }
+        },
+        {
+          "id": "sec:authorizer:apps/fiab-console/app/api/semantic-model/metric-view/route.ts#POST",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "POST /api/semantic-model/metric-view",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "POST /api/semantic-model/metric-view",
+            "params": [],
+            "resourceScoped": false,
+            "callerNamedResourceInputs": [],
+            "allowPaths": [
+              {
+                "id": "post:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/semantic-model/metric-view/route.ts#POST:requireTenantAdmin:26",
+          "kind": "verdict-call",
+          "provenance": "declared",
+          "label": "POST /api/semantic-model/metric-view -> requireTenantAdmin",
+          "facet": {
+            "kind": "verdict-call",
+            "callSite": "POST /api/semantic-model/metric-view:26",
+            "symbol": "requireTenantAdmin",
+            "returnsVerdictUnion": true,
+            "pathsToPrivilegedSink": 0,
+            "pathsConsumingAsRefusal": 0,
+            "consumption": "returned",
+            "allowlisted": false,
+            "allowlistPremiseTested": false,
+            "sinkPrivileged": false,
+            "sinkKind": "none"
+          }
+        },
+        {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/semantic-model/metric-view/route.ts#POST:denyIfNoDlzAccess:30",
+          "kind": "verdict-call",
+          "provenance": "declared",
+          "label": "POST /api/semantic-model/metric-view -> denyIfNoDlzAccess",
+          "facet": {
+            "kind": "verdict-call",
+            "callSite": "POST /api/semantic-model/metric-view:30",
+            "symbol": "denyIfNoDlzAccess",
+            "returnsVerdictUnion": true,
+            "pathsToPrivilegedSink": 0,
+            "pathsConsumingAsRefusal": 0,
+            "consumption": "returned",
+            "allowlisted": false,
             "allowlistPremiseTested": false,
             "sinkPrivileged": false,
             "sinkKind": "none"
@@ -39452,7 +39840,7 @@
             "declaredSinkCount": 23,
             "sinks": [
               {
-                "id": "console:member:3033",
+                "id": "console:member:3037",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -39462,7 +39850,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3041",
+                "id": "console:member:3045",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -39472,7 +39860,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3058",
+                "id": "console:member:3062",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -39482,7 +39870,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3077",
+                "id": "console:member:3081",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -39492,7 +39880,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3082",
+                "id": "console:member:3086",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -39502,17 +39890,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3089",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:3096",
+                "id": "console:member:3093",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -39532,7 +39910,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3106",
+                "id": "console:member:3104",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -39542,7 +39920,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3111",
+                "id": "console:member:3110",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -39552,7 +39930,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3124",
+                "id": "console:member:3115",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -39562,17 +39940,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3151",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:3152",
+                "id": "console:member:3128",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -39592,7 +39960,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3183",
+                "id": "console:member:3156",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -39602,7 +39970,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3184",
+                "id": "console:member:3159",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -39612,7 +39980,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3193",
+                "id": "console:member:3187",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -39622,17 +39990,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3195",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:3196",
+                "id": "console:member:3188",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -39643,16 +40001,6 @@
               },
               {
                 "id": "console:member:3197",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:3198",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -39673,6 +40021,46 @@
               },
               {
                 "id": "console:member:3200",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:3201",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:3202",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:3203",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:3204",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -42874,7 +43262,7 @@
             "declaredSinkCount": 96,
             "sinks": [
               {
-                "id": "console:member:3022",
+                "id": "console:member:3037",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -42884,7 +43272,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3023",
+                "id": "console:member:3038",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -42894,7 +43282,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3024",
+                "id": "console:member:3039",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -42904,7 +43292,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3025",
+                "id": "console:member:3040",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -42914,7 +43302,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3147",
+                "id": "console:member:3162",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -42924,7 +43312,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3148",
+                "id": "console:member:3163",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -42934,7 +43322,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3149",
+                "id": "console:member:3164",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -42944,7 +43332,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3150",
+                "id": "console:member:3165",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -42954,7 +43342,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3151",
+                "id": "console:member:3166",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -42964,7 +43352,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3154",
+                "id": "console:member:3169",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -42974,7 +43362,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3290",
+                "id": "console:member:3305",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -42984,7 +43372,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3291",
+                "id": "console:member:3306",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -42994,7 +43382,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3292",
+                "id": "console:member:3307",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -43004,7 +43392,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3293",
+                "id": "console:member:3308",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -43014,7 +43402,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3296",
+                "id": "console:member:3311",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -43024,7 +43412,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3357",
+                "id": "console:member:3372",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -43034,7 +43422,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3358",
+                "id": "console:member:3373",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -43044,7 +43432,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3361",
+                "id": "console:member:3376",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -43054,7 +43442,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3423",
+                "id": "console:member:3438",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -43064,7 +43452,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3424",
+                "id": "console:member:3439",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -43074,7 +43462,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3425",
+                "id": "console:member:3440",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -43084,7 +43472,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3426",
+                "id": "console:member:3441",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -43094,107 +43482,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3429",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:3526",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:3527",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:3528",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:3529",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:3530",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:3531",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:3532",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:3538",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:3539",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:3540",
+                "id": "console:member:3444",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -43254,47 +43542,17 @@
                 "childProvenRedacting": null
               },
               {
+                "id": "console:member:3546",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
                 "id": "console:member:3547",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:3548",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:3549",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:3551",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:3552",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -43384,7 +43642,27 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3565",
+                "id": "console:member:3562",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:3563",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:3564",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -43494,46 +43772,6 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3576",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:3577",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:3578",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:3579",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
                 "id": "console:member:3580",
                 "surface": "console",
                 "accessPath": "member",
@@ -43604,6 +43842,46 @@
                 "childProvenRedacting": null
               },
               {
+                "id": "console:member:3587",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:3588",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:3589",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:3590",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
                 "id": "console:member:3591",
                 "surface": "console",
                 "accessPath": "member",
@@ -43644,6 +43922,16 @@
                 "childProvenRedacting": null
               },
               {
+                "id": "console:member:3595",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
                 "id": "console:member:3596",
                 "surface": "console",
                 "accessPath": "member",
@@ -43655,6 +43943,16 @@
               },
               {
                 "id": "console:member:3597",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:3598",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -43694,7 +43992,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3602",
+                "id": "console:member:3606",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -43704,7 +44002,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3603",
+                "id": "console:member:3607",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -43714,7 +44012,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3604",
+                "id": "console:member:3608",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -43724,17 +44022,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3605",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:3610",
+                "id": "console:member:3609",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -43755,16 +44043,6 @@
               },
               {
                 "id": "console:member:3612",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:3613",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -43814,7 +44092,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3621",
+                "id": "console:member:3618",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -43824,7 +44102,117 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3622",
+                "id": "console:member:3619",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:3620",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:3625",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:3626",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:3627",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:3628",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:3629",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:3630",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:3631",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:3632",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:3636",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:3637",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -45129,7 +45517,7 @@
             "declaredSinkCount": 25,
             "sinks": [
               {
-                "id": "console:member:7230",
+                "id": "console:member:7271",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -45139,7 +45527,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:7349",
+                "id": "console:member:7390",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -45149,7 +45537,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:7353",
+                "id": "console:member:7394",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -45159,7 +45547,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:7360",
+                "id": "console:member:7401",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -45169,7 +45557,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:7367",
+                "id": "console:member:7408",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -45179,7 +45567,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:7373",
+                "id": "console:member:7414",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -45189,7 +45577,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:7381",
+                "id": "console:member:7422",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -45199,37 +45587,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:7391",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:7402",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:7412",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:7439",
+                "id": "console:member:7432",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -45249,47 +45607,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:7445",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
                 "id": "console:member:7453",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:7462",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:7472",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:7479",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -45319,16 +45637,6 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:7485",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
                 "id": "console:member:7486",
                 "surface": "console",
                 "accessPath": "member",
@@ -45339,7 +45647,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:7487",
+                "id": "console:member:7494",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -45349,7 +45657,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:7488",
+                "id": "console:member:7503",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -45359,7 +45667,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:7489",
+                "id": "console:member:7513",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -45369,7 +45677,87 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:7493",
+                "id": "console:member:7520",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:7521",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:7525",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:7526",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:7527",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:7528",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:7529",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:7530",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:7534",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -50837,7 +51225,7 @@
             "declaredSinkCount": 5,
             "sinks": [
               {
-                "id": "console:member:1436",
+                "id": "console:member:1530",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -50847,7 +51235,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:1453",
+                "id": "console:member:1547",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -50857,7 +51245,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:1461",
+                "id": "console:member:1555",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -50867,7 +51255,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:1467",
+                "id": "console:member:1561",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -50877,7 +51265,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:1476",
+                "id": "console:member:1570",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -58312,6 +58700,13 @@
           "provenance": "declared"
         },
         {
+          "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/dab/[id]/preview/graphql/route.ts#POST->sec:verdict-call:apps/fiab-console/app/api/dab/[id]/preview/graphql/route.ts#POST:requireTenantAdmin:4",
+          "from": "sec:authorizer:apps/fiab-console/app/api/dab/[id]/preview/graphql/route.ts#POST",
+          "to": "sec:verdict-call:apps/fiab-console/app/api/dab/[id]/preview/graphql/route.ts#POST:requireTenantAdmin:4",
+          "kind": "calls",
+          "provenance": "declared"
+        },
+        {
           "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/databricks/mlflow/experiments/route.ts#POST->sec:verdict-call:apps/fiab-console/app/api/databricks/mlflow/experiments/route.ts#POST:requireTenantAdmin:9",
           "from": "sec:authorizer:apps/fiab-console/app/api/databricks/mlflow/experiments/route.ts#POST",
           "to": "sec:verdict-call:apps/fiab-console/app/api/databricks/mlflow/experiments/route.ts#POST:requireTenantAdmin:9",
@@ -58599,6 +58994,13 @@
           "provenance": "declared"
         },
         {
+          "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/items/ml-model/[id]/predict/route.ts#POST->sec:verdict-call:apps/fiab-console/app/api/items/ml-model/[id]/predict/route.ts#POST:requireTenantAdmin:48",
+          "from": "sec:authorizer:apps/fiab-console/app/api/items/ml-model/[id]/predict/route.ts#POST",
+          "to": "sec:verdict-call:apps/fiab-console/app/api/items/ml-model/[id]/predict/route.ts#POST:requireTenantAdmin:48",
+          "kind": "calls",
+          "provenance": "declared"
+        },
+        {
           "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/items/mounted-adf/route.ts#POST->sec:verdict-call:apps/fiab-console/app/api/items/mounted-adf/route.ts#POST:requireTenantAdmin:16",
           "from": "sec:authorizer:apps/fiab-console/app/api/items/mounted-adf/route.ts#POST",
           "to": "sec:verdict-call:apps/fiab-console/app/api/items/mounted-adf/route.ts#POST:requireTenantAdmin:16",
@@ -58676,6 +59078,34 @@
           "provenance": "declared"
         },
         {
+          "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/marketplace/sharing/catalogs/route.ts#DELETE->sec:verdict-call:apps/fiab-console/app/api/marketplace/sharing/catalogs/route.ts#DELETE:requireTenantAdmin:2",
+          "from": "sec:authorizer:apps/fiab-console/app/api/marketplace/sharing/catalogs/route.ts#DELETE",
+          "to": "sec:verdict-call:apps/fiab-console/app/api/marketplace/sharing/catalogs/route.ts#DELETE:requireTenantAdmin:2",
+          "kind": "calls",
+          "provenance": "declared"
+        },
+        {
+          "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/marketplace/sharing/providers/[name]/route.ts#POST->sec:verdict-call:apps/fiab-console/app/api/marketplace/sharing/providers/[name]/route.ts#POST:requireTenantAdmin:2",
+          "from": "sec:authorizer:apps/fiab-console/app/api/marketplace/sharing/providers/[name]/route.ts#POST",
+          "to": "sec:verdict-call:apps/fiab-console/app/api/marketplace/sharing/providers/[name]/route.ts#POST:requireTenantAdmin:2",
+          "kind": "calls",
+          "provenance": "declared"
+        },
+        {
+          "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/marketplace/sharing/providers/[name]/route.ts#DELETE->sec:verdict-call:apps/fiab-console/app/api/marketplace/sharing/providers/[name]/route.ts#DELETE:requireTenantAdmin:2",
+          "from": "sec:authorizer:apps/fiab-console/app/api/marketplace/sharing/providers/[name]/route.ts#DELETE",
+          "to": "sec:verdict-call:apps/fiab-console/app/api/marketplace/sharing/providers/[name]/route.ts#DELETE:requireTenantAdmin:2",
+          "kind": "calls",
+          "provenance": "declared"
+        },
+        {
+          "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/marketplace/sharing/providers/route.ts#POST->sec:verdict-call:apps/fiab-console/app/api/marketplace/sharing/providers/route.ts#POST:requireTenantAdmin:4",
+          "from": "sec:authorizer:apps/fiab-console/app/api/marketplace/sharing/providers/route.ts#POST",
+          "to": "sec:verdict-call:apps/fiab-console/app/api/marketplace/sharing/providers/route.ts#POST:requireTenantAdmin:4",
+          "kind": "calls",
+          "provenance": "declared"
+        },
+        {
           "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/marketplace/subscriptions/[sid]/route.ts#PATCH->sec:verdict-call:apps/fiab-console/app/api/marketplace/subscriptions/[sid]/route.ts#PATCH:requireTenantAdmin:15",
           "from": "sec:authorizer:apps/fiab-console/app/api/marketplace/subscriptions/[sid]/route.ts#PATCH",
           "to": "sec:verdict-call:apps/fiab-console/app/api/marketplace/subscriptions/[sid]/route.ts#PATCH:requireTenantAdmin:15",
@@ -58718,9 +59148,30 @@
           "provenance": "declared"
         },
         {
+          "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/network/vpn-profile/route.ts#POST->sec:verdict-call:apps/fiab-console/app/api/network/vpn-profile/route.ts#POST:requireTenantAdmin:2",
+          "from": "sec:authorizer:apps/fiab-console/app/api/network/vpn-profile/route.ts#POST",
+          "to": "sec:verdict-call:apps/fiab-console/app/api/network/vpn-profile/route.ts#POST:requireTenantAdmin:2",
+          "kind": "calls",
+          "provenance": "declared"
+        },
+        {
           "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/realtime-hub/provision/route.ts#POST->sec:verdict-call:apps/fiab-console/app/api/realtime-hub/provision/route.ts#POST:requireTenantAdmin:17",
           "from": "sec:authorizer:apps/fiab-console/app/api/realtime-hub/provision/route.ts#POST",
           "to": "sec:verdict-call:apps/fiab-console/app/api/realtime-hub/provision/route.ts#POST:requireTenantAdmin:17",
+          "kind": "calls",
+          "provenance": "declared"
+        },
+        {
+          "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/semantic-model/metric-view/route.ts#POST->sec:verdict-call:apps/fiab-console/app/api/semantic-model/metric-view/route.ts#POST:requireTenantAdmin:26",
+          "from": "sec:authorizer:apps/fiab-console/app/api/semantic-model/metric-view/route.ts#POST",
+          "to": "sec:verdict-call:apps/fiab-console/app/api/semantic-model/metric-view/route.ts#POST:requireTenantAdmin:26",
+          "kind": "calls",
+          "provenance": "declared"
+        },
+        {
+          "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/semantic-model/metric-view/route.ts#POST->sec:verdict-call:apps/fiab-console/app/api/semantic-model/metric-view/route.ts#POST:denyIfNoDlzAccess:30",
+          "from": "sec:authorizer:apps/fiab-console/app/api/semantic-model/metric-view/route.ts#POST",
+          "to": "sec:verdict-call:apps/fiab-console/app/api/semantic-model/metric-view/route.ts#POST:denyIfNoDlzAccess:30",
           "kind": "calls",
           "provenance": "declared"
         },
@@ -61766,6 +62217,16 @@
           "deployedAs": "loom-console"
         },
         {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/dab/[id]/preview/graphql/route.ts#POST",
+          "codeModuleId": "code:apps/fiab-console/app/api/dab/[id]/preview/graphql/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/dab/[id]/preview/graphql/route.ts#POST:requireTenantAdmin:4",
+          "codeModuleId": "code:apps/fiab-console/app/api/dab/[id]/preview/graphql/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
           "nodeId": "sec:authorizer:apps/fiab-console/app/api/dab/[id]/publish/route.ts#POST",
           "codeModuleId": "code:apps/fiab-console/app/api/dab/[id]/publish/route.ts",
           "deployedAs": "loom-console"
@@ -62146,6 +62607,11 @@
           "deployedAs": "loom-console"
         },
         {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/foundry/agents/run/route.ts#POST:authorizeWorkspace:18",
+          "codeModuleId": "code:apps/fiab-console/app/api/foundry/agents/run/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
           "nodeId": "sec:verdict-call:apps/fiab-console/app/api/foundry/batch/[batchid]/route.ts#DELETE:withDlzAccess:1",
           "codeModuleId": "code:apps/fiab-console/app/api/foundry/batch/[batchid]/route.ts",
           "deployedAs": "loom-console"
@@ -62398,6 +62864,16 @@
         {
           "nodeId": "sec:authorizer:apps/fiab-console/app/api/items/[type]/[id]/endorsement/route.ts#PATCH",
           "codeModuleId": "code:apps/fiab-console/app/api/items/[type]/[id]/endorsement/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/items/[type]/[id]/monitoring/route.ts#GET:denyIfNoDlzAccess:35",
+          "codeModuleId": "code:apps/fiab-console/app/api/items/[type]/[id]/monitoring/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/items/[type]/[id]/monitoring/route.ts#GET:denyIfNoDlzAccess:74",
+          "codeModuleId": "code:apps/fiab-console/app/api/items/[type]/[id]/monitoring/route.ts",
           "deployedAs": "loom-console"
         },
         {
@@ -63061,21 +63537,6 @@
           "deployedAs": "loom-console"
         },
         {
-          "nodeId": "sec:authorizer:apps/fiab-console/app/api/items/dataset/[id]/lineage/route.ts#GET",
-          "codeModuleId": "code:apps/fiab-console/app/api/items/dataset/[id]/lineage/route.ts",
-          "deployedAs": "loom-console"
-        },
-        {
-          "nodeId": "sec:authorizer:apps/fiab-console/app/api/items/dataset/[id]/preview/route.ts#GET",
-          "codeModuleId": "code:apps/fiab-console/app/api/items/dataset/[id]/preview/route.ts",
-          "deployedAs": "loom-console"
-        },
-        {
-          "nodeId": "sec:authorizer:apps/fiab-console/app/api/items/dataset/[id]/route.ts#GET",
-          "codeModuleId": "code:apps/fiab-console/app/api/items/dataset/[id]/route.ts",
-          "deployedAs": "loom-console"
-        },
-        {
           "nodeId": "sec:verdict-call:apps/fiab-console/app/api/items/evaluation/route.ts#POST:withDlzAccess:1",
           "codeModuleId": "code:apps/fiab-console/app/api/items/evaluation/route.ts",
           "deployedAs": "loom-console"
@@ -63286,6 +63747,21 @@
           "deployedAs": "loom-console"
         },
         {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/items/ml-model/[id]/bind/route.ts#POST:denyIfNoDlzAccess:19",
+          "codeModuleId": "code:apps/fiab-console/app/api/items/ml-model/[id]/bind/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/items/ml-model/[id]/predict/route.ts#POST",
+          "codeModuleId": "code:apps/fiab-console/app/api/items/ml-model/[id]/predict/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/items/ml-model/[id]/predict/route.ts#POST:requireTenantAdmin:48",
+          "codeModuleId": "code:apps/fiab-console/app/api/items/ml-model/[id]/predict/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
           "nodeId": "sec:verdict-call:apps/fiab-console/app/api/items/mounted-adf/[id]/route.ts#GET:authorizeItemWorkspace:9",
           "codeModuleId": "code:apps/fiab-console/app/api/items/mounted-adf/[id]/route.ts",
           "deployedAs": "loom-console"
@@ -63433,11 +63909,6 @@
         {
           "nodeId": "sec:verdict-call:apps/fiab-console/app/api/items/postgres-flexible-server/route.ts#POST:requireTenantAdmin:76",
           "codeModuleId": "code:apps/fiab-console/app/api/items/postgres-flexible-server/route.ts",
-          "deployedAs": "loom-console"
-        },
-        {
-          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/items/prompt-flow/[id]/run/route.ts#POST:authorizeItemWorkspace:3",
-          "codeModuleId": "code:apps/fiab-console/app/api/items/prompt-flow/[id]/run/route.ts",
           "deployedAs": "loom-console"
         },
         {
@@ -63656,6 +64127,11 @@
           "deployedAs": "loom-console"
         },
         {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/items/warehouse/[id]/query-acceleration/route.ts#POST:withDlzAccess:1",
+          "codeModuleId": "code:apps/fiab-console/app/api/items/warehouse/[id]/query-acceleration/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
           "nodeId": "sec:verdict-call:apps/fiab-console/app/api/items/warehouse/[id]/restore-points/route.ts#POST:withDlzAccess:1",
           "codeModuleId": "code:apps/fiab-console/app/api/items/warehouse/[id]/restore-points/route.ts",
           "deployedAs": "loom-console"
@@ -63766,8 +64242,48 @@
           "deployedAs": "loom-console"
         },
         {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/marketplace/sharing/catalogs/route.ts#DELETE",
+          "codeModuleId": "code:apps/fiab-console/app/api/marketplace/sharing/catalogs/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/marketplace/sharing/catalogs/route.ts#DELETE:requireTenantAdmin:2",
+          "codeModuleId": "code:apps/fiab-console/app/api/marketplace/sharing/catalogs/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
           "nodeId": "sec:authorizer:apps/fiab-console/app/api/marketplace/sharing/manifest/route.ts#GET",
           "codeModuleId": "code:apps/fiab-console/app/api/marketplace/sharing/manifest/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/marketplace/sharing/providers/[name]/route.ts#POST",
+          "codeModuleId": "code:apps/fiab-console/app/api/marketplace/sharing/providers/[name]/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/marketplace/sharing/providers/[name]/route.ts#POST:requireTenantAdmin:2",
+          "codeModuleId": "code:apps/fiab-console/app/api/marketplace/sharing/providers/[name]/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/marketplace/sharing/providers/[name]/route.ts#DELETE",
+          "codeModuleId": "code:apps/fiab-console/app/api/marketplace/sharing/providers/[name]/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/marketplace/sharing/providers/[name]/route.ts#DELETE:requireTenantAdmin:2",
+          "codeModuleId": "code:apps/fiab-console/app/api/marketplace/sharing/providers/[name]/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/marketplace/sharing/providers/route.ts#POST",
+          "codeModuleId": "code:apps/fiab-console/app/api/marketplace/sharing/providers/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/marketplace/sharing/providers/route.ts#POST:requireTenantAdmin:4",
+          "codeModuleId": "code:apps/fiab-console/app/api/marketplace/sharing/providers/route.ts",
           "deployedAs": "loom-console"
         },
         {
@@ -63931,6 +64447,16 @@
           "deployedAs": "loom-console"
         },
         {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/network/vpn-profile/route.ts#POST",
+          "codeModuleId": "code:apps/fiab-console/app/api/network/vpn-profile/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/network/vpn-profile/route.ts#POST:requireTenantAdmin:2",
+          "codeModuleId": "code:apps/fiab-console/app/api/network/vpn-profile/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
           "nodeId": "sec:verdict-call:apps/fiab-console/app/api/notebook/[id]/assist/route.ts#POST:authorizeItemWorkspace:22",
           "codeModuleId": "code:apps/fiab-console/app/api/notebook/[id]/assist/route.ts",
           "deployedAs": "loom-console"
@@ -64013,6 +64539,21 @@
         {
           "nodeId": "sec:verdict-call:apps/fiab-console/app/api/realtime-hub/provision/route.ts#POST:requireTenantAdmin:17",
           "codeModuleId": "code:apps/fiab-console/app/api/realtime-hub/provision/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/semantic-model/metric-view/route.ts#POST",
+          "codeModuleId": "code:apps/fiab-console/app/api/semantic-model/metric-view/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/semantic-model/metric-view/route.ts#POST:requireTenantAdmin:26",
+          "codeModuleId": "code:apps/fiab-console/app/api/semantic-model/metric-view/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/semantic-model/metric-view/route.ts#POST:denyIfNoDlzAccess:30",
+          "codeModuleId": "code:apps/fiab-console/app/api/semantic-model/metric-view/route.ts",
           "deployedAs": "loom-console"
         },
         {

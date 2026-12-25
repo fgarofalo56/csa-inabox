@@ -23,12 +23,14 @@
  * infra-gate (surfaces the exact env var to set) — never a Fabric gate.
  */
 
+import { withReadableQueries } from '@/lib/api/alert-queries';
 import { queryLogs, listScheduledQueryRules } from '../azure/monitor-client';
 import {
   createMonitorActivatorRule,
   getActivatorHistory,
   type MonitorRuleInput,
 } from '../azure/activator-monitor';
+import { askerSession } from '@/lib/copilot/asker-session';
 import type { ToolContext, ToolDef } from '../azure/copilot-orchestrator';
 
 // ── JSON-schema helpers (mirror copilot-orchestrator.ts) ────────────────────
@@ -531,10 +533,11 @@ export function buildActivatorTools(): ToolDef[] {
     service: 'Activator',
     description:
       'List the Azure Monitor scheduled-query alert rules in the Loom alert resource group (real ARM list). ' +
-      'Use to check for a duplicate rule name before creating, or to report what alert rules exist.',
+      'Use to check for a duplicate rule name before creating, or to report what alert rules exist. ' +
+      'The query is given only for rules of items the user can open.',
     parameters: obj({}),
-    handler: async () => {
-      const rules = await listScheduledQueryRules();
+    handler: async (_args, ctx) => {
+      const rules = await withReadableQueries(askerSession(ctx), await listScheduledQueryRules());
       return rules.map((r) => ({
         name: r.name,
         id: r.id,

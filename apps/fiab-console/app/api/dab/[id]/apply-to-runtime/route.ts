@@ -20,19 +20,19 @@
  *
  * 200 → { ok, entitiesApplied[], collisions[], sourceItemIds[], dabApp, revisionState }
  * 403 → caller is not a tenant admin
- * 409 → no DAB entities authored on any item yet
+ *       An empty set is applied too, which takes removed entities off the runtime.
  * 503 → honest gate: LOOM_DAB_PREVIEW_URL unset, or ACA/ARM target unset
  *       (LOOM_SUBSCRIPTION_ID / LOOM_ACA_RG), or the DAB app name can't be resolved
  */
 import { NextRequest } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import { isTenantAdminTier } from '@/lib/auth/domain-role';
-import { apiOk, apiError, apiUnauthorized, apiForbidden, apiServerError } from '@/lib/api/respond';
-import { listOwnedItems } from '../../../items/_lib/item-crud';
+import { apiOk, apiError, apiForbidden, apiServerError } from '@/lib/api/respond';
+import { listOwnedItemsBounded } from '../../../items/_lib/item-crud';
 import { dabRuntimeGate, dabRuntimeTarget } from '../../_lib/dab-runtime';
 import { emitDabConfigJson, type DabConfig } from '../../_lib/dab-config-model';
 import { mergeDabConfigs } from '../../_lib/dab-merge';
 import { updateContainerAppEnv, AcaNotConfiguredError, AcaArmError } from '@/lib/azure/container-apps-arm-client';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -57,9 +57,7 @@ function resolveDabAppName(baseUrl: string): string | null {
   }
 }
 
-export async function POST(_req: NextRequest, _ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return apiUnauthorized();
+export const POST = withSession<{ id: string }>(async (_req: NextRequest, { session }) => {
 
   // Shared-resource guard: only a tenant admin may roll the shared preview
   // runtime (it briefly restarts for EVERY DAB user).
@@ -80,7 +78,15 @@ export async function POST(_req: NextRequest, _ctx: { params: Promise<{ id: stri
 
   try {
     // Merge every DAB item's authored config into one runtime config.
-    const items = await listOwnedItems(DAB_ITEM_TYPE, session.claims.oid, { session });
+    const { items, scanned } = await listOwnedItemsBounded(DAB_ITEM_TYPE, session.claims.oid, { session });
+    // Applying replaces the whole configuration, so the entities of an item left out here would go.
+    if (items.length < scanned) {
+      return apiError(
+        `${scanned - items.length} of ${scanned} Data API items could not be opened with your account, so nothing was applied: their entities would be taken off the preview runtime. `
+          + 'Use an account that can open every workspace with a Data API item, or delete the items that are no longer used, and try again.',
+        409, { code: 'items_unavailable' },
+      );
+    }
     const inputs = items.map((it) => ({
       itemId: it.id,
       displayName: it.displayName,
@@ -88,10 +94,7 @@ export async function POST(_req: NextRequest, _ctx: { params: Promise<{ id: stri
     }));
     const merged = mergeDabConfigs(inputs);
 
-    if (merged.entitiesApplied.length === 0) {
-      return apiError('No DAB entities authored on any Data API item yet — add entities (Edit → Entities) on a Data API item, then apply.', 409, { code: 'no_entities' });
-    }
-
+    // An empty set is applied too: it takes the last removed entities off the runtime.
     const b64 = Buffer.from(emitDabConfigJson(merged.config), 'utf-8').toString('base64');
 
     // ARM: overwrite the shared dab-config-b64 secret + roll a revision. The init
@@ -123,4 +126,4 @@ export async function POST(_req: NextRequest, _ctx: { params: Promise<{ id: stri
     }
     return apiServerError(e);
   }
-}
+});

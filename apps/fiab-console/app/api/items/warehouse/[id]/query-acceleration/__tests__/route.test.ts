@@ -11,7 +11,9 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 const getSessionMock = vi.fn(
   () => ({ claims: { oid: 'oid-test', upn: 'u@t.com' }, exp: Date.now() / 1000 + 3600 }) as any,
 );
-vi.mock('@/lib/auth/session', () => ({ getSession: () => getSessionMock() }));
+// The Scale role: other callers are covered by lib/api/__tests__/remaining-route-rules.test.ts.
+vi.mock('@/lib/auth/dlz-gate', () => ({ denyIfNoDlzAccess: async () => null }));
+vi.mock('@/lib/auth/session', () => ({ getSession: () => getSessionMock(), tenantScopeId: () => 't' }));
 
 const executeQueryMock = vi.fn();
 vi.mock('@/lib/azure/synapse-sql-client', () => ({

@@ -232,7 +232,7 @@ export interface AmlSparkSubmit {
 export async function submitAmlSparkCell(cellSource: string, cellId: string): Promise<AmlSparkSubmit> {
   const cfg = amlSparkConfig();
   const store = await defaultBlobStore(cfg);
-  const token = `loom-${(cellId || 'cell').replace(/[^a-zA-Z0-9]/g, '').slice(0, 8) || 'cell'}-${Date.now()}`;
+  const token = `loom-${(cellId || 'cell').replace(/[^a-zA-Z0-9]/g, '').slice(0, 8) || 'cell'}-${Date.now()}-${crypto.randomUUID()}`;
   const codeFolder = `loom-code/${token}`;
   const outFolder = `loom-spark-out/${token}`;
   const resultBlobPath = `${outFolder}/result.json`;
@@ -287,7 +287,7 @@ export interface AmlSparkStatus {
 /** Poll an AML Spark job's status. */
 export async function getAmlSparkJob(jobName: string): Promise<AmlSparkStatus> {
   const cfg = amlSparkConfig();
-  const r = await armFetch(`${wsArmId(cfg)}/jobs/${jobName}`);
+  const r = await armFetch(`${wsArmId(cfg)}/jobs/${encodeURIComponent(jobName)}`);
   const j = await armJson<any>(r, 'get Spark job');
   const status: string = j?.properties?.status || 'Unknown';
   const terminal = ['Completed', 'Failed', 'Canceled', 'NotResponding'].includes(status);

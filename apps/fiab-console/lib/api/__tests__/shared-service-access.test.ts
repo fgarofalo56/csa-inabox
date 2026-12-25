@@ -1022,7 +1022,7 @@ describe('objects in the shared Databricks workspace', () => {
     h.items['databricks-notebook/readonly'] = { canWrite: false, state: {} };
     h.reply = (method, path) => {
       if (path === '/api/2.0/sql/statements') return { statement_id: 's', status: { state: 'SUCCEEDED' }, manifest: { schema: { columns: [] } }, result: { data_array: [] } };
-      if (path === '/api/2.0/sql/warehouses') return { warehouses: [{ id: 'w1', state: 'RUNNING' }] };
+      if (path === '/api/2.0/sql/warehouses') return { warehouses: [{ id: 'w1', name: 'loom-default', state: 'RUNNING' }] };
       if (path === '/api/2.0/workspace/get-status') return { path: 'x', object_type: 'NOTEBOOK' };
       if (method === 'GET' && /^\/api\/2\.0\/pipelines\//.test(path)) return { pipeline_id: 'p', spec: { name: 'x' } };
       if (method === 'POST' && path === '/api/2.0/pipelines') return { pipeline_id: 'pl9' };

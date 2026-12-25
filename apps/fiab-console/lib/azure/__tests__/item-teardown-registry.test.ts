@@ -139,8 +139,8 @@ describe('recorded-only: nothing is derived from the display name or ids', () =>
     expect(r.retained).toHaveLength(1);
   });
 
-  it('ml-model WITH a recorded modelName deletes that name', async () => {
-    await teardownForItemDelete(item('ml-model', prov({ modelName: 'cat.sch.churn' })), 't');
+  it('ml-model WITH a recorded modelName that the item created deletes that name', async () => {
+    await teardownForItemDelete(item('ml-model', { ...prov({ modelName: 'cat.sch.churn' }), sharedObjectsCreated: ['dbx-model:cat.sch.churn'] }), 't');
     expect(deleteRegisteredModel).toHaveBeenCalledWith('cat.sch.churn');
   });
 

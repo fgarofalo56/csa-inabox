@@ -6,28 +6,25 @@
  *
  * Reads the batch-scoring run history persisted on the bound model item
  * (`state.predictHistory`, written by the predict POST + status routes). Owner-
- * scoped via resolveModelBinding(session.claims.oid) — a signed-in caller only
+ * scoped via resolveModelBinding(session) — a signed-in caller only
  * ever sees their own item's runs. No mocks; an item with no runs returns [].
  */
-import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { NextResponse } from 'next/server';
+import { withSession } from '@/lib/api/route-toolkit';
 import {
   resolveModelBinding, modelBindingErrorResponse, ML_MODEL_ITEM_TYPE,
 } from '@/lib/azure/model-binding';
 import { sortHistory } from '@/lib/azure/predict-history';
-import { apiError } from '@/lib/api/respond';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return apiError('unauthenticated', 401);
-  const { id } = await ctx.params;
+export const GET = withSession<{ id: string }>(async (_req, { session, params }) => {
+  const { id } = params;
 
   let binding;
   try {
-    binding = await resolveModelBinding(id, ML_MODEL_ITEM_TYPE, session.claims.oid);
+    binding = await resolveModelBinding(id, ML_MODEL_ITEM_TYPE, session, 'read');
   } catch (e) {
     const { status, body } = modelBindingErrorResponse(e);
     return NextResponse.json(body, { status });
@@ -36,4 +33,4 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
   const state = (binding.item.state as any) || {};
   const runs = sortHistory(state.predictHistory);
   return NextResponse.json({ ok: true, runs });
-}
+});

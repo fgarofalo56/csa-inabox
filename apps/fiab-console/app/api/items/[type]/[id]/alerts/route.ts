@@ -34,8 +34,10 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { withSession } from '@/lib/api/route-toolkit';
-import { adoptUnowned, createForItem, denyUnlessOwnOrScale } from '@/lib/api/recorded-object-access';
-import { forgetObject, NameInUseError, objectRef, recordCreatedObject } from '@/lib/azure/created-objects';
+import { adoptUnowned, createForItem, deleteRecorded, denyUnlessOwnOrScale } from '@/lib/api/recorded-object-access';
+import { withReadableQueries } from '@/lib/api/alert-queries';
+import { denyWarehouseUse } from '@/lib/api/databricks-access';
+import { NameInUseError, objectRef, recordCreatedObject } from '@/lib/azure/created-objects';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import { guardSynapseItemRequest, UNSAVED_ITEM_ID } from '../../../_lib/synapse-item-scope';
 import { isGovCloud } from '@/lib/azure/cloud-endpoints';
@@ -51,6 +53,7 @@ import {
   type DbxAlertSchedule,
 } from '@/lib/azure/databricks-client';
 import {
+  assertDeploymentActionGroup,
   upsertScheduledQueryRule,
   listScheduledQueryRules,
   scheduledQueryRuleExists,
@@ -186,11 +189,15 @@ async function authorizeAlertsRequest(
     itemId: id,
     itemType: type,
     notFound: ITEM_UNREACHABLE,
+    itemGrants: true,
     ...(opts.read ? { allowReadRoles: true } : {}),
   });
   if (guard.res) return { ok: false, res: guard.res };
   return { ok: true, item: guard.ctx.item };
 }
+
+/** 400 for a request Loom refused itself; a failed Azure Monitor call is 502. */
+const monitorStatus = (e: unknown) => (e instanceof MonitorError && e.status === 400 ? 400 : 502);
 
 /** The record of an alert: the rule name on Azure Monitor, the alert id on Databricks. */
 const alertRef = (alertId: string) => objectRef(isGovCloud() ? 'alert' : 'dbx-alert', alertId);
@@ -222,14 +229,14 @@ const RULE_NAME_RE = /^[^*#&+:<>?@%{}\\/|]{0,259}[^*#&+:<>?@%{}\\/|.]$/;
  * put all three routes straight back into it — which is how this was caught);
  * and an unexpected throw becomes a safe JSON 500 rather than Next's HTML 500.
  */
-export const GET = withSession<{ type: string; id: string }>(async (_req: NextRequest, { params }) => {
+export const GET = withSession<{ type: string; id: string }>(async (_req: NextRequest, { session, params }) => {
   // READ-ONLY — shared read roles admitted.
   const auth = await authorizeAlertsRequest(params, { read: true });
   if (!auth.ok) return auth.res;
 
   if (isGovCloud()) {
     try {
-      const rules = await listScheduledQueryRules();
+      const rules = await withReadableQueries(session, await listScheduledQueryRules());
       const alerts = rules.map((r) => ({
         id: r.name,
         resourceId: r.id,
@@ -244,7 +251,7 @@ export const GET = withSession<{ type: string; id: string }>(async (_req: NextRe
       }));
       return NextResponse.json({ ok: true, backend: 'azure-monitor', alerts });
     } catch (e) {
-      return monitorGate(e, monitorGateBodies) || NextResponse.json({ ok: false, error: (e as Error)?.message || String(e) }, { status: 502 });
+      return monitorGate(e, monitorGateBodies) || NextResponse.json({ ok: false, error: (e as Error)?.message || String(e) }, { status: monitorStatus(e) });
     }
   }
 
@@ -307,6 +314,7 @@ export const POST = withSession<{ type: string; id: string }>(async (req: NextRe
       return NextResponse.json({ ok: false, error: 'An alert name cannot contain * # & + : < > ? @ % { } \\ / |' }, { status: 400 });
     }
     try {
+      if (body.actionGroupId) assertDeploymentActionGroup(String(body.actionGroupId));
       const ruleId = await createForItem(session, auth.item, alertRef(name), 'alert', name, () => scheduledQueryRuleExists(name), () => upsertScheduledQueryRule({
         name,
         query: sql,
@@ -320,7 +328,7 @@ export const POST = withSession<{ type: string; id: string }>(async (req: NextRe
       return NextResponse.json({ ok: true, backend: 'azure-monitor', alertId: ruleId, name });
     } catch (e) {
       if (e instanceof NameInUseError) return NextResponse.json({ ok: false, code: e.code, error: e.message }, { status: e.status });
-      return monitorGate(e, monitorGateBodies) || NextResponse.json({ ok: false, error: (e as Error)?.message || String(e) }, { status: 502 });
+      return monitorGate(e, monitorGateBodies) || NextResponse.json({ ok: false, error: (e as Error)?.message || String(e) }, { status: monitorStatus(e) });
     }
   }
 
@@ -350,6 +358,8 @@ export const POST = withSession<{ type: string; id: string }>(async (req: NextRe
     : undefined;
 
   try {
+    const denied = await denyWarehouseUse(session, warehouseId);
+    if (denied) return denied;
     const query = await createDbxQuery(`${name} — alert query`, sql, warehouseId);
     if (!query?.id) throw new Error('Databricks did not return a query id');
     const alert = await createDbxAlert({ display_name: name, query_id: query.id, condition, schedule });
@@ -393,6 +403,7 @@ export const PATCH = withSession<{ type: string; id: string }>(async (req: NextR
     if (!operator) return NextResponse.json({ ok: false, error: `operator '${op}' is not supported by Azure Monitor` }, { status: 400 });
     if (!Number.isFinite(threshold)) return NextResponse.json({ ok: false, error: 'numeric threshold required' }, { status: 400 });
     try {
+      if (body.actionGroupId) assertDeploymentActionGroup(String(body.actionGroupId));
       const ruleId = await upsertScheduledQueryRule({
         name, query: sql, operator, threshold,
         severity: Number.isFinite(body.severity as number) ? Number(body.severity) : 3,
@@ -403,7 +414,7 @@ export const PATCH = withSession<{ type: string; id: string }>(async (req: NextR
       const recorded = await adoptUnowned(auth.item, alertRef(name));
       return NextResponse.json({ ok: true, backend: 'azure-monitor', alertId: ruleId, name, ...ownerNote(recorded) });
     } catch (e) {
-      return monitorGate(e, monitorGateBodies) || NextResponse.json({ ok: false, error: (e as Error)?.message || String(e) }, { status: 502 });
+      return monitorGate(e, monitorGateBodies) || NextResponse.json({ ok: false, error: (e as Error)?.message || String(e) }, { status: monitorStatus(e) });
     }
   }
 
@@ -438,24 +449,21 @@ export const DELETE = withSession<{ type: string; id: string }>(async (req: Next
   if (!auth.ok) return auth.res;
   const alertId = req.nextUrl.searchParams.get('alertId');
   if (!alertId) return NextResponse.json({ ok: false, error: 'alertId required' }, { status: 400 });
-  const denied = await denyUnlessOwnOrScale(session, alertRef(alertId), 'alert', alertId); if (denied) return denied;
+  const remove = (run: () => Promise<unknown>) => deleteRecorded(alertRef(alertId), 'alert', alertId, () => denyUnlessOwnOrScale(session, alertRef(alertId), 'alert', alertId), run);
 
   if (isGovCloud()) {
     try {
-      await deleteScheduledQueryRule(alertId); // alertId is the rule name on the Gov path
-      await forgetObject(alertRef(alertId));
-      return NextResponse.json({ ok: true, backend: 'azure-monitor', deleted: alertId });
+      // alertId is the rule name on the Gov path
+      return await remove(() => deleteScheduledQueryRule(alertId)) ?? NextResponse.json({ ok: true, backend: 'azure-monitor', deleted: alertId });
     } catch (e) {
-      return monitorGate(e, monitorGateBodies) || NextResponse.json({ ok: false, error: (e as Error)?.message || String(e) }, { status: 502 });
+      return monitorGate(e, monitorGateBodies) || NextResponse.json({ ok: false, error: (e as Error)?.message || String(e) }, { status: monitorStatus(e) });
     }
   }
 
   const gate = databricksConfigGate();
   if (gate) return NextResponse.json({ ok: false, gated: true, error: `Set ${gate.missing}.` }, { status: 200 });
   try {
-    await trashDbxAlert(alertId);
-    await forgetObject(alertRef(alertId));
-    return NextResponse.json({ ok: true, backend: 'databricks', deleted: alertId });
+    return await remove(() => trashDbxAlert(alertId)) ?? NextResponse.json({ ok: true, backend: 'databricks', deleted: alertId });
   } catch (e) {
     return NextResponse.json({ ok: false, error: (e as Error)?.message || String(e) }, { status: 502 });
   }

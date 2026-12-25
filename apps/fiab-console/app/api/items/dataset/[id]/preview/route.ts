@@ -2,8 +2,7 @@
  * GET /api/items/dataset/[id]/preview?project=&version=&top=
  *
  * Server-side preview + schema profile for a registered Foundry data asset.
- * Resolves the asset (or a named version) to its dataUri, parses the
- * abfss/https ADLS path, samples up to `top` rows via Synapse Serverless
+ * Resolves the asset (or a named version) to its dataUri, samples up to `top` rows via Synapse Serverless
  * OPENROWSET (same engine as /api/lakehouse/preview) and computes a real
  * per-column profile (count / nullCount / distinct / min / max + numeric
  * mean & stddev) from the sampled rows. Profile shape matches DeltaPreviewGrid's
@@ -13,17 +12,16 @@
  * when Serverless is unconfigured; honest 422 when the dataUri is not ADLS;
  * metadata-only ok for non-tabular files. No mock rows.
  *
- * Item scope: the caller needs read access to the dataset ITEM `[id]`
- * (`resolveItemAccessByOid`), as on the lakehouse routes; a tenant admin may
- * preview a data asset by name. See `../../_lib/dataset-item-scope.ts`.
+ * The caller needs read access to the dataset item and to the lakehouse that
+ * holds the data. See `../../_lib/dataset-item-scope.ts`.
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { withSession } from '@/lib/api/route-toolkit';
-import { isTenantAdmin } from '@/lib/auth/feature-gate';
-import { resolveItemAccessByOid } from '@/lib/auth/item-access';
-import { datasetItemNotFound } from '../../_lib/dataset-item-scope';
+import { datasetAssetOf } from '../../_lib/dataset-item-scope';
 import { getDataAsset, FoundryError, NotDeployedError } from '@/lib/azure/foundry-client';
-import { KNOWN_CONTAINERS, pathToHttpsUrl, pathToHttpsUrlFor } from '@/lib/azure/adls-client';
+import { pathToHttpsUrlFor } from '@/lib/azure/adls-client';
+import { refusalOf } from '@/lib/api/dq-access';
+import { admitStorageRead, type AdmittedStorageRead } from '@/app/api/lakehouse/_lib/storage-read';
 import { executeQuery, serverlessTarget } from '@/lib/azure/synapse-sql-client';
 import { escapeSqlLiteral } from '@/lib/sql/quoting';
 
@@ -33,18 +31,6 @@ export const dynamic = 'force-dynamic';
 const DEFAULT_TOP = 50;
 const MAX_TOP = 1000;
 const TABULAR = new Set(['PARQUET', 'CSV', 'JSON', 'DELTA']);
-
-interface ParsedAdls { account: string; container: string; path: string; }
-
-/** abfss://<container>@<account>.dfs.<suffix>/<path> | https://<account>.dfs.<suffix>/<container>/<path>. */
-function parseAdlsUri(uri?: string): ParsedAdls | null {
-  if (!uri) return null;
-  const abfss = uri.match(/^abfss:\/\/([^@/]+)@([^./]+)\.dfs\.[^/]+\/(.*)$/i);
-  if (abfss) return { container: abfss[1], account: abfss[2], path: abfss[3] };
-  const https = uri.match(/^https:\/\/([^./]+)\.dfs\.[^/]+\/([^/]+)\/(.*)$/i);
-  if (https) return { account: https[1], container: https[2], path: https[3] };
-  return null;
-}
 
 function detectFormat(path: string): string {
   if (path.includes('/_delta_log/') || path.endsWith('/_delta_log') || path.endsWith('/')) return 'DELTA';
@@ -96,12 +82,9 @@ function profileRows(columns: string[], rows: unknown[][]) {
 }
 
 export const GET = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
-  const { id } = params;
-  // Item scope: read access to the dataset item, or a tenant admin naming an asset directly.
-  const access = await resolveItemAccessByOid(session, id, 'dataset');
-  if (!access && !isTenantAdmin(session)) return datasetItemNotFound();
-
-  const project = req.nextUrl.searchParams.get('project') || undefined;
+  const at = await datasetAssetOf(session, params.id, req.nextUrl.searchParams.get('project') || undefined);
+  if (at.denied) return at.denied;
+  if (!at.asset) return NextResponse.json({ ok: false, error: 'This dataset item has no data asset yet. Create one first.' }, { status: 404 });
   const version = req.nextUrl.searchParams.get('version') || undefined;
   const top = parseTop(req.nextUrl.searchParams.get('top'));
 
@@ -109,7 +92,7 @@ export const GET = withSession<{ id: string }>(async (req: NextRequest, { sessio
   let dataUri: string | undefined;
   let resolvedVersion: string | undefined;
   try {
-    const { container, versions } = await getDataAsset(id, project);
+    const { container, versions } = await getDataAsset(at.asset.name, at.asset.project);
     if (!container) return NextResponse.json({ ok: false, error: 'not found' }, { status: 404 });
     const picked = version ? versions.find((v: any) => String(v.version) === version) : undefined;
     dataUri = picked?.dataUri || container.dataUri || versions[0]?.dataUri;
@@ -120,22 +103,21 @@ export const GET = withSession<{ id: string }>(async (req: NextRequest, { sessio
     return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
   }
 
-  // 2) Parse the dataUri — non-ADLS (azureml://, datastore) is an honest gate.
-  const parsed = parseAdlsUri(dataUri);
-  if (!parsed) {
+  // 2) The caller must be able to open the lakehouse that holds the data. Loom reads the address that was checked.
+  if (!dataUri || !/^(abfss|https):\/\//i.test(dataUri)) {
     return NextResponse.json({ ok: false, previewable: false, version: resolvedVersion, dataUri, error: `dataUri is not an ADLS path (${dataUri || 'unset'}); preview supports abfss:// / https:// DLZ paths.` }, { status: 422 });
   }
-  if (!/^[a-z0-9]{3,24}$/.test(parsed.account)) {
-    return NextResponse.json({ ok: false, error: `invalid storage account: ${parsed.account}` }, { status: 400 });
-  }
+  let read: AdmittedStorageRead | undefined;
+  const denied = await refusalOf(async () => { read = await admitStorageRead(dataUri!, session); });
+  if (denied) return denied;
+  const parsed = read!;
 
   // 3) Sample rows via Synapse Serverless OPENROWSET (real data plane).
-  const fmt = detectFormat(parsed.path) || 'DELTA';
+  const fmt = detectFormat(dataUri.endsWith('/') ? `${parsed.path}/` : parsed.path) || 'DELTA';
   if (!TABULAR.has(fmt)) {
     return NextResponse.json({ ok: true, previewable: false, version: resolvedVersion, container: parsed.container, path: parsed.path, format: fmt, message: 'Not a tabular file — use Download to inspect.' });
   }
-  const known = (KNOWN_CONTAINERS as readonly string[]).includes(parsed.container);
-  const url = known ? pathToHttpsUrl(parsed.container, normalizeBulk(parsed.path, fmt)) : pathToHttpsUrlFor(parsed.account, parsed.container, normalizeBulk(parsed.path, fmt));
+  const url = pathToHttpsUrlFor(parsed.account, parsed.container, normalizeBulk(parsed.path, fmt));
   const safeUrl = escapeSqlLiteral(url);
   const sql = fmt === 'CSV'
     ? `SELECT TOP ${top} * FROM OPENROWSET(BULK N'${safeUrl}', FORMAT='CSV', PARSER_VERSION='2.0', HEADER_ROW=TRUE) AS r;`

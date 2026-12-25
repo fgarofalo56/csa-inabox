@@ -479,6 +479,7 @@ export async function createModelDeployment(input: CreateDeploymentInput, select
     };
   }
   const j = await readJson<any>(res);
+  if (!j) throw new CsError(404, null, 'The deployment was not created: the account was not found.');
   return shapeDeployment(j);
 }
 

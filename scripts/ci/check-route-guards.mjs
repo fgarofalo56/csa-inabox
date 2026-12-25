@@ -406,6 +406,10 @@ const STRONG_OWNERSHIP_SIGNALS = [
     'resolveItemAccessByOid', 'resolveWorkspaceAccessByOid',
     // Loads a model serving item through resolveItemAccessByOid, or throws.
     'resolveServingItem\\s*\\(',
+    // The same for a model item (lib/azure/model-binding.ts).
+    'openModelItem\\s*\\(', 'resolveModelBinding\\s*\\(', 'persistModelBinding\\s*\\(',
+    // The data asset of a dataset item, and reading what a recorded ML object holds.
+    'datasetAssetOf\\s*\\(', 'denyMlRead\\s*\\(',
     // C22 round 2 (#3122): `tenantScopeId(session)` IS the caller's tenant —
     // `session.claims.tid || session.claims.oid` (lib/auth/session.ts), verified
     // structurally by assertGuardWrappersAreReal(). It is exactly as strong as
@@ -1765,11 +1769,10 @@ const NOW_GUARDED = new Set([
   // OUT OF SCOPE here — it would put ten routes in remit in a change about one
   // — and is tracked as the route-family rollup (#4619).
   'apps/fiab-console/app/api/lakehouse/path/route.ts',
-  // The dataset editor's three routes (#4822) authorize the caller against the
-  // Loom `dataset` item `[id]` through `resolveItemAccessByOid`, with a tenant
-  // admin allowed to open a Foundry data asset by name. Moved here from
-  // SHARED_BACKEND_ITEM_ROUTES together, so the sibling rule re-flags any one
-  // of them that drops the check. The item-to-asset mapping is #4826.
+  // The dataset item's three routes authorize the caller against the item `[id]`
+  // through `datasetAssetOf` (`resolveItemAccessByOid`) and open the data asset it
+  // recorded. A tenant admin may also open a data asset by name. Listed here
+  // together, so the sibling rule flags any one of them that drops the check.
   'apps/fiab-console/app/api/items/dataset/[id]/route.ts',
   'apps/fiab-console/app/api/items/dataset/[id]/lineage/route.ts',
   'apps/fiab-console/app/api/items/dataset/[id]/preview/route.ts',
@@ -2561,7 +2564,7 @@ const ITEM_OWNERSHIP_RESOLVER_RE = new RegExp(
   [
     'loadOwnedItem', 'updateOwnedItem', 'deleteOwnedItem', 'softDeleteOwnedItem',
     'loadContentBackedItem', 'withWorkspaceOwner', 'authorizeItemWorkspace',
-    'resolveItemAccessByOid',
+    'resolveItemAccessByOid', 'datasetAssetOf',
     'authorizeNotebookItem', 'authorizeDatabricksJobItem', 'authorizeDatabricksPipelineItem',
     // GHSA-v8r7-c2p5-mjf2 — the Azure SQL / PostgreSQL item-route guard. Listed
     // here so `azure-sql-database` and `postgres-flexible-server` count as types
@@ -2806,6 +2809,18 @@ const GUARD_WRAPPERS = [
       'authorizeItemWorkspace\\s*\\(',
       'res:\\s*denied\\b',
     ],
+  },
+  {
+    // The dataset item and the refusal that its routes return.
+    name: 'datasetAssetOf',
+    file: path.join(CONSOLE_ROOT, 'app', 'api', 'items', 'dataset', '_lib', 'dataset-item-scope.ts'),
+    mustCall: ['resolveItemAccessByOid\\s*\\(', 'denied:\\s*datasetItemNotFound\\s*\\('],
+  },
+  {
+    // The item that recorded the object, or the Scale role.
+    name: 'denyMlRead',
+    file: path.join(CONSOLE_ROOT, 'lib', 'api', 'ml-object-access.ts'),
+    mustCall: ['mayUseRecordedObject\\s*\\(', 'denyIfNoDlzAccess\\s*\\(', 'return requireTenantAdmin\\s*\\('],
   },
   {
     // GHSA-v2g8-gp3r-rg4r round 3 — the Synapse sibling. Held to the IDENTICAL

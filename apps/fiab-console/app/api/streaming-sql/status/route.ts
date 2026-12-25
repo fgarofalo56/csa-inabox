@@ -2,8 +2,9 @@
  * GET /api/streaming-sql/status — the live streaming-SQL tier status (N7a).
  *
  * Returns the REAL RisingWave status read off its own `rw_catalog` (version,
- * every materialized view with its definition + backfill progress + current
- * materialized row count, and the connected source / sink counts). When
+ * every materialized view with its backfill progress + current materialized row
+ * count, and the connected source / sink counts). The definition of a view is
+ * there for someone who can open the item that created it. When
  * `LOOM_RISINGWAVE_URL` is unset the route 503s with the normalized gate
  * envelope; the streaming-sql editor still renders fully and shows the Fix-it.
  *
@@ -18,6 +19,7 @@
 import { apiOk } from '@/lib/api/respond';
 import { withSession } from '@/lib/api/route-toolkit';
 import { buildGateEnvelope } from '@/lib/api/gate-envelope';
+import { withReadableDefinitions } from '@/lib/api/streaming-sql-access';
 import {
   RISINGWAVE_GATE_ID,
   RisingWaveError,
@@ -59,7 +61,8 @@ export const GET = withSession(async (_req, { session }) => {
       outcome: 'success',
       rowCount: status.materializedViews.length,
     });
-    return apiOk({ configured: true, kafkaBootstrap, ...status });
+    const materializedViews = await withReadableDefinitions(session, status.materializedViews);
+    return apiOk({ configured: true, kafkaBootstrap, ...status, materializedViews });
   } catch (e) {
     const detail = e instanceof Error ? e.message : String(e);
     await logStreamingSqlAccess({

@@ -162,6 +162,8 @@ export function buildCheckSql(dialect: CheckDialect, check: DqCheck, ref: string
   if (needsColumn && !col) return { skip: `${rule} needs a column scope` };
   const C = col ? quoteIdentFor(dialect, col) : '';
   const val = (check.value || '').trim();
+  // dbt renders the file as a template before it is SQL.
+  if (/\{[{%#]/.test(val)) return { skip: `${rule} cannot use a value with {{, {% or {#` };
 
   switch (rule) {
     case 'not_null':
@@ -319,7 +321,7 @@ export function compileChecks(checks: DqCheck[], target: DqCheckTarget): Compile
     const testName = checkTestName(check.id);
     files.push({
       path: `tests/${testName}.sql`,
-      content: `-- N7d data-quality check ${check.id} (${check.rule} on ${table}${check.column ? `.${check.column}` : ''})\n${built.sql}\n`,
+      content: `-- N7d data-quality check: ${check.rule}\n${built.sql}\n`,
     });
     compiled.push({ id: check.id, testName, table });
   }

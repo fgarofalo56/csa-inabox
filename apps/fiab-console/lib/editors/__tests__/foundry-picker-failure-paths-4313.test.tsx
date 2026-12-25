@@ -141,13 +141,14 @@ describe('DatasetEditor URI picker — both address families (#4313)', () => {
         ok: true, account: 'saloomdev', container: 'azureml', prefix: '', host: 'saloomdev.dfs.core.windows.net',
         paths: [{ name: 'UI/2026-09-01/golden.jsonl', isDirectory: false, size: 2048 }],
       }),
+      '/api/items/dataset/ds-1': () => ({ ok: true, asset: null, versions: [] }),
       '/api/items/dataset': () => ({ ok: true, assets: [], scope: 'hub' }),
     });
   });
   afterEach(() => { vi.restoreAllMocks(); });
 
   it('registers an azureml:// datastore path even when the ADLS browser is gated', async () => {
-    render(<DatasetEditor item={makeItem('dataset', 'Data asset')} id="new" />);
+    render(<DatasetEditor item={makeItem('dataset', 'Data asset')} id="ds-1" />);
 
     fireEvent.click(await screen.findByRole('button', { name: /Browse/ }, { timeout: 5000 }));
     // The dialog is two SOURCE TABS writing one field — this is the tab the
@@ -178,7 +179,7 @@ describe('DatasetEditor URI picker — both address families (#4313)', () => {
   });
 
   it('says the ADLS tab is gated without making the whole dialog a dead end', async () => {
-    render(<DatasetEditor item={makeItem('dataset', 'Data asset')} id="new" />);
+    render(<DatasetEditor item={makeItem('dataset', 'Data asset')} id="ds-1" />);
     fireEvent.click(await screen.findByRole('button', { name: /Browse/ }, { timeout: 5000 }));
     expect(await screen.findByText(/Set LOOM_BRONZE_URL/, {}, { timeout: 5000 })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /Datastore path/ })).toBeInTheDocument();

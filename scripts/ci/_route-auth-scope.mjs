@@ -776,6 +776,26 @@ export function returnsRefusal(graph, file, name) {
 }
 
 /**
+ * True for a function that asks a resolver, throws when the answer is empty and
+ * else returns the item, such as `openModelItem`. Its caller has no answer to discard. Kept to this one
+ * shape: a function that only calls a resolver somewhere, for a log or a cache,
+ * makes no decision for its caller.
+ */
+export function throwsRefusal(graph, resolvers, file, name) {
+  const mod = graph.modules.get(file);
+  const span = mod?.decls.get(name);
+  if (!span) return false;
+  const body = mod.code.slice(span.start, span.end);
+  for (const [, bound, callee] of body.matchAll(/\bconst\s+(\w+)\s*=\s*await\s+(\w+)\s*\(/g)) {
+    const r = graph.resolveLocal(file, callee);
+    if (!r?.file || !resolvers.has(keyOf(r.file, r.name)) || !returnsRefusal(graph, r.file, r.name)) continue;
+    const throws = new RegExp(`\\bif\\s*\\(\\s*!${bound}\\s*\\)\\s*\\{?\\s*throw\\b`).test(body);
+    if (throws && new RegExp(`\\breturn\\s+${bound}(?:\\.item)?\\s*;`).test(body)) return true;
+  }
+  return false;
+}
+
+/**
  * A NARROW SECOND OPINION on a site `findDiscardedGateResults` called discarded.
  *
  * That analyzer is authoritative for the twelve returned-value GATES it was
@@ -869,13 +889,16 @@ export function deriveResolvers(graph) {
       // Local names in this module that currently resolve to a resolver, and
       // whether each SIGNALS REFUSAL BY VALUE (only those need consuming).
       const resolverNames = new Set();
+      const mustConsume = new Set();
       for (const site of mod.allCalls) {
         if (resolverNames.has(site.name)) continue;
         const r = graph.resolveLocal(mod.file, site.name);
-        if (r && r.file && resolvers.has(keyOf(r.file, r.name))) resolverNames.add(site.name);
+        if (!r || !r.file || !resolvers.has(keyOf(r.file, r.name))) continue;
+        resolverNames.add(site.name);
+        if (!throwsRefusal(graph, resolvers, r.file, r.name)) mustConsume.add(site.name);
       }
       if (!resolverNames.size) continue;
-      const discarded = discardedLines(mod, resolverNames);
+      const discarded = discardedLines(mod, mustConsume);
       for (const [name, span] of mod.decls) {
         const k = keyOf(mod.file, name);
         if (resolvers.has(k)) continue;
@@ -947,6 +970,11 @@ export const AUTH_SHAPED_EXEMPT = new Map([
     'app/api/lakehouse/_lib/storage-read.ts — checks a storage PATH, not the route item: a tenant admin may read any ' +
       'path, and everyone else needs `resolveItemAccessByOid` on the lakehouse, report or model that holds it. It ' +
       'throws a 401/403 and returns the path, so a route that uses it alone is published as session-only.',
+  ],
+  [
+    'admitLakePath',
+    'lib/api/dq-access.ts — `admitStorageRead` above for a container and a path, with the refusal as a response. It ' +
+      'checks a storage PATH, not the route item, so a route that uses it alone is published as session-only.',
   ],
   [
     'admitDatabricksHost',
@@ -1367,6 +1395,34 @@ export const CONTROLS = [
     },
     expect: { owner: false, session: true, unknown: false },
   },
+  ...[["if (!item) throw new Error('not found');", true], ['console.log(item);', false]].map(([use, owner]) => ({
+    name: `a helper around a helper that ${owner ? 'THROWS its refusal is an authorization' : 'only LOGS the answer is not one'}`,
+    files: {
+      [CONTROL_ROUTE]: L(
+        "import { getSession } from '@/lib/auth/session';",
+        "import { bindingOf } from '@/lib/azure/binding';",
+        'export async function GET(req, ctx) {',
+        '  const session = getSession();',
+        '  const binding = await bindingOf((await ctx.params).id, session.claims.oid);',
+        '  return json({ ok: true, name: binding.name });',
+        '}',
+      ),
+      [`${CONSOLE_ROOT}/lib/azure/binding.ts`]: L(
+        "import { loadOwnedItem } from '@/app/api/items/_lib/item-crud';",
+        'export async function openItem(id, oid) {',
+        "  const item = await loadOwnedItem(id, 'x', oid, {});",
+        `  ${use}`,
+        '  return item;',
+        '}',
+        'export async function bindingOf(id, oid) {',
+        '  const found = await openItem(id, oid);',
+        '  const { name } = readName(found);',
+        '  return { name };',
+        '}',
+      ),
+    },
+    expect: { owner, session: true },
+  })),
   {
     name: 'a resolver call inside a helper the route NEVER calls is not the route’s authorization',
     files: {

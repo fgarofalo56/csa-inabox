@@ -18,29 +18,17 @@
  *   https://learn.microsoft.com/fabric/data-warehouse/clone-table
  *   https://learn.microsoft.com/azure/databricks/delta/clone
  *
- * SECURITY — GHSA-v2g8-gp3r-rg4r. This handler was `POST(req)`: it did not
- * accept `ctx`, so `[id]` was never read, and behind `getSession()` alone it ran
- * `CREATE TABLE <caller target> AS SELECT * FROM <caller source>` on the ONE
- * shared Synapse dedicated pool as the Console UAMI. Paired with
- * `[id]/query` — which reads the result back — that is a complete cross-tenant
- * read primitive on the shared pool, the same materialize-then-read shape the
- * advisory rates as its worst ADX finding.
- *
- * Layer 1 (`guardSynapseItemRequest`) now authorizes the caller against the
- * warehouse item. READ `_lib/synapse-item-scope.ts`'s "WHAT THIS MODULE
- * DELIBERATELY DOES NOT DO" section before treating this as closed: there is no
- * item→schema.table ownership anywhere in the estate, so on this route Layer 1
- * is a FLOOR, not a BOUND — a caller who owns any warehouse item can still name
- * any table in the shared pool. That residual is in the PR ledger.
+ * Access: write access to the warehouse item. `delta-shallow` also needs both
+ * folders to be in a lakehouse the caller can open, and edit for the target.
  */
 
 import { NextRequest } from 'next/server';
 import { apiOk, apiError, apiServerError } from '@/lib/api/respond';
 import { dedicatedTarget, executeQuery } from '@/lib/azure/synapse-sql-client';
 import { getPoolState } from '@/lib/azure/synapse-pool-arm';
-import { databricksConfigGate, listWarehouses, executeStatement } from '@/lib/azure/databricks-client';
-import { getAccountName } from '@/lib/azure/adls-client';
-import { toAbfss } from '@/lib/azure/delta-source-uri';
+import { usableWarehouse } from '@/lib/api/databricks-access';
+import { databricksConfigGate, executeStatement } from '@/lib/azure/databricks-client';
+import { admitLakePath } from '@/lib/api/dq-access';
 import { cleanTablePath, isKnownContainer } from '@/lib/azure/delta-history';
 import { bracket } from '@/lib/sql/quoting';
 import { guardSynapseItemRequest } from '../../../_lib/synapse-item-scope';
@@ -86,6 +74,10 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     if (version !== undefined && (!Number.isInteger(version) || version < 0)) {
       return apiError('version must be a non-negative integer', 400);
     }
+    const source = await admitLakePath(session, container, sourcePath);
+    if (source.denied) return source.denied;
+    const target = await admitLakePath(session, container, targetPath, true);
+    if (target.denied) return target.denied;
 
     const gate = databricksConfigGate();
     if (gate) {
@@ -95,20 +87,16 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       );
     }
     let warehouseId: string;
-    let account: string;
     try {
-      const warehouses = await listWarehouses();
-      const wh = warehouses.find((w) => w.state === 'RUNNING') || warehouses[0];
+      const wh = await usableWarehouse(session);
       if (!wh) return apiError('Databricks has no SQL Warehouse to run the clone. Create one (Compute → SQL Warehouses).', 503, { gated: true, code: 'no_warehouse' });
+      if (wh.denied) return wh.denied;
       warehouseId = wh.id;
-      account = getAccountName();
     } catch (e) {
-      return apiServerError(e, 'Failed to resolve Databricks warehouse / storage account', 'clone_setup_failed');
+      return apiServerError(e, 'Failed to resolve a Databricks warehouse', 'clone_setup_failed');
     }
-    const srcUri = toAbfss({ account, container, path: sourcePath }).replace(/`/g, '');
-    const tgtUri = toAbfss({ account, container, path: targetPath }).replace(/`/g, '');
     const asOf = version !== undefined ? ` VERSION AS OF ${version}` : '';
-    const sql = `CREATE TABLE delta.\`${tgtUri}\` SHALLOW CLONE delta.\`${srcUri}\`${asOf}`;
+    const sql = `CREATE TABLE delta.\`${target.at.abfss}\` SHALLOW CLONE delta.\`${source.at.abfss}\`${asOf}`;
     try {
       const result = await executeStatement(warehouseId, sql);
       return apiOk({ mode, engine: 'databricks-delta', sql, version: version ?? null, result });

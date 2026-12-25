@@ -27,7 +27,10 @@
  * HONEST Azure infra-gate (precise env var + role), never a Fabric gate.
  */
 import { NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import type { SessionPayload } from '@/lib/auth/session';
+import { withSession } from '@/lib/api/route-toolkit';
+import { mlRef } from '@/lib/api/ml-object-access';
+import { readableRecorder } from '@/lib/api/recorded-object-access';
 import { itemsContainer, workspacesContainer } from '@/lib/azure/cosmos-client';
 import { listJobs, listModels, FoundryError } from '@/lib/azure/foundry-client';
 import type { Workspace, WorkspaceItem } from '@/lib/types/workspace';
@@ -60,6 +63,8 @@ export interface DsExperiment {
   status?: string;
   jobType?: string;
   startTimeUtc?: string;
+  /** The ML experiment item that submitted the run, when the caller can open it. */
+  itemId?: string;
 }
 
 export interface DsModel {
@@ -108,9 +113,9 @@ async function recentNotebooks(tenantId: string): Promise<DsNotebook[]> {
 }
 
 /** Most recent AML jobs (experiment runs), newest first. */
-async function recentExperiments(): Promise<DsExperiment[]> {
+async function recentExperiments(session: SessionPayload): Promise<DsExperiment[]> {
   const jobs = await listJobs();
-  return [...jobs]
+  const recent: DsExperiment[] = [...jobs]
     .sort((a, b) => (b.startTimeUtc || '').localeCompare(a.startTimeUtc || ''))
     .slice(0, TOP)
     .map((j) => ({
@@ -121,6 +126,11 @@ async function recentExperiments(): Promise<DsExperiment[]> {
       jobType: j.jobType,
       startTimeUtc: j.startTimeUtc,
     }));
+  // Without its item a run still opens by name.
+  return Promise.all(recent.map(async (run) => {
+    const item = await readableRecorder(session, mlRef('aml-job', run.name), 'ml-experiment').catch(() => null);
+    return item ? { ...run, itemId: item.id } : run;
+  }));
 }
 
 /** Most recent AML registered models, newest registration first. */
@@ -138,15 +148,12 @@ async function recentModels(): Promise<DsModel[]> {
     }));
 }
 
-export async function GET() {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-
+export const GET = withSession(async (_req, { session: s }) => {
   const amlConfigured = Boolean(process.env.LOOM_SUBSCRIPTION_ID);
 
   const [nbRes, expRes, mdlRes] = await Promise.allSettled([
     recentNotebooks(s.claims.oid),
-    amlConfigured ? recentExperiments() : Promise.resolve([] as DsExperiment[]),
+    amlConfigured ? recentExperiments(s) : Promise.resolve([] as DsExperiment[]),
     amlConfigured ? recentModels() : Promise.resolve([] as DsModel[]),
   ]);
 
@@ -189,4 +196,4 @@ export async function GET() {
       models: models.length,
     },
   });
-}
+});

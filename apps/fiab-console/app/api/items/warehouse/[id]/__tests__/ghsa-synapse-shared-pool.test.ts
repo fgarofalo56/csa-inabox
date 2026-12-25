@@ -75,7 +75,7 @@ const POOL_ITEM: any = {
 };
 const SIBLING_ITEM: any = {
   id: 'wh-2', itemType: 'warehouse', workspaceId: 'ws-1', displayName: 'Mart',
-  state: { database: SIBLING_DB },
+  state: { provisioning: { status: 'created', secondaryIds: { database: SIBLING_DB } } },
 };
 
 const cosmos = vi.hoisted(() => ({ byId: [] as any[], byWorkspace: [] as any[] }));
@@ -130,8 +130,9 @@ const adls = vi.hoisted(() => ({
 }));
 vi.mock('@/lib/azure/adls-client', () => adls);
 
-vi.mock('@/lib/azure/delta-history', () => ({
-  cleanTablePath: (p: string) => p,
+vi.mock('@/lib/azure/delta-history', async (importOriginal) => ({
+  // The real path check: a copy here would not notice when the rule changes.
+  cleanTablePath: (await importOriginal<typeof import('@/lib/azure/delta-history')>()).cleanTablePath,
   isKnownContainer: (c: string) => ['bronze', 'silver', 'gold', 'landing'].includes(c),
 }));
 
@@ -257,6 +258,15 @@ describe('layer 1 — write routes guard WRITE-scoped, read routes read-scoped',
     guard.authorizeItemWorkspace.mockResolvedValue(null as any);
     await dpQueryPOST(req({ sql: 'SELECT 1' }), dpCtx);
     expect(guard.authorizeItemWorkspace).toHaveBeenCalledWith(SESSION, DP_WRITE_GUARD);
+  });
+
+  it('copy-into answers 400 to a source path it cannot use, and runs the one it can', async () => {
+    for (const sourcePath of ['a/../b.csv', '..', 'a/`/b.csv', 'a\u0001b.csv']) {
+      expect((await copyPOST(req({ ...COPY_BODY, sourcePath }), whCtx)).status, sourcePath).toBe(400);
+    }
+    expect(synapse.executeQuery).not.toHaveBeenCalled();
+    expect((await copyPOST(req(COPY_BODY), whCtx)).status).toBe(200);
+    expect(synapse.executeQuery).toHaveBeenCalledTimes(1);
   });
 
   it('schema / script-out / the copy-into source picker admit shared read roles', async () => {

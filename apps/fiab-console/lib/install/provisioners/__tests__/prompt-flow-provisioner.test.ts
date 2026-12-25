@@ -73,6 +73,14 @@ vi.mock('@/lib/azure/foundry-client', () => {
 // provisioner's `instanceof` checks see. A locally-declared look-alike would
 // satisfy the type checker and miss every branch — the shape
 // `a-type-correct-fixture-cannot-reach-a-lie-to-the-compiler` warns about.
+const recorded = vi.hoisted(() => [] as unknown[][]);
+const ownerState = vi.hoisted(() => ({ current: {} as Record<string, unknown> }));
+vi.mock('@/lib/azure/created-objects', async (orig) => ({
+  ...(await orig<object>()),
+  loadOwner: async (id: string, workspaceId: string) => ({ id, workspaceId, state: ownerState.current }),
+  recordCreatedObject: async (item: { id: string }, ref: string) => { recorded.push([item.id, ref]); },
+}));
+
 import { FoundryError, NotDeployedError } from '@/lib/azure/foundry-client';
 import { promptFlowProvisioner } from '../prompt-flow';
 
@@ -95,6 +103,7 @@ beforeEach(() => {
   listPromptFlows.mockResolvedValue([]);
   createPromptFlow.mockResolvedValue({ flowId: 'flow-1' });
   createProject.mockResolvedValue({ name: 'proj-loom' });
+  ownerState.current = {};
 });
 
 afterEach(() => {
@@ -103,7 +112,7 @@ afterEach(() => {
 });
 
 const run = () =>
-  promptFlowProvisioner({ displayName: 'RAG Basic', appId: 'rag-builder', content: CONTENT } as never);
+  promptFlowProvisioner({ cosmosItemId: 'item-1', workspaceId: 'ws-1', displayName: 'RAG Basic', appId: 'rag-builder', content: CONTENT } as never);
 
 describe('promptFlowProvisioner 404 self-heal (#3510)', () => {
   it('creates the project and retries when the FLOW WRITE 404s', async () => {
@@ -119,6 +128,8 @@ describe('promptFlowProvisioner 404 self-heal (#3510)', () => {
     expect(createProject).toHaveBeenCalledWith('proj-loom', 'proj-loom');
     expect(r.status).toBe('created');
     expect(r.resourceId).toBe('flow-after-create');
+    // The installed item owns the flow. Red when the record is not written.
+    expect(recorded.at(-1)?.[1]).toBe('prompt-flow:proj-loom/flow-after-create');
     expect((r.steps ?? []).join(' ')).toMatch(/Created AI Foundry project 'proj-loom'/);
   });
 
@@ -147,6 +158,49 @@ describe('promptFlowProvisioner 404 self-heal (#3510)', () => {
     expect(r.status).toBe('remediation');
     expect(r.gate!.reason).toMatch(/still not usable/i);
     expect(r.gate!.remediation).toMatch(/asynchronous|retry the install/i);
+  });
+});
+
+describe('promptFlowProvisioner and a flow that has the same name', () => {
+  const theirs = { flowId: 'f-theirs', flowName: 'rag basic' };
+  it('keeps a flow this item did not create, and makes one with its own name', async () => {
+    // Breaking inputs: update any flow of that name; trust a receipt that only says it found one.
+    for (const state of [{}, { provisioning: { status: 'exists', resourceId: 'f-theirs' } }]) {
+      ownerState.current = state;
+      listPromptFlows.mockResolvedValue([theirs]);
+      createPromptFlow.mockClear();
+      const r = await run();
+      expect(updatePromptFlow).not.toHaveBeenCalled();
+      expect(r.status).toBe('created');
+      const made = (createPromptFlow.mock.calls[0][1] as { flowName: string }).flowName;
+      expect(made).toMatch(/^RAG.Basic.+/);
+      expect((r.steps ?? []).join(' ')).toContain(made);
+    }
+  });
+  it('updates the flow this item created', async () => {
+    for (const state of [
+      { sharedObjectsCreated: ['prompt-flow:proj-loom/f-theirs'] },
+      { provisioning: { status: 'created', resourceId: 'f-theirs' } },
+    ]) {
+      ownerState.current = state;
+      updatePromptFlow.mockClear();
+      listPromptFlows.mockResolvedValue([theirs]);
+      expect((await run()).status).toBe('exists');
+      expect(updatePromptFlow.mock.calls[0][1]).toBe('f-theirs');
+    }
+    expect(createPromptFlow).not.toHaveBeenCalled();
+  });
+  it('stops when its own name is taken too', async () => {
+    await listPromptFlows.mockResolvedValue([theirs]);
+    await run();
+    const { flowName } = createPromptFlow.mock.calls[0][1] as { flowName: string };
+    createPromptFlow.mockClear();
+    listPromptFlows.mockResolvedValue([theirs, { flowId: 'f2', flowName }]);
+    const r = await run();
+    expect(r.status).toBe('remediation');
+    expect(r.gate!.remediation).toMatch(/Rename the item/);
+    expect(updatePromptFlow).not.toHaveBeenCalled();
+    expect(createPromptFlow).not.toHaveBeenCalled();
   });
 });
 

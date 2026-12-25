@@ -1,135 +1,26 @@
 /**
- * GHSA-v2g8-gp3r-rg4r — ITEM-SCOPED binding for the `items/<type>/[id]/**`
- * routes that reach the SHARED Synapse SQL estate.
+ * Which Synapse SQL database a request for an item may use.
  *
- * THE HOLE THIS CLOSES. `warehouse`, `synapse-dedicated-sql-pool` and
- * `synapse-serverless-sql-pool` are ALL backed by ONE Synapse workspace and ONE
- * env-pinned dedicated pool (`synapse-sql-client.dedicatedTarget()` reads
- * `LOOM_SYNAPSE_WORKSPACE` + `LOOM_SYNAPSE_DEDICATED_POOL`). Every workspace in
- * every tenant provisions INTO THAT SAME DATABASE — the warehouse provisioner
- * even carries `makeCreateTableIdempotent`, whose comment says so out loud: "On
- * a SHARED dedicated pool the table may already exist pool-wide from a prior
- * install." The TDS connection is opened with the Console's own UAMI, which is
- * AAD admin on the workspace; there is no OBO anywhere on the dedicated path, so
- * the caller's own SQL RBAC is never consulted.
+ * A warehouse, a dedicated pool and a serverless pool item share one Synapse
+ * workspace, which the Console opens with its own identity. So a route:
  *
- * On top of that estate the tabled routes ran `getSession()` and nothing else:
+ *   1. needs access to the item: {@link guardSynapseItemRequest}. A read needs any
+ *      role in the workspace of the item, a change a role that can write. With
+ *      `itemGrants` a grant on the item itself counts too. An id that names no item is refused.
+ *   2. uses the database that belongs to the item, or one of an item in the same
+ *      workspace: {@link scopeSynapseDatabase}. Any other is refused, never
+ *      replaced.
  *
- *   • `[id]/clone` (warehouse + dedicated pool) — `CREATE TABLE … AS SELECT * FROM
- *     [srcSchema].[srcTable]` / `SELECT * INTO …`. The source is CALLER-NAMED, so
- *     the statement copies any table in the shared pool into a table the same
- *     caller can read back through `[id]/query`. That is the advisory's headline
- *     shape — materialize-then-read — on a second backend.
- *   • `[id]/copy-into` — `COPY INTO [tgt] FROM '<storage url>'`, i.e. a WRITE to a
- *     caller-named table.
- *   • `[id]/query` — arbitrary T-SQL, AND a caller-supplied `body.database` that
- *     re-points the TDS connection at any other database on the shared Synapse
- *     SQL server.
- *   • `[id]/schema`, `[id]/script-out`, `[id]/objects` — enumeration of every
- *     schema/table/row-count in the shared pool and the full `OBJECT_DEFINITION`
- *     body of any view/procedure/function in it.
+ * Loom has no record of who owns a schema or table in a database the deployment
+ * shares, so a route that takes the name of one needs its own rule.
  *
- * WHY THE EXISTING CONTROLS DID NOT SEE IT — identical to the ADX family. These
- * handlers do not consume `[id]` (several do not even accept `ctx`), and
- * `scripts/ci/check-route-guards.mjs` CHECK 3 filters to handlers that resolve
- * `[id]` as an owned item, so the strictly worse shape is outside its population
- * by construction.
- *
- * A SIBLING THAT WAS ALREADY GUARDED, recorded because "no route in this family
- * had an item guard" was my first claim and it was WRONG. `_lib/synapse-model.ts`
- * — behind `warehouse/[id]/model` and `synapse-dedicated-sql-pool/[id]/model` —
- * already ran `readModelState(id, itemType, session.claims.oid)` →
- * `loadOwnedItem` → 404. That is a real owner check under a local name, which is
- * the missed-sibling shape this program keeps getting burned by.
- *
- * IT IS A DIFFERENT LADDER, and that is now a known inconsistency rather than an
- * accident: `loadOwnedItem` is OWNER-ONLY (a partition point-read on the
- * caller's own oid), while this module runs the canonical
- * `authorizeItemWorkspace` ladder (owner → tenant-admin → shared-ACL). So two
- * ladders govern the same shared pool — a tenant admin or ACL-shared member can
- * query a warehouse they do not own but cannot open its Model view. Converging
- * them is a behaviour change with its own blast radius (per #2941 the owner-only
- * form is what broke the semantic-model editor for admins), so it is recorded
- * here for the next pass rather than folded into a security fix.
- *
- * TWO LAYERS, the same contract `_lib/adx-item-scope.ts` established:
- *
- *   LAYER 1 — AUTHORIZE THE CALLER against the route item.
- *     {@link guardSynapseItemRequest} runs the canonical `authorizeItemWorkspace`
- *     ladder (owner → tenant-admin → shared-ACL), resolving the workspace FROM
- *     THE ITEM so authorization cannot be skipped by dropping a parameter, and
- *     FAILS CLOSED when the id names no item — `authorizeItemWorkspace`'s one
- *     permissive case (`return null` for an unresolvable id) is closed here
- *     rather than inherited, exactly as `_lib/adx-item-scope.ts` and
- *     `_lib/notebook-exec-scope.ts` close it.
- *
- *   LAYER 2 — BIND THE DATABASE to that item. {@link scopeSynapseDatabase}
- *     admits a caller-supplied `database` only when it is bound to an item in
- *     THIS ITEM'S OWN WORKSPACE; blank resolves to the item's own bound database.
- *     Refused (403), never silently substituted.
- *
- * ══ WHAT THIS MODULE DELIBERATELY DOES **NOT** DO — read this before assuming ══
- *
- * There is NO `schema.table` binding here, and its absence is the honest state of
- * the tree, not an oversight:
- *
- *   The dedicated pool database name is ENV-PINNED and identical for every
- *   workspace, and NOTHING in the estate records which SCHEMA or TABLE inside it
- *   belongs to which Loom item. `warehouseProvisioner` returns
- *   `secondaryIds: { backend, database: target.database }` — the shared pool —
- *   and the schemas it creates come from bundle DDL that two tenants installing
- *   the same bundle share by name. So an item-derived answer to "may this caller
- *   name `[gold].[fact_sales]`" does not exist to be read.
- *
- *   Consequence, stated plainly so no reader mistakes adoption for closure:
- *   **on the dedicated-pool routes Layer 1 is a FLOOR, not a BOUND.** It converts
- *   "any signed-in user, owning nothing, in any tenant" into "a caller with write
- *   access to a warehouse/pool item" — and creating such an item is self-service.
- *   The cross-tenant table read/write inside the one shared database SURVIVES
- *   this module. Closing it needs a per-item schema ownership model plus a
- *   backfill for every existing install; that is a design decision with a
- *   brownfield migration, which the advisory's own remediation note warns must
- *   not be improvised ("a scope-narrowing fix is only as strong as the write path
- *   into the scope").
- *
- * Layer 2 IS a real bound for the `database` coordinate specifically: the
- * cross-database re-point on `[id]/query` reaches OTHER databases on the same
- * Synapse SQL server, which are not the shared pool and are not this workspace's.
- *
- * ══ WHY THERE IS NO `crossDatabaseReference` ANALOGUE HERE ══
- *
- * `_lib/adx-item-scope.ts` ships one, and says out loud that pinning the
- * `database` argument "is NOT sufficient on its own" — because KQL's
- * `database('X')` / `cluster('Y').database('X')` qualifiers let a QUERY BODY
- * address any database the connection identity can reach, regardless of which
- * database the connection was opened against. Both `[id]/query` routes here run
- * arbitrary caller-authored T-SQL, so the absence of an equivalent is a fair
- * question and is answered rather than left to inference.
- *
- * T-SQL ON A DEDICATED SQL POOL DOES NOT HAVE THAT ESCAPE HATCH. Synapse
- * dedicated SQL pool does not support cross-database queries: three-part names
- * (`otherdb.schema.table`) do not resolve, and there is no `USE <db>` either —
- * which is exactly WHY the editor's picker RE-POINTS THE TDS CONNECTION instead
- * of qualifying the name, and why `body.database` exists at all. The connection's
- * database is therefore the real boundary for the query body, not merely for the
- * default schema, so pinning it IS sufficient here in a way it is not for KQL.
- *   https://learn.microsoft.com/azure/synapse-analytics/sql-data-warehouse/sql-data-warehouse-overview-manage-security
- *
- * WHAT THAT DOES NOT COVER, stated so the difference from ADX is not read as a
- * stronger claim than it is: a query body can still address any SCHEMA and
- * TABLE **inside** the admitted database, and on the shared pool that is every
- * tenant's data. That is the same residual the section above records — it is a
- * missing OWNERSHIP model, not a missing query-text filter, and a
- * `crossDatabaseReference`-shaped regex would not touch it.
- *
- * If a future change introduces a backend where T-SQL CAN reach out of its
- * connection database — Synapse SERVERLESS (which resolves cross-database
- * references and `OPENROWSET` over arbitrary storage), or Azure SQL with
- * elastic query — this reasoning does NOT carry over and that route needs a
- * query-text refusal of its own.
+ * A dedicated pool has no names in three parts and no USE, so the database of the
+ * connection is the one a statement reads. Serverless SQL can name another
+ * database, so a route that takes a statement for it needs its own check.
  */
 import { NextResponse } from 'next/server';
 import { getSession, type SessionPayload } from '@/lib/auth/session';
+import { resolveItemAccessByOid } from '@/lib/auth/item-access';
 import { authorizeItemWorkspace } from '@/lib/auth/workspace-guard';
 import { apiServerError } from '@/lib/api/respond';
 import { itemsContainer } from '@/lib/azure/cosmos-client';
@@ -161,7 +52,7 @@ function scoped(name: string): SynapseScopedDatabase {
  * cannot widen a workspace's Synapse scope by happening to carry a `database`
  * field. (ADX scope no longer uses a type list: it is the item's own resolved database, see `workspaceAdxScope`.)
  */
-const SYNAPSE_BACKED_ITEM_TYPES = [
+export const SYNAPSE_BACKED_ITEM_TYPES = [
   'warehouse',
   'synapse-dedicated-sql-pool',
   'synapse-serverless-sql-pool',
@@ -185,6 +76,24 @@ function envPoolDatabase(): string {
   return (process.env.LOOM_SYNAPSE_DEDICATED_POOL || '').trim();
 }
 
+/** The database in the item's own install receipt, which only the server writes. */
+function receiptDatabase(item: Pick<WorkspaceItem, 'state'> | null | undefined): string {
+  const prov = (item?.state as Record<string, any> | undefined)?.provisioning;
+  const database = prov?.status === 'created' || prov?.status === 'exists' ? prov.secondaryIds?.database : undefined;
+  return typeof database === 'string' ? database.trim() : '';
+}
+
+/**
+ * The database that belongs to this item alone: the one in its receipt, unless
+ * the deployment shares it (the dedicated pool and the lakehouse database). Loom
+ * has no record of who owns a table in a shared one.
+ */
+export function ownSynapseDatabase(item: Pick<WorkspaceItem, 'state'>): string | null {
+  const database = receiptDatabase(item);
+  const shared = ['master', envPoolDatabase(), (process.env.LOOM_SYNAPSE_LAKEHOUSE_DB || 'loom_lakehouse').replace(/[^A-Za-z0-9_]/g, '_')];
+  return database && !shared.some((s) => s.toLowerCase() === database.toLowerCase()) ? database : null;
+}
+
 /**
  * Resolve the Synapse database an item is bound to — the item's OWN
  * declaration, never a request body.
@@ -203,9 +112,11 @@ function envPoolDatabase(): string {
  * Resolution order otherwise mirrors what the PLATFORM itself writes and reads:
  *   `state.provisioning.secondaryIds.database` — what `warehouseProvisioner`
  *       records on a successful install (`{ backend, database: target.database }`).
- *   `state.database` / `state.databaseName` — what the editors persist.
  *   the env-pinned pool — the unchanged default every Synapse route already uses
  *       when an item declares nothing.
+ *
+ * `state.database` and `state.databaseName` are not read: anyone who can edit the
+ * item can write them, so they are no record of which database it owns.
  */
 export function resolveItemSynapseDatabase(
   item: Pick<WorkspaceItem, 'state'> & { itemType?: string } | null | undefined,
@@ -214,16 +125,8 @@ export function resolveItemSynapseDatabase(
   if (typeof itemType === 'string' && !SYNAPSE_BACKED_ITEM_TYPES.includes(itemType as SynapseBackedItemType)) {
     return null;
   }
-  const state = (item?.state || {}) as Record<string, unknown>;
-  const prov = state.provisioning as Record<string, any> | undefined;
-  if (prov && (prov.status === 'created' || prov.status === 'exists')) {
-    const provDb = prov.secondaryIds?.database;
-    if (typeof provDb === 'string' && provDb.trim()) return scoped(provDb.trim());
-  }
-  for (const key of ['database', 'databaseName'] as const) {
-    const v = state[key];
-    if (typeof v === 'string' && v.trim()) return scoped(v.trim());
-  }
+  const recorded = receiptDatabase(item);
+  if (recorded) return scoped(recorded);
   return scoped(envPoolDatabase());
 }
 
@@ -341,6 +244,12 @@ export interface SynapseItemGuardOpts {
   notFound: string;
   /** Read-only handlers opt in; anything that mutates Synapse must NOT pass it. */
   allowReadRoles?: boolean;
+  /**
+   * A grant on the item itself counts as well as a role in its workspace. Only
+   * for a route that uses nothing else of the workspace: not one that takes a
+   * `database`, whose choice is every database there.
+   */
+  itemGrants?: boolean;
   /** A caller-supplied workspace id, when the route accepts one. */
   workspaceId?: string | null;
 }
@@ -374,7 +283,10 @@ export async function guardSynapseItemRequest(
       ...(opts.allowReadRoles ? { allowReadRoles: true } : {}),
       notFound: opts.notFound,
     });
-    if (denied) return { res: denied };
+    if (denied) {
+      const access = opts.itemGrants && denied.status === 404 ? await resolveItemAccessByOid(session, cosmosIdFromLoomId(opts.itemId), opts.itemType) : null;
+      if (!access || !(opts.allowReadRoles || access.canWrite)) return { res: denied };
+    }
 
     const item = await loadSynapseItemRaw(opts.itemId, opts.itemType);
     if (!item) {

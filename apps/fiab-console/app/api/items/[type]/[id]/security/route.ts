@@ -36,106 +36,20 @@
  * capability. At GCC-High / IL5 / DoD the route returns an honest gate pointing
  * to the Synapse Dedicated SQL pool column-GRANT + RLS path instead.
  *
- * ═══════════════════════════════════════════════════════════════════════════
- * GHSA-v8r7-c2p5-mjf2 — THE HOLE THIS FILE USED TO BE
- * ═══════════════════════════════════════════════════════════════════════════
- *
- * `getSession()` at the top of each verb was the ENTIRE authorization, and
- * `[id]` was never destructured at all: both handlers did `const { type } =
- * await ctxParams(ctx)`. The item id sat in the URL and was read nowhere — not
- * for ownership, not even for attribution — while the execution coordinates came
- * off the REQUEST: `catalog` and `warehouseId` from the query string on GET,
- * from the body on POST. They reached `ucSql(warehouseId, sql, { target:
- * catalog })`, which runs on Unity Catalog AS THE CONSOLE MANAGED IDENTITY.
- *
- * What it runs is not read-only. The POST path issues `CREATE OR REPLACE
- * FUNCTION`, then `ALTER TABLE … SET MASK` / `SET ROW FILTER`; the drop actions
- * issue `ALTER TABLE … DROP MASK` / `DROP ROW FILTER`. So any authenticated
- * session named a warehouse and a catalog and had the Console MI create
- * functions and ATTACH OR REMOVE column masks and row filters on tables there.
- * Masking and row-level security are exactly the controls a caller must not be
- * able to drop.
- *
- * WHY NO CONTROL SAW IT — and why the allowlist entry is DELETED rather than
- * reworded. `check-route-guards.mjs` carried this path with the reason
- *
- *     "security-scan over a shared Azure backend resolved by item-type gate"
- *
- * `resolveWarehouseId(warehouseIdParam)` is what that reason points at, and its
- * own doc-comment says it "honours an explicit warehouseId" — i.e. the entry
- * asserts an item-type gate resolves the backend, while the function it names is
- * DESIGNED to let the caller override it. The word "resolved" was doing work the
- * code did not do. Rewording would have preserved exactly that failure, so the
- * entry is gone and the route now passes CHECK 2 on a real guard signal. Its
- * twin `[type]/[id]/sql-security` carried the identical sentence and was fixed
- * the same way in #3648.
- *
- * ── WHAT IS AND IS NOT CLOSED ───────────────────────────────────────────────
- *
- * LAYER 1 — OWN THE ROUTE ITEM. Both verbs now run `guardSynapseItemRequest`,
- *   the backend-agnostic Layer-1 guard the two siblings in this same directory
- *   (`[id]/optimize`, `[id]/statistics`) already adopted for GHSA-v2g8-gp3r-rg4r:
- *   session → the canonical `authorizeItemWorkspace` ladder (owner →
- *   tenant-admin → shared-ACL) resolved FROM THE ITEM → a fail-closed item load.
- *   404-not-403, so an id cannot be probed for existence across tenants.
- *
- *   WRITE-SCOPED ON BOTH VERBS — no `allowReadRoles`, including on the GET, and
- *   that is deliberate rather than copied. This route's twin `sql-security`
- *   records the rule: the GET's reads are `information_schema.column_masks` and
- *   `.row_filters` — WHICH COLUMNS ARE MASKED AND WHICH TABLES CARRY A ROW
- *   FILTER, i.e. the catalog's protection map, which is a reconnaissance list
- *   for the POST that drops them. The sibling `[id]/statistics` GET does pass
- *   `allowReadRoles`, and the difference is the sensitivity of what is read, not
- *   an inconsistency. A read-only Viewer of a shared workspace therefore now
- *   gets the 404 rather than the map; the message names both causes.
- *
- * LAYER 3 — DELIBERATELY NOT INVENTED, and this is the honest part.
- *   `warehouseId` and `catalog` remain CALLER-NAMED, because no item→warehouse
- *   and no item→catalog binding exists anywhere in this tree to resolve them
- *   from: `sql-warehouse-editor.tsx` picks its warehouse from a LIVE
- *   `listWarehouses()` response (`:255`) and never persists it to item state,
- *   and the catalog is typed into the panel. Both coordinates are nonetheless
- *   bounded BY CONSTRUCTION to this deployment's own estate — `ucSql` →
- *   `executeStatement` → `dbxFetch` targets `LOOM_DATABRICKS_HOSTNAME`, so
- *   unlike the ARM-id class this advisory opened with, no other subscription or
- *   workspace is reachable and no credential can be egressed to a caller-named
- *   host. Neither value is interpolated into a path either: `warehouseId` goes
- *   into the `warehouse_id` JSON field and `catalog` through
- *   `uc-security-builders.ts`, which back-tick-quotes and refuses control
- *   characters. A shape check here would therefore be ceremony, and a ceremonial
- *   layer that reads as closure is worse than none.
- *
- *   RESIDUAL, RECORDED RATHER THAN IMPLIED AWAY: after this change an
- *   authenticated caller who owns ANY `databricks-sql-warehouse` item can still
- *   name any catalog in this deployment's own metastore and drop its masks and
- *   row filters. LAYER 1 IS A FLOOR HERE, NOT A BOUND — the same ledger entry
- *   `[id]/optimize` and `[id]/statistics` carry, for the same reason.
- *
- *   AND THE FLOOR IS SELF-SERVICE, which a reader must not have to infer.
- *   `createOwnedItem` (`_lib/item-crud.ts:423`) lets any session holder create a
- *   `databricks-sql-warehouse` item in a workspace they own, so the reachable
- *   attacker population goes from "any authenticated session" to "any
- *   authenticated session, plus one POST". That is a real narrowing — the
- *   request is now attributable to an item and a workspace, and it is refused
- *   outright for a read-only member of someone else's — but it is NOT a
- *   meaningful reduction in who can reach the backend, and it should not be read
- *   as one.
- *
- *   Closing it needs a per-item Unity Catalog ownership model that does not
- *   exist, plus a backfill for every existing install. A state-anchored binding
- *   would NOT do it: `_lib/databricks-resource-binding.ts:12-27` records that
- *   `PATCH /api/cosmos-items/[type]/[id]` replaces `state` WHOLESALE from the
- *   request body, so the binding would be writable by the very caller it is
- *   meant to bound. That is a design decision with a brownfield migration and is
- *   deliberately not attempted here.
+ * Access: write access to the item for both verbs, the shared warehouse or one the
+ * caller can use, and for a change edit access to an item that created the table
+ * (and the schema its function goes to). The lists show the tables, masks and
+ * filters of tables the caller can read. A tenant admin sees and changes all.
+ * Each function's name carries a hash of its table, so two tables never share one.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
 import { withSession } from '@/lib/api/route-toolkit';
+import { denyTables, readableTables, usableWarehouse } from '@/lib/api/databricks-access';
+import type { SessionPayload } from '@/lib/auth/session';
 import { guardSynapseItemRequest, UNSAVED_ITEM_ID } from '../../../_lib/synapse-item-scope';
 import {
   databricksConfigGate,
-  listWarehouses,
   type QueryResult,
 } from '@/lib/azure/databricks-client';
 import { ucSql } from '@/lib/azure/uc-sql';
@@ -169,13 +83,7 @@ function rowsToObjects(r: QueryResult): Record<string, unknown>[] {
   return r.rows.map((row) => Object.fromEntries(r.columns.map((c, i) => [c, row[i]])));
 }
 
-/**
- * The ITEM-TYPE gate — a PURE function of the URL segment. No backend, no
- * Cosmos, no environment: it discloses nothing an unauthenticated caller could
- * not already infer from the path they typed, which is why it may run before
- * authorization. The CONFIG and BOUNDARY gates may not — see
- * {@link resolveBackendGate}.
- */
+/** The item type alone decides this. */
 function resolveTypeGate(type: string): Gate | null {
   if (!SUPPORTED_TYPES.has(type)) {
     return {
@@ -188,18 +96,7 @@ function resolveTypeGate(type: string): Gate | null {
   return null;
 }
 
-/**
- * The DEPLOYMENT gates: is Databricks configured, and is Unity Catalog available
- * at this sovereign boundary.
- *
- * RUNS AFTER LAYER 1, DELIBERATELY. Both answers describe the ESTATE — which
- * `LOOM_*` env vars this Console is missing, and which cloud it runs in — so
- * returning either to a caller who has not been authorized against the route
- * item is an estate-configuration disclosure, and it also masks the denial from
- * anyone reading the response. `ghsa-shared-backend-dispatchers.test.ts` already
- * pins this ordering for the sibling routes ("the guard runs BEFORE the config
- * gate"); this route now shares it.
- */
+/** What the deployment lacks. It describes the estate, so it comes after the check of the item. */
 function resolveBackendGate(): Gate | null {
   const cfg = databricksConfigGate();
   if (cfg) {
@@ -230,23 +127,7 @@ function gate(error: string, code?: string): NextResponse {
   return NextResponse.json({ ok: false, gated: true, ...(code ? { code } : {}), error }, { status: 200 });
 }
 
-/**
- * The 404 body for an item the caller cannot reach — naming BOTH causes and
- * asserting NEITHER.
- *
- * `authorizeItemWorkspace` denies for two different situations — the item does
- * not exist, or it exists and the caller's workspace role is read-only — and
- * this route cannot tell them apart without a second read, which is precisely
- * the cross-tenant existence probe 404-not-403 exists to prevent. So the status
- * stays 404 and the message states the disjunction rather than picking a side,
- * per `deploy-integrity.md` R7: an error must not assert a cause it did not
- * establish.
- *
- * The read-role half is a REAL consequence of write-scoping this route's GET
- * (see the header): a Viewer/Contributor of a shared workspace could previously
- * reach it — that was the vulnerability — and a bare "not found" would leave
- * them nothing to act on.
- */
+/** One text for an item that does not exist and one the caller cannot edit. */
 const ITEM_UNREACHABLE =
   'This item is not available to you. Either it does not exist, or your role in its ' +
   'workspace is read-only — the Unity Catalog security wizards read the catalog’s ' +
@@ -256,29 +137,7 @@ const ITEM_UNREACHABLE =
 /** Authorized to proceed, or the response to return verbatim. */
 type Authorized = { ok: true } | { ok: false; res: NextResponse };
 
-/**
- * LAYER 1 + the gates, in the one order both verbs use. LAYER 0
- * (authentication) is the `withSession` wrapper on the exports below — see
- * there for why it is the wrapper and not a line in here.
- *
- *   1. item-type gate   — pure URL function, discloses nothing.
- *   2. UNSAVED ITEM     — the honest gate, NOT a 404 (see below).
- *   3. LAYER 1          — `guardSynapseItemRequest`, write-scoped.
- *   4. deployment gates — config + sovereign boundary, only once authorized.
- *
- * STEP 2 IS THE DEAD-END FIX, and it is reachable. `UcSecurityPanel` has exactly
- * one mount — `sql-warehouse-editor.tsx:1980`, inside the "Column & row
- * security" dialog — and that editor has NO `isNew` guard anywhere in the file:
- * the ribbon action at `:913` is `onClick: () => setUcSecOpen(true)`,
- * unconditional, and the page renders the editor's full ribbon immediately at
- * `/items/databricks-sql-warehouse/new`. The panel fetches on mount and paints a
- * non-gated `!ok` as a RED "Could not load UC security state" banner
- * (`lib/panes/uc-security-panel.tsx`), so without this branch Layer 1 would put
- * a red banner four clicks from a create page — `ux-baseline.md` ("new-item
- * first-open is clean") and `auto-bind-by-default.md` (a dead end) both forbid
- * it. The gate carries `code:'unsaved_item'` so the panel can title it truthfully
- * instead of "Configuration required", which would be a false statement.
- */
+/** The item type, the unsaved item, access to the item, then the settings of the deployment, in this order. */
 async function authorizeUcSecurityRequest(type: string, id: string): Promise<Authorized> {
   const typeGate = resolveTypeGate(type);
   if (typeGate) return { ok: false, res: gate(typeGate.error) };
@@ -295,11 +154,11 @@ async function authorizeUcSecurityRequest(type: string, id: string): Promise<Aut
     };
   }
 
-  // LAYER 1 — write-scoped on BOTH verbs; see the header for why the GET too.
   const guard = await guardSynapseItemRequest({
     itemId: id,
     itemType: type,
     notFound: ITEM_UNREACHABLE,
+    itemGrants: true,
   });
   if (guard.res) return { ok: false, res: guard.res };
 
@@ -309,59 +168,27 @@ async function authorizeUcSecurityRequest(type: string, id: string): Promise<Aut
   return { ok: true };
 }
 
-/**
- * Resolve the SQL warehouse to run against. Honours an explicit warehouseId
- * (the editor's warehouse picker); otherwise falls back to the first RUNNING
- * warehouse, then any warehouse (executeStatement tolerates STARTING).
- *
- * CALLER-NAMED, AND THAT IS NOT AN OVERSIGHT — see the header's Layer 3 note.
- * It is bounded to this deployment's own Databricks workspace by `dbxFetch`, and
- * the ownership check that now precedes every call to it is the boundary.
- */
-async function resolveWarehouseId(requested?: string): Promise<string> {
-  if (requested) return requested;
-  const warehouses = await listWarehouses();
-  const running = warehouses.find((w) => w.state === 'RUNNING') || warehouses[0];
-  if (!running) {
-    throw new Error('No SQL warehouse found. Create or start a SQL warehouse in the Databricks workspace.');
+/** A refusal, or null when an item `session` can edit created the table (and the other schema a function goes to). */
+function denyUcTable(
+  session: SessionPayload, catalog: unknown, p: { schema?: unknown; tableName?: unknown; maskSchema?: unknown; filterSchema?: unknown },
+): Promise<NextResponse | null> {
+  const names = [[catalog, p.schema, p.tableName]];
+  for (const other of [p.maskSchema, p.filterSchema]) {
+    if (other && other !== p.schema) names.push([catalog, other, 'new_function']);
   }
-  return running.id;
+  return denyTables(session, names.map((n) => n.map((v) => String(v ?? '')).join('.')), 'write');
 }
+
+/** The full name of the table in a row of an information_schema view. */
+const tableOf = (catalog: string, r: Record<string, unknown>) => [catalog, r.schema_name ?? r.table_schema, r.table_name].join('.');
+
+const NO_WAREHOUSE = 'No SQL warehouse found. Create or start a SQL warehouse in the Databricks workspace.';
 
 // ============================================================
 // GET — live UC security state for the pickers + state panel
 // ============================================================
 
-/**
- * LAYER 0 — AUTHENTICATION, as the route-toolkit `withSession` wrapper rather
- * than a line inside the handler, and that placement is the fix for a defect
- * review MEASURED on the first version of this PR.
- *
- * `guardSynapseItemRequest` reads the session itself, so the first version
- * relied on it for authentication too — but the item-TYPE gate and the
- * `id === 'new'` gate sit ABOVE the guard, so both answered **200 to a caller
- * with no cookie at all**. The bodies were static product copy, so the
- * disclosure was nil; that is not why it had to change. On `main` these handlers
- * opened with `getSession()` → 401, `apps/fiab-console` has NO `middleware.ts`
- * (verified: no `export function middleware`, no `NextMiddleware` outside
- * node_modules), so the route handler is the ONLY enforcement point — and
- * silently relaxing an authentication contract inside a security fix is exactly
- * the class of undisclosed change this advisory exists to stop.
- *
- * `withSession` rather than a hand-rolled `if (!getSession()) return 401`:
- *   - it is UNSKIPPABLE in the way the guard wrappers are — the handler is an
- *     ARGUMENT, so there is no `if (denied) return denied;` line a later edit can
- *     drop while leaving the name in the file;
- *   - `apiUnauthorized()` is byte-identical to the envelope these handlers
- *     returned on `main` (`{ ok:false, error:'unauthenticated' }`, 401), so no
- *     caller's error handling changes — pinned by a spec;
- *   - it keeps `check-route-toolkit`'s ratchet satisfied (a hand-rolled
- *     `getSession` prologue would have put all three routes back into it, which
- *     is how this was caught);
- *   - and it genericizes an unexpected handler throw to a safe 500 instead of
- *     Next's HTML 500, which the editors' `await r.json()` cannot parse.
- */
-export const GET = withSession<{ type: string; id: string }>(async (req: NextRequest, { params }) => {
+export const GET = withSession<{ type: string; id: string }>(async (req: NextRequest, { session, params }) => {
   const { type, id } = params;
   const auth = await authorizeUcSecurityRequest(type, id);
   if (!auth.ok) return auth.res;
@@ -383,7 +210,12 @@ export const GET = withSession<{ type: string; id: string }>(async (req: NextReq
 
   let warehouseId: string;
   try {
-    warehouseId = await resolveWarehouseId(warehouseIdParam);
+    const warehouse = await usableWarehouse(session, warehouseIdParam);
+    if (!warehouse) throw new Error(NO_WAREHOUSE);
+    if (warehouse.denied) return warehouse.denied;
+    warehouseId = warehouse.id;
+    const denied = schema && table ? await denyTables(session, [`${catalog}.${schema}.${table}`], 'read') : null;
+    if (denied) return denied;
   } catch (e: any) {
     return NextResponse.json({ ok: false, gated: true, error: e?.message || String(e) }, { status: 200 });
   }
@@ -408,6 +240,8 @@ export const GET = withSession<{ type: string; id: string }>(async (req: NextReq
         : Promise.resolve({ rows: [] }),
     ];
     const [masks, filters, schemas, tables, columns] = await Promise.all(reads);
+    const shown = await readableTables(session, [...masks.rows, ...filters.rows, ...tables.rows].map((r) => tableOf(catalog, r)));
+    const readable = (rows: Record<string, unknown>[]) => rows.filter((r) => shown.has(tableOf(catalog, r)));
 
     const warnings = [masks.error, filters.error, schemas.error, tables.error, columns.error].filter(Boolean) as string[];
 
@@ -417,10 +251,10 @@ export const GET = withSession<{ type: string; id: string }>(async (req: NextReq
       catalog,
       schema: schema || null,
       table: table || null,
-      columnMasks: masks.rows,
-      rowFilters: filters.rows,
+      columnMasks: readable(masks.rows),
+      rowFilters: readable(filters.rows),
       schemas: schemas.rows,
-      tables: tables.rows,
+      tables: readable(tables.rows),
       columns: columns.rows,
       ...(warnings.length ? { warnings } : {}),
     });
@@ -448,7 +282,10 @@ export const POST = withSession<{ type: string; id: string }>(async (req: NextRe
 
   let warehouseId: string;
   try {
-    warehouseId = await resolveWarehouseId(body?.warehouseId ? String(body.warehouseId) : undefined);
+    const warehouse = await usableWarehouse(session, body?.warehouseId ? String(body.warehouseId) : undefined);
+    if (!warehouse) throw new Error(NO_WAREHOUSE);
+    if (warehouse.denied) return warehouse.denied;
+    warehouseId = warehouse.id;
   } catch (e: any) {
     return NextResponse.json({ ok: false, gated: true, error: e?.message || String(e) }, { status: 200 });
   }
@@ -462,6 +299,8 @@ export const POST = withSession<{ type: string; id: string }>(async (req: NextRe
     if (!vCatalog || !vSchema || !vTable) {
       return NextResponse.json({ ok: false, error: 'verify requires catalog, schema and tableName' }, { status: 400 });
     }
+    const denied = await denyUcTable(session, vCatalog, { schema: vSchema, tableName: vTable });
+    if (denied) return denied;
     let sampleSql: string;
     let masksSql: string;
     let filtersSql: string;
@@ -520,6 +359,8 @@ export const POST = withSession<{ type: string; id: string }>(async (req: NextRe
       return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status });
     }
     if (body?.preview === true) return NextResponse.json({ ok: true, preview: true, sql });
+    const denied = await denyUcTable(session, params.catalog || catalog, params);
+    if (denied) return denied;
     try {
       const r = await ucSql(warehouseId, sql, {
         target: [params.catalog || catalog, params.schema, params.tableName, params.columnName]
@@ -556,6 +397,9 @@ export const POST = withSession<{ type: string; id: string }>(async (req: NextRe
   }
 
   // Execute: CREATE OR REPLACE FUNCTION first, then ALTER TABLE … SET MASK/FILTER.
+  const denied = await denyUcTable(session, params.catalog || catalog, params);
+  if (denied) return denied;
+
   const started = Date.now();
   try {
     await ucSql(warehouseId, ddl.functionSql, { target: ddl.functionName });

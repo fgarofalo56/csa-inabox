@@ -1,6 +1,7 @@
 'use client';
 
 import { clientFetch } from '@/lib/client-fetch';
+import { refusalText } from '@/lib/util/admin-refusal';
 /**
  * Governance → Master data management (MDM + reference data).
  *
@@ -375,7 +376,7 @@ function MatchTab({ models }: { models: MdmModel[] }) {
       const r = await clientFetch('/api/mdm/match', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ modelId, minScore: parseInt(minScore, 10) }) });
       const j = await r.json();
       { const g = surfaceGateFrom(j); if (g) { setGate(g); return; } }
-      if (!j.ok) { setError(j.error || 'Match failed'); return; }
+      if (!j.ok) { setError(refusalText(j, r.status)); return; }
       setCandidates(j.candidates || []);
     } catch (e: any) { setError(e?.message || String(e)); } finally { setBusy(false); }
   }
@@ -386,7 +387,7 @@ function MatchTab({ models }: { models: MdmModel[] }) {
     try {
       const r = await clientFetch('/api/mdm/match/approve', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ modelId, pairs: [{ idA: c.idA, idB: c.idB }] }) });
       const j = await r.json();
-      if (!j.ok) { setError(j.error || 'Approve failed'); setApproved((prev) => { const n = new Set(prev); n.delete(key); return n; }); }
+      if (!j.ok) { setError(refusalText(j, r.status)); setApproved((prev) => { const n = new Set(prev); n.delete(key); return n; }); }
     } catch (e: any) { setError(e?.message || String(e)); setApproved((prev) => { const n = new Set(prev); n.delete(key); return n; }); }
   }
   async function revoke(c: MatchCandidate) {
@@ -453,7 +454,7 @@ function GoldenTab({ models }: { models: MdmModel[] }) {
     try {
       const r = await clientFetch(`/api/mdm/golden-records?modelId=${encodeURIComponent(modelId)}&limit=200`); const j = await r.json();
       { const g = surfaceGateFrom(j); if (g) { setGate(g); return; } }
-      if (!j.ok) { setError(`${j.error || 'Failed'}${j.hint ? ` — ${j.hint}` : ''}`); return; }
+      if (!j.ok) { setError(`${refusalText(j, r.status)}${j.hint ? ` — ${j.hint}` : ''}`); return; }
       setData({ columns: j.columns || [], rows: j.rows || [], goldenTable: j.goldenTable });
     } catch (e: any) { setError(e?.message || String(e)); } finally { setBusy(false); }
   }
@@ -464,7 +465,7 @@ function GoldenTab({ models }: { models: MdmModel[] }) {
       const r = await clientFetch('/api/mdm/merge', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ modelId }) });
       const j = await r.json();
       { const g = surfaceGateFrom(j); if (g) { setGate(g); return; } }
-      if (!j.ok) { setError(j.error || 'Merge failed'); return; }
+      if (!j.ok) { setError(refusalText(j, r.status)); return; }
       setInfo(j.run?.detail || 'Merge complete.');
       await load();
     } catch (e: any) { setError(e?.message || String(e)); } finally { setMerging(false); }
@@ -508,7 +509,7 @@ function RunsTab() {
   const [error, setError] = useState<string | null>(null);
   const load = useCallback(async () => {
     setError(null);
-    try { const r = await clientFetch('/api/mdm/golden-records'); const j = await r.json(); if (!j.ok) { setError(j.error || 'Failed'); return; } setRuns(j.runs || []); }
+    try { const r = await clientFetch('/api/mdm/golden-records'); const j = await r.json(); if (!j.ok) { setError(refusalText(j, r.status)); return; } setRuns(j.runs || []); }
     catch (e: any) { setError(e?.message || String(e)); }
   }, []);
   useEffect(() => { load(); }, [load]);

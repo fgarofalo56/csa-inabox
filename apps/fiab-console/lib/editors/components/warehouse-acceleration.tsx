@@ -30,6 +30,7 @@ import {
   MessageBar, MessageBarBody, MessageBarTitle,
   makeStyles, tokens,
 } from '@fluentui/react-components';
+import { refusalText } from '@/lib/util/admin-refusal';
 import { Flash24Regular, Database20Regular, Rocket20Regular, History20Regular } from '@fluentui/react-icons';
 
 type WarehouseBackend = 'synapse-dedicated';
@@ -145,11 +146,11 @@ export function WarehouseAcceleration({
         });
         const j = await r.json();
         if (!j.ok) {
-          setError(j.error || 'Could not change result-set caching');
+          setError(refusalText(j, r.status));
         } else {
+          await load();
           setNotice(`Result-set caching ${j.enabled ? 'enabled' : 'disabled'} on the warehouse.`);
         }
-        await load();
       } catch (e: any) {
         setError(e?.message || String(e));
       } finally {
