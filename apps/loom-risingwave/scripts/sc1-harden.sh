@@ -316,7 +316,70 @@ echo "0 newly-unresolvable io.netty classes vs the control"
 rm -rf "$NETTY_WORK"
 
 # ---------------------------------------------------------------------------
-# 6) Link-check the classpath for real. This is the step that catches what the
+# 6) Apache Kafka 3.7.0 -> 4.2.2  (CVE-2026-111108, CVE-2026-111115, both
+#    CRITICAL: org.apache.kafka. Fixed upstream in 4.2.2 and 4.3.2. No 3.x
+#    release carries the fix, so this crosses a major version.)
+#
+# WHO USES IT. The embedded Debezium 2.6.2 engine behind the CDC sources
+# (postgres-cdc, mysql-cdc, sqlserver-cdc, mongodb-cdc), through the Kafka
+# Connect jars. The `kafka` source and sink are native (librdkafka) and do not
+# touch these jars.
+#
+# WHICH JARS MOVE, and why only these three (each variant run 2026-12-25):
+#   clients only           every CDC source fails: connect-json 3.7.0 calls
+#                          Utils.mkSet, which 4.x removed
+#   all six jars           connect-runtime 4.x has no bootstrap.servers default,
+#                          and debezium-embedded 2.6.2 calls
+#                          SourceTask.commitRecord(SourceRecord), which
+#                          connect-api 4.x removed: offsets are never committed
+#   clients, json, transforms   what is done here
+# connect-api, connect-runtime and connect-file stay 3.7.0; they are not flagged.
+#
+# A BASE BUMP does not fix it: RisingWave v3.1.2 still pins Debezium 3.2.4,
+# whose Kafka line has no fixed release either.
+#
+# connect-runtime 3.7.0 still names a few members that clients 4.x removed
+# (in NetworkClient, Utils.join and the distributed-mode WorkerCoordinator).
+# The embedded engine is not a distributed worker, but the build cannot prove
+# that no path reaches them. Run CDC sources after any change here.
+# ---------------------------------------------------------------------------
+KAFKA_OLD_VERSION=3.7.0
+KAFKA_VERSION=4.2.2
+#   artifact|new sha256|old sha256
+# New digests: Maven Central, sha1 matched the published sidecar (2026-12-25).
+# Old digests: the base image's own copies, so a re-pushed tag fails the build.
+KAFKA_JARS="
+kafka-clients|109b6c65c134fd65a424563c8377510f4d42e278e9fef0961d0450173e65496a|0a74867a6d393ee4869c41a4af87009b01c3a017c2b1c42e3d724c89ae0d2d3f
+connect-json|e611cead24914d44acc3afb292fa4656833f64585f7b14b30a4550cc66af2cb8|ad6bc406e3414298ffbfe15dfa2b62a8249467e0d7057f82072d69c4a3b7291b
+connect-transforms|1d4e4c5f5faae4f8e66ac6c1ab88246c6c98a8ca12be4d382756bc628d4be90a|c1881c1f7612748f7053d3577c6341e09d625641f4c5b8fdbfa1a874e2c0137d
+"
+
+KAFKA_FOUND="$(ls kafka*.jar connect-*.jar | wc -l | tr -d ' ')"
+[ "$KAFKA_FOUND" -eq 6 ] || { echo "FATAL: expected 6 Kafka jars, found ${KAFKA_FOUND}; re-derive the kafka fix." >&2; exit 1; }
+for ROW in $KAFKA_JARS; do
+  A="${ROW%%|*}"; REST="${ROW#*|}"; NEW_SHA="${REST%%|*}"; OLD_SHA="${REST#*|}"
+  echo "${OLD_SHA}  ${A}-${KAFKA_OLD_VERSION}.jar" | sha256sum -c - \
+    || { echo "FATAL: ${A}-${KAFKA_OLD_VERSION}.jar is missing or changed in the base." >&2; exit 1; }
+  NEWF="${A}-${KAFKA_VERSION}.jar"
+  curl -fsSL -o "$NEWF" "https://repo1.maven.org/maven2/org/apache/kafka/${A}/${KAFKA_VERSION}/${NEWF}"
+  echo "${NEW_SHA}  ${NEWF}" | sha256sum -c -
+  rm -f "${A}-${KAFKA_OLD_VERSION}.jar"
+  echo "kafka: ${A}-${KAFKA_OLD_VERSION}.jar -> ${NEWF}"
+done
+# connect-json 4.x loads jackson-module-blackbird, which this classpath never
+# carried (without it every CDC source fails with NoClassDefFoundError). Taken at
+# the jackson version already here, 2.15.0, not the 2.21 Kafka builds against.
+BLACKBIRD=jackson-module-blackbird-2.15.0.jar
+[ -f jackson-databind-2.15.0.jar ] || { echo "FATAL: jackson-databind is no longer 2.15.0; re-pick ${BLACKBIRD}." >&2; exit 1; }
+curl -fsSL -o "$BLACKBIRD" \
+  "https://repo1.maven.org/maven2/com/fasterxml/jackson/module/jackson-module-blackbird/2.15.0/${BLACKBIRD}"
+echo "da0280bfebd0e9809a5647889c454bea379ac2760d74b0031b0daa50cb7e710c  ${BLACKBIRD}" | sha256sum -c -
+
+KAFKA_LEFT="$(find /risingwave -type f -name "kafka*-${KAFKA_OLD_VERSION}.jar" | wc -l | tr -d ' ')"
+[ "$KAFKA_LEFT" -eq 0 ] || { echo "FATAL: ${KAFKA_LEFT} Kafka ${KAFKA_OLD_VERSION} broker or client jars survived." >&2; exit 1; }
+
+# ---------------------------------------------------------------------------
+# 7) Link-check the classpath for real. This is the step that catches what the
 #    file assertions cannot: a class that no longer resolves its neighbours.
 # ---------------------------------------------------------------------------
 echo "== SC1 classpath smoke test =="

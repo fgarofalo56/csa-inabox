@@ -5,7 +5,7 @@ import java.lang.reflect.Method;
  *
  * scripts/sc1-harden.sh replaces one jar in
  * {@code /risingwave/bin/connector-node/libs} (avro), lifts the six-module
- * netty core 4.1.77 -> 4.1.137 (#4429), and deletes two
+ * netty core 4.1.77 -> 4.1.137 (#4429) and kafka-clients, connect-json and connect-transforms 3.7.0 -> 4.2.2, and deletes two
  * (parquet-avro, htrace-core) to clear the Trivy CRITICAL gate. Changing a jar
  * on a wildcard classpath can fail in a way no file-listing assertion catches:
  * a class that no longer resolves its neighbours. So this loads -- and
@@ -83,6 +83,25 @@ public final class ConnectorLibsSmokeTest {
     }
   }
 
+  /**
+   * Kafka: the client on the classpath is the replaced one. A producer cannot be built here: every
+   * SLF4J logger on this classpath is RisingWave's JNI bridge, which only works inside the engine.
+   */
+  private static void kafkaClientsVersion() {
+    try (java.io.InputStream in =
+        ConnectorLibsSmokeTest.class.getResourceAsStream("/kafka/kafka-version.properties")) {
+      java.util.Properties p = new java.util.Properties();
+      p.load(in);
+      if (!"4.2.2".equals(p.getProperty("version"))) {
+        throw new IllegalStateException("expected kafka-clients 4.2.2, got " + p.getProperty("version"));
+      }
+      System.out.println("  ok   kafka-clients " + p.getProperty("version"));
+    } catch (Throwable t) {
+      failures++;
+      System.out.println("  FAIL kafka-clients version -> " + t);
+    }
+  }
+
   private static Throwable unwrap(Throwable t) {
     return t.getCause() != null ? t.getCause() : t;
   }
@@ -136,6 +155,18 @@ public final class ConnectorLibsSmokeTest {
     mustLoad("io.netty.handler.proxy.HttpProxyHandler");
     mustLoad("io.netty.channel.epoll.EpollEventLoopGroup");
     mustLoad("io.netty.resolver.dns.DnsNameResolverBuilder");
+
+    // REPLACED jars: kafka-clients, connect-json and connect-transforms 3.7.0 -> 4.2.2.
+    // Their caller is the embedded Debezium engine behind CDC sources.
+    kafkaClientsVersion();
+    mustLoad("org.apache.kafka.clients.producer.ProducerRecord");
+    mustLoad("org.apache.kafka.common.serialization.ByteArraySerializer");
+    mustLoad("org.apache.kafka.connect.runtime.WorkerConfig");
+    mustLoad("org.apache.kafka.connect.json.JsonConverter");
+    mustLoad("com.fasterxml.jackson.module.blackbird.BlackbirdModule");
+    mustLoad("io.debezium.embedded.EmbeddedEngine");
+    mustLoad("io.debezium.connector.postgresql.PostgresConnector");
+    mustLoad("io.debezium.connector.mysql.MySqlConnector");
 
     // The connector-node entrypoint itself -- proves the whole service classpath
     // still links after the changes -- plus the sinks Loom actually drives.

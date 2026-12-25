@@ -70,6 +70,15 @@ RUN chmod 0755 /opt/loom-sc1/sc1-netty.sh \
     && /opt/loom-sc1/sc1-netty.sh \
     && rm -rf /opt/loom-sc1
 
+# ── SC2 supply-chain gate — Apache Kafka (CVE-2026-110985 / -111108 / -111115) ─
+# Every Kafka jar in /kafka/libs and every connector plugin's kafka-clients copy
+# is replaced with 4.2.2. The justification, the per-jar digests and the
+# assertions live in scripts/sc2-kafka.sh and scripts/kafka.lock.tsv.
+COPY scripts/sc2-kafka.sh scripts/kafka.lock.tsv /opt/loom-sc2/
+RUN chmod 0755 /opt/loom-sc2/sc2-kafka.sh \
+    && /opt/loom-sc2/sc2-kafka.sh \
+    && rm -rf /opt/loom-sc2
+
 # Per-source Debezium connector templates (operator parameterizes
 # via env vars at startup or via Kafka Connect REST API POST)
 COPY debezium/connectors/*.json /kafka/connect-templates/

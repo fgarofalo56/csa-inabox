@@ -189,6 +189,19 @@ test('patched jars are at or above the CVE fix versions, pinned by sha256, with 
   assert.equal(new Set(allArgs('BCPROV_VERSION')).size, 1, 'BCPROV_VERSION differs between stages');
 });
 
+test('kafka-clients is replaced by a release with the three broker-parser fixes', () => {
+  // BREAKS when: KAFKA_CLIENTS_VERSION drops below 4.2.2 (CVE-2026-110985 / -111108 / -111115), the
+  // sha256 is not 64 hex, the upstream 4.2.1 jar is left in the module, or module.xml is not renamed.
+  const kafka = arg('KAFKA_CLIENTS_VERSION');
+  assert.ok(kafka, 'Dockerfile lacks the KAFKA_CLIENTS_VERSION ARG');
+  assert.ok(atLeast(kafka, '4.2.2'), `kafka-clients ${kafka} is below the fix release 4.2.2`);
+  assert.equal(atLeast('4.2.1', '4.2.2'), false);
+  assert.match(arg('KAFKA_JAR_SHA256') ?? '', /^[0-9a-f]{64}$/);
+  assert.match(dockerfile, /rm org\/apache\/kafka\/client\/main\/kafka-clients-4\.2\.1\.jar/);
+  assert.match(dockerfile, /sed -i "s#kafka-clients-4\.2\.1\.jar#kafka-clients-\$\{KAFKA_CLIENTS_VERSION\}\.jar#"/);
+  assert.equal(new Set(allArgs('KAFKA_CLIENTS_VERSION')).size, 1, 'KAFKA_CLIENTS_VERSION differs between stages');
+});
+
 test('version comparator has positive and negative controls (else the test above could not fail)', () => {
   // BREAKS when: the comparator is inverted or ignores the patch component:
   // 4.1.136 < 4.1.137, 1.84 < 1.85, equal passes, 4.2.0 passes.
