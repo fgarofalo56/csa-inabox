@@ -13,6 +13,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 let sessionValue: any = { claims: { oid: 'oid-1', upn: 'analyst@contoso.com', tid: 'tid-1' }, exp: Date.now() / 1000 + 3600 };
+// A tenant admin: which data other callers may use is covered by lib/api/__tests__/remaining-route-rules.test.ts.
+vi.hoisted(() => { process.env.LOOM_TENANT_ADMIN_OID = 'oid-1'; });
 vi.mock('@/lib/auth/session', () => ({ getSession: () => sessionValue }));
 
 const auditRows: any[] = [];

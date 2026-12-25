@@ -15,7 +15,8 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { tenantSettingsContainer } from '@/lib/azure/cosmos-client';
-import type { DqRule } from '@/lib/azure/data-quality-client';
+import { parseScope, type DqRule } from '@/lib/azure/data-quality-client';
+import { denyDatabricksObject, denyExistingPath, denyTables, fullTableName } from '@/lib/api/databricks-access';
 import {
   dqMonitorConfigGate, listDeltaConstraints, applyDeltaConstraint, dropDeltaConstraint,
   getMonitor, createMonitor, refreshMonitor, listRefreshes, deleteMonitor,
@@ -68,7 +69,7 @@ export const GET = withSession(async (req: NextRequest, { session: s }) => {
   const schema = req.nextUrl.searchParams.get('schema') || undefined;
   if (!table) return NextResponse.json({ ok: false, error: 'table query param required' }, { status: 400 });
 
-  const fullName = table.includes('.') ? table : [catalog, schema, table].filter(Boolean).join('.');
+  const fullName = fullTableName(table, catalog, schema);
   try {
     const [constraints, monitor] = await Promise.all([
       // The constraints half resolves the warehouse; a classified failure is
@@ -97,7 +98,7 @@ export const POST = withSession(async (req: NextRequest, { session: s }) => {
   const catalog = body?.catalog ? String(body.catalog) : undefined;
   const schema = body?.schema ? String(body.schema) : undefined;
   if (!table) return NextResponse.json({ ok: false, error: 'table is required' }, { status: 400 });
-  const fullName = table.includes('.') ? table : [catalog, schema, table].filter(Boolean).join('.');
+  const fullName = fullTableName(table, catalog, schema);
 
   try {
     switch (action) {
@@ -105,12 +106,16 @@ export const POST = withSession(async (req: NextRequest, { session: s }) => {
         const ruleId = String(body?.ruleId || '');
         const rule = await loadRule(s.claims.oid, ruleId);
         if (!rule) return NextResponse.json({ ok: false, error: 'rule not found' }, { status: 404 });
+        const denied = await denyTables(s, [fullTableName(parseScope(rule.scope).table, catalog, schema)], 'write');
+        if (denied) return denied;
         const result = await applyDeltaConstraint(rule, catalog, schema);
         return NextResponse.json({ ok: result.applied, result });
       }
       case 'drop-constraint': {
         const name = String(body?.name || '');
         if (!name) return NextResponse.json({ ok: false, error: 'name is required' }, { status: 400 });
+        const denied = await denyTables(s, [fullName], 'write');
+        if (denied) return denied;
         await dropDeltaConstraint(table, name, catalog, schema);
         return NextResponse.json({ ok: true });
       }
@@ -121,6 +126,11 @@ export const POST = withSession(async (req: NextRequest, { session: s }) => {
         if (!outputSchema || !assetsDir) {
           return NextResponse.json({ ok: false, error: 'outputSchema and assetsDir are required' }, { status: 400 });
         }
+        // The monitor writes its result tables to the schema and its dashboard to the folder.
+        const denied = await denyTables(s, [fullName], 'write')
+          ?? await denyDatabricksObject(s, 'schema', outputSchema.includes('.') ? outputSchema : `${fullName.split('.')[0]}.${outputSchema}`)
+          ?? await denyExistingPath(s, assetsDir);
+        if (denied) return denied;
         const monitor = await createMonitor({
           fullName, outputSchema, assetsDir, profileType,
           timestampCol: body?.timestampCol ? String(body.timestampCol) : undefined,
@@ -129,6 +139,8 @@ export const POST = withSession(async (req: NextRequest, { session: s }) => {
         return NextResponse.json({ ok: true, monitor });
       }
       case 'refresh-monitor': {
+        const denied = await denyTables(s, [fullName], 'write');
+        if (denied) return denied;
         const refresh = await refreshMonitor(fullName);
         return NextResponse.json({ ok: true, refresh });
       }
@@ -140,14 +152,16 @@ export const POST = withSession(async (req: NextRequest, { session: s }) => {
   }
 });
 
-export const DELETE = withSession(async (req: NextRequest) => {
+export const DELETE = withSession(async (req: NextRequest, { session }) => {
   const blocked = gated(); if (blocked) return blocked;
   const table = (req.nextUrl.searchParams.get('table') || '').trim();
   const catalog = req.nextUrl.searchParams.get('catalog') || undefined;
   const schema = req.nextUrl.searchParams.get('schema') || undefined;
   if (!table) return NextResponse.json({ ok: false, error: 'table query param required' }, { status: 400 });
-  const fullName = table.includes('.') ? table : [catalog, schema, table].filter(Boolean).join('.');
+  const fullName = fullTableName(table, catalog, schema);
   try {
+    const denied = await denyTables(session, [fullName], 'write');
+    if (denied) return denied;
     await deleteMonitor(fullName);
     return NextResponse.json({ ok: true });
   } catch (e: any) {

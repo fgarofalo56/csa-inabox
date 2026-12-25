@@ -16,23 +16,24 @@
  * via persistModelBinding. No mocks.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { denyIfNoDlzAccess } from '@/lib/auth/dlz-gate';
+import { mlRef } from '@/lib/api/ml-object-access';
+import { adoptUnowned } from '@/lib/api/recorded-object-access';
 import { listMlWorkspaces, listModels } from '@/lib/azure/foundry-client';
 import {
   loadModelItem, persistModelBinding, readModelBindingFromState,
   modelBindingErrorResponse, ModelItemNotFoundError, ML_MODEL_ITEM_TYPE,
 } from '@/lib/azure/model-binding';
 import { mlModelContentFromItem } from '../../../_lib/ai-content-fallback';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const NAME_RE = /^[A-Za-z0-9_.-]{1,255}$/;
 
-export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { id } = await ctx.params;
+export const GET = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+  const { id } = params;
   const url = new URL(req.url);
   const workspaceName = url.searchParams.get('workspaceName')?.trim() || undefined;
   try {
@@ -77,12 +78,10 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     const { status, body } = modelBindingErrorResponse(e);
     return NextResponse.json(body, { status });
   }
-}
+});
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { id } = await ctx.params;
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+  const { id } = params;
   const body = await req.json().catch(() => ({}));
   const modelName = typeof body?.modelName === 'string' ? body.modelName.trim() : '';
   const workspaceName = typeof body?.workspaceName === 'string' ? body.workspaceName.trim() : undefined;
@@ -95,9 +94,11 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   }
   try {
     const item = await persistModelBinding(id, ML_MODEL_ITEM_TYPE, session.claims.oid, { modelName, workspaceName, version });
+    // A model no item owns becomes this item's when someone with the Scale role binds it.
+    if (!(await denyIfNoDlzAccess(session, 'scaling'))) await adoptUnowned(item, mlRef('aml-model', modelName, workspaceName));
     return NextResponse.json({ ok: true, bound: { modelName, workspaceName, version }, item });
   } catch (e) {
     const { status, body: errBody } = modelBindingErrorResponse(e);
     return NextResponse.json(errBody, { status });
   }
-}
+});

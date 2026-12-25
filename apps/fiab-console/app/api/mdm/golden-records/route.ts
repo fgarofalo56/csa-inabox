@@ -13,6 +13,7 @@ import { listGoldenRecords, mdmConfigGate } from '@/lib/azure/mdm-match-merge';
 import { apiServerError } from '@/lib/api/respond';
 import { WarehouseResolutionError, warehouseErrorBody, warehouseErrorStatus } from '@/lib/azure/databricks-sql-warehouse';
 import { withSession } from '@/lib/api/route-toolkit';
+import { denyTables, fullTableName } from '@/lib/api/databricks-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -44,6 +45,8 @@ export const GET = withSession(async (req: NextRequest, { session: s }) => {
   const limit = Math.min(1000, Math.max(1, Number(req.nextUrl.searchParams.get('limit') || 200)));
 
   try {
+    const denied = await denyTables(s, [fullTableName(model.goldenTable, model.catalog, model.schema)], 'read');
+    if (denied) return denied;
     const page = await listGoldenRecords(model, limit);
     return NextResponse.json({ ok: true, goldenTable: model.goldenTable, ...page });
   } catch (e: any) {

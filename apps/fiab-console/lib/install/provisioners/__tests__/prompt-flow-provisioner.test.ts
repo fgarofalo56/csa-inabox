@@ -73,6 +73,13 @@ vi.mock('@/lib/azure/foundry-client', () => {
 // provisioner's `instanceof` checks see. A locally-declared look-alike would
 // satisfy the type checker and miss every branch — the shape
 // `a-type-correct-fixture-cannot-reach-a-lie-to-the-compiler` warns about.
+const recorded = vi.hoisted(() => [] as unknown[][]);
+vi.mock('@/lib/azure/created-objects', async (orig) => ({
+  ...(await orig<object>()),
+  loadOwner: async (id: string, workspaceId: string) => ({ id, workspaceId }),
+  recordCreatedObject: async (item: { id: string }, ref: string) => { recorded.push([item.id, ref]); },
+}));
+
 import { FoundryError, NotDeployedError } from '@/lib/azure/foundry-client';
 import { promptFlowProvisioner } from '../prompt-flow';
 
@@ -103,7 +110,7 @@ afterEach(() => {
 });
 
 const run = () =>
-  promptFlowProvisioner({ displayName: 'RAG Basic', appId: 'rag-builder', content: CONTENT } as never);
+  promptFlowProvisioner({ cosmosItemId: 'item-1', workspaceId: 'ws-1', displayName: 'RAG Basic', appId: 'rag-builder', content: CONTENT } as never);
 
 describe('promptFlowProvisioner 404 self-heal (#3510)', () => {
   it('creates the project and retries when the FLOW WRITE 404s', async () => {
@@ -119,6 +126,8 @@ describe('promptFlowProvisioner 404 self-heal (#3510)', () => {
     expect(createProject).toHaveBeenCalledWith('proj-loom', 'proj-loom');
     expect(r.status).toBe('created');
     expect(r.resourceId).toBe('flow-after-create');
+    // The installed item owns the flow. Red when the record is not written.
+    expect(recorded.at(-1)?.[1]).toBe('prompt-flow:proj-loom/flow-after-create');
     expect((r.steps ?? []).join(' ')).toMatch(/Created AI Foundry project 'proj-loom'/);
   });
 

@@ -4760,6 +4760,42 @@ const CENSUS_VERDICTS = new Set(['NARROWS', 'ORG-WIDE', 'UNRESOLVED']);
 
 const ADMIN_SHAPE_UNSCOPED = new Map([
   [
+    'lib/api/databricks-access.ts:denyTables',
+    {
+      verdict: 'ORG-WIDE',
+      requires: ['isTenantAdmin(', 'mayUseRecordedObject('],
+      why:
+        'ORG-WIDE (the admin branch only). `isTenantAdmin` decides who may use a table of the Databricks workspace, ' +
+        'a resource of the deployment; no item document is read for it. Every other ' +
+        'caller is judged on the item that records the table or its schema, through `resolveItemAccessByOid`, ' +
+        'which carries the tenant boundary.',
+    },
+  ],
+  [
+    'lib/api/databricks-access.ts:denyWarehouseUse',
+    {
+      verdict: 'ORG-WIDE',
+      requires: ['isTenantAdmin(', 'authorizeWarehouseTarget(', 'isDeploymentSharedWarehouse('],
+      why:
+        'ORG-WIDE (the admin branch only). `isTenantAdmin` decides who may run a query on a SQL warehouse, ' +
+        'a resource of the deployment; no item document is read for it. Every other ' +
+        'caller is judged on the item the warehouse is linked to, through `authorizeItemWorkspace`, ' +
+        'which carries the tenant boundary.',
+    },
+  ],
+  [
+    'lib/api/dq-access.ts:denyDqTarget',
+    {
+      verdict: 'ORG-WIDE',
+      requires: ['isTenantAdmin(', 'denyTables(', 'admitCallerDatabase('],
+      why:
+        'ORG-WIDE (the admin branch only). `isTenantAdmin` decides who may run data quality rules on a Data Explorer database, ' +
+        'a resource of the deployment; no item document is read for it. Every other ' +
+        'caller is judged on the item that owns the database, through `admitCallerDatabase`, ' +
+        'which carries the tenant boundary.',
+    },
+  ],
+  [
     'app/api/dab/_lib/dab-preview-access.ts:dabPreviewRole',
     {
       verdict: 'ORG-WIDE',

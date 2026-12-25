@@ -43,6 +43,8 @@ import {
 } from '@/lib/azure/predict-codegen';
 import { createLivySession, getLivySession } from '@/lib/azure/synapse-livy-client';
 import { apiError, apiServerError } from '@/lib/api/respond';
+import { recordMlObject } from '@/lib/api/ml-object-access';
+import { mayUseSparkSession, ownSparkSessionName } from '@/lib/api/synapse-access';
 import {
   upsertPredictHistory, type PredictHistoryEntry, type PredictHistoryMap,
 } from '@/lib/azure/predict-history';
@@ -290,6 +292,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
       try {
         const sub = await submitAmlSparkCell(code, `predict-${id}`);
         const runId = `aml:${sub.jobName}`;
+        await recordMlObject(binding.item, 'aml-job', sub.jobName);
         await persistHistory(makeHistoryEntry(runId, 'aml', 'submitted'));
         return NextResponse.json({
           ok: true,
@@ -332,13 +335,13 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     if (saved && saved.pool === pool && typeof saved.id === 'number') {
       try {
         const live = await getLivySession(pool, saved.id);
-        if (['idle', 'busy', 'starting', 'not_started'].includes(live.state)) {
+        if (mayUseSparkSession(session, live) && ['idle', 'busy', 'starting', 'not_started'].includes(live.state)) {
           sessionId = saved.id; sessState = live.state;
         }
       } catch { /* stale → recreate */ }
     }
     if (sessionId === undefined) {
-      const sess = await createLivySession(pool, { kind: 'pyspark', name: `loom-predict-${Date.now()}` });
+      const sess = await createLivySession(pool, { kind: 'pyspark', name: `${ownSparkSessionName(session)}predict-${Date.now()}` });
       sessionId = sess.id; sessState = sess.state;
     }
     const runId = `synapse-spark:${pool}:${sessionId}`;

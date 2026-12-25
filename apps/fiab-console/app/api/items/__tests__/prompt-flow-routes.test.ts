@@ -10,6 +10,8 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
+// The Scale role: other callers are covered by lib/api/__tests__/remaining-route-rules.test.ts.
+vi.mock('@/lib/auth/dlz-gate', () => ({ denyIfNoDlzAccess: async () => null }));
 vi.mock('@/lib/auth/session', () => ({ getSession: vi.fn() }));
 
 // GHSA-hf73-rp4q-66pf gave `[id]/run` the item-ownership ladder. It runs FOR
@@ -51,6 +53,7 @@ import {
 function nreq(url: string, body?: any) {
   return {
     nextUrl: new URL(url, 'http://localhost'),
+    headers: new Headers(),
     json: async () => body ?? {},
   } as any;
 }

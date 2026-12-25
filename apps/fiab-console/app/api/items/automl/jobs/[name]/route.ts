@@ -10,8 +10,9 @@
  * Azure-native default — no Fabric dependency.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { denyMlObject } from '@/lib/api/ml-object-access';
 import { getAutoMlJob, cancelAutoMlJob, automlConfigGate, AutoMlError } from '@/lib/azure/aml-automl-client';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -28,9 +29,7 @@ function gateResponse(missing: string) {
   );
 }
 
-export async function GET(_req: NextRequest, { params }: { params: Promise<{ name: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession<{ name: string }>(async (_req: NextRequest, { session, params }) => {
   const { name } = await params;
   if (!name) return NextResponse.json({ ok: false, error: 'name is required' }, { status: 400 });
 
@@ -45,11 +44,9 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ nam
     const status = e instanceof AutoMlError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
   }
-}
+});
 
-export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ name: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const DELETE = withSession<{ name: string }>(async (_req: NextRequest, { session, params }) => {
   const { name } = await params;
   if (!name) return NextResponse.json({ ok: false, error: 'name is required' }, { status: 400 });
 
@@ -57,10 +54,12 @@ export async function DELETE(_req: NextRequest, { params }: { params: Promise<{ 
   if (gate) return gateResponse(gate.missing);
 
   try {
+    const denied = await denyMlObject(session, 'aml-job', name);
+    if (denied) return denied;
     await cancelAutoMlJob(name);
     return NextResponse.json({ ok: true, configured: true, canceled: name });
   } catch (e: any) {
     const status = e instanceof AutoMlError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
   }
-}
+});

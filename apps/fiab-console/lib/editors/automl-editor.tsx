@@ -1,5 +1,6 @@
 'use client';
 
+import { refusalText } from '@/lib/util/admin-refusal';
 import { clientFetch } from '@/lib/client-fetch';
 import { CopilotBuilderPane } from '@/lib/components/shared/copilot-builder-pane';
 /**
@@ -389,7 +390,7 @@ export function AutoMlEditor({ item, id }: { item: FabricItemType; id: string })
       });
       const j = await r.json();
       if (j.configured === false) { setConfigured(false); setGateHint(j.hint || null); return; }
-      if (!j.ok) throw new Error(j.error || 'submit failed');
+      if (!j.ok) throw new Error(refusalText(j, r.status));
       setSubmitOk(j.job?.name || 'submitted');
       setTab('runs');
       setTimeout(loadJobs, 1500);
@@ -408,6 +409,7 @@ export function AutoMlEditor({ item, id }: { item: FabricItemType; id: string })
       const r = await clientFetch(`/api/items/automl/jobs/${encodeURIComponent(name)}`, { method: 'DELETE' });
       const j = await r.json();
       if (j.ok) setTimeout(loadJobs, 1200);
+      else setSubmitError(refusalText(j, r.status));
     } finally {
       setCancelingName(null);
     }

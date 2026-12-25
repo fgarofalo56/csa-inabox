@@ -23,6 +23,7 @@ import {
   BeakerRegular, ArrowSyncRegular,
 } from '@fluentui/react-icons';
 import { clientFetch } from '@/lib/client-fetch';
+import { refusalText } from '@/lib/util/admin-refusal';
 import { ItemEditorChrome } from './item-editor-chrome';
 import { NewItemCreateGate } from './new-item-gate';
 import { DqRunnerChecksPanel } from './components/dq-runner-checks-panel';
@@ -117,7 +118,7 @@ export function DataQualityEditor({ item, id }: { item: FabricItemType; id: stri
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({}),
       });
       const j = await r.json();
-      if (!j.ok) { setErr(j.hint ? `${j.error} — ${j.hint}` : (j.error || `HTTP ${r.status}`)); if (j.gated) setGate(null); return; }
+      if (!j.ok) { setErr(j.hint ? `${j.error} — ${j.hint}` : refusalText(j, r.status)); if (j.gated) setGate(null); return; }
       setLastRun(j.run);
       setState((p) => ({ ...p, runs: [j.run, ...runs] }));
     } catch (e: any) { setErr(e?.message || String(e)); }

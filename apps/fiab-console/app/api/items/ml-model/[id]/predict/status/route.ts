@@ -16,7 +16,7 @@
  * REST — no mocks.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withSession } from '@/lib/api/route-toolkit';
 import { itemsContainer } from '@/lib/azure/cosmos-client';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import {
@@ -27,6 +27,8 @@ import {
 } from '@/lib/azure/synapse-livy-client';
 import { parsePredictResult } from '@/lib/azure/predict-codegen';
 import { apiError, apiServerError } from '@/lib/api/respond';
+import { denyMlObject } from '@/lib/api/ml-object-access';
+import { mayUseSparkSession, NOT_YOUR_SPARK_SESSION } from '@/lib/api/synapse-access';
 import { applyHistoryStatus, type PredictHistoryEntry } from '@/lib/azure/predict-history';
 
 export const runtime = 'nodejs';
@@ -38,10 +40,8 @@ function err(error: string, status: number, hint?: string) {
   return apiError(error, status, hint ? { hint } : undefined);
 }
 
-export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return err('unauthenticated', 401);
-  const { id } = await ctx.params;
+export const GET = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+  const { id } = params;
 
   let binding: Awaited<ReturnType<typeof resolveModelBinding>>;
   try {
@@ -82,6 +82,8 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     if (runId.startsWith('aml:')) {
       const jobName = runId.slice('aml:'.length);
       const { getAmlSparkJob, readAmlSparkResult } = await import('@/lib/azure/aml-spark-client');
+      const denied = await denyMlObject(session, 'aml-job', jobName);
+      if (denied) return denied;
       const job = await getAmlSparkJob(jobName);
       if (!job.terminal) {
         return NextResponse.json({ ok: true, backend: 'aml', status: job.status, phase: 'job-running', runId });
@@ -123,8 +125,10 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
       const outputRef: string | undefined = pending?.outputRef;
 
       // Phase 1: session not yet idle → submit on idle, embed stmtId in runId.
+      const sess = await getLivySession(pool, sessionId);
+      if (!mayUseSparkSession(session, sess)) return NextResponse.json(NOT_YOUR_SPARK_SESSION, { status: 403 });
+
       if (stmtId === undefined) {
-        const sess = await getLivySession(pool, sessionId);
         if (sess.state === 'idle') {
           if (!code.trim()) return err('pending scoring job not found — re-run the stepper', 409);
           const stmt = await submitLivyStatement(pool, sessionId, code, 'pyspark');
@@ -180,4 +184,4 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     if (e?.status && e.status < 500) return err(e.message, e.status, e?.hint);
     return apiServerError(e, 'scoring status check failed', 'predict_status_error');
   }
-}
+});

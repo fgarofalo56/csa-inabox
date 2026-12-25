@@ -25,6 +25,8 @@ const m = vi.hoisted(() => ({
   listRefreshes: vi.fn(),
 }));
 
+// A tenant admin: which data other callers may use is covered by lib/api/__tests__/remaining-route-rules.test.ts.
+vi.hoisted(() => { process.env.LOOM_TENANT_ADMIN_OID = 'oid-1'; });
 vi.mock('@/lib/auth/session', () => ({ getSession: () => m.getSession() }));
 vi.mock('@/lib/azure/cosmos-client', () => ({
   tenantSettingsContainer: async () => ({ item: () => ({ read: () => m.rulesRead() }) }),

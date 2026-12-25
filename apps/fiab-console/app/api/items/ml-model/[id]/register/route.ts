@@ -19,24 +19,23 @@
  *   412 { ok:false, code:'mlflow_unconfigured' }  when runId given but AML MLflow env unset.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
-import { registerModelVersion, FoundryError } from '@/lib/azure/foundry-client';
+import { createMlObject, nameInUse } from '@/lib/api/ml-object-access';
+import { getModel, registerModelVersion, FoundryError } from '@/lib/azure/foundry-client';
 import {
   createMlflowModelVersion, MlflowNotConfiguredError, MlflowError,
 } from '@/lib/azure/mlflow-client';
 import {
   resolveModelBinding, modelBindingErrorResponse, ML_MODEL_ITEM_TYPE,
 } from '@/lib/azure/model-binding';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const MODEL_TYPES = new Set(['custom_model', 'mlflow_model', 'triton_model']);
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { id } = await ctx.params;
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+  const { id } = params;
   let binding;
   try {
     binding = await resolveModelBinding(id, ML_MODEL_ITEM_TYPE, session.claims.oid);
@@ -53,15 +52,22 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     const description = body?.description ? String(body.description) : `Registered via Loom for ${binding.modelName}`;
 
     // Register-from-run: MLflow REST so the version records source-run lineage.
+    // The item owns a model it registers first; another model needs its owner, or the Scale role.
+    const forItem = <T,>(create: () => Promise<T>): Promise<T> => createMlObject(
+      session, binding.item, 'aml-model', binding.modelName, binding.workspaceName,
+      async () => !!(await getModel(binding.modelName, binding.workspaceName)), create,
+    );
     if (runId) {
       try {
-        const version = await createMlflowModelVersion(
+        const version = await forItem(() => createMlflowModelVersion(
           binding.modelName,
           { source: modelUri, runId, description },
           binding.workspaceName,
-        );
+        ));
         return NextResponse.json({ ok: true, model: binding.modelName, version, lineage: { runId: version.runId || runId } });
       } catch (e: any) {
+        const taken = nameInUse(e);
+        if (taken) return taken;
         if (e instanceof MlflowNotConfiguredError) {
           return NextResponse.json(
             { ok: false, code: 'mlflow_unconfigured', error: e.message, hint: e.hint, missing: e.missing },
@@ -74,16 +80,18 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     }
 
     // Default ARM PUT path (no run lineage captured).
-    const version = await registerModelVersion(binding.modelName, {
+    const version = await forItem(() => registerModelVersion(binding.modelName, {
       version: body?.version ? String(body.version) : undefined,
       modelUri,
       modelType: modelType as any,
       description,
       workspaceName: binding.workspaceName,
-    });
+    }));
     return NextResponse.json({ ok: true, model: binding.modelName, version });
   } catch (e: any) {
+    const taken = nameInUse(e);
+    if (taken) return taken;
     const status = e instanceof FoundryError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
   }
-}
+});

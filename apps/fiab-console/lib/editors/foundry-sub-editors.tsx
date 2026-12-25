@@ -1,6 +1,7 @@
 'use client';
 
 import { clientFetch } from '@/lib/client-fetch';
+import { refusalText } from '@/lib/util/admin-refusal';
 /**
  * v2.5 — Azure AI Foundry sub-editors
  *
@@ -499,7 +500,7 @@ export function PromptFlowEditor({ item, id }: { item: FabricItemType; id: strin
         body: JSON.stringify({ project, flowName: newFlowName, flowType: 'standard', flowDefinition: serializeFlowDag(dag) }),
       });
       const j = await r.json();
-      if (!j.ok) { setSaveMsg({ intent: 'error', text: j.error || `HTTP ${r.status}` }); }
+      if (!j.ok) { setSaveMsg({ intent: 'error', text: refusalText(j, r.status) }); }
       else {
         setSaveMsg({ intent: 'success', text: `Created flow ${newFlowName} in Foundry.` });
         setDirty(false); reload();
@@ -519,7 +520,7 @@ export function PromptFlowEditor({ item, id }: { item: FabricItemType; id: strin
         body: JSON.stringify({ flowDefinition: serializeFlowDag(dag) }),
       });
       const j = await r.json();
-      if (!j.ok) { setSaveMsg({ intent: 'error', text: j.error || `HTTP ${r.status}` }); }
+      if (!j.ok) { setSaveMsg({ intent: 'error', text: refusalText(j, r.status) }); }
       else { setSaveMsg({ intent: 'success', text: 'flow.dag.yaml saved to Foundry.' }); setDirty(false); }
     } catch (e: any) { setSaveMsg({ intent: 'error', text: e?.message || String(e) }); }
     finally { setSaving(false); }
@@ -607,7 +608,7 @@ export function PromptFlowEditor({ item, id }: { item: FabricItemType; id: strin
       {(isNew || selected) && (
         <>
           <div className={s.toolbar}>
-            {isNew && (
+            {(isNew || project) && (
               <>
                 <Field label="New flow name">
                   <Input value={newFlowName} onChange={(_, d) => setNewFlowName(d.value)} placeholder="my-flow" />
@@ -3576,7 +3577,7 @@ export function DatasetEditor({ item, id }: { item: FabricItemType; id: string }
       body: JSON.stringify({ ...form, project: project || undefined }),
     });
     const j = await r.json();
-    if (!j.ok) setMsg(j.error); else { setMsg('Created'); reload(); }
+    if (!j.ok) setMsg(refusalText(j, r.status)); else { setMsg('Created'); reload(); }
   };
 
   const filtered = (list.data?.assets || []).filter((a: any) => !typeFilter || a.dataType === typeFilter);

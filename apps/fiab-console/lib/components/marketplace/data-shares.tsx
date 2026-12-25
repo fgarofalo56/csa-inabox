@@ -1,6 +1,7 @@
 'use client';
 
 import { clientFetch } from '@/lib/client-fetch';
+import { refusalText } from '@/lib/util/admin-refusal';
 /**
  * DataShares — the "Data shares" surface of the unified Loom Marketplace.
  *
@@ -284,7 +285,7 @@ function InboundPanel({
                     const r = await clientFetch(`/api/marketplace/sharing/providers/${encodeURIComponent(p.name)}`, { method: 'DELETE' });
                     const j = await r.json().catch(() => null);
                     if (!r.ok || (j && j.ok === false)) {
-                      const msg = j?.error || `HTTP ${r.status}`;
+                      const msg = refusalText(j, r.status);
                       setRemoveErr(
                         /dependent|catalog|in use/i.test(msg)
                           ? `Couldn't remove "${p.name}": ${msg} — unmount its subscribed catalogs below (Use / manage → Unmount) first, then retry.`
@@ -409,7 +410,7 @@ function MountedCatalogs({
                           try {
                             const r = await clientFetch(`/api/marketplace/sharing/catalogs?name=${encodeURIComponent(c.name)}`, { method: 'DELETE' });
                             const j = await r.json().catch(() => null);
-                            if (!r.ok || (j && j.ok === false)) { setErr(`Unmount "${c.name}" failed: ${j?.error || `HTTP ${r.status}`}`); return; }
+                            if (!r.ok || (j && j.ok === false)) { setErr(`Unmount "${c.name}" failed: ${refusalText(j, r.status)}`); return; }
                           } catch (e: any) {
                             setErr(`Unmount "${c.name}" failed: ${String(e?.message || e)}`); return;
                           }
@@ -574,7 +575,7 @@ function MountShareButton({
                   onDone();
                 } else {
                   setMounted(null);
-                  setMsg(j.error || 'Mount failed');
+                  setMsg(refusalText(j, r.status));
                 }
               }}>Subscribe</Button>
             )}
@@ -681,7 +682,7 @@ function AddProviderDialog({ open, setOpen, onDone }: { open: boolean; setOpen: 
                 body: JSON.stringify({ name, recipient_profile_str: profile, comment }),
               });
               const j = await r.json(); setBusy(false);
-              if (!j.ok) { setErr(j.error || 'Failed'); return; }
+              if (!j.ok) { setErr(refusalText(j, r.status)); return; }
               setOpen(false); setName(''); setEndpoint(''); setBearerToken(''); setVersion('1'); setComment(''); onDone();
             }}>{busy ? 'Adding…' : 'Add provider'}</Button>
             <DialogTrigger disableButtonEnhancement><Button appearance="secondary">Cancel</Button></DialogTrigger>

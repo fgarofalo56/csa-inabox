@@ -1,5 +1,6 @@
 'use client';
 
+import { refusalText } from '@/lib/util/admin-refusal';
 import { clientFetch } from '@/lib/client-fetch';
 /**
  * ShareExplorer — the in-Loom "Explore / Query" experience for a SUBSCRIBED
@@ -130,6 +131,7 @@ function downloadCsv(filename: string, columns: string[], rows: unknown[][]) {
 
 /** Backtick-escape a UC identifier for SQL (double internal backticks). */
 const bt = (id: string) => `\`${id.replace(/`/g, '``')}\``;
+const previewSql = (catalog: string, schema: string, table: string) => `SELECT * FROM ${bt(catalog)}.${bt(schema)}.${bt(table)} LIMIT 100`;
 
 /**
  * ShareExplorerPanel — the inner content. Given a catalog name (the mounted
@@ -186,34 +188,41 @@ export function ShareExplorerPanel({ catalog, host, providerName, shareName }: {
     }
   }, [host, catalog]);
 
+  // A statement Loom wrote is sent as the names it is built from; an edited one as SQL.
+  const named = useCallback((statement: string, schema?: string, table?: string) => {
+    if (statement === `SHOW SCHEMAS IN ${bt(catalog)}`) return { catalog };
+    if (schema && table && statement === previewSql(catalog, schema, table)) return { catalog, schema, table };
+    return { catalog, schema, sql: statement };
+  }, [catalog]);
+
   // --- query: run SQL (or a built table preview) against the warehouse ---
-  const runSql = useCallback(async (statement: string, schema?: string) => {
+  const runSql = useCallback(async (statement: string, schema?: string, table?: string) => {
     setRunning(true); setQueryErr(null); setGate(null); setFilter('');
     try {
       const r = await clientFetch('/api/marketplace/sharing/query', {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ catalog, schema, sql: statement }),
+        body: JSON.stringify(named(statement, schema, table)),
       });
       const j = await r.json().catch(() => ({}));
       // #4776 — not-configured AND every classified warehouse failure render
       // through HonestGate (registry-driven, with a Fix-it matched to the cause).
       const g = surfaceGateFrom(j);
       if (g) { setGate(g); setResult(null); return; }
-      if (!j.ok) { setQueryErr(j.error || `HTTP ${r.status}`); setResult(null); return; }
+      if (!j.ok) { setQueryErr(refusalText(j, r.status)); setResult(null); return; }
       setResult(j.data as QueryData);
     } catch (e: any) {
       setQueryErr(String(e?.message || e)); setResult(null);
     } finally {
       setRunning(false);
     }
-  }, [catalog]);
+  }, [named]);
 
   // Click a table → load a 100-row preview and seed the editor with the query.
   const previewTable = useCallback((schema: string, table: string) => {
     setSelected({ schema, table });
-    const preview = `SELECT * FROM ${bt(catalog)}.${bt(schema)}.${bt(table)} LIMIT 100`;
+    const preview = previewSql(catalog, schema, table);
     setSql(preview);
-    void runSql(preview, schema);
+    void runSql(preview, schema, table);
   }, [catalog, runSql]);
 
   const filteredRows = useMemo(() => {
@@ -356,7 +365,7 @@ export function ShareExplorerPanel({ catalog, host, providerName, shareName }: {
               <Button
                 appearance="primary" icon={running ? <Spinner size="tiny" /> : <Play20Regular />}
                 disabled={running || !sql.trim()}
-                onClick={() => { void runSql(sql, selected?.schema); }}
+                onClick={() => { void runSql(sql, selected?.schema, selected?.table); }}
               >
                 {running ? 'Running…' : 'Run'}
               </Button>

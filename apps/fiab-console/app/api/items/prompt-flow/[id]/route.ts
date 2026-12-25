@@ -3,9 +3,12 @@
  * DELETE /api/items/prompt-flow/[id]?project=<name>
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { denyMlObject, mlRef, mlWorkItem } from '@/lib/api/ml-object-access';
+import { adoptUnowned } from '@/lib/api/recorded-object-access';
+import { forgetObject } from '@/lib/azure/created-objects';
 import { getPromptFlow, deletePromptFlow, updatePromptFlow, FoundryError, NotDeployedError } from '@/lib/azure/foundry-client';
 import { loadContentBackedItem, promptFlowFromContent } from '../../_lib/ai-content-fallback';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -29,11 +32,9 @@ function err(e: any) {
   return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
 }
 
-export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
   const project = req.nextUrl.searchParams.get('project');
-  const { id } = await ctx.params;
+  const { id } = params;
   // No Foundry project bound yet — the live data-plane is unreachable, but a
   // bundle-installed flow can still open from its stamped content.
   if (!project) {
@@ -56,28 +57,34 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     if (fb) return NextResponse.json({ ok: true, ...fb });
     return err(e);
   }
-}
+});
 
-export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const PUT = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
   const project = req.nextUrl.searchParams.get('project');
   if (!project) return NextResponse.json({ ok: false, error: 'project query param required' }, { status: 400 });
   try {
     const body = await req.json();
     if (body?.flowDefinition === undefined) return NextResponse.json({ ok: false, error: 'flowDefinition required' }, { status: 400 });
-    const flow = await updatePromptFlow(project, (await ctx.params).id, body.flowDefinition);
+    const { id } = params;
+    const denied = await denyMlObject(session, 'prompt-flow', id, project);
+    if (denied) return denied;
+    const flow = await updatePromptFlow(project, id, body.flowDefinition);
+    // A flow no item owns becomes the item's from which someone with the Scale role saves it.
+    const work = await mlWorkItem(req, session);
+    if ('item' in work && work.item) await adoptUnowned(work.item, mlRef('prompt-flow', id, project));
     return NextResponse.json({ ok: true, flow });
   } catch (e: any) { return err(e); }
-}
+});
 
-export async function DELETE(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const DELETE = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
   const project = req.nextUrl.searchParams.get('project');
   if (!project) return NextResponse.json({ ok: false, error: 'project query param required' }, { status: 400 });
   try {
-    await deletePromptFlow(project, (await ctx.params).id);
+    const { id } = params;
+    const denied = await denyMlObject(session, 'prompt-flow', id, project);
+    if (denied) return denied;
+    await deletePromptFlow(project, id);
+    await forgetObject(mlRef('prompt-flow', id, project));
     return NextResponse.json({ ok: true });
   } catch (e: any) { return err(e); }
-}
+});

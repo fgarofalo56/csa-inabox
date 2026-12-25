@@ -83,6 +83,7 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { withSession } from '@/lib/api/route-toolkit';
+import { denyWarehouseUse } from '@/lib/api/databricks-access';
 import { guardSynapseItemRequest, UNSAVED_ITEM_ID } from '../../../_lib/synapse-item-scope';
 import {
   databricksConfigGate,
@@ -178,7 +179,7 @@ function unsavedItemGate(): NextResponse {
  * an ARGUMENT), returns the byte-identical `apiUnauthorized()` envelope, and
  * keeps `check-route-toolkit`'s ratchet satisfied.
  */
-export const GET = withSession<{ type: string; id: string }>(async (req: NextRequest, { params }) => {
+export const GET = withSession<{ type: string; id: string }>(async (req: NextRequest, { session, params }) => {
   const { type, id } = params;
   if (id === UNSAVED_ITEM_ID) return unsavedItemGate();
 
@@ -211,6 +212,8 @@ export const GET = withSession<{ type: string; id: string }>(async (req: NextReq
       return NextResponse.json({ ok: false, code: 'missing_warehouse', error: 'warehouseId query param is required.' }, { status: 400 });
     }
     try {
+      const denied = await denyWarehouseUse(session, warehouseId);
+      if (denied) return denied;
       const [events, history] = await Promise.all([
         listWarehouseEvents(warehouseId, 200),
         listQueryHistory({ warehouseId, maxResults: 50 }),

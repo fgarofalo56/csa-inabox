@@ -9,20 +9,20 @@
  * share and it appears as a live, read-only catalog (no data copy).
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import {
   getProvider, listProviderShares, deleteProvider, createCatalog,
 } from '@/lib/azure/unity-catalog-client';
+import { requireTenantAdmin } from '@/lib/auth/feature-gate';
+import { SHARE_SUBSCRIPTIONS_ADMIN_ONLY } from '@/lib/api/databricks-access';
 import { resolveShareHost, sharingErrorResponse } from '../../_lib';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET(req: NextRequest, ctx: { params: Promise<{ name: string }> }) {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession<{ name: string }>(async (req: NextRequest, { session: s, params }) => {
   try {
-    const name = decodeURIComponent((await ctx.params).name);
+    const name = decodeURIComponent(params.name);
     const host = await resolveShareHost(req.nextUrl.searchParams.get('host'));
     const [provider, shares] = await Promise.all([
       getProvider(host, name),
@@ -32,13 +32,13 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ name: strin
   } catch (e) {
     return sharingErrorResponse(e);
   }
-}
+});
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ name: string }> }) {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession<{ name: string }>(async (req: NextRequest, { session: s, params }) => {
+  const denied = requireTenantAdmin(s, SHARE_SUBSCRIPTIONS_ADMIN_ONLY);
+  if (denied) return denied;
   try {
-    const providerName = decodeURIComponent((await ctx.params).name);
+    const providerName = decodeURIComponent(params.name);
     const body = await req.json().catch(() => ({}));
     const host = await resolveShareHost(body?.host);
     if (body?.action !== 'mount') {
@@ -59,17 +59,17 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ name: stri
   } catch (e) {
     return sharingErrorResponse(e);
   }
-}
+});
 
-export async function DELETE(req: NextRequest, ctx: { params: Promise<{ name: string }> }) {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const DELETE = withSession<{ name: string }>(async (req: NextRequest, { session: s, params }) => {
+  const denied = requireTenantAdmin(s, SHARE_SUBSCRIPTIONS_ADMIN_ONLY);
+  if (denied) return denied;
   try {
-    const name = decodeURIComponent((await ctx.params).name);
+    const name = decodeURIComponent(params.name);
     const host = await resolveShareHost(req.nextUrl.searchParams.get('host'));
     await deleteProvider(host, name);
     return NextResponse.json({ ok: true });
   } catch (e) {
     return sharingErrorResponse(e);
   }
-}
+});

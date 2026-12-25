@@ -25,10 +25,10 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import { dedicatedTarget, executeQuery } from '@/lib/azure/synapse-sql-client';
 import { getPoolState } from '@/lib/azure/synapse-pool-arm';
 import { escapeSqlLiteral } from '@/lib/sql/quoting';
+import { withDlzAccess, withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -77,9 +77,7 @@ async function readResultSetCaching(poolName: string): Promise<boolean | null> {
   }
 }
 
-export async function GET() {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (_req, { session }) => {
 
   const poolName = process.env.LOOM_SYNAPSE_DEDICATED_POOL || '';
   const state = await getPoolState().catch(() => null);
@@ -103,11 +101,11 @@ export async function GET() {
         'Result-set caching stores query results so repeat queries return from cache without re-execution — the Azure-native query-acceleration parity for the Synapse Dedicated SQL pool.',
     },
   });
-}
+});
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withDlzAccess('scaling', async (req: NextRequest) => {
+
+  // The setting applies to the pool every warehouse item shares.
 
   const body = await req.json().catch(() => ({}));
   const accelerate = body?.accelerate === true;
@@ -178,4 +176,4 @@ export async function POST(req: NextRequest) {
       { status: 502 },
     );
   }
-}
+});

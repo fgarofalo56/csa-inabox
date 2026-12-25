@@ -22,8 +22,7 @@
 import { NextRequest } from 'next/server';
 import { apiOk, apiError, apiServerError } from '@/lib/api/respond';
 import { databricksConfigGate, listWarehouses, executeStatement } from '@/lib/azure/databricks-client';
-import { getAccountName } from '@/lib/azure/adls-client';
-import { toAbfss } from '@/lib/azure/delta-source-uri';
+import { admitLakePath } from '@/lib/api/dq-access';
 import { listDeltaVersions, cleanTablePath, isKnownContainer } from '@/lib/azure/delta-history';
 import { escapeSparkSqlLiteral } from '@/lib/sql/quoting';
 import { withSession } from '@/lib/api/route-toolkit';
@@ -39,8 +38,10 @@ export const GET = withSession(async (req: NextRequest, { session }) => {
   if (!isKnownContainer(container)) return apiError(`unknown container: ${container}`, 404);
 
   try {
-    const versions = await listDeltaVersions(container, tablePath);
-    return apiOk({ container, table: tablePath, versions });
+    const table = await admitLakePath(session, container, tablePath);
+    if (table.denied) return table.denied;
+    const versions = await listDeltaVersions(container, table.at.path);
+    return apiOk({ container, table: table.at.path, versions });
   } catch (e: any) {
     if (e?.statusCode === 404) {
       return apiError(
@@ -52,7 +53,7 @@ export const GET = withSession(async (req: NextRequest, { session }) => {
   }
 });
 
-export const POST = withSession(async (req: NextRequest) => {
+export const POST = withSession(async (req: NextRequest, { session }) => {
 
   const body = await req.json().catch(() => ({}));
   const container = String(body?.container || '');
@@ -73,6 +74,8 @@ export const POST = withSession(async (req: NextRequest) => {
   if (mode === 'timestamp' && !/^[0-9T:\- .+Z]{4,40}$/.test(timestamp)) {
     return apiError('timestamp must be an ISO8601 date/datetime', 400);
   }
+  const table = await admitLakePath(session, container, tablePath);
+  if (table.denied) return table.denied;
 
   // Honest infra-gate: Delta time-travel SQL requires Databricks.
   const gate = databricksConfigGate();
@@ -84,22 +87,19 @@ export const POST = withSession(async (req: NextRequest) => {
   }
 
   let warehouseId: string;
-  let account: string;
   try {
     const warehouses = await listWarehouses();
     const wh = warehouses.find((w) => w.state === 'RUNNING') || warehouses[0];
     if (!wh) return apiError('Databricks has no SQL Warehouse to run the time-travel query. Create one (Compute → SQL Warehouses).', 503, { gated: true, code: 'no_warehouse' });
     warehouseId = wh.id;
-    account = getAccountName();
   } catch (e) {
-    return apiServerError(e, 'Failed to resolve Databricks warehouse / storage account', 'setup_failed');
+    return apiServerError(e, 'Failed to resolve a Databricks warehouse', 'setup_failed');
   }
 
-  const abfss = toAbfss({ account, container, path: tablePath }).replace(/`/g, '');
   const asOf = mode === 'version'
     ? `VERSION AS OF ${version}`
     : `TIMESTAMP AS OF '${escapeSparkSqlLiteral(timestamp)}'`;
-  const sql = `SELECT * FROM delta.\`${abfss}\` ${asOf} LIMIT 100`;
+  const sql = `SELECT * FROM delta.\`${table.at.abfss}\` ${asOf} LIMIT 100`;
   try {
     const result = await executeStatement(warehouseId, sql);
     return apiOk({

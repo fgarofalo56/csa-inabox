@@ -1,5 +1,6 @@
 'use client';
 
+import { refusalText } from '@/lib/util/admin-refusal';
 import { clientFetch } from '@/lib/client-fetch';
 import { CopilotBuilderPane } from '@/lib/components/shared/copilot-builder-pane';
 /**
@@ -627,7 +628,7 @@ function MlExperimentEditorBody({ item, id }: { item: FabricItemType; id: string
     try {
       const r = await clientFetch(`/api/aml/runs/${encodeURIComponent(runId)}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action }) });
       const j = await r.json();
-      if (!j.ok) { setActionMsg({ intent: 'error', text: j.error || `HTTP ${r.status}` }); return; }
+      if (!j.ok) { setActionMsg({ intent: 'error', text: refusalText(j, r.status) }); return; }
       if (j.configured === false) { setActionMsg({ intent: 'error', text: j.hint || 'MLflow not configured' }); return; }
       setActionMsg({ intent: 'success', text: j.message || `${action} done` });
       await load();

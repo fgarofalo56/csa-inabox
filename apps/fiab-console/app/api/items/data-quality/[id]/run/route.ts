@@ -15,7 +15,8 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { withSession } from '@/lib/api/route-toolkit';
-import { runDqRules, DqTargetRefusedError, dqRunConfigGate, type DqRunBackend, type DqRunOptions } from '@/lib/azure/data-quality-client';
+import { denyDqTarget } from '@/lib/api/dq-access';
+import { applicableRules, runDqRules, DqTargetRefusedError, dqRunConfigGate, type DqRunBackend, type DqRunOptions } from '@/lib/azure/data-quality-client';
 import { dqItemRunFromResult, appendDqItemRun, type DqItemRun } from '@/lib/azure/dq-item-run';
 import { loadOwnedItem, updateOwnedItem, jerr } from '../../../_lib/item-crud';
 
@@ -67,7 +68,10 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
 
   const t0 = Date.now();
   try {
-    const result = await runDqRules(session.claims.oid, opts);
+    const rules = await applicableRules(session.claims.oid, opts.tableNames);
+    const denied = await denyDqTarget(session, opts, rules);
+    if (denied) return denied;
+    const result = await runDqRules(rules, opts);
     const run = dqItemRunFromResult(result, { durationMs: Date.now() - t0, ranBy: session.claims.upn || session.claims.email || session.claims.oid });
     // Persist the run + mirror the last-used target config.
     const nextState = {

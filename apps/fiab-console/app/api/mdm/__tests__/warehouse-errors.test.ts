@@ -24,6 +24,8 @@ const m = vi.hoisted(() => ({
   listMdmRuns: vi.fn(),
 }));
 
+// A tenant admin: which data other callers may use is covered by lib/api/__tests__/remaining-route-rules.test.ts.
+vi.hoisted(() => { process.env.LOOM_TENANT_ADMIN_OID = 'oid-1'; });
 vi.mock('@/lib/auth/session', () => ({ getSession: () => m.getSession() }));
 vi.mock('@/lib/azure/mdm-store', () => ({
   getModel: (...a: unknown[]) => m.getModel(...a),

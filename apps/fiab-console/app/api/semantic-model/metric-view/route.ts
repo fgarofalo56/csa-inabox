@@ -19,7 +19,8 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { requireTenantAdmin } from '@/lib/auth/feature-gate';
+import { pageItemAccess } from '@/lib/api/page-item-access';
 import { executeQuery, dedicatedTarget } from '@/lib/azure/synapse-sql-client';
 import {
   MetricBuildError,
@@ -27,6 +28,7 @@ import {
   type MetricViewSpec, type MetricDimension, type MetricMeasure,
   type MetricAggregation, METRIC_AGGREGATIONS,
 } from '@/lib/sql/metric-view-builders';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -55,6 +57,9 @@ function parseSpec(raw: any): MetricViewSpec {
   };
 }
 
+/** Items whose editors build a metric view. */
+const METRIC_ITEM_TYPES: ReadonlySet<string> = new Set(['semantic-model', 'warehouse']);
+
 function synapseGate(): string | null {
   if (!process.env.LOOM_SYNAPSE_WORKSPACE || !process.env.LOOM_SYNAPSE_DEDICATED_POOL) {
     return 'Synapse Dedicated SQL pool is not configured in this deployment. Set LOOM_SYNAPSE_WORKSPACE and LOOM_SYNAPSE_DEDICATED_POOL (the warehouse-item bicep deploys the pool). The metric SQL is shown but not executed until then.';
@@ -62,9 +67,7 @@ function synapseGate(): string | null {
   return null;
 }
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession(async (req: NextRequest, { session }) => {
 
   let body: any;
   try { body = await req.json(); } catch { return NextResponse.json({ ok: false, error: 'invalid JSON body' }, { status: 400 }); }
@@ -88,6 +91,11 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === 'run') {
+      const denied = requireTenantAdmin(session, {
+        reason: 'Running a metric view needs edit access to the semantic model you are working in.',
+        remediation: 'Open a saved semantic model you can edit and try again, or ask a tenant admin.',
+      });
+      if (denied && !(await pageItemAccess(req, session, METRIC_ITEM_TYPES))?.canWrite) return denied;
       const gate = synapseGate();
       if (gate) return NextResponse.json({ ok: false, gated: true, error: gate }, { status: 200 });
       const limit = Number.isInteger(body?.limit) && body.limit > 0 ? Math.min(body.limit, 1000) : 200;
@@ -103,4 +111,4 @@ export async function POST(req: NextRequest) {
     const status = e instanceof MetricBuildError ? 400 : (e?.status || 502);
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status });
   }
-}
+});

@@ -704,7 +704,7 @@ export function buildLakeSinkSql(spec: LakeSinkSpec, dfs = dfsSuffix()): string 
     throw new RisingWaveError(`"${container}" is not a valid storage container name.`, 400, 'invalid_container');
   }
   const path = String(spec.path ?? '').trim().replace(/^\/+/, '');
-  if (!path || !/^[A-Za-z0-9._\-/=]+$/.test(path)) {
+  if (!path || path.includes('//') || !/^[A-Za-z0-9._\-/=]+$/.test(path)) {
     throw new RisingWaveError(`"${path}" is not a valid lake path.`, 400, 'invalid_path');
   }
   const location = `abfss://${container}@${account}.${dfs}/${path}`;

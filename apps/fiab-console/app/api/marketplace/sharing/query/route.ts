@@ -4,13 +4,14 @@
  *   in-Loom "Explore / Query" path for a SUBSCRIBED Delta Share's mounted
  *   read-only Unity Catalog catalog (and any other read against the warehouse).
  *
- *   Body: { catalog, schema?, sql? }
+ *   Body: { catalog, schema?, table?, sql? }
  *     - When `sql` is provided, it is run verbatim (after a SELECT-only guard).
+ *       Only a tenant admin can send it. Everyone else reads the catalogs of
+ *       subscribed shares, by name.
  *     - When `sql` is omitted, a safe default preview is run:
  *         SHOW SCHEMAS IN `catalog`        (when no schema given)
  *         SHOW TABLES IN `catalog`.`schema`(when a schema is given)
- *       The richer "SELECT * FROM … LIMIT 100" table preview is built CLIENT-side
- *       (share-explorer) and posted back as an explicit `sql`.
+ *         SELECT * FROM … LIMIT 100        (when a schema and a table are given)
  *
  *   The `catalog` / `schema` are also passed to the warehouse as the statement's
  *   default namespace so an unqualified table name resolves inside the
@@ -27,6 +28,7 @@
  * legitimate Azure infra gate, not a Fabric dependency.
  */
 import { NextRequest, NextResponse } from 'next/server';
+import type { SessionPayload } from '@/lib/auth/session';
 import {
   runWarehouseStatement,
   warehouseConfigGate,
@@ -37,6 +39,10 @@ import {
   warehouseErrorStatus,
 } from '@/lib/azure/databricks-sql-warehouse';
 import { withSession } from '@/lib/api/route-toolkit';
+import { requireTenantAdmin } from '@/lib/auth/feature-gate';
+import { denyWarehouseUse } from '@/lib/api/databricks-access';
+import { listCatalogs } from '@/lib/azure/unity-catalog-client';
+import { isShareCatalog, resolveShareHost, sharingErrorResponse } from '../_lib';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -50,6 +56,25 @@ export const dynamic = 'force-dynamic';
  */
 const READ_ONLY_LEADING = /^(SELECT|WITH|SHOW|DESCRIBE|DESC|EXPLAIN|VALUES|TABLE)\b/i;
 const MUTATING = /\b(INSERT|UPDATE|DELETE|MERGE|DROP|ALTER|CREATE|TRUNCATE|GRANT|REVOKE|REPLACE|REFRESH|COPY|OPTIMIZE|VACUUM|ANALYZE|MSCK|SET|RESET|USE|CALL)\b/i;
+
+/** A refusal, or null when `session` may read this catalog here, with this statement. */
+async function denyShareQuery(session: SessionPayload, catalog: string, sql: string, warehouseId?: string): Promise<NextResponse | null> {
+  if (!requireTenantAdmin(session)) return null;
+  if (sql) {
+    return requireTenantAdmin(session, {
+      reason: 'Only a tenant admin can write their own SQL here.',
+      remediation: 'Choose a table to preview it, or run the SQL in a Databricks SQL warehouse item.',
+    });
+  }
+  const shared = (await listCatalogs(await resolveShareHost())).some((c) => c.name.toLowerCase() === catalog.toLowerCase() && isShareCatalog(c));
+  if (!shared) {
+    return requireTenantAdmin(session, {
+      reason: `The catalog "${catalog}" does not come from a subscribed share, so only a tenant admin can read it here.`,
+      remediation: 'Choose a subscribed share, or ask a tenant admin.',
+    });
+  }
+  return warehouseId ? denyWarehouseUse(session, warehouseId) : null;
+}
 
 /** Strip leading line (`--`) and block (`/* *\/`) comments so the guard reads
  *  the first real keyword rather than a comment. */
@@ -79,7 +104,7 @@ function isReadOnly(sql: string): boolean {
   return true;
 }
 
-export const POST = withSession(async (req: NextRequest) => {
+export const POST = withSession(async (req: NextRequest, { session }) => {
 
   // Honest gate FIRST — before we touch the body. Only the Databricks WORKSPACE
   // can be missing: the SQL warehouse is produced by the Console (#3744).
@@ -100,7 +125,7 @@ export const POST = withSession(async (req: NextRequest) => {
     );
   }
 
-  let body: { catalog?: string; schema?: string; sql?: string; warehouseId?: string };
+  let body: { catalog?: string; schema?: string; table?: string; sql?: string; warehouseId?: string };
   try {
     body = await req.json();
   } catch {
@@ -109,11 +134,18 @@ export const POST = withSession(async (req: NextRequest) => {
 
   const catalog = String(body?.catalog || '').trim();
   const schema = String(body?.schema || '').trim();
+  const table = String(body?.table || '').trim();
   const rawSql = typeof body?.sql === 'string' ? body.sql.trim() : '';
   const warehouseId = (body?.warehouseId || req.nextUrl.searchParams.get('warehouseId') || '').trim() || undefined;
 
   if (!catalog) {
     return NextResponse.json({ ok: false, error: 'catalog is required' }, { status: 400 });
+  }
+  try {
+    const denied = await denyShareQuery(session, catalog, rawSql, warehouseId);
+    if (denied) return denied;
+  } catch (e) {
+    return sharingErrorResponse(e);
   }
 
   // Resolve the statement: explicit SQL (read-only-guarded) OR a safe default
@@ -134,6 +166,8 @@ export const POST = withSession(async (req: NextRequest) => {
       );
     }
     sql = rawSql;
+  } else if (schema && table) {
+    sql = `SELECT * FROM ${bt(catalog)}.${bt(schema)}.${bt(table)} LIMIT 100`;
   } else if (schema) {
     sql = `SHOW TABLES IN ${bt(catalog)}.${bt(schema)}`;
   } else {

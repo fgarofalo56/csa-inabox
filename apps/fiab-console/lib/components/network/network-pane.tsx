@@ -1,6 +1,7 @@
 'use client';
 
 import { clientFetch, CROSS_SUB_FETCH_TIMEOUT_MS } from '@/lib/client-fetch';
+import { refusalText } from '@/lib/util/admin-refusal';
 /**
  * Network & Private DNS pane — the developer-facing view of CSA Loom's
  * private-endpoint topology. Reads live from ARM (/api/network/private-endpoints)
@@ -406,7 +407,7 @@ function VpnAccessCard() {
         window.open(j.profileUrl, '_blank', 'noopener');
         setMsg('Profile generated — the download (AzureVPN/OpenVPN config zip) opened in a new tab.');
       } else {
-        setMsg(`${j?.error || 'Could not generate the profile.'}${j?.hint ? ' — ' + j.hint : ''}`);
+        setMsg(`${j?.error ? refusalText(j) : 'Could not generate the profile.'}${j?.hint ? ' — ' + j.hint : ''}`);
       }
     } catch (e: any) { setMsg(e?.message || String(e)); }
     finally { setBusy(false); }

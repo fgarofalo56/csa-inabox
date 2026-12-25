@@ -128,7 +128,22 @@ may use them. "Scale role" is the DLZ pane rule above (tenant admin or domain ad
 | Create a compute target, compute instance or evaluation; start, stop or delete a compute target; the capacity policy of the Data Explorer cluster; the size of the integration runtime host | Scale role |
 | Start, stop or set the idle shutdown of a compute instance | the user it is assigned to, or the Scale role |
 | AI Foundry projects, content safety blocklists, governance domains, catalog domains and catalog grants | tenant admin |
-| Preview a Data API | read access to its item, as `anonymous` |
+| Create an AutoML or command job, registered model, environment or agent; clone a run | edit access to the open machine learning or AI item, which then owns it, or the Scale role |
+| Create a data asset or prompt flow | any signed-in user, under a new name; the open item then owns it |
+| Add a version to, save, cancel, archive, restore or delete one of these | edit access to the item that owns it, or the Scale role; saving or binding one that no item owns, with the Scale role, gives it to the open item |
+| Score with a model | edit access to the model item, in the caller's own Spark session or a job the item then owns |
+| Run data quality rules or record matching, or read golden records | access to the item that owns the table or database (edit access to change a constraint or monitor, or to write golden records), or tenant admin |
+| Clone, snapshot or read the history of a warehouse table in the lake | a folder of a lakehouse you can open (edit access for the target of a clone), or tenant admin |
+| The result cache of the dedicated SQL pool | Scale role |
+| Add, mount or remove a data share provider or its catalog; run your own SQL in the share explorer | tenant admin; reading a mounted share by table is open to any signed-in user |
+| Run a metric view | edit access to the open semantic model, or tenant admin |
+| Query the streaming SQL engine; change its materialized views, sources and sinks | read access to the open streaming SQL item to query, edit access to change; a sink writes to a lakehouse folder you can edit; other statements: tenant admin |
+| Databricks alerts, monitoring and column security of a SQL warehouse item | the warehouses the caller may use |
+| Mask or filter a table, or remove or verify that | edit access to the item that owns the table, or tenant admin; each table gets a function of its own |
+| See the query text of an Azure Monitor alert (Monitor page, item page or Copilot) | access to an item that created it, or the Scale role |
+| Copilot: list the tables of a KQL database or read a schema | read access to a KQL item, on its own database, or tenant admin |
+| Download the VPN client profile | tenant admin |
+| Preview a Data API, as `anonymous` | REST: read access to its item; GraphQL: edit access |
 | Preview a Data API under another role | REST: edit access to the item, for an entity that only this item defines and a role the entity grants; GraphQL, or anything else: tenant admin |
 | Send a test call to an API | an active subscription of yours to the API or one of its products, edit access to the item that published it, or tenant admin. When versions share a path, this applies to the version the request asks for |
 | Subscribe again to a product or API after a tenant admin suspended, cancelled or rejected a subscription of yours to it | tenant admin approval |

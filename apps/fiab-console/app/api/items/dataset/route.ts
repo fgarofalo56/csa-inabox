@@ -4,8 +4,10 @@
  *   body: { name, dataType, dataUri, version?, description?, project? }
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
-import { listDataAssets, createDataAsset, FoundryError, NotDeployedError } from '@/lib/azure/foundry-client';
+import { mlRef, mlWorkItem, nameInUse } from '@/lib/api/ml-object-access';
+import { createForItem } from '@/lib/api/recorded-object-access';
+import { listDataAssets, createDataAsset, getDataAsset, FoundryError, NotDeployedError } from '@/lib/azure/foundry-client';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -16,31 +18,35 @@ function err(e: any) {
   return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
 }
 
-export async function GET(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (req: NextRequest, { session }) => {
   const project = req.nextUrl.searchParams.get('project') || undefined;
   try {
     const assets = await listDataAssets(project);
     return NextResponse.json({ ok: true, assets, scope: project ? `project:${project}` : 'hub' });
   } catch (e: any) { return err(e); }
-}
+});
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession(async (req: NextRequest, { session }) => {
   try {
     const body = await req.json();
     if (!body?.name || !body?.dataType || !body?.dataUri) {
       return NextResponse.json({ ok: false, error: 'name, dataType, dataUri required' }, { status: 400 });
     }
-    const asset = await createDataAsset(body.name, {
-      dataType: body.dataType,
-      dataUri: body.dataUri,
-      version: body.version,
-      description: body.description,
-      workspaceName: body.project,
-    });
+    const name = String(body.name);
+    // A new name is open to everyone; a new version of an asset is for its owner.
+    // The open item owns a new asset, and its editors can add versions later.
+    const work = await mlWorkItem(req, session);
+    const asset = await createForItem(
+      session, 'item' in work ? work.item : null, mlRef('aml-data', name, body.project), 'data asset', name,
+      async () => !!(await getDataAsset(name, body.project)).container,
+      () => createDataAsset(name, {
+        dataType: body.dataType,
+        dataUri: body.dataUri,
+        version: body.version,
+        description: body.description,
+        workspaceName: body.project,
+      }),
+    );
     return NextResponse.json({ ok: true, asset });
-  } catch (e: any) { return err(e); }
-}
+  } catch (e: any) { return nameInUse(e) ?? err(e); }
+});

@@ -12,11 +12,13 @@
  * 200 → { ok:true, columns, rows, rowCount, elapsedMs }
  * 400 → statement refused by the read-only guard / SQL error
  * 401 → unauthenticated
+ * 403 → no access to the streaming SQL item
  * 503 → tier not configured (gate envelope)
  */
 import { apiError, apiOk } from '@/lib/api/respond';
 import { withSession } from '@/lib/api/route-toolkit';
 import { backendGateResponse } from '@/lib/api/gate-envelope';
+import { denyStreamingItem } from '@/lib/api/streaming-sql-access';
 import {
   RISINGWAVE_GATE_ID,
   RisingWaveError,
@@ -48,6 +50,8 @@ export const POST = withSession(async (req, { session }) => {
     : undefined;
   const itemId = typeof body.itemId === 'string' ? body.itemId : undefined;
   const workspaceId = typeof body.workspaceId === 'string' ? body.workspaceId : undefined;
+  const denied = await denyStreamingItem(session, itemId, 'read');
+  if (denied) return denied;
   const tenantId = session.claims.tid || session.claims.oid;
   const audit = {
     actorOid: session.claims.oid,

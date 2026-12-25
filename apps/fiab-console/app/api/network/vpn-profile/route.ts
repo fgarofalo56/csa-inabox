@@ -9,15 +9,14 @@
  * POST returns a clear message rather than failing opaquely.
  */
 import { NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { requireTenantAdmin } from '@/lib/auth/feature-gate';
 import { findVpnGateway, generateVpnProfile, NetworkDiscoveryError } from '@/lib/azure/network-discovery';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET() {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (_req, { session }) => {
   try {
     const gw = await findVpnGateway();
     return NextResponse.json({ ok: true, gateway: gw });
@@ -30,11 +29,14 @@ export async function GET() {
     }
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: e?.status || 500 });
   }
-}
+});
 
-export async function POST() {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession(async (_req, { session }) => {
+  const denied = requireTenantAdmin(session, {
+    reason: 'A VPN profile connects a computer to the private network of the deployment, so only a tenant admin can create one.',
+    remediation: 'Ask a tenant admin for the profile.',
+  });
+  if (denied) return denied;
   try {
     const gw = await findVpnGateway();
     if (!gw.found) {
@@ -54,4 +56,4 @@ export async function POST() {
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: e?.status || 500 });
   }
-}
+});

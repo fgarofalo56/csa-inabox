@@ -23,7 +23,7 @@ import { forgetObject, objectRef, recordCreatedObject } from '@/lib/azure/create
 import { dbxFetch, getDltPipeline, getJob } from '@/lib/azure/databricks-client';
 import { jobOwnerMarker } from '@/app/api/items/databricks-job/_lib/job-scope';
 import { pipelineOwnerMarker } from '@/app/api/items/databricks-pipeline/_lib/pipeline-scope';
-import { isDeploymentSharedWarehouse, resolveWarehouseItem } from '@/app/api/items/_lib/warehouse-item-binding';
+import { authorizeWarehouseTarget, isDeploymentSharedWarehouse, resolveWarehouseItem } from '@/app/api/items/_lib/warehouse-item-binding';
 
 /** Each kind with its name in messages. */
 const KINDS = {
@@ -52,6 +52,7 @@ const adminOnly = (what: string): TenantAdminRefusal => ({
 });
 export const CATALOGS_ADMIN_ONLY = adminOnly('Catalogs and their workspace bindings');
 export const SHARING_ADMIN_ONLY = adminOnly('Clean rooms, connections and foreign catalogs');
+export const SHARE_SUBSCRIPTIONS_ADMIN_ONLY = adminOnly('Share providers and the catalogs of subscribed shares');
 export const STORAGE_ADMIN_ONLY = adminOnly('External locations and storage credentials');
 export const POLICIES_ADMIN_ONLY = adminOnly('Governed tags and access policies');
 export const GIT_FOLDERS_ADMIN_ONLY = adminOnly('Git folders');
@@ -108,6 +109,29 @@ export async function denyDatabricksObject(session: SessionPayload, kind: Databr
   });
 }
 
+/** The name Databricks resolves when a form gives the catalog and schema beside the table. */
+export const fullTableName = (table: string, catalog?: string, schema?: string): string =>
+  (table.includes('.') ? table : [catalog, schema, table].filter(Boolean).join('.'));
+
+/**
+ * A refusal, or null when an item `session` can open (`read`) or edit (`write`)
+ * created each table, or the schema it is in.
+ */
+export async function denyTables(session: SessionPayload, tables: readonly string[], mode: 'read' | 'write'): Promise<NextResponse | null> {
+  if (isTenantAdmin(session)) return null;
+  for (const table of tables) {
+    const parts = table.split('.');
+    const schema = parts.length === 3 ? parts.slice(0, 2).join('.') : null;
+    if (await mayUseRecordedObject(session, refOf('table', table), mode)) continue;
+    if (schema && (await mayUseRecordedObject(session, refOf('schema', schema), mode))) continue;
+    return requireTenantAdmin(session, {
+      reason: `Loom has no record that an item you can ${mode === 'read' ? 'open' : 'edit'} created the table "${table}" or its schema, so only a tenant admin can use it here.`,
+      remediation: 'Use the full name (catalog.schema.table) of a table that your item created, or ask a tenant admin.',
+    });
+  }
+  return null;
+}
+
 /** `denyDatabricksObject` for a workspace path that may not exist yet. */
 export async function denyExistingPath(session: SessionPayload, path: string): Promise<NextResponse | null> {
   const res = await dbxFetch(`/api/2.0/workspace/get-status?path=${encodeURIComponent(path)}`);
@@ -150,6 +174,18 @@ export async function deleteDatabricksObject<T>(kind: DatabricksKind, name: stri
   const result = await remove();
   await forgetObject(refOf(kind, name));
   return result;
+}
+
+/**
+ * A refusal, or null when `session` may run a query on the SQL warehouse: the
+ * one the deployment shares, or one linked to an item they can open.
+ */
+export async function denyWarehouseUse(session: SessionPayload, warehouseId: string): Promise<NextResponse | null> {
+  if (isTenantAdmin(session)) return null;
+  const linked = await resolveWarehouseItem(warehouseId);
+  if ('warehouse' in linked && isDeploymentSharedWarehouse(linked.warehouse)) return null;
+  const use = await authorizeWarehouseTarget(session, warehouseId);
+  return use.ok ? null : use.res;
 }
 
 /**

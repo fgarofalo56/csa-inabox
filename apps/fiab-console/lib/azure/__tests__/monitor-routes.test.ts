@@ -17,7 +17,7 @@ vi.mock('@/lib/auth/session', () => ({
 }));
 
 /** The rule records are covered by lib/api/__tests__/item-scope-rules.test.ts; here the caller is a tenant admin. */
-vi.mock('@/lib/azure/created-objects', async (orig) => ({ ...(await orig<object>()), itemsRecording: async () => [], forgetObject: async () => undefined }));
+vi.mock('@/lib/azure/created-objects', async (orig) => ({ ...(await orig<object>()), itemsRecording: async () => [], itemsRecordingAny: async () => [], forgetObject: async () => undefined }));
 vi.mock('@/lib/auth/load-domains', () => ({ loadTenantDomains: async () => [] }));
 
 vi.mock('@azure/identity', () => {
@@ -257,6 +257,7 @@ describe('GET /api/monitor/alerts', () => {
   });
 
   it('lists scheduled query rules via ?kind=scheduled', async () => {
+    vi.stubEnv('LOOM_TENANT_ADMIN_OID', 'oid-test');
     stubFetch(() => ({ body: { value: [{
       id: '/subscriptions/sub-1/resourceGroups/rg-admin/providers/Microsoft.Insights/scheduledQueryRules/sq1',
       name: 'sq1',

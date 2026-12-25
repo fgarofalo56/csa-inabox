@@ -20,10 +20,13 @@ export type ObjectKind =
   | 'synapse-pipeline' | 'synapse-dataset' | 'synapse-dataflow' | 'synapse-linkedservice' | 'synapse-trigger'
   | 'synapse-notebook' | 'synapse-runtime' | 'synapse-sqlscript' | 'synapse-kqlscript' | 'synapse-sparkjob'
   | 'asa' | 'alert' | 'dbx-alert' | 'aml-endpoint' | 'dbx-endpoint'
+  | 'aml-job' | 'aml-model' | 'aml-data' | 'aml-env' | 'foundry-agent' | 'prompt-flow'
   | 'dbx-job' | 'dbx-pipeline' | 'dbx-path' | 'dbx-experiment' | 'dbx-model' | 'dbx-schema' | 'dbx-table' | 'dbx-volume';
 
 /** Names that differ only in case are different objects for these kinds. */
-const CASE_SENSITIVE: ReadonlySet<ObjectKind> = new Set(['dbx-path', 'dbx-experiment', 'dbx-model']);
+const CASE_SENSITIVE: ReadonlySet<ObjectKind> = new Set([
+  'dbx-path', 'dbx-experiment', 'dbx-model', 'aml-job', 'aml-model', 'aml-data', 'aml-env', 'foundry-agent', 'prompt-flow',
+]);
 const nameKey = (kind: ObjectKind, name: string) => (CASE_SENSITIVE.has(kind) ? name.trim() : name.trim().toLowerCase());
 
 /** Server-owned item state holding the record. */
@@ -41,13 +44,14 @@ export function objectRef(kind: ObjectKind, name: string, namespace?: string): s
   return spill ? `${kind}:${namespace.toLowerCase()}/${n}` : `${kind}:${n}`;
 }
 
-function recordOf(item: OwnerItem): string[] {
+/** The objects the item records creating. */
+export function createdBy(item: OwnerItem): string[] {
   const raw = item.state?.[CREATED_OBJECTS_KEY];
   return Array.isArray(raw) ? raw.filter((e): e is string => typeof e === 'string') : [];
 }
 
 /** True when the item itself records creating `ref`. */
-export const itemRecords = (item: OwnerItem, ref: string): boolean => recordOf(item).includes(ref);
+export const itemRecords = (item: OwnerItem, ref: string): boolean => createdBy(item).includes(ref);
 
 /** The items that record creating `ref`. */
 export async function itemsRecording(ref: string): Promise<WorkspaceItem[]> {
@@ -56,6 +60,19 @@ export async function itemsRecording(ref: string): Promise<WorkspaceItem[]> {
     .query<WorkspaceItem>({
       query: `SELECT * FROM c WHERE ARRAY_CONTAINS(c.state.${CREATED_OBJECTS_KEY}, @e)`,
       parameters: [{ name: '@e', value: ref }],
+    })
+    .fetchAll();
+  return resources;
+}
+
+/** The items that record creating one of `refs`, each with its record as its only state. */
+export async function itemsRecordingAny(refs: readonly string[]): Promise<WorkspaceItem[]> {
+  const items = await itemsContainer();
+  const { resources } = await items.items
+    .query<WorkspaceItem>({
+      query: `SELECT c.id, c.workspaceId, c.itemType, {"${CREATED_OBJECTS_KEY}": c.state.${CREATED_OBJECTS_KEY}} AS state FROM c `
+        + `WHERE EXISTS(SELECT VALUE r FROM r IN c.state.${CREATED_OBJECTS_KEY} WHERE ARRAY_CONTAINS(@refs, r))`,
+      parameters: [{ name: '@refs', value: [...refs] }],
     })
     .fetchAll();
   return resources;
@@ -70,13 +87,13 @@ export async function loadOwner(id: string, workspaceId: string): Promise<OwnerI
 /** Drop `ref` from every item that records it. */
 export async function forgetObject(ref: string): Promise<void> {
   for (const item of await itemsRecording(ref)) {
-    await saveItemState(item as any, { [CREATED_OBJECTS_KEY]: recordOf(item).filter((e) => e !== ref) });
+    await saveItemState(item as any, { [CREATED_OBJECTS_KEY]: createdBy(item).filter((e) => e !== ref) });
   }
 }
 
 /** The state change that adds `ref` to the item's record. */
 export const withRecord = (item: OwnerItem, ref: string): Record<string, string[]> => ({
-  [CREATED_OBJECTS_KEY]: [...new Set([...recordOf(item), ref])],
+  [CREATED_OBJECTS_KEY]: [...new Set([...createdBy(item), ref])],
 });
 
 /** Record that `item` created the object. Older records of the name are dropped first. */

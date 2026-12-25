@@ -15,7 +15,7 @@
  * Azure-native default — no Fabric dependency.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { mlWorkItem, recordMlObject } from '@/lib/api/ml-object-access';
 import {
   submitAutoMlJob,
   automlConfigGate,
@@ -23,6 +23,7 @@ import {
   type AutoMlTaskType,
   type SubmitAutoMlInput,
 } from '@/lib/azure/aml-automl-client';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -35,9 +36,7 @@ function num(v: unknown): number | undefined {
   return Number.isFinite(n) ? n : undefined;
 }
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession(async (req: NextRequest, { session }) => {
 
   const gate = automlConfigGate();
   if (gate) {
@@ -51,6 +50,9 @@ export async function POST(req: NextRequest) {
       { status: 200 },
     );
   }
+
+  const work = await mlWorkItem(req, session);
+  if ('denied' in work) return work.denied;
 
   let body: any = {};
   try { body = await req.json(); } catch { /* validated below */ }
@@ -92,9 +94,10 @@ export async function POST(req: NextRequest) {
 
   try {
     const job = await submitAutoMlJob(input);
+    await recordMlObject(work.item, 'aml-job', job.name);
     return NextResponse.json({ ok: true, configured: true, job });
   } catch (e: any) {
     const status = e instanceof AutoMlError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
   }
-}
+});

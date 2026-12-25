@@ -26,12 +26,10 @@
  * `lib/api/__tests__/item-scope-rules.test.ts`; here the record of created
  * objects says the item made alert `a-1`.
  *
- * WHAT IT DOES NOT PROVE, because it is not true: that `catalog` or
- * `warehouseId` is BOUND to the item. Neither has an item binding in
- * this tree. Layer 1 is a FLOOR on these routes, not a bound, and the residual
- * is ASSERTED at the bottom of this file rather than left to be inferred from a
- * green suite — the same shape `ghsa-shared-backend-dispatchers.test.ts` uses
- * for the round-3 routes.
+ * The last block asserts that a request's warehouse and table go through the
+ * Databricks access rules. Those rules are stubs here ("wh-default" and the
+ * catalog "main" are the caller's) and are covered by
+ * `lib/api/__tests__/remaining-route-rules.test.ts`.
  *
  * Every spec names the mutation that turns it red. Session, the workspace
  * ladder, Cosmos and every backend client are mocked — no cookies, no Cosmos,
@@ -143,6 +141,11 @@ const alertRule = vi.hoisted(() => ({
     name === 'a-1' ? null : Response.json({ ok: false, error: 'forbidden' }, { status: 403 }))),
 }));
 vi.mock('@/lib/api/recorded-object-access', async (orig) => ({ ...(await orig<object>()), ...alertRule }));
+const no = () => Response.json({ ok: false, error: 'forbidden' }, { status: 403 });
+vi.mock('@/lib/api/databricks-access', () => ({
+  denyWarehouseUse: async (_s: unknown, id: string) => (id === 'wh-default' ? null : no()),
+  denyTables: async (_s: unknown, tables: string[]) => (tables.every((t) => t.startsWith('main.')) ? null : no()),
+}));
 vi.mock('@/lib/azure/object-claims', () => ({ withObjectClaim: async (_ref: string, work: () => Promise<unknown>) => ({ busy: false, value: await work() }) }));
 vi.mock('@/lib/azure/created-objects', async (orig) => ({
   ...(await orig<object>()), itemsRecording: async () => [], recordCreatedObject: async () => undefined, forgetObject: async () => undefined,
@@ -215,6 +218,7 @@ const DROP_MASK_BODY = {
   catalog: 'tenantB',
   params: { catalog: 'tenantB', schema: 'hr', tableName: 'people', columnName: 'ssn' },
 };
+const own = (b: { params: object }) => ({ ...b, warehouseId: 'wh-default', catalog: 'main', params: { ...b.params, catalog: 'main' } });
 const ALERT_BODY = {
   name: 'a', sql: 'SELECT 1 AS value', column: 'value', op: 'GREATER_THAN',
   threshold: 1, warehouseId: 'wh-default',
@@ -595,7 +599,7 @@ describe('a legitimate owner still succeeds', () => {
   });
 
   it('security POST executes the real two-statement mask DDL', async () => {
-    const r = await secPOST(req(MASK_BODY), ctx(DBX));
+    const r = await secPOST(req(own(MASK_BODY)), ctx(DBX));
     expect(r.status).toBe(200);
     const j = await r.json();
     expect(j.ok).toBe(true);
@@ -654,32 +658,38 @@ describe('a legitimate owner still succeeds', () => {
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
-// THE RESIDUAL, ASSERTED — Layer 1 is a FLOOR here, not a BOUND
+// The warehouse and the table of a request go through the Databricks rules
 // ═══════════════════════════════════════════════════════════════════════════
 
-describe('RESIDUAL: the backend coordinates are NOT bound to the item', () => {
-  /**
-   * Made visible on purpose, exactly as `ghsa-shared-backend-dispatchers.test.ts`
-   * does for the round-3 routes. If a later change binds `catalog` or
-   * `warehouseId` to the item, THESE are the tests that must fail,
-   * and their replacements are the receipt. A green suite that silently stopped
-   * covering the gap is the failure mode this advisory is about.
-   */
-  it('an authorized warehouse owner can still drop a mask in another catalog', async () => {
-    const r = await secPOST(req(DROP_MASK_BODY), ctx(DBX));
-    expect(r.status).toBe(200);
-    expect(String(uc.ucSql.mock.calls[0][1])).toMatch(/tenantB/);
+describe('the backend coordinates of a request', () => {
+  const other = (b: { params: object }) => ({ ...own(b), catalog: 'tenantB', params: { ...b.params, catalog: 'tenantB' } });
+  const verify = (catalog: string) => ({ action: 'verify', warehouseId: 'wh-default', verify: { catalog, schema: 'hr', tableName: 'people' } });
+
+  // Breaking inputs: use the warehouse of the request, or run on the table of the request, without the check.
+  it('a table in another catalog is refused, and an own table works', async () => {
+    for (const body of [other(MASK_BODY), other(DROP_MASK_BODY), verify('tenantB')]) {
+      expect((await secPOST(req(body), ctx(DBX))).status).toBe(403);
+    }
+    // The schema a function goes to counts too; the stub refuses every table outside "main".
+    noBackendRan();
+    for (const body of [own(MASK_BODY), own(DROP_MASK_BODY), verify('main')]) {
+      uc.ucSql.mockClear();
+      expect((await secPOST(req(body), ctx(DBX))).status).toBe(200);
+      expect(uc.ucSql).toHaveBeenCalled();
+    }
   });
 
-  it('…and can still drive a warehouseId this item does not own', async () => {
-    await secGET(req({}, { catalog: 'main', warehouseId: 'someone-elses-warehouse' }), ctx(DBX));
-    expect(uc.ucSql.mock.calls[0][0]).toBe('someone-elses-warehouse');
+  it('a preview reaches no backend, so it stays open', async () => {
+    expect((await secPOST(req({ ...other(MASK_BODY), preview: true }), ctx(DBX))).status).toBe(200);
+    expect(uc.ucSql).not.toHaveBeenCalled();
   });
 
-  it('an authorized owner can still read another warehouse’s query history', async () => {
-    await monGET(req({}, { warehouseId: 'someone-elses-warehouse' }), ctx(DBX));
-    expect(dbx.listQueryHistory).toHaveBeenCalledWith({
-      warehouseId: 'someone-elses-warehouse', maxResults: 50,
-    });
+  it('another warehouse is refused', async () => {
+    const id = 'someone-elses-warehouse';
+    expect((await secGET(req({}, { catalog: 'main', warehouseId: id }), ctx(DBX))).status).toBe(403);
+    expect((await secPOST(req({ ...own(DROP_MASK_BODY), warehouseId: id }), ctx(DBX))).status).toBe(403);
+    expect((await monGET(req({}, { warehouseId: id }), ctx(DBX))).status).toBe(403);
+    expect((await alertsPOST(req({ ...ALERT_BODY, warehouseId: id }), ctx(DBX))).status).toBe(403);
+    noBackendRan();
   });
 });

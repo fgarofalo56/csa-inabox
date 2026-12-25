@@ -66,10 +66,12 @@ describe('buildUcColumnMask', () => {
       columnName: 'salary', columnType: 'BIGINT',
       maskMode: 'null', allowedGroup: 'hr-admins',
     });
-    expect(r.functionSql).toContain('CREATE OR REPLACE FUNCTION `main`.`sales`.`loom_mask_salary`(val BIGINT)');
+    // The hash of main.sales.employees.salary. Breaks when a part is left out of it.
+    expect(r.functionName).toMatch(/^`main`\.`sales`\.`loom_mask_salary_[0-9a-f]{20}`$/);
+    expect(r.functionSql).toContain(`CREATE OR REPLACE FUNCTION ${r.functionName}(val BIGINT)`);
     expect(r.functionSql).toContain("IS_ACCOUNT_GROUP_MEMBER('hr-admins')");
     expect(r.functionSql).toContain('ELSE NULL');
-    expect(r.alterSql).toBe('ALTER TABLE `main`.`sales`.`employees`\nALTER COLUMN `salary` SET MASK `main`.`sales`.`loom_mask_salary`;');
+    expect(r.alterSql).toBe('ALTER TABLE `main`.`sales`.`employees`\nALTER COLUMN `salary` SET MASK ' + `${r.functionName};`);
     expect(r.combined).toContain(r.functionSql);
     expect(r.combined).toContain(r.alterSql);
   });
@@ -80,10 +82,10 @@ describe('buildUcColumnMask', () => {
       columnName: 'ssn', columnType: 'STRING',
       maskSchema: 'security', maskMode: 'literal', maskLiteral: "***'**", allowedGroup: 'hr',
     });
-    expect(r.functionName).toBe('`main`.`security`.`loom_mask_ssn`');
+    expect(r.functionName).toMatch(/^`main`\.`security`\.`loom_mask_ssn_[0-9a-f]{20}`$/);
     // Breaks under doubling: ELSE '***''**'.
     expect(r.functionSql).toContain("ELSE '***\\'**'");
-    expect(r.alterSql).toContain('SET MASK `main`.`security`.`loom_mask_ssn`');
+    expect(r.alterSql).toContain(`SET MASK ${r.functionName}`);
   });
 
   it('rejects a literal mask on a non-STRING column', () => {
@@ -124,10 +126,11 @@ describe('buildUcRowFilter', () => {
       filterColumn: 'owner_email', filterColumnType: 'STRING',
       adminGroup: 'data-admins',
     });
-    expect(r.functionSql).toContain('CREATE OR REPLACE FUNCTION `main`.`sales`.`loom_rowfilter_orders`(owner_col STRING)');
+    expect(r.functionName).toMatch(/^`main`\.`sales`\.`loom_rowfilter_orders_[0-9a-f]{20}`$/);
+    expect(r.functionSql).toContain(`CREATE OR REPLACE FUNCTION ${r.functionName}(owner_col STRING)`);
     expect(r.functionSql).toContain('RETURN CURRENT_USER() = owner_col');
     expect(r.functionSql).toContain("IS_ACCOUNT_GROUP_MEMBER('data-admins')");
-    expect(r.alterSql).toBe('ALTER TABLE `main`.`sales`.`orders`\nSET ROW FILTER `main`.`sales`.`loom_rowfilter_orders` ON (`owner_email`);');
+    expect(r.alterSql).toBe('ALTER TABLE `main`.`sales`.`orders`\nSET ROW FILTER ' + `${r.functionName} ON (\`owner_email\`);`);
   });
 
   it('defaults the filter column type to STRING and schema to the table schema', () => {
@@ -135,7 +138,17 @@ describe('buildUcRowFilter', () => {
       catalog: 'c', schema: 'sch', tableName: 'tbl', filterColumn: 'o', adminGroup: 'admins',
     });
     expect(r.functionSql).toContain('(owner_col STRING)');
-    expect(r.functionName).toBe('`c`.`sch`.`loom_rowfilter_tbl`');
+    expect(r.functionName).toMatch(/^`c`\.`sch`\.`loom_rowfilter_tbl_[0-9a-f]{20}`$/);
+  });
+
+  it('gives two tables, or two schemas that share a function schema, their own function', () => {
+    const name = (schema: string, tableName: string, catalog = 'c') => buildUcRowFilter({ catalog, schema, tableName, filterColumn: 'o', filterSchema: 'sec', adminGroup: 'g' }).functionName;
+    const mask = (schema: string, tableName: string, columnName: string) => buildUcColumnMask({ catalog: 'c', schema, tableName, columnName, columnType: 'INT', maskSchema: 'sec', maskMode: 'null', allowedGroup: 'g' }).functionName;
+    // Breaking inputs: leave out the hash, the schema or the column; join the parts with a dot.
+    expect(new Set([name('s', 'pay-roll'), name('s', 'pay_roll'), name('s2', 'pay_roll'), name('s.pay', 'roll'), name('s', 'pay.roll')]).size).toBe(5);
+    expect(new Set([mask('s', 't', 'x-y'), mask('s', 't', 'x_y'), mask('s', 't2', 'x_y'), mask('s2', 't', 'x_y'), mask('s.t', 'u', 'x_y'), mask('s', 't.u', 'x_y')]).size).toBe(6);
+    expect(name('S', 'T').toLowerCase()).toBe(name('s', 't'));
+    expect(name('s', 'x'.repeat(250)).length).toBeLessThan(255 + '`c`.`sec`.``'.length);
   });
 
   it('rejects a missing admin group', () => {

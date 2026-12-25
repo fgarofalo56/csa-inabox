@@ -79,11 +79,11 @@ describe('iq signals query', () => {
 
 describe('tenant-level data-quality kusto run', () => {
   it.each([[undefined], ['loomdb_default'], [workspaceDatabaseName('ws-1')]])('database %s is refused before any KQL runs', async (database) => {
-    await expect(runDqRules('tenant-1', { backend: 'kusto', database } as any)).rejects.toBeInstanceOf(DqTargetRefusedError);
+    await expect(runDqRules([], { backend: 'kusto', database } as any)).rejects.toBeInstanceOf(DqTargetRefusedError);
     expect(kusto.executeQuery).not.toHaveBeenCalled();
   });
   it('POSITIVE: a plain database name is accepted as the target', async () => {
-    const r = await runDqRules('tenant-1', { backend: 'kusto', database: 'customer_db' } as any);
+    const r = await runDqRules([], { backend: 'kusto', database: 'customer_db' } as any);
     expect(r.target).toBe('kusto:customer_db');
   });
 });

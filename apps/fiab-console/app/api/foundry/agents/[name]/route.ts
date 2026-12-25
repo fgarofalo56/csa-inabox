@@ -9,7 +9,8 @@
  * See .claude/rules/no-vaporware.md.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { denyMlObject, mlRef } from '@/lib/api/ml-object-access';
+import { forgetObject } from '@/lib/azure/created-objects';
 import {
   getAgent,
   deleteAgent,
@@ -17,6 +18,7 @@ import {
   FoundryAgentNotConfiguredError,
   FoundryAgentError,
 } from '@/lib/azure/foundry-agent-client';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -32,10 +34,8 @@ function errorResponse(e: any): NextResponse {
   return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
 }
 
-export async function GET(_req: NextRequest, ctx: { params: Promise<{ name: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { name } = await ctx.params;
+export const GET = withSession<{ name: string }>(async (_req: NextRequest, { session, params }) => {
+  const { name } = params;
   if (!name) return NextResponse.json({ ok: false, error: 'agent name required' }, { status: 400 });
   try {
     const projectId = getProjectId();
@@ -45,18 +45,19 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ name: stri
   } catch (e: any) {
     return errorResponse(e);
   }
-}
+});
 
-export async function DELETE(_req: NextRequest, ctx: { params: Promise<{ name: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { name } = await ctx.params;
+export const DELETE = withSession<{ name: string }>(async (_req: NextRequest, { session, params }) => {
+  const { name } = params;
   if (!name) return NextResponse.json({ ok: false, error: 'agent name required' }, { status: 400 });
   try {
     const projectId = getProjectId();
+    const denied = await denyMlObject(session, 'foundry-agent', name);
+    if (denied) return denied;
     await deleteAgent(projectId, name);
+    await forgetObject(mlRef('foundry-agent', name));
     return NextResponse.json({ ok: true });
   } catch (e: any) {
     return errorResponse(e);
   }
-}
+});

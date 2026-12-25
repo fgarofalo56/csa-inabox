@@ -573,6 +573,16 @@ export async function teardownItemBackend(
         await forgetObject(objectRef(kind, name));
       })
       : skip(kind, name, 'Loom has no record that this item created it, so it is retained.'));
+  /** Delete an object only when this item records creating it. */
+  const removeRecorded = async (
+    kind: string, recordKind: 'dbx-model' | 'dbx-endpoint', name: string, remove: (name: string) => Promise<unknown>,
+  ): Promise<TeardownResourceResult> =>
+    (itemRecords(item, objectRef(recordKind, name))
+      ? attempt(kind, name, async () => {
+        await remove(name);
+        await forgetObject(objectRef(recordKind, name));
+      })
+      : skip(kind, name, 'Loom has no record that this item created it, so it is retained.'));
   const be = backendOf(item);
   const routeBe = sid(item, 'backend'); // receipt-only: top-level state.backend is user-editable
   const sids = provRecord(item).secondaryIds || {};
@@ -898,9 +908,8 @@ export async function teardownItemBackend(
         break;
       }
       const model = recordedModel;
-      push(await attempt('databricks-registered-model', model, () => deleteRegisteredModel(model)));
-      // Best-effort: a matching serving endpoint (may not exist → not_found).
-      push(await attempt('databricks-serving-endpoint', model, () => deleteServingEndpoint(model)));
+      push(await removeRecorded('databricks-registered-model', 'dbx-model', model, deleteRegisteredModel));
+      push(await removeRecorded('databricks-serving-endpoint', 'dbx-endpoint', model, deleteServingEndpoint));
       break;
     }
 

@@ -161,7 +161,7 @@ function scoped(name: string): SynapseScopedDatabase {
  * cannot widen a workspace's Synapse scope by happening to carry a `database`
  * field. (ADX scope no longer uses a type list: it is the item's own resolved database, see `workspaceAdxScope`.)
  */
-const SYNAPSE_BACKED_ITEM_TYPES = [
+export const SYNAPSE_BACKED_ITEM_TYPES = [
   'warehouse',
   'synapse-dedicated-sql-pool',
   'synapse-serverless-sql-pool',

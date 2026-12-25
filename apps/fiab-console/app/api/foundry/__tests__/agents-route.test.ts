@@ -15,6 +15,8 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 // ---- session mock (toggle authed/unauthed per test) ----
 const getSessionMock = vi.fn(() => ({ claims: { oid: 'oid-test', upn: 'u@t.com' }, exp: Date.now() / 1000 + 3600 }) as any);
+// The Scale role: other callers are covered by lib/api/__tests__/remaining-route-rules.test.ts.
+vi.mock('@/lib/auth/dlz-gate', () => ({ denyIfNoDlzAccess: async () => null }));
 vi.mock('@/lib/auth/session', () => ({
   getSession: () => getSessionMock(),
   // B-N14d added `tenantScopeId` to this route's imports; without it in the mock
@@ -72,6 +74,7 @@ const getProjectId = vi.fn(() => 'proj-guid-123');
 
 vi.mock('@/lib/azure/foundry-agent-client', () => ({
   listAgents: (...a: any[]) => listAgents(...a),
+  getAgent: async () => null,
   createOrUpdateAgent: (...a: any[]) => createOrUpdateAgent(...a),
   runAgentAndInspect: (...a: any[]) => runAgentAndInspect(...a),
   getProjectId: () => getProjectId(),
@@ -80,7 +83,7 @@ vi.mock('@/lib/azure/foundry-agent-client', () => ({
 }));
 
 function jsonReq(body: unknown): any {
-  return { json: async () => body } as any;
+  return { json: async () => body, headers: new Headers() } as any;
 }
 
 beforeEach(() => {

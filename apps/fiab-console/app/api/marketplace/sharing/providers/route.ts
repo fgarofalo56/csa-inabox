@@ -8,6 +8,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth/session';
 import { listProviders, listProviderShares, createProvider } from '@/lib/azure/unity-catalog-client';
+import { requireTenantAdmin } from '@/lib/auth/feature-gate';
+import { SHARE_SUBSCRIPTIONS_ADMIN_ONLY } from '@/lib/api/databricks-access';
 import { resolveShareHost, sharingErrorResponse } from '../_lib';
 import { logSafe } from '@/lib/util/log-safe';
 
@@ -39,6 +41,8 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const s = getSession();
   if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+  const denied = requireTenantAdmin(s, SHARE_SUBSCRIPTIONS_ADMIN_ONLY);
+  if (denied) return denied;
   try {
     const body = await req.json().catch(() => ({}));
     const name = String(body?.name || '').trim();

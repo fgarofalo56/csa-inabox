@@ -1,6 +1,7 @@
 'use client';
 
 import { clientFetch } from '@/lib/client-fetch';
+import { refusalText } from '@/lib/util/admin-refusal';
 /**
  * WarehouseMonitoringTab — the warehouse/dedicated-pool Monitoring surface.
  *
@@ -281,7 +282,7 @@ export function WarehouseMonitoringTab({
         <MessageBar intent="error">
           <MessageBarBody>
             <MessageBarTitle>Could not load monitoring</MessageBarTitle>
-            {data.error || 'Unknown error'}
+            {refusalText(data)}
           </MessageBarBody>
         </MessageBar>
       )}

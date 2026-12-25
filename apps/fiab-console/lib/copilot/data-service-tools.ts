@@ -23,6 +23,7 @@ import { dedicatedTarget, executeQuery, serverlessTarget, type SynapseTarget } f
 import { normalizeAccessMode, resolveAccessMode } from '@/lib/azure/sql-access-mode';
 import * as kusto from '@/lib/azure/kusto-client';
 import { contextlessKqlError } from '@/lib/azure/kql-database-reference';
+import { contextlessDatabaseRefusal } from '@/lib/azure/kql-workspace-db';
 import { isKqlCommand } from '@/lib/azure/kql-external-sources';
 import { admitCallerCommand } from '@/lib/azure/kql-source-guard';
 
@@ -78,11 +79,11 @@ const KQL_ITEM_TYPES: ReadonlySet<string> = new Set(['kql-database', 'kql-querys
 
 type KqlArgs = { database: string; kql: string; item?: string };
 type KqlResult = Awaited<ReturnType<typeof kusto.executeQuery>> | { ok: false; error: string };
-type RunKql = (database: string, kql: string) => Promise<KqlResult>;
+type RunKql<T = KqlResult> = (database: string, kql: string) => Promise<T>;
 
 /** KQL, as the KQL query route: the databases of the caller's item, except for a tenant admin. */
-const kqlInItem = ({ database, kql, item }: KqlArgs, ctx: ToolContext | undefined, asAdmin: RunKql, run: RunKql) =>
-  byRole<KqlResult>(ctx, () => asAdmin(database, kql), async () => {
+const kqlInItem = <T = KqlResult>({ database, kql, item }: KqlArgs, ctx: ToolContext | undefined, asAdmin: RunKql<T>, run: RunKql<T>) =>
+  byRole<T>(ctx, () => asAdmin(database, kql), async () => {
     const ref = toolItem(item);
     if (!ref || !KQL_ITEM_TYPES.has(ref.type)) return needItem('Running KQL', 'KQL database');
     const { guardAdxItemRequest } = await import('@/app/api/items/_lib/adx-item-scope');
@@ -112,6 +113,17 @@ export function kqlExecuteTool(args: KqlArgs, ctx: ToolContext | undefined) {
   };
   return kqlInItem({ ...args, kql: String(args.kql) }, ctx, async (database, kql) => contextlessKqlError(database, kql) ?? run(database, kql), run);
 }
+
+/** The tables or the schema of a database: the database of a KQL item the user can open. */
+export const kqlLookupTool = <T>(args: { database: string; item?: string }, ctx: ToolContext | undefined, read: (database: string) => Promise<T>) =>
+  kqlInItem<T | { ok: false; error: string }>(
+    { database: String(args.database), item: args.item, kql: '' }, ctx,
+    async (database) => {
+      const refused = contextlessDatabaseRefusal(database);
+      return refused ? { ok: false, error: refused } : read(database);
+    },
+    read,
+  );
 
 /** Changing or running a Synapse object, as its route. */
 export const withSynapseObject = <T>(ctx: ToolContext | undefined, kind: SynapseKind, name: unknown, run: () => Promise<T>) =>

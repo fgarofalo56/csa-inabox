@@ -949,6 +949,11 @@ export const AUTH_SHAPED_EXEMPT = new Map([
       'throws a 401/403 and returns the path, so a route that uses it alone is published as session-only.',
   ],
   [
+    'admitLakePath',
+    'lib/api/dq-access.ts — `admitStorageRead` above for a container and a path, with the refusal as a response. It ' +
+      'checks a storage PATH, not the route item, so a route that uses it alone is published as session-only.',
+  ],
+  [
     'admitDatabricksHost',
     'lib/azure/endpoint-host-policy.ts — checks that a host is an Azure Databricks workspace Loom signs in to. ' +
       'It bounds a TARGET and reads no item; who may register one is decided by `requireTenantAdmin` in the route.',

@@ -27,6 +27,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession, type SessionPayload } from '@/lib/auth/session';
 import { withSession } from '@/lib/api/route-toolkit';
+import { withReadableQueries } from '@/lib/api/alert-queries';
 import { denyUnlessOwnOrScale } from '@/lib/api/recorded-object-access';
 import { forgetObject, objectRef } from '@/lib/azure/created-objects';
 import { buildScopedCacheKey, getOrComputeCached } from '@/lib/azure/query-result-cache';
@@ -96,7 +97,8 @@ export async function GET(req?: NextRequest) {
         () => listScheduledQueryRules(),
         { ttlMs: 2 * 60_000, staleWhileRevalidate: true, bypass: refresh, budgetMs: 22_000, serveStaleOnError: true },
       );
-      return NextResponse.json({ ok: true, rules, meta });
+      // After the shared cache, which holds the same rules for every caller.
+      return NextResponse.json({ ok: true, rules: await withReadableQueries(s, rules), meta });
     }
     const { value: rules, meta } = await getOrComputeCached(
       buildScopedCacheKey('monitor/alerts', { kind: 'metric' }),
@@ -120,7 +122,7 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
 
   if (action === 'list-scheduled') {
     try {
-      const rules = await listScheduledQueryRules();
+      const rules = await withReadableQueries(session, await listScheduledQueryRules());
       return NextResponse.json({ ok: true, rules });
     } catch (e) {
       return fail(e);

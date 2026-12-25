@@ -1,6 +1,7 @@
 'use client';
 
 import { clientFetch } from '@/lib/client-fetch';
+import { refusalText } from '@/lib/util/admin-refusal';
 /**
  * Governance → Data quality (run + results + monitors).
  *
@@ -285,7 +286,7 @@ function RunTab() {
       // (403 permission / 503 network / 502 unknown) render the HonestGate.
       const g = surfaceGateFrom(j);
       if (g) { setGate(g); return; }
-      if (!j.ok) { setError(j.error || 'Run failed'); return; }
+      if (!j.ok) { setError(refusalText(j, r.status)); return; }
       setRun(j.run);
     } catch (e: any) { setError(e?.message || String(e)); } finally { setBusy(false); }
   }
@@ -403,7 +404,7 @@ function MonitorsTab() {
       // not a silent no-op; a constraint the DDL rejected shows its detail.
       const g = surfaceGateFrom(j);
       if (g) { setGate(g); return; }
-      if (!j.ok) setError(j.error || j.result?.detail || `Action failed (HTTP ${r.status})`);
+      if (!j.ok) setError(j.error ? refusalText(j) : j.result?.detail || `Action failed (HTTP ${r.status})`);
       await load();
     } catch (e: any) { setError(e?.message || String(e)); } finally { setBusy(false); }
   }

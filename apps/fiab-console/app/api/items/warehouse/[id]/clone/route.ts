@@ -39,8 +39,7 @@ import { apiOk, apiError, apiServerError } from '@/lib/api/respond';
 import { dedicatedTarget, executeQuery } from '@/lib/azure/synapse-sql-client';
 import { getPoolState } from '@/lib/azure/synapse-pool-arm';
 import { databricksConfigGate, listWarehouses, executeStatement } from '@/lib/azure/databricks-client';
-import { getAccountName } from '@/lib/azure/adls-client';
-import { toAbfss } from '@/lib/azure/delta-source-uri';
+import { admitLakePath } from '@/lib/api/dq-access';
 import { cleanTablePath, isKnownContainer } from '@/lib/azure/delta-history';
 import { bracket } from '@/lib/sql/quoting';
 import { guardSynapseItemRequest } from '../../../_lib/synapse-item-scope';
@@ -86,6 +85,10 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     if (version !== undefined && (!Number.isInteger(version) || version < 0)) {
       return apiError('version must be a non-negative integer', 400);
     }
+    const source = await admitLakePath(session, container, sourcePath);
+    if (source.denied) return source.denied;
+    const target = await admitLakePath(session, container, targetPath, true);
+    if (target.denied) return target.denied;
 
     const gate = databricksConfigGate();
     if (gate) {
@@ -95,20 +98,16 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       );
     }
     let warehouseId: string;
-    let account: string;
     try {
       const warehouses = await listWarehouses();
       const wh = warehouses.find((w) => w.state === 'RUNNING') || warehouses[0];
       if (!wh) return apiError('Databricks has no SQL Warehouse to run the clone. Create one (Compute → SQL Warehouses).', 503, { gated: true, code: 'no_warehouse' });
       warehouseId = wh.id;
-      account = getAccountName();
     } catch (e) {
-      return apiServerError(e, 'Failed to resolve Databricks warehouse / storage account', 'clone_setup_failed');
+      return apiServerError(e, 'Failed to resolve a Databricks warehouse', 'clone_setup_failed');
     }
-    const srcUri = toAbfss({ account, container, path: sourcePath }).replace(/`/g, '');
-    const tgtUri = toAbfss({ account, container, path: targetPath }).replace(/`/g, '');
     const asOf = version !== undefined ? ` VERSION AS OF ${version}` : '';
-    const sql = `CREATE TABLE delta.\`${tgtUri}\` SHALLOW CLONE delta.\`${srcUri}\`${asOf}`;
+    const sql = `CREATE TABLE delta.\`${target.at.abfss}\` SHALLOW CLONE delta.\`${source.at.abfss}\`${asOf}`;
     try {
       const result = await executeStatement(warehouseId, sql);
       return apiOk({ mode, engine: 'databricks-delta', sql, version: version ?? null, result });

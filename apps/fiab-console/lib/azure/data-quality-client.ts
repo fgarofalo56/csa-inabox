@@ -114,7 +114,7 @@ function colRef(name: string): string {
 }
 
 /** Parse a DQ rule scope into its table (+ optional column). */
-function parseScope(scope: string): { table: string; column?: string } {
+export function parseScope(scope: string): { table: string; column?: string } {
   if (scope.startsWith('column:')) {
     const rest = scope.slice('column:'.length);
     const dot = rest.indexOf('.');
@@ -781,21 +781,25 @@ async function scoreRuleSynapse(
   return { percentage: pct, detail: pct == null ? 'no rows' : `${pct.toFixed(1)}% (Synapse SQL)` };
 }
 
+/** The enabled rules, or those on the named tables: load them once, check them, then run the same ones. */
+export async function applicableRules(tenantId: string, tableNames?: string[]): Promise<DqRule[]> {
+  const wanted = new Set((tableNames || []).map((t) => t.toLowerCase()).filter(Boolean));
+  return (await loadRules(tenantId)).filter((r) => r.enabled && (wanted.size === 0 || wanted.has(parseScope(r.scope).table.toLowerCase())));
+}
+
+/** The tables, as the rules name them, that {@link runDqRules} reads. */
+export function dqRuleTables(rules: readonly DqRule[]): string[] {
+  return [...new Set(rules.map((r) => parseScope(r.scope).table))];
+}
+
 /**
- * Run the tenant's DQ rule set against a chosen engine and return the per-rule
+ * Run these DQ rules against a chosen engine and return the per-rule
  * breakdown + composite score. The result is identical in shape to
  * {@link computeDqScore} so the Results UI renders one component for every
  * backend. The caller (BFF) persists this into the `dq-runs:<tenantId>` history.
  */
-export async function runDqRules(tenantId: string, opts: DqRunOptions): Promise<DqRunResult> {
+export async function runDqRules(rules: readonly DqRule[], opts: DqRunOptions): Promise<DqRunResult> {
   const computedAt = new Date().toISOString();
-  const rules = await loadRules(tenantId);
-  const wanted = new Set((opts.tableNames || []).map((t) => t.toLowerCase()).filter(Boolean));
-  const applicable = rules.filter((r) => {
-    if (!r.enabled) return false;
-    const { table } = parseScope(r.scope);
-    return wanted.size === 0 ? true : wanted.has(table.toLowerCase());
-  });
 
   let target = '';
   let scorer: (rule: DqRule) => Promise<{ percentage: number | null; detail: string }>;
@@ -821,7 +825,7 @@ export async function runDqRules(tenantId: string, opts: DqRunOptions): Promise<
   }
 
   const breakdown: DqRuleResult[] = [];
-  for (const rule of applicable) {
+  for (const rule of rules) {
     try {
       const { percentage, detail } = await scorer(rule);
       const passed = percentage != null && percentage >= rule.threshold;

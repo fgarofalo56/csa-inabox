@@ -11,11 +11,12 @@
  * the backend isn't wired. No Fabric dependency.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { runDqRules, DqTargetRefusedError, dqRunConfigGate, type DqRunBackend } from '@/lib/azure/data-quality-client';
+import { applicableRules, runDqRules, DqTargetRefusedError, dqRunConfigGate, type DqRunBackend, type DqRunOptions } from '@/lib/azure/data-quality-client';
 import { appendDqRun, type DqRunRecord } from '@/lib/azure/dq-run-store';
 import { apiServerError } from '@/lib/api/respond';
 import { WarehouseResolutionError, warehouseErrorBody, warehouseErrorStatus } from '@/lib/azure/databricks-sql-warehouse';
 import { withSession } from '@/lib/api/route-toolkit';
+import { denyDqTarget } from '@/lib/api/dq-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -43,7 +44,7 @@ export const POST = withSession(async (req: NextRequest, { session: s }) => {
   const tableNames = Array.isArray(body?.tableNames) ? body.tableNames.map((t: any) => String(t)).filter(Boolean) : undefined;
 
   try {
-    const result = await runDqRules(tenantId, {
+    const opts: DqRunOptions = {
       backend,
       database: body?.database ? String(body.database) : undefined,
       warehouseId: body?.warehouseId ? String(body.warehouseId) : undefined,
@@ -51,7 +52,11 @@ export const POST = withSession(async (req: NextRequest, { session: s }) => {
       schema: body?.schema ? String(body.schema) : undefined,
       synapsePool: body?.synapsePool === 'dedicated' ? 'dedicated' : 'serverless',
       tableNames,
-    });
+    };
+    const rules = await applicableRules(tenantId, opts.tableNames);
+    const denied = await denyDqTarget(s, opts, rules);
+    if (denied) return denied;
+    const result = await runDqRules(rules, opts);
 
     const rec: DqRunRecord = {
       id: `run-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,

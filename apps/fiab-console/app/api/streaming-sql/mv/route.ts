@@ -17,11 +17,13 @@
  * 200 → { ok:true, sql, command, rowCount, elapsedMs }
  * 400 → statement refused / invalid spec
  * 401 → unauthenticated
+ * 403 → no edit access to the streaming SQL item, or a statement or folder it does not cover
  * 503 → tier not configured (gate envelope)
  */
 import { apiError, apiOk } from '@/lib/api/respond';
 import { withSession } from '@/lib/api/route-toolkit';
 import { backendGateResponse } from '@/lib/api/gate-envelope';
+import { denyStreamingChange } from '@/lib/api/streaming-sql-access';
 import {
   RISINGWAVE_GATE_ID,
   RisingWaveError,
@@ -82,6 +84,13 @@ export const POST = withSession(async (req, { session }) => {
     if (e instanceof RisingWaveError) return apiError(e.message, e.status, { code: e.code });
     return apiError(e instanceof Error ? e.message : String(e), 400);
   }
+
+  const typed = typeof body.sql === 'string' && body.sql.trim() ? body.sql : undefined;
+  const denied = await denyStreamingChange(session, itemId, {
+    sql: typed,
+    sink: !typed && body.kind === 'lake-sink' ? (body.spec as LakeSinkSpec) : undefined,
+  });
+  if (denied) return denied;
 
   const audit = {
     actorOid: session.claims.oid,

@@ -4,7 +4,7 @@ import type { SessionPayload } from '@/lib/auth/session';
 import { denyIfNoDlzAccess } from '@/lib/auth/dlz-gate';
 import { requireTenantAdmin } from '@/lib/auth/feature-gate';
 import { resolveItemAccessByOid } from '@/lib/auth/item-access';
-import { itemsRecording, NameInUseError, ObjectBusyError, recordCreatedObject, type OwnerItem } from '@/lib/azure/created-objects';
+import { createdBy, itemsRecording, itemsRecordingAny, NameInUseError, ObjectBusyError, recordCreatedObject, type OwnerItem } from '@/lib/azure/created-objects';
 import { withObjectClaim } from '@/lib/azure/object-claims';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 
@@ -20,6 +20,15 @@ export async function canUseAnItem(session: SessionPayload, items: readonly Work
 /** True when `session` can read (or write) an item that records creating `ref`. */
 export async function mayUseRecordedObject(session: SessionPayload, ref: string, mode: 'read' | 'write'): Promise<boolean> {
   return canUseAnItem(session, await itemsRecording(ref), mode);
+}
+
+/** Everything that the items recording one of `refs` created, for the items `session` can open. */
+export async function readableRecords(session: SessionPayload, refs: readonly string[]): Promise<Set<string>> {
+  const open = new Set<string>();
+  for (const item of await itemsRecordingAny(refs)) {
+    if (await canUseAnItem(session, [item], 'read')) for (const ref of createdBy(item)) open.add(ref);
+  }
+  return open;
 }
 
 /** An editor of an item that records `ref`, or the Scale role (which tenant admins hold). */
@@ -57,9 +66,10 @@ const nameConflict = (e: unknown): boolean =>
  * update an existing one, so a name in use is refused unless `session` may
  * change that object. `exists` looks the name up; when that fails, nothing is
  * created. Two requests for one name do not overlap: the second is refused.
+ * Without an item, a new object stays unowned.
  */
 export async function createForItem<T>(
-  session: SessionPayload, item: OwnerItem, ref: string, what: string, name: string,
+  session: SessionPayload, item: OwnerItem | null, ref: string, what: string, name: string,
   exists: () => Promise<boolean>, create: () => Promise<T>,
 ): Promise<T> {
   const claimed = await withObjectClaim(ref, async () => {
@@ -67,13 +77,12 @@ export async function createForItem<T>(
     if (taken && !(await mayManage(session, ref))) throw new NameInUseError(what, name);
     try {
       const made = await create();
-      if (taken) await recordIfUnowned(item, ref);
-      else await recordCreatedObject(item, ref);
+      if (item) await (taken ? recordIfUnowned(item, ref) : recordCreatedObject(item, ref));
       return made;
     } catch (e) {
       // A create in two steps can fail after the first: the object is still this item's. Not after a
       // conflict: then someone else created it since the lookup.
-      if (!taken && !nameConflict(e) && (await exists().catch(() => false))) await recordIfUnowned(item, ref);
+      if (item && !taken && !nameConflict(e) && (await exists().catch(() => false))) await recordIfUnowned(item, ref);
       throw e;
     }
   });

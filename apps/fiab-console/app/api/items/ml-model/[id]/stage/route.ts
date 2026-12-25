@@ -24,7 +24,7 @@
  *   400 { ok:false }                              when stage/version is invalid.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { denyMlObject } from '@/lib/api/ml-object-access';
 import {
   searchMlflowModelVersions,
   transitionModelVersionStage,
@@ -36,6 +36,7 @@ import {
 import {
   resolveModelBinding, modelBindingErrorResponse, ML_MODEL_ITEM_TYPE,
 } from '@/lib/azure/model-binding';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -47,10 +48,8 @@ function mlflowGate(e: MlflowNotConfiguredError) {
   );
 }
 
-export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { id } = await ctx.params;
+export const GET = withSession<{ id: string }>(async (_req: NextRequest, { session, params }) => {
+  const { id } = params;
   let binding;
   try {
     binding = await resolveModelBinding(id, ML_MODEL_ITEM_TYPE, session.claims.oid);
@@ -66,12 +65,10 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
     const status = e instanceof MlflowError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
   }
-}
+});
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { id } = await ctx.params;
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+  const { id } = params;
   let binding;
   try {
     binding = await resolveModelBinding(id, ML_MODEL_ITEM_TYPE, session.claims.oid);
@@ -90,6 +87,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
         { status: 400 },
       );
     }
+    const denied = await denyMlObject(session, 'aml-model', binding.modelName, binding.workspaceName);
+    if (denied) return denied;
     const modelVersion = await transitionModelVersionStage(binding.modelName, version, stage, {
       archiveExisting: !!body?.archiveExistingVersions,
       workspace: binding.workspaceName,
@@ -107,4 +106,4 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     const status = e instanceof MlflowError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
   }
-}
+});

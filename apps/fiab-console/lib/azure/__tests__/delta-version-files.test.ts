@@ -51,6 +51,7 @@ describe('cleanTablePath', () => {
   it('trims slashes and rejects traversal', () => {
     expect(cleanTablePath('/sales/orders/')).toBe('sales/orders');
     expect(cleanTablePath('../etc')).toBe(null);
+    for (const bad of ['a/.`./b', 'a\nb', 'a\u007fb']) expect(cleanTablePath(bad)).toBe(null);
     expect(cleanTablePath('   ')).toBe(null);
   });
 });

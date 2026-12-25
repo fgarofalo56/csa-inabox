@@ -43,7 +43,10 @@ export function isKnownContainer(c: string): boolean {
   return (KNOWN_CONTAINERS as readonly string[]).includes(c);
 }
 
-/** Reject path traversal + leading/trailing slashes; returns null if invalid. */
+/**
+ * The table path without its outer slashes. Null for an empty path, `..`, a
+ * control character, or a backtick, which the quoted path in SQL cannot hold.
+ */
 export function cleanTablePath(p: string): string | null {
   // Linear slash-trim (no regex backtracking — avoids polynomial ReDoS on
   // adversarial inputs like many repeated '/').
@@ -53,7 +56,7 @@ export function cleanTablePath(p: string): string | null {
   while (b > a && raw.charCodeAt(b - 1) === 47) b--;
   const t = raw.slice(a, b);
   if (!t) return null;
-  if (t.includes('..')) return null;
+  if (t.includes('..') || t.includes('`') || /\p{Cc}/u.test(t)) return null;
   return t;
 }
 

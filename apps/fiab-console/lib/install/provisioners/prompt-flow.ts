@@ -50,6 +50,8 @@ import {
   FoundryError,
   NotDeployedError,
 } from '@/lib/azure/foundry-client';
+import { mlRef } from '@/lib/api/ml-object-access';
+import { loadOwner, recordCreatedObject } from '@/lib/azure/created-objects';
 import type { Provisioner, ProvisionResult } from './types';
 import { resolveInfraResidual } from './types';
 
@@ -187,6 +189,7 @@ export const promptFlowProvisioner: Provisioner = async (input): Promise<Provisi
         steps,
       };
     }
+    const owner = await loadOwner(input.cosmosItemId, input.workspaceId);
     const created = await createPromptFlow(project, {
       flowName,
       flowType: 'chat',
@@ -194,6 +197,7 @@ export const promptFlowProvisioner: Provisioner = async (input): Promise<Provisi
       description: `Installed from ${input.appId} — grounded RAG Q&A over the bundled AI Search corpus.`,
     });
     const newId = (created as any)?.flowId || (created as any)?.id;
+    if (newId) await recordCreatedObject(owner, mlRef('prompt-flow', newId, project));
     steps.push(`Created prompt flow ${newId}.`);
     return {
       status: 'created',

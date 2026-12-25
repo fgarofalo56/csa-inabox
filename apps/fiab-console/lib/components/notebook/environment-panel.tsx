@@ -1,6 +1,7 @@
 'use client';
 
 import { clientFetch } from '@/lib/client-fetch';
+import { refusalText } from '@/lib/util/admin-refusal';
 /**
  * EnvironmentPanel — Library & Environment management for a Loom notebook.
  *
@@ -228,7 +229,7 @@ export function EnvironmentPanel(props: EnvironmentPanelProps) {
         body: JSON.stringify({ name: cName.trim(), image: cImage, description: cDesc.trim(), condaPackages, pipPackages }),
       });
       const j = await r.json();
-      if (!j.ok) { setCErr(`${j.error}${j.hint ? ' — ' + j.hint : ''}`); return; }
+      if (!j.ok) { setCErr(`${refusalText(j, r.status)}${j.hint ? ' — ' + j.hint : ''}`); return; }
       setCreateOpen(false);
       setCName(''); setCConda(''); setCPip(''); setCDesc('');
       await loadEnvs();
