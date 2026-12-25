@@ -84,11 +84,12 @@ describe('Foundry data-URI picker, ADLS tab, container listing refused', () => {
       '/api/lakehouse/containers': () => ({ body: { ok: true, containers: [{ name: 'bronze', url: 'https://sadlz.dfs.core.windows.net/bronze' }] } }),
       '/api/lakehouse/paths': refused,
       '/api/foundry/datastores': () => ({ body: { ok: true, datastores: DATASTORES } }),
+      '/api/items/dataset/ds-1': () => ({ body: { ok: true, asset: null, versions: [] } }),
       '/api/items/dataset': () => ({ body: { ok: true, assets: [], scope: 'hub' } }),
     });
     const { DatasetEditor } = await import('../foundry-sub-editors');
     const { makeItem } = await import('./test-helpers');
-    wrap(<DatasetEditor item={makeItem('dataset', 'Data asset')} id="new" />);
+    wrap(<DatasetEditor item={makeItem('dataset', 'Data asset')} id="ds-1" />);
 
     fireEvent.click(await screen.findByRole('button', { name: /Browse/ }, { timeout: 5000 }));
     fireEvent.click(await screen.findByText('bronze', {}, { timeout: 5000 }));
@@ -107,11 +108,12 @@ describe('Foundry data-URI picker, ADLS tab, container listing refused', () => {
     installStatusFetch({
       '/api/lakehouse/containers': () => ({ body: { ok: true, containers: [{ name: 'bronze', url: 'https://sadlz.dfs.core.windows.net/bronze' }] } }),
       '/api/lakehouse/paths': () => ({ body: { ok: true, container: 'bronze', root: null, prefix: '', paths: [{ name: 'raw', isDirectory: true, size: 0 }] } }),
+      '/api/items/dataset/ds-1': () => ({ body: { ok: true, asset: null, versions: [] } }),
       '/api/items/dataset': () => ({ body: { ok: true, assets: [], scope: 'hub' } }),
     });
     const { DatasetEditor } = await import('../foundry-sub-editors');
     const { makeItem } = await import('./test-helpers');
-    wrap(<DatasetEditor item={makeItem('dataset', 'Data asset')} id="new" />);
+    wrap(<DatasetEditor item={makeItem('dataset', 'Data asset')} id="ds-1" />);
     fireEvent.click(await screen.findByRole('button', { name: /Browse/ }, { timeout: 5000 }));
     fireEvent.click(await screen.findByText('bronze', {}, { timeout: 5000 }));
     expect(await screen.findByRole('button', { name: 'raw' }, { timeout: 5000 })).toBeInTheDocument();

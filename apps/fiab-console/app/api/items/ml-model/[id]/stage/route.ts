@@ -28,6 +28,7 @@ import { denyMlObject } from '@/lib/api/ml-object-access';
 import {
   searchMlflowModelVersions,
   transitionModelVersionStage,
+  mlflowRegistry,
   isMlflowModelStage,
   MLFLOW_MODEL_STAGES,
   MlflowNotConfiguredError,
@@ -52,7 +53,7 @@ export const GET = withSession<{ id: string }>(async (_req: NextRequest, { sessi
   const { id } = params;
   let binding;
   try {
-    binding = await resolveModelBinding(id, ML_MODEL_ITEM_TYPE, session.claims.oid);
+    binding = await resolveModelBinding(id, ML_MODEL_ITEM_TYPE, session, 'read');
   } catch (e) {
     const { status, body } = modelBindingErrorResponse(e);
     return NextResponse.json(body, { status });
@@ -71,7 +72,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
   const { id } = params;
   let binding;
   try {
-    binding = await resolveModelBinding(id, ML_MODEL_ITEM_TYPE, session.claims.oid);
+    binding = await resolveModelBinding(id, ML_MODEL_ITEM_TYPE, session, 'write');
   } catch (e) {
     const { status, body } = modelBindingErrorResponse(e);
     return NextResponse.json(body, { status });
@@ -87,11 +88,12 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
         { status: 400 },
       );
     }
-    const denied = await denyMlObject(session, 'aml-model', binding.modelName, binding.workspaceName);
+    const registry = await mlflowRegistry(binding.workspaceName);
+    const denied = await denyMlObject(session, 'aml-model', binding.modelName, registry.name);
     if (denied) return denied;
     const modelVersion = await transitionModelVersionStage(binding.modelName, version, stage, {
       archiveExisting: !!body?.archiveExistingVersions,
-      workspace: binding.workspaceName,
+      registry,
     });
     return NextResponse.json({
       ok: true,

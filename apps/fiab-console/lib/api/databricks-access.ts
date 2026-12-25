@@ -18,9 +18,10 @@ import { denyIfNoDlzAccess } from '@/lib/auth/dlz-gate';
 import { isTenantAdmin, requireTenantAdmin, type TenantAdminRefusal } from '@/lib/auth/feature-gate';
 import { resolveItemAccessByOid } from '@/lib/auth/item-access';
 import { pageItemAccess } from '@/lib/api/page-item-access';
-import { mayUseRecordedObject } from '@/lib/api/recorded-object-access';
+import { apiError } from '@/lib/api/respond';
+import { mayUseRecordedObject, readableRecords } from '@/lib/api/recorded-object-access';
 import { forgetObject, objectRef, recordCreatedObject } from '@/lib/azure/created-objects';
-import { dbxFetch, getDltPipeline, getJob } from '@/lib/azure/databricks-client';
+import { dbxFetch, getDltPipeline, getJob, listWarehouses } from '@/lib/azure/databricks-client';
 import { jobOwnerMarker } from '@/app/api/items/databricks-job/_lib/job-scope';
 import { pipelineOwnerMarker } from '@/app/api/items/databricks-pipeline/_lib/pipeline-scope';
 import { authorizeWarehouseTarget, isDeploymentSharedWarehouse, resolveWarehouseItem } from '@/app/api/items/_lib/warehouse-item-binding';
@@ -132,6 +133,14 @@ export async function denyTables(session: SessionPayload, tables: readonly strin
   return null;
 }
 
+/** Those of `tables` (full names) that an item `session` can open created, itself or its schema. All for a tenant admin. */
+export async function readableTables(session: SessionPayload, tables: readonly string[]): Promise<Set<string>> {
+  if (isTenantAdmin(session)) return new Set(tables);
+  const refs = (table: string) => [refOf('table', table), refOf('schema', table.split('.').slice(0, 2).join('.'))];
+  const open = tables.length ? await readableRecords(session, [...new Set(tables.flatMap(refs))]) : new Set<string>();
+  return new Set(tables.filter((t) => refs(t).some((r) => open.has(r))));
+}
+
 /** `denyDatabricksObject` for a workspace path that may not exist yet. */
 export async function denyExistingPath(session: SessionPayload, path: string): Promise<NextResponse | null> {
   const res = await dbxFetch(`/api/2.0/workspace/get-status?path=${encodeURIComponent(path)}`);
@@ -186,6 +195,32 @@ export async function denyWarehouseUse(session: SessionPayload, warehouseId: str
   if ('warehouse' in linked && isDeploymentSharedWarehouse(linked.warehouse)) return null;
   const use = await authorizeWarehouseTarget(session, warehouseId);
   return use.ok ? null : use.res;
+}
+
+/**
+ * The SQL warehouse to run on: the one asked for, else the first that `session`
+ * may use, a running one before a stopped one and a shared one before an item's.
+ * Null when the workspace has none.
+ */
+export async function usableWarehouse(
+  session: SessionPayload, requested?: string,
+): Promise<{ id: string; denied?: undefined } | { denied: NextResponse } | null> {
+  if (requested) {
+    const denied = await denyWarehouseUse(session, requested);
+    return denied ? { denied } : { id: requested };
+  }
+  const rank = (w: { id: string; name: string; state?: string }) => (w.state === 'RUNNING' ? 0 : 2) + (isDeploymentSharedWarehouse(w) ? 0 : 1);
+  const all = (await listWarehouses()).sort((a, b) => rank(a) - rank(b));
+  for (const w of all) {
+    if (isDeploymentSharedWarehouse(w) || !(await denyWarehouseUse(session, w.id))) return { id: w.id };
+  }
+  if (!all.length) return null;
+  return {
+    denied: apiError(
+      'No SQL warehouse here is shared with everyone or linked to an item you can open. Create a Databricks SQL warehouse item, or ask a tenant admin for access to one.',
+      403, { code: 'no_usable_warehouse' },
+    ),
+  };
 }
 
 /**

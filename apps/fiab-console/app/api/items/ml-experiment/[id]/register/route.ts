@@ -9,7 +9,7 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { createMlObject, mlWorkItem, nameInUse } from '@/lib/api/ml-object-access';
-import { getJob, getModel, registerModelVersion, FoundryError } from '@/lib/azure/foundry-client';
+import { getJob, getModel, hubName, registerModelVersion, FoundryError } from '@/lib/azure/foundry-client';
 import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
@@ -29,7 +29,9 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     if (!job) return NextResponse.json({ ok: false, error: `run ${id} not found` }, { status: 404 });
 
     const modelUri = String(body?.modelUri || `azureml://jobs/${id}/outputs/artifacts/paths/model/`);
-    const version = await createMlObject(session, work.item, 'aml-model', modelName, undefined, async () => !!(await getModel(modelName)), () => registerModelVersion(modelName, {
+    const workspaceName = hubName();
+    const version = await createMlObject(session, work.item, 'aml-model', modelName, workspaceName, async () => !!(await getModel(modelName, workspaceName)), () => registerModelVersion(modelName, {
+      workspaceName,
       version: body?.version ? String(body.version) : undefined,
       modelUri,
       modelType: 'mlflow_model',

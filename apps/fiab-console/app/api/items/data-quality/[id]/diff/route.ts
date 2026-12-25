@@ -18,8 +18,8 @@ import type { NextRequest } from 'next/server';
 import { withWorkspaceOwner } from '@/lib/api/route-toolkit';
 import { apiOk, apiError } from '@/lib/api/respond';
 import { runtimeFlag } from '@/lib/admin/runtime-flags';
-import { admitStorageRead } from '@/app/api/lakehouse/_lib/storage-read';
-import { EndpointRefusedError } from '@/lib/azure/endpoint-host-policy';
+import { admitLakePath } from '@/lib/api/dq-access';
+import { isKnownContainer } from '@/lib/azure/delta-history';
 import { computeDataDiff, DataDiffError, type DiffSide } from '@/lib/azure/dq-data-diff';
 import { buildDqFinding } from '@/lib/azure/dq-finding-model';
 import { writeDqFindings } from '@/lib/azure/dq-finding-store';
@@ -52,6 +52,8 @@ export const POST = withWorkspaceOwner(ITEM_TYPE, async (req: NextRequest, { ses
   const a = sanitizeSide(body.a);
   const b = sanitizeSide(body.b);
   if (!a || !b) return apiError('Both sides need a container and a table path.', 400);
+  const unknown = [a, b].find((side) => !isKnownContainer(side.container));
+  if (unknown) return apiError(`"${unknown.container.slice(0, 63)}" is not a container of the deployment's lake.`, 400);
 
   const keyColumns = Array.isArray(body.keyColumns)
     ? body.keyColumns.map((k) => String(k).trim()).filter(Boolean).slice(0, 10)
@@ -61,11 +63,11 @@ export const POST = withWorkspaceOwner(ITEM_TYPE, async (req: NextRequest, { ses
   const limit = typeof body.limit === 'number' ? body.limit : undefined;
 
   try {
-    // Both tables are in a lakehouse the caller can open.
+    // Both tables are in a lakehouse the caller can open. The diff reads the checked address.
     for (const side of [a, b]) {
-      const read = await admitStorageRead(`${side.container}/${side.path}`, session);
-      side.container = read.container;
-      side.path = read.path;
+      const read = await admitLakePath(session, side.container, side.path);
+      if (read.denied) return read.denied;
+      Object.assign(side, { account: read.at.account, container: read.at.container, path: read.at.path });
     }
     const diff = await computeDataDiff({ a, b, keyColumns, limit });
 
@@ -99,7 +101,7 @@ export const POST = withWorkspaceOwner(ITEM_TYPE, async (req: NextRequest, { ses
 
     return apiOk({ diff, findingEmitted: false });
   } catch (e) {
-    if (e instanceof DataDiffError || e instanceof EndpointRefusedError) return apiError(e.message, e.status);
+    if (e instanceof DataDiffError) return apiError(e.message, e.status);
     return apiError((e as Error)?.message || String(e), 502);
   }
 });

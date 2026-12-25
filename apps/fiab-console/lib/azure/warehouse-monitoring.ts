@@ -43,6 +43,8 @@ export interface MonitoringPayload {
   windowSecs: number;
   clusterTimeline: ClusterTimelinePoint[];
   queries: MonitoringQueryRow[];
+  /** The text and user of the queries are left out for this caller. */
+  queryTextHidden?: true;
   /** First few raw backend records for the "live events payload" receipt pane. */
   rawEvents: unknown[];
 }
@@ -115,6 +117,11 @@ export function buildSynapseTimeline(
     .filter((p): p is ClusterTimelinePoint => p != null)
     .sort((a, b) => a.ts - b.ts);
 }
+
+/** The rows without the text of each query and the user who ran it. */
+export const withoutQueryText = (rows: MonitoringQueryRow[]): Pick<MonitoringPayload, 'queries' | 'queryTextHidden'> => ({
+  queries: rows.map((r) => ({ ...r, text: '', user: '' })), queryTextHidden: true,
+});
 
 /** Map Synapse sys.dm_pdw_exec_requests rows to uniform recent-query rows. */
 export function mapSynapseQueries(

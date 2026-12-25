@@ -129,16 +129,24 @@ may use them. "Scale role" is the DLZ pane rule above (tenant admin or domain ad
 | Start, stop or set the idle shutdown of a compute instance | the user it is assigned to, or the Scale role |
 | AI Foundry projects, content safety blocklists, governance domains, catalog domains and catalog grants | tenant admin |
 | Create an AutoML or command job, registered model, environment or agent; clone a run | edit access to the open machine learning or AI item, which then owns it, or the Scale role |
-| Create a data asset or prompt flow | any signed-in user, under a new name; the open item then owns it |
+| Create a data asset or prompt flow | any signed-in user, under a new name; the open item then owns it. A data asset in the lake is in a lakehouse you can open |
+| Run a prompt flow; read the files of a run or the status of a scoring job | read access to the item that owns it, or the Scale role |
+| Details, preview and lineage of a data asset | read access to the dataset item that created it, for the preview also access to the lakehouse that holds the data; by its name: tenant admin |
+| Use the shared memory of an agent | a role in the workspace the request names |
 | Add a version to, save, cancel, archive, restore or delete one of these | edit access to the item that owns it, or the Scale role; saving or binding one that no item owns, with the Scale role, gives it to the open item |
-| Score with a model | edit access to the model item, in the caller's own Spark session or a job the item then owns |
-| Run data quality rules or record matching, or read golden records | access to the item that owns the table or database (edit access to change a constraint or monitor, or to write golden records), or tenant admin |
+| Score with a model | edit access to the model item, in the caller's own Spark session or a job the item then owns. A path to read is in a lakehouse you can open, a path to write in one you can edit; a table by its name: tenant admin |
+| Run data quality rules or record matching, or read golden records | access to the item that owns the table or database (edit access to write golden records), or tenant admin. The dedicated SQL pool and the lakehouse SQL database are shared: tenant admin |
+| Run the checks of a data quality item on the transform runner | the tables or the database of an item you can open, at the engine address of the deployment. The dedicated SQL pool, DuckDB and Fabric: tenant admin |
+| Compare two versions of a table | folders of lakehouses you can open |
+| Monitors and constraints of a table | access to the item that owns the table, edit access to change them. A new monitor also needs its output schema, and writes its dashboard to its own folder or one of an item you can edit |
 | Clone, snapshot or read the history of a warehouse table in the lake | a folder of a lakehouse you can open (edit access for the target of a clone), or tenant admin |
 | The result cache of the dedicated SQL pool | Scale role |
 | Add, mount or remove a data share provider or its catalog; run your own SQL in the share explorer | tenant admin; reading a mounted share by table is open to any signed-in user |
-| Run a metric view | edit access to the open semantic model, or tenant admin |
-| Query the streaming SQL engine; change its materialized views, sources and sinks | read access to the open streaming SQL item to query, edit access to change; a sink writes to a lakehouse folder you can edit; other statements: tenant admin |
-| Databricks alerts, monitoring and column security of a SQL warehouse item | the warehouses the caller may use |
+| Run a metric view on the shared dedicated SQL pool | the Scale role; compiling one is open to any signed-in user |
+| Query the streaming SQL engine; change its materialized views, sources and sinks | read access to the open streaming SQL item to query, edit access to change. Reading a view or source, also into a new view or sink, needs access to the item that created it, and dropping a view edit access to that item. A sink writes to a lakehouse folder you can edit. Other statements and objects: tenant admin |
+| Alerts, monitoring and column security of a SQL warehouse item | access to the item (edit access to change), and a warehouse the caller may use. When a request names none, Loom takes the first of those |
+| See the query text and user names in the monitoring of the dedicated SQL pool or a SQL warehouse of the deployment | the Scale role |
+| List the tables, masks and filters of a catalog | edit access to the SQL warehouse item; the list shows the tables of items you can open |
 | Mask or filter a table, or remove or verify that | edit access to the item that owns the table, or tenant admin; each table gets a function of its own |
 | See the query text of an Azure Monitor alert (Monitor page, item page or Copilot) | access to an item that created it, or the Scale role |
 | Copilot: list the tables of a KQL database or read a schema | read access to a KQL item, on its own database, or tenant admin |

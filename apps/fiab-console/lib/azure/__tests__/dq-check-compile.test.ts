@@ -145,3 +145,22 @@ describe('parseCheckOutcomes', () => {
     expect(outcomes[0].violations).toBe(null);
   });
 });
+
+describe('values in the generated file', () => {
+  // Breaking input: write the value as it is. dbt renders the file before it runs the SQL.
+  it.each(["{{ env_var('X') }}", '{% set x = 1 %}', '{# x #}', "a,{{ target.password }}"])('a template is skipped: %s', (value) => {
+    for (const rule of ['accepted_values', 'regex']) {
+      const r = compileChecks([check({ column: 'k', rule, value })], { engine: 'databricks', schema: 's' });
+      expect(r.files.filter((f) => f.path.startsWith('tests/'))).toEqual([]);
+    }
+  });
+  it('a value with one brace is kept', () => {
+    expect('sql' in buildCheckSql('spark', check({ column: 'k', rule: 'accepted_values', value: '{a}' }), 'REF')).toBe(true);
+  });
+  it('the comment has no value of the request', () => {
+    const r = compileChecks([check({ id: 'x\n{{ 1 }}', column: 'id' })], target);
+    const file = r.files.find((f) => f.path.startsWith('tests/'))!;
+    expect(file.content.split('\n')[0]).toBe('-- N7d data-quality check: not_null');
+    expect(file.content).not.toContain('{{ 1 }}');
+  });
+});

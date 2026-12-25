@@ -3,8 +3,8 @@
  *
  * The route suites exercise this module end to end; this file pins the
  * properties they cannot reach from a handler:
- *   - the RESOLUTION ORDER (provisioning binding wins over a state field, which
- *     wins over the env pool) — because the platform WRITES
+ *   - the RESOLUTION ORDER (the provisioning receipt, then the env pool; a field
+ *     an editor can write counts for nothing) — because the platform WRITES
  *     `state.provisioning.secondaryIds.database` and a divergence would mean we
  *     gate a database the platform does not use;
  *   - fail-CLOSED on a Cosmos failure, in both directions — the scope must
@@ -58,6 +58,7 @@ import {
 } from '../synapse-item-scope';
 
 const POOL = 'dwhpool01';
+const receipt = (database: string) => ({ provisioning: { status: 'created', secondaryIds: { database } } });
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -82,7 +83,7 @@ describe('resolveItemSynapseDatabase — resolution order', () => {
     ).toBe('provisioner_wrote_this');
   });
 
-  it('ignores a provisioning binding that did not succeed', () => {
+  it('ignores a provisioning binding that did not succeed, and a name an editor can write', () => {
     expect(
       resolveItemSynapseDatabase({
         state: {
@@ -90,7 +91,7 @@ describe('resolveItemSynapseDatabase — resolution order', () => {
           provisioning: { status: 'remediation', secondaryIds: { database: 'never_created' } },
         },
       } as any),
-    ).toBe('editor_db');
+    ).toBe(POOL);
   });
 
   it('falls back to the env-pinned pool for an item that declares nothing', () => {
@@ -129,10 +130,10 @@ describe('resolveItemSynapseDatabase — resolution order', () => {
 });
 
 describe('workspaceSynapseScope — fails CLOSED', () => {
-  const ITEM: any = { id: 'wh-1', itemType: 'warehouse', workspaceId: 'ws-1', state: { database: 'own_db' } };
+  const ITEM: any = { id: 'wh-1', itemType: 'warehouse', workspaceId: 'ws-1', state: receipt('own_db') };
 
   it('includes siblings bound in the SAME workspace', async () => {
-    cosmos.byWorkspace = [ITEM, { itemType: 'warehouse', workspaceId: 'ws-1', state: { database: 'sib_db' } }];
+    cosmos.byWorkspace = [ITEM, { itemType: 'warehouse', workspaceId: 'ws-1', state: receipt('sib_db') }];
     const scope = await workspaceSynapseScope(ITEM);
     expect([...scope].sort()).toEqual(['own_db', 'sib_db']);
   });
@@ -160,7 +161,7 @@ describe('workspaceSynapseScope — fails CLOSED', () => {
 });
 
 describe('scopeSynapseDatabase', () => {
-  const ITEM: any = { id: 'wh-1', itemType: 'warehouse', workspaceId: 'ws-1', state: { database: 'own_db' } };
+  const ITEM: any = { id: 'wh-1', itemType: 'warehouse', workspaceId: 'ws-1', state: receipt('own_db') };
 
   it('blank resolves to the item’s own database (the editor default path)', async () => {
     cosmos.byWorkspace = [ITEM];
@@ -185,7 +186,7 @@ describe('scopeSynapseDatabase', () => {
   });
 
   it('admits a database the workspace really is bound to', async () => {
-    cosmos.byWorkspace = [ITEM, { itemType: 'warehouse', workspaceId: 'ws-1', state: { database: 'sib_db' } }];
+    cosmos.byWorkspace = [ITEM, { itemType: 'warehouse', workspaceId: 'ws-1', state: receipt('sib_db') }];
     expect(await scopeSynapseDatabase(ITEM, 'sib_db')).toEqual({ ok: true, database: 'sib_db' });
   });
 
@@ -200,7 +201,7 @@ describe('scopeSynapseDatabase', () => {
 });
 
 describe('guardSynapseItemRequest', () => {
-  const ITEM: any = { id: 'wh-1', itemType: 'warehouse', workspaceId: 'ws-1', state: { database: 'own_db' } };
+  const ITEM: any = { id: 'wh-1', itemType: 'warehouse', workspaceId: 'ws-1', state: receipt('own_db') };
   const OPTS = { itemId: 'wh-1', itemType: 'warehouse', notFound: 'warehouse not found' };
 
   it('401s with no session, and never touches Cosmos', async () => {

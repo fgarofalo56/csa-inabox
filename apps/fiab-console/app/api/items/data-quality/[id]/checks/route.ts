@@ -4,8 +4,10 @@
  * POST  → run the item's rule-builder checks on the N4 transform runner, score
  *         each against its anomaly baseline, persist the run + rolling history to
  *         item.state, and EMIT findings for N17's incident console.
- *         body { checks?: DqCheck[], target?: DqCheckTarget, environment?, gateway? }
+ *         body { checks?: DqCheck[], target?: { engine, catalog?, database?, schema? } }
  *         (falls back to item.state.n7dChecks / item.state.n7dTarget)
+ *         The tables must be ones the caller can open; the address of the engine
+ *         comes from the deployment.
  * GET   → readiness: runner config gate, the FLAG0 state, and the last run.
  *
  * Real backend on every run (transform-runner-client → the loom-transform-runner
@@ -25,6 +27,7 @@ import {
 } from '@/lib/azure/dq-transform-checks';
 import type { DqCheck, DqCheckTarget } from '@/lib/azure/dq-check-compile';
 import { isSafeDqIdent } from '@/lib/azure/dq-check-compile';
+import { admitCheckTarget } from '@/lib/api/dq-access';
 import type { TransformEngine } from '@/lib/transform/transform-project-model';
 import { writeDqFindings } from '@/lib/azure/dq-finding-store';
 import { updateOwnedItem } from '../../../_lib/item-crud';
@@ -61,22 +64,21 @@ function sanitizeChecks(raw: unknown): DqCheck[] {
   return out;
 }
 
-function sanitizeTarget(raw: unknown, fallback?: unknown): DqCheckTarget {
-  const o = (raw && typeof raw === 'object' ? raw : (fallback && typeof fallback === 'object' ? fallback : {})) as Record<string, unknown>;
-  const engineIn = typeof o.engine === 'string' ? o.engine : '';
-  const engine = (ENGINES as string[]).includes(engineIn) ? (engineIn as TransformEngine) : 'synapse';
-  const pick = (k: string) => (typeof o[k] === 'string' && (o[k] as string).trim() ? (o[k] as string).trim() : undefined);
-  return {
-    engine,
-    synapseServer: pick('synapseServer'),
-    databricksHost: pick('databricksHost'),
-    databricksHttpPath: pick('databricksHttpPath'),
-    catalog: pick('catalog'),
-    database: pick('database'),
-    duckdbPath: pick('duckdbPath'),
-    fabricEndpoint: pick('fabricEndpoint'),
-    schema: pick('schema') || 'analytics',
-  };
+/** The catalog, database and schema are written into the profile as they are. */
+const TARGET_NAME = /^[A-Za-z0-9_][A-Za-z0-9_-]{0,127}$/;
+
+/** The engine and names a run may choose. Null for a name that is not a plain one. */
+function sanitizeTarget(raw: unknown): DqCheckTarget | null {
+  const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const engine = ENGINES.find((e) => e === o.engine) ?? 'synapse';
+  const target: DqCheckTarget = { engine, schema: 'analytics' };
+  for (const key of ['catalog', 'database', 'schema'] as const) {
+    const name = typeof o[key] === 'string' ? (o[key] as string).trim() : '';
+    if (!name) continue;
+    if (!TARGET_NAME.test(name)) return null;
+    target[key] = name;
+  }
+  return target;
 }
 
 export const GET = withWorkspaceOwner(ITEM_TYPE, { allowReadRoles: true }, async (_req: NextRequest, { item }) => {
@@ -88,7 +90,7 @@ export const GET = withWorkspaceOwner(ITEM_TYPE, { allowReadRoles: true }, async
     enabled,
     gate: gate ? { missing: gate.missing } : null,
     checks: Array.isArray(state.n7dChecks) ? state.n7dChecks : [],
-    target: (state.n7dTarget as Record<string, unknown>) || { engine: 'synapse', schema: 'analytics' },
+    target: sanitizeTarget(state.n7dTarget) ?? { engine: 'synapse', schema: 'analytics' },
     lastRun: runs[0] || null,
     runCount: runs.length,
   });
@@ -107,7 +109,8 @@ export const POST = withWorkspaceOwner(ITEM_TYPE, async (req: NextRequest, { ses
   if (checks.length === 0) {
     return apiError('Add at least one rule-builder check (a rule + table) before running.', 400);
   }
-  const target = sanitizeTarget(body.target, state.n7dTarget);
+  const target = sanitizeTarget(body.target ?? state.n7dTarget);
+  if (!target) return apiError('The catalog, database and schema can have only letters, digits, "_" and "-".', 400);
 
   const gate = transformRunnerConfigGate();
   if (gate) {
@@ -120,15 +123,13 @@ export const POST = withWorkspaceOwner(ITEM_TYPE, async (req: NextRequest, { ses
   }
 
   const history = (state.n7dCheckHistory as CheckHistory) || {};
-  const runner = {
-    environment: typeof body.environment === 'string' ? body.environment : undefined,
-    gateway: typeof body.gateway === 'string' ? body.gateway : undefined,
-  };
 
   try {
+    const at = await admitCheckTarget(session, target, checks.map((c) => c.table));
+    if (at.denied) return at.denied;
     const result = await runTransformChecks({
       checks,
-      target,
+      target: at.target,
       history,
       context: {
         tenantId: session.claims.oid,
@@ -137,7 +138,6 @@ export const POST = withWorkspaceOwner(ITEM_TYPE, async (req: NextRequest, { ses
         workspaceId: item.workspaceId,
         createdBy: session.claims.upn || session.claims.email || session.claims.oid,
       },
-      runner,
     });
 
     // Emit findings for N17 (idempotent by deterministic id).

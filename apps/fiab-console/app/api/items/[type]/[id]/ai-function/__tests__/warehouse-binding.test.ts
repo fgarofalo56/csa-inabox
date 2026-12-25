@@ -27,6 +27,7 @@ vi.mock('@/lib/auth/session', async (importOriginal) => ({
   getSession: vi.fn(),
 }));
 vi.mock('@/lib/auth/workspace-guard', () => ({ authorizeItemWorkspace: vi.fn() }));
+vi.mock('@/lib/auth/item-access', () => ({ resolveItemAccessByOid: vi.fn(async () => null) }));
 
 // The ROUTE's OWN `[type]/[id]` item-scope gate (#4861) is a SEPARATE
 // authorization layer ahead of the warehouse-target check this file exercises

@@ -167,3 +167,24 @@ describe('lake sink builder', () => {
       .toThrowError(/valid storage container/);
   });
 });
+
+describe('names of the engine', () => {
+  // Breaking input: one of these positions checked as a plain identifier only.
+  const join = { name: 'j', left: 'a', right: 'b', leftKey: 'k', rightKey: 'k' };
+  const sink = { name: 's', from: 'v', container: 'bronze', path: 'out', account: 'lake' };
+  const source = { name: 'src', namespace: 'eh', eventHub: 'h', columns: [{ name: 'id', type: 'VARCHAR' }] };
+  it.each([
+    ['source', () => buildEventHubKafkaSourceSql({ ...source, name: 'rw_src' } as any)],
+    ['view', () => buildMaterializedViewSql({ name: 'PG_v', selectSql: 'SELECT 1' })],
+    ['join name', () => buildTwoStreamJoinMvSql({ ...join, name: 'pg_j' } as any)],
+    ['left', () => buildTwoStreamJoinMvSql({ ...join, left: 'pg_class' } as any)],
+    ['right', () => buildTwoStreamJoinMvSql({ ...join, right: 'rw_sources' } as any)],
+    ['sink', () => buildLakeSinkSql({ ...sink, name: 'rw_s' } as any)],
+    ['sink source', () => buildLakeSinkSql({ ...sink, from: 'Rw_sources' } as any)],
+  ])('cannot be a %s', (_n, build) => {
+    expect(build).toThrowError(/belong to the engine/);
+  });
+  it('a column may start with them', () => {
+    expect(buildTwoStreamJoinMvSql({ ...join, leftKey: 'pg_id', rightKey: 'rw_id' } as any)).toContain('pg_id');
+  });
+});

@@ -19,11 +19,13 @@
  * 412 with `{ ok:false, code:'unbound' }` so the editor shows its bind picker
  * (the full surface still renders — never a 404 crash).
  *
- * No mocks. The item lookup is a real Cosmos query scoped to the caller's
- * tenant (same RBAC pattern as pipeline-binding.ts).
+ * No mocks. The binding functions take the caller's session and use the item
+ * access rule: a read needs access to the item, a change needs edit access.
  */
 
 import { itemsContainer, workspacesContainer } from '@/lib/azure/cosmos-client';
+import { resolveItemAccessByOid } from '@/lib/auth/item-access';
+import type { SessionPayload } from '@/lib/auth/session';
 import type { Workspace, WorkspaceItem } from '@/lib/types/workspace';
 
 export const ML_MODEL_ITEM_TYPE = 'ml-model';
@@ -58,6 +60,14 @@ export class ModelItemNotFoundError extends Error {
   }
 }
 
+export class ModelItemReadOnlyError extends Error {
+  readonly code = 'read_only';
+  constructor() {
+    super('You can open this model item but not change it. Ask its owner for edit access.');
+    this.name = 'ModelItemReadOnlyError';
+  }
+}
+
 /**
  * Load a Loom item by (id, itemType) scoped to the caller's tenant.
  */
@@ -89,6 +99,12 @@ export async function loadModelItem(
   return item;
 }
 
+/** Names of a registered model and of its versions. */
+export const MODEL_NAME_RE = /^[A-Za-z0-9_.-]{1,255}$/;
+/** Names of an Azure ML workspace. */
+export const ML_WORKSPACE_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,254}$/;
+
+/** The binding an item holds. One with a name Azure ML does not accept counts as unbound. */
 export function readModelBindingFromState(item: WorkspaceItem): {
   modelName?: string; workspaceName?: string; version?: string;
 } {
@@ -96,25 +112,37 @@ export function readModelBindingFromState(item: WorkspaceItem): {
   const modelName = typeof state.modelName === 'string' ? state.modelName.trim() : '';
   const workspaceName = typeof state.workspaceName === 'string' ? state.workspaceName.trim() : undefined;
   const version = typeof state.version === 'string' ? state.version.trim() : undefined;
-  return { modelName: modelName || undefined, workspaceName: workspaceName || undefined, version: version || undefined };
+  if (!MODEL_NAME_RE.test(modelName) || (workspaceName && !ML_WORKSPACE_NAME_RE.test(workspaceName)) || (version && !MODEL_NAME_RE.test(version))) return {};
+  return { modelName, workspaceName: workspaceName || undefined, version: version || undefined };
+}
+
+/**
+ * The ml-model item for a caller who may read it, or edit it for `write`: a role
+ * in its workspace or a grant on the item itself.
+ */
+export async function openModelItem(
+  itemId: string, itemType: string, session: SessionPayload, mode: 'read' | 'write',
+): Promise<WorkspaceItem> {
+  const access = await resolveItemAccessByOid(session, itemId, itemType);
+  if (!access) throw new ModelItemNotFoundError(itemType, itemId);
+  if (mode === 'write' && !access.canWrite) throw new ModelItemReadOnlyError();
+  return access.item;
 }
 
 /**
  * Resolve the bound AML model (+ optional workspace/version) for a Loom item.
  *
  * Throws:
- *   - ModelItemNotFoundError   when the item doesn't exist in the tenant
+ *   - ModelItemNotFoundError   when the caller cannot open an item with this id
+ *   - ModelItemReadOnlyError   when `mode` is write and the caller may only read it
  *   - UnboundModelError        when the item exists but has no state.modelName
  *
- * Callers map those to 404 / 412 respectively via `modelBindingErrorResponse`.
+ * Callers map those to 404 / 403 / 412 via `modelBindingErrorResponse`.
  */
 export async function resolveModelBinding(
-  itemId: string,
-  itemType: string,
-  tenantId: string,
+  itemId: string, itemType: string, session: SessionPayload, mode: 'read' | 'write',
 ): Promise<ModelBinding> {
-  const item = await loadModelItem(itemId, itemType, tenantId);
-  if (!item) throw new ModelItemNotFoundError(itemType, itemId);
+  const item = await openModelItem(itemId, itemType, session, mode);
   const { modelName, workspaceName, version } = readModelBindingFromState(item);
   if (!modelName) throw new UnboundModelError(itemType, itemId);
   return { modelName, workspaceName, version, item };
@@ -127,11 +155,10 @@ export async function resolveModelBinding(
 export async function persistModelBinding(
   itemId: string,
   itemType: string,
-  tenantId: string,
+  session: SessionPayload,
   binding: { modelName: string; workspaceName?: string; version?: string },
 ): Promise<WorkspaceItem> {
-  const item = await loadModelItem(itemId, itemType, tenantId);
-  if (!item) throw new ModelItemNotFoundError(itemType, itemId);
+  const item = await openModelItem(itemId, itemType, session, 'write');
   if (!binding.modelName || !binding.modelName.trim()) {
     throw new Error('modelName is required to bind');
   }
@@ -165,6 +192,9 @@ export function modelBindingErrorResponse(e: unknown): {
   }
   if (e instanceof ModelItemNotFoundError) {
     return { status: 404, body: { ok: false, code: 'not_found', error: e.message, itemType: e.itemType, itemId: e.itemId } };
+  }
+  if (e instanceof ModelItemReadOnlyError) {
+    return { status: 403, body: { ok: false, code: 'read_only', error: e.message } };
   }
   const msg = (e as any)?.message || String(e);
   return { status: 502, body: { ok: false, error: msg } };

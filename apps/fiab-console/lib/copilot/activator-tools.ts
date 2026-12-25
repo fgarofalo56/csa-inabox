@@ -30,7 +30,7 @@ import {
   getActivatorHistory,
   type MonitorRuleInput,
 } from '../azure/activator-monitor';
-import type { SessionPayload } from '@/lib/auth/session';
+import { askerSession } from '@/lib/copilot/asker-session';
 import type { ToolContext, ToolDef } from '../azure/copilot-orchestrator';
 
 // ── JSON-schema helpers (mirror copilot-orchestrator.ts) ────────────────────
@@ -537,7 +537,7 @@ export function buildActivatorTools(): ToolDef[] {
       'The query is given only for rules of items the user can open.',
     parameters: obj({}),
     handler: async (_args, ctx) => {
-      const rules = await withReadableQueries(ctx?.session as SessionPayload | undefined, await listScheduledQueryRules());
+      const rules = await withReadableQueries(askerSession(ctx), await listScheduledQueryRules());
       return rules.map((r) => ({
         name: r.name,
         id: r.id,

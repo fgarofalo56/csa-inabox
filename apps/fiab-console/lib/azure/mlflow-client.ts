@@ -34,6 +34,7 @@
  * `MlflowNotConfiguredError` fire — surfaced as a Fluent MessageBar naming the
  * one-time env/role to set; the editor surface still renders fully.
  */
+import { armRequestUrlProblem } from '@/lib/azure/arm-request-guard';
 import { armCountedFetch } from '@/lib/azure/arm-counted-fetch';
 import {
   DefaultAzureCredential,
@@ -195,7 +196,7 @@ export function mlflowConfig(workspaceOverride?: string): MlflowConfig {
     `https://${amlDataPlaneHost(region!)}/mlflow/v1.0` +
     `/subscriptions/${subscriptionId}` +
     `/resourceGroups/${resourceGroup}` +
-    `/providers/Microsoft.MachineLearningServices/workspaces/${workspace}`;
+    `/providers/Microsoft.MachineLearningServices/workspaces/${encodeURIComponent(workspace!)}`;
 
   return { region: region!, subscriptionId: subscriptionId!, resourceGroup, workspace: workspace!, base };
 }
@@ -332,13 +333,13 @@ async function getActiveMlflowBackend(): Promise<MlflowBackend> {
 
 async function mlflowFetch(
   apiPath: string,
-  init: RequestInit & { query?: Record<string, string | string[]>; workspace?: string } = {},
+  init: RequestInit & { query?: Record<string, string | string[]>; workspace?: string; registry?: MlflowRegistry } = {},
 ): Promise<Response> {
-  const { query, workspace, ...rest } = init;
+  const { query, workspace, registry, ...rest } = init;
   // An explicit workspace override targets a specific bound AML workspace
   // (model-registry stage ops) — resolve AML directly. Otherwise auto-resolve
   // the live backend (AML preferred, Databricks fallback).
-  const backend = workspace ? amlBackend(workspace) : await getActiveMlflowBackend();
+  const backend = registry?.backend ?? (workspace ? amlBackend(workspace) : await getActiveMlflowBackend());
   let url = `${backend.root}/api/2.0/mlflow${apiPath}`;
   if (query) {
     const sp = new URLSearchParams();
@@ -349,6 +350,8 @@ async function mlflowFetch(
     const qs = sp.toString();
     if (qs) url += `?${qs}`;
   }
+  const problem = armRequestUrlProblem(url);
+  if (problem) throw new MlflowError(400, undefined, `MLflow request refused: ${problem}.`);
   return armCountedFetch(url, {
     ...rest,
     headers: {
@@ -716,6 +719,30 @@ export interface MlflowModelVersion {
   tags?: Record<string, string>;
 }
 
+/** One model registry, resolved once so that a lookup, the ownership record and the write use the same one. */
+export interface MlflowRegistry {
+  /** The Azure ML workspace, or `databricks:<host>`. A workspace name has no colon. */
+  name: string;
+  backend: MlflowBackend;
+}
+
+/** The registry that calls for this workspace reach; without one, the live backend. */
+export async function mlflowRegistry(workspace?: string): Promise<MlflowRegistry> {
+  const backend = workspace ? amlBackend(workspace) : await getActiveMlflowBackend();
+  if (backend.kind === 'databricks') return { name: `databricks:${new URL(backend.root).host}`, backend };
+  // An explicit tracking URI wins over the workspace asked for, so read the name from the address.
+  const inRoot = /\/workspaces\/([^/]+)/i.exec(backend.root)?.[1];
+  return { name: inRoot ? decodeURIComponent(inRoot) : mlflowConfig(workspace).workspace, backend };
+}
+
+/** True when the registry has a model with this name. */
+export async function mlflowModelExists(name: string, registry: MlflowRegistry): Promise<boolean> {
+  const res = await mlflowFetch('/registered-models/get', { method: 'GET', query: { name }, registry });
+  if (res.status === 404) return false;
+  const j = await readMlflowJson<{ registered_model?: unknown }>(res);
+  return !!j.registered_model;
+}
+
 /** Valid MLflow model stages (the transition-stage target values). */
 export const MLFLOW_MODEL_STAGES = ['None', 'Staging', 'Production', 'Archived'] as const;
 export type MlflowModelStage = (typeof MLFLOW_MODEL_STAGES)[number];
@@ -800,7 +827,7 @@ export async function transitionModelVersionStage(
   name: string,
   version: string,
   stage: MlflowModelStage,
-  opts: { archiveExisting?: boolean; workspace?: string } = {},
+  opts: { archiveExisting?: boolean; workspace?: string; registry?: MlflowRegistry } = {},
 ): Promise<MlflowModelVersion> {
   const body = {
     name,
@@ -812,6 +839,7 @@ export async function transitionModelVersionStage(
     method: 'POST',
     body: JSON.stringify(body),
     workspace: opts.workspace,
+    registry: opts.registry,
   });
   const j = await readMlflowJson<{ model_version?: any }>(res);
   if (!j.model_version) {
@@ -831,13 +859,13 @@ export async function transitionModelVersionStage(
 export async function createMlflowModelVersion(
   name: string,
   body: { source: string; runId?: string; description?: string; tags?: Record<string, string> },
-  workspace?: string,
+  registry?: MlflowRegistry,
 ): Promise<MlflowModelVersion> {
   const payload: any = { name, source: body.source };
   if (body.runId) payload.run_id = body.runId;
   if (body.description) payload.description = body.description;
   if (body.tags) payload.tags = Object.entries(body.tags).map(([key, value]) => ({ key, value }));
-  const res = await mlflowFetch('/model-versions/create', { method: 'POST', body: JSON.stringify(payload), workspace });
+  const res = await mlflowFetch('/model-versions/create', { method: 'POST', body: JSON.stringify(payload), registry });
   const j = await readMlflowJson<{ model_version?: any }>(res);
   if (!j.model_version) {
     throw new MlflowError(res.status, j, 'model-versions/create returned no model_version');

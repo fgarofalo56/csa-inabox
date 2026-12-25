@@ -25,6 +25,7 @@
  * admin may name a table path directly.
  */
 
+import { usableWarehouse } from '@/lib/api/databricks-access';
 import { trimSlashes } from '@/lib/util/trim';
 import { NextRequest, NextResponse } from 'next/server';
 import {
@@ -36,7 +37,6 @@ import {
 } from '@/lib/azure/adls-client';
 import {
   databricksConfigGate,
-  listWarehouses,
   executeStatement,
 } from '@/lib/azure/databricks-client';
 import { withSession } from '@/lib/api/route-toolkit';
@@ -262,8 +262,7 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
 
   let warehouseId: string;
   try {
-    const warehouses = await listWarehouses();
-    const wh = warehouses.find((w) => w.state === 'RUNNING') || warehouses[0];
+    const wh = await usableWarehouse(session);
     if (!wh) {
       return NextResponse.json(
         {
@@ -277,6 +276,7 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
         { status: 503 },
       );
     }
+    if (wh.denied) return wh.denied;
     warehouseId = wh.id;
   } catch (e: any) {
     return NextResponse.json(

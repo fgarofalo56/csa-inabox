@@ -1,15 +1,11 @@
 /**
- * The dataset editor's three routes (`dataset/[id]`, `/preview`, `/lineage`)
- * require read access to the dataset item, as the lakehouse routes do.
+ * The dataset item routes (`dataset/[id]`, `/preview`, `/lineage`) answer for the
+ * data asset that the item recorded, and need read access to the item. The
+ * preview also needs access to the lakehouse that holds the data.
  *
- * Each test names the change that turns it red:
- *   - a reader gets the answer / the check asks for the `dataset` item: the
- *     access check removed, or run against another item type.
- *   - a caller without access gets the 404 with `dataset_item_not_found`,
- *     before Foundry or Synapse: the check removed, moved after the asset
- *     read, or answering without the code the editor keys on.
- *   - a tenant admin opens an asset by name: the admin form dropped.
- *   - no session is a 401 before the access check: the session check dropped.
+ * What breaks each: the access check removed, or asked for another item type; the
+ * item id used as the asset name; the preview reading another address than the
+ * one that was checked.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
@@ -32,6 +28,7 @@ const foundry = vi.hoisted(() => ({
     container: { name: 'orders', dataUri: 'abfss://gold@acct1.dfs.core.windows.net/data/orders.parquet', latestVersion: '1' },
     versions: [{ version: '1' }],
   })),
+  hubName: () => 'hub',
   getDataAssetLineage: vi.fn(async () => ({ producers: [], consumers: [], jobsScanned: 3 })),
   FoundryError: class extends Error { status = 502; },
   NotDeployedError: class extends Error { hint = ''; },
@@ -49,11 +46,22 @@ vi.mock('@/lib/azure/adls-client', () => ({
   pathToHttpsUrlFor: (a: string, c: string, p: string) => `https://${a}.dfs.core.windows.net/${c}/${p}`,
 }));
 
+vi.mock('@/app/api/lakehouse/_lib/storage-read', async () => {
+  const { EndpointRefusedError } = await import('@/lib/azure/endpoint-host-policy');
+  return {
+    admitStorageRead: vi.fn(async (raw: string) => {
+      if (!raw.includes('/data/')) throw new EndpointRefusedError('not a lakehouse you can open', 403);
+      return { account: 'checked', container: 'gold', path: 'data/orders.parquet' };
+    }),
+  };
+});
+
 import { GET as GET_ASSET } from '../[id]/route';
 import { GET as GET_PREVIEW } from '../[id]/preview/route';
 import { GET as GET_LINEAGE } from '../[id]/lineage/route';
 import { DATASET_ITEM_NOT_FOUND } from '../_lib/dataset-item-scope';
 
+const ITEM = { id: 'ds-1', itemType: 'dataset', state: { sharedObjectsCreated: ['aml-data:hub/first', 'aml-data:proj/other', 'aml-data:hub/orders'] } };
 const ctx = { params: Promise.resolve({ id: 'ds-1' }) } as any;
 function req() {
   const url = new URL('http://x/?top=5');
@@ -69,7 +77,7 @@ const ROUTES: Array<[string, (r: any, c: any) => Promise<Response>, () => unknow
 beforeEach(() => {
   vi.clearAllMocks();
   sess.current = { claims: { oid: 'oid-reader', tid: 'tid-1', upn: 'r@loom.test', groups: [] } };
-  access.resolveItemAccessByOid.mockResolvedValue({ item: { id: 'ds-1' }, role: 'Viewer', via: 'workspace-acl', canWrite: false });
+  access.resolveItemAccessByOid.mockResolvedValue({ item: ITEM, role: 'Viewer', via: 'workspace-acl', canWrite: false });
   admin.isTenantAdmin.mockReturnValue(false);
 });
 
@@ -81,6 +89,13 @@ describe('dataset routes — require access to the dataset item', () => {
       expect((await res.json()).ok).toBe(true);
       expect(access.resolveItemAccessByOid).toHaveBeenCalledWith(sess.current, 'ds-1', 'dataset');
       expect(backendCalls()).toHaveLength(1);
+      expect((backendCalls()[0] as unknown[]).slice(0, 2)).toEqual(['orders', undefined]);
+    });
+
+    it(`${name}: an item without an asset reads none`, async () => {
+      access.resolveItemAccessByOid.mockResolvedValue({ item: { ...ITEM, state: {} }, role: 'Viewer', via: 'workspace-acl', canWrite: false });
+      expect((await GET(req(), ctx)).status).toBe(name.endsWith('preview') ? 404 : 200);
+      expect(backendCalls()).toEqual([]);
     });
 
     it(`${name}: requires access to the dataset item — 404 with its code, before Foundry or Synapse`, async () => {
@@ -89,7 +104,6 @@ describe('dataset routes — require access to the dataset item', () => {
       expect(res.status).toBe(404);
       const j = await res.json();
       expect(j).toMatchObject({ ok: false, code: DATASET_ITEM_NOT_FOUND });
-      expect(j.remediation).toContain('issues/4826');
       expect(foundry.getDataAsset).not.toHaveBeenCalled();
       expect(foundry.getDataAssetLineage).not.toHaveBeenCalled();
       expect(synapse.executeQuery).not.toHaveBeenCalled();
@@ -117,5 +131,13 @@ describe('dataset routes — require access to the dataset item', () => {
     const j = await res.json();
     expect(j).toMatchObject({ ok: true, previewable: true, columns: ['a'] });
     expect(synapse.executeQuery).toHaveBeenCalledTimes(1);
+    // The checked address, not the one of the asset.
+    expect(String((synapse.executeQuery.mock.calls as any)[0][1])).toMatch(/BULK N'https:\/\/checked\./);
+  });
+
+  it('the preview needs access to the lakehouse of the data', async () => {
+    foundry.getDataAsset.mockResolvedValueOnce({ container: { name: 'orders', dataUri: 'abfss://gold@acct1.dfs.core.windows.net/hr/pay.parquet', latestVersion: '1' }, versions: [] });
+    expect((await GET_PREVIEW(req(), ctx)).status).toBe(403);
+    expect(synapse.executeQuery).not.toHaveBeenCalled();
   });
 });

@@ -28,8 +28,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSession, type SessionPayload } from '@/lib/auth/session';
 import { withSession } from '@/lib/api/route-toolkit';
 import { withReadableQueries } from '@/lib/api/alert-queries';
-import { denyUnlessOwnOrScale } from '@/lib/api/recorded-object-access';
-import { forgetObject, objectRef } from '@/lib/azure/created-objects';
+import { deleteRecorded, denyUnlessOwnOrScale } from '@/lib/api/recorded-object-access';
+import { objectRef } from '@/lib/azure/created-objects';
 import { buildScopedCacheKey, getOrComputeCached } from '@/lib/azure/query-result-cache';
 import {
   listAlertRules,
@@ -146,10 +146,8 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
     const name = typeof body?.name === 'string' ? body.name.trim() : '';
     if (!name) return NextResponse.json({ ok: false, error: 'name required' }, { status: 400 });
     try {
-      const denied = await denyRule(session, name); if (denied) return denied;
-      await deleteScheduledQueryRule(name);
-      await forgetObject(objectRef('alert', name));
-      return NextResponse.json({ ok: true });
+      return await deleteRecorded(objectRef('alert', name), 'alert rule', name, () => denyRule(session, name), () => deleteScheduledQueryRule(name))
+        ?? NextResponse.json({ ok: true });
     } catch (e) {
       return fail(e);
     }

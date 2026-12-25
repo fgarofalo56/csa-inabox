@@ -14,6 +14,7 @@
  */
 import { getSession, type SessionPayload } from '@/lib/auth/session';
 import { isTenantAdmin } from '@/lib/auth/feature-gate';
+import { resolveItemAccessByOid } from '@/lib/auth/item-access';
 import { authorizeWorkspace } from '@/lib/auth/workspace-guard';
 import { itemRecordsAdxTarget, recordsAdxTarget, type AdxTargetRecord } from '@/lib/azure/adx-target-record';
 import { itemsContainer } from '@/lib/azure/cosmos-client';
@@ -32,7 +33,7 @@ function databasesOf(item: WorkspaceItem): string[] {
 
 /**
  * The databases of the KQL items the caller can open. With `only`, the answer is
- * limited to that name, so just the workspaces that own it are checked. `write`
+ * limited to that name, so just the items that own it are checked. `write`
  * keeps those the caller can edit.
  */
 export async function readableKqlDatabases(session: SessionPayload, only?: string, write = false): Promise<Set<string>> {
@@ -47,20 +48,22 @@ export async function readableKqlDatabases(session: SessionPayload, only?: strin
       parameters: [{ name: '@types', value: [...DATA_SOURCE_ITEM_TYPES] }],
     })
     .fetchAll();
-  const byWorkspace = new Map<string, Set<string>>();
+  const byWorkspace = new Map<string, { item: WorkspaceItem; names: string[] }[]>();
   for (const item of resources) {
     // An item with no workspace has nothing to authorize the caller on.
     if (typeof item.workspaceId !== 'string' || !item.workspaceId.trim()) continue;
     const names = databasesOf(item).filter((d) => !only || d === only);
     if (!names.length) continue;
-    const set = byWorkspace.get(item.workspaceId) ?? new Set<string>();
-    for (const n of names) set.add(n);
-    byWorkspace.set(item.workspaceId, set);
+    byWorkspace.set(item.workspaceId, [...(byWorkspace.get(item.workspaceId) ?? []), { item, names }]);
   }
   const readable = new Set<string>();
-  for (const [workspaceId, names] of byWorkspace) {
-    if (await authorizeWorkspace(session, workspaceId, { allowReadRoles: !write })) continue;
-    for (const n of names) readable.add(n);
+  for (const [workspaceId, owners] of byWorkspace) {
+    const whole = !(await authorizeWorkspace(session, workspaceId, { allowReadRoles: !write }));
+    for (const { item, names } of owners) {
+      // Without access to the workspace, the item can still be shared with the caller directly.
+      const access = whole ? null : await resolveItemAccessByOid(session, item.id, item.itemType);
+      if (whole || (access && (!write || access.canWrite))) for (const n of names) readable.add(n);
+    }
   }
   return readable;
 }

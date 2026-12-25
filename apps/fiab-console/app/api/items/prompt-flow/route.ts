@@ -6,6 +6,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { mlWorkItem, recordMlObject } from '@/lib/api/ml-object-access';
 import { listPromptFlows, createPromptFlow, FoundryError, NotDeployedError } from '@/lib/azure/foundry-client';
 import { withSession } from '@/lib/api/route-toolkit';
+import { logSafeError } from '@/lib/util/log-safe';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -33,15 +34,26 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
     if (!body?.project || !body?.flowName || !body?.flowDefinition) {
       return NextResponse.json({ ok: false, error: 'project, flowName, flowDefinition required' }, { status: 400 });
     }
+    // Anyone may create a flow. The open item owns it, and its editors can change and run it later.
+    const work = await mlWorkItem(req, session);
+    const item = 'item' in work ? work.item : null;
     const flow = await createPromptFlow(body.project, {
       flowName: body.flowName,
       flowType: body.flowType || 'standard',
       flowDefinition: body.flowDefinition,
       description: body.description,
     });
-    // Anyone may create a flow. The open item owns it, and its editors can change it later.
-    const work = await mlWorkItem(req, session);
-    if ('item' in work) await recordMlObject(work.item, 'prompt-flow', flow.flowId, body.project);
-    return NextResponse.json({ ok: true, flow });
+    const recorded = !!item && await recordMlObject(item, 'prompt-flow', flow.flowId, body.project).then(() => !!flow.flowId, (e) => {
+      console.warn('[prompt-flow] the owner of a new flow was not recorded:', logSafeError(e));
+      return false;
+    });
+    return NextResponse.json({
+      ok: true, flow,
+      ...(recorded ? {} : {
+        warning: item
+          ? 'The flow was created, but Loom could not record this item as its owner. Until it is recorded, only a tenant admin or someone with the Scale role can change or run it.'
+          : 'The flow was created without an item that owns it, so only a tenant admin or someone with the Scale role can change or run it. Create flows from a saved prompt flow item to keep them with the item.',
+      }),
+    });
   } catch (e: any) { return err(e); }
 });

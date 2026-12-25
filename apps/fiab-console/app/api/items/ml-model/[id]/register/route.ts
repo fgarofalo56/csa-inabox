@@ -20,9 +20,9 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { createMlObject, nameInUse } from '@/lib/api/ml-object-access';
-import { getModel, registerModelVersion, FoundryError } from '@/lib/azure/foundry-client';
+import { getModel, hubName, registerModelVersion, FoundryError } from '@/lib/azure/foundry-client';
 import {
-  createMlflowModelVersion, MlflowNotConfiguredError, MlflowError,
+  createMlflowModelVersion, mlflowModelExists, mlflowRegistry, MlflowNotConfiguredError, MlflowError,
 } from '@/lib/azure/mlflow-client';
 import {
   resolveModelBinding, modelBindingErrorResponse, ML_MODEL_ITEM_TYPE,
@@ -38,7 +38,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
   const { id } = params;
   let binding;
   try {
-    binding = await resolveModelBinding(id, ML_MODEL_ITEM_TYPE, session.claims.oid);
+    binding = await resolveModelBinding(id, ML_MODEL_ITEM_TYPE, session, 'write');
   } catch (e) {
     const { status, body } = modelBindingErrorResponse(e);
     return NextResponse.json(body, { status });
@@ -51,19 +51,16 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     const runId = String(body?.runId || '').trim();
     const description = body?.description ? String(body.description) : `Registered via Loom for ${binding.modelName}`;
 
-    // Register-from-run: MLflow REST so the version records source-run lineage.
     // The item owns a model it registers first; another model needs its owner, or the Scale role.
-    const forItem = <T,>(create: () => Promise<T>): Promise<T> => createMlObject(
-      session, binding.item, 'aml-model', binding.modelName, binding.workspaceName,
-      async () => !!(await getModel(binding.modelName, binding.workspaceName)), create,
-    );
+    // Register-from-run: MLflow REST so the version records source-run lineage.
     if (runId) {
       try {
-        const version = await forItem(() => createMlflowModelVersion(
-          binding.modelName,
-          { source: modelUri, runId, description },
-          binding.workspaceName,
-        ));
+        const registry = await mlflowRegistry(binding.workspaceName);
+        const version = await createMlObject(
+          session, binding.item, 'aml-model', binding.modelName, registry.name,
+          () => mlflowModelExists(binding.modelName, registry),
+          () => createMlflowModelVersion(binding.modelName, { source: modelUri, runId, description }, registry),
+        );
         return NextResponse.json({ ok: true, model: binding.modelName, version, lineage: { runId: version.runId || runId } });
       } catch (e: any) {
         const taken = nameInUse(e);
@@ -80,13 +77,18 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     }
 
     // Default ARM PUT path (no run lineage captured).
-    const version = await forItem(() => registerModelVersion(binding.modelName, {
-      version: body?.version ? String(body.version) : undefined,
-      modelUri,
-      modelType: modelType as any,
-      description,
-      workspaceName: binding.workspaceName,
-    }));
+    const workspaceName = binding.workspaceName || hubName();
+    const version = await createMlObject(
+      session, binding.item, 'aml-model', binding.modelName, workspaceName,
+      async () => !!(await getModel(binding.modelName, workspaceName)),
+      () => registerModelVersion(binding.modelName, {
+        version: body?.version ? String(body.version) : undefined,
+        modelUri,
+        modelType: modelType as any,
+        description,
+        workspaceName,
+      }),
+    );
     return NextResponse.json({ ok: true, model: binding.modelName, version });
   } catch (e: any) {
     const taken = nameInUse(e);

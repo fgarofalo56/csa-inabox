@@ -4,7 +4,7 @@
  *   body: { name, dataType, dataUri, version?, description?, project? }
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { mlRef, mlWorkItem, nameInUse } from '@/lib/api/ml-object-access';
+import { admitDataUri, mlRef, mlWorkItem, nameInUse } from '@/lib/api/ml-object-access';
 import { createForItem } from '@/lib/api/recorded-object-access';
 import { listDataAssets, createDataAsset, getDataAsset, FoundryError, NotDeployedError } from '@/lib/azure/foundry-client';
 import { withSession } from '@/lib/api/route-toolkit';
@@ -33,6 +33,8 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
       return NextResponse.json({ ok: false, error: 'name, dataType, dataUri required' }, { status: 400 });
     }
     const name = String(body.name);
+    const data = await admitDataUri(session, String(body.dataUri));
+    if (data.denied) return data.denied;
     // A new name is open to everyone; a new version of an asset is for its owner.
     // The open item owns a new asset, and its editors can add versions later.
     const work = await mlWorkItem(req, session);
@@ -41,7 +43,7 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
       async () => !!(await getDataAsset(name, body.project)).container,
       () => createDataAsset(name, {
         dataType: body.dataType,
-        dataUri: body.dataUri,
+        dataUri: data.uri,
         version: body.version,
         description: body.description,
         workspaceName: body.project,

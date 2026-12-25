@@ -15,7 +15,7 @@
  * Azure-native default — no Fabric dependency.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { mlWorkItem, recordMlObject } from '@/lib/api/ml-object-access';
+import { admitDataUri, mlWorkItem, recordMlObject } from '@/lib/api/ml-object-access';
 import {
   submitAutoMlJob,
   automlConfigGate,
@@ -68,9 +68,12 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
     return NextResponse.json({ ok: false, error: 'forecastingSettings.timeColumnName is required for forecasting' }, { status: 400 });
   }
 
+  const training = await admitDataUri(session, String(body.trainingDataUri));
+  if (training.denied) return training.denied;
+
   const input: SubmitAutoMlInput = {
     task,
-    trainingDataUri: String(body.trainingDataUri),
+    trainingDataUri: training.uri,
     targetColumnName: String(body.targetColumnName),
     computeName: String(body.computeName),
     primaryMetric: body.primaryMetric ? String(body.primaryMetric) : undefined,

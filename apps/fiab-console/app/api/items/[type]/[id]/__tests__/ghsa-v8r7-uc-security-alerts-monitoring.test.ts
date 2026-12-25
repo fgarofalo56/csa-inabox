@@ -46,12 +46,13 @@ vi.mock('@/lib/auth/session', () => ({
 
 const guard = vi.hoisted(() => ({ authorizeItemWorkspace: vi.fn(async () => null as any) }));
 vi.mock('@/lib/auth/workspace-guard', () => guard);
+vi.mock('@/lib/auth/item-access', () => ({ resolveItemAccessByOid: vi.fn(async () => null) }));
 
 // `route-toolkit`'s OTHER imports, stubbed so the module graph loads without
 // dragging in the gate registry → loom-search → foundry-client (which calls
 // `armScope()` at module scope and blew up against this file's partial
 // cloud-endpoints mock). Same three stubs `sql-security-scope.test.ts` uses.
-vi.mock('@/lib/auth/feature-gate', () => ({ requireTenantAdmin: vi.fn(), enforceCapability: vi.fn() }));
+vi.mock('@/lib/auth/feature-gate', () => ({ requireTenantAdmin: vi.fn(), enforceCapability: vi.fn(), isTenantAdmin: () => true }));
 vi.mock('@/lib/auth/dlz-gate', () => ({ denyIfNoDlzAccess: vi.fn() }));
 vi.mock('@/lib/gates/registry', () => ({ getGate: vi.fn(), gateStatus: vi.fn() }));
 
@@ -144,7 +145,9 @@ vi.mock('@/lib/api/recorded-object-access', async (orig) => ({ ...(await orig<ob
 const no = () => Response.json({ ok: false, error: 'forbidden' }, { status: 403 });
 vi.mock('@/lib/api/databricks-access', () => ({
   denyWarehouseUse: async (_s: unknown, id: string) => (id === 'wh-default' ? null : no()),
+  usableWarehouse: async (_s: unknown, id = 'wh-default') => (id === 'wh-default' ? { id } : { denied: no() }),
   denyTables: async (_s: unknown, tables: string[]) => (tables.every((t) => t.startsWith('main.')) ? null : no()),
+  readableTables: async (_s: unknown, names: string[]) => new Set(names),
 }));
 vi.mock('@/lib/azure/object-claims', () => ({ withObjectClaim: async (_ref: string, work: () => Promise<unknown>) => ({ busy: false, value: await work() }) }));
 vi.mock('@/lib/azure/created-objects', async (orig) => ({

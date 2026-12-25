@@ -18,27 +18,16 @@
  *   https://learn.microsoft.com/fabric/data-warehouse/clone-table
  *   https://learn.microsoft.com/azure/databricks/delta/clone
  *
- * SECURITY — GHSA-v2g8-gp3r-rg4r. This handler was `POST(req)`: it did not
- * accept `ctx`, so `[id]` was never read, and behind `getSession()` alone it ran
- * `CREATE TABLE <caller target> AS SELECT * FROM <caller source>` on the ONE
- * shared Synapse dedicated pool as the Console UAMI. Paired with
- * `[id]/query` — which reads the result back — that is a complete cross-tenant
- * read primitive on the shared pool, the same materialize-then-read shape the
- * advisory rates as its worst ADX finding.
- *
- * Layer 1 (`guardSynapseItemRequest`) now authorizes the caller against the
- * warehouse item. READ `_lib/synapse-item-scope.ts`'s "WHAT THIS MODULE
- * DELIBERATELY DOES NOT DO" section before treating this as closed: there is no
- * item→schema.table ownership anywhere in the estate, so on this route Layer 1
- * is a FLOOR, not a BOUND — a caller who owns any warehouse item can still name
- * any table in the shared pool. That residual is in the PR ledger.
+ * Access: write access to the warehouse item. `delta-shallow` also needs both
+ * folders to be in a lakehouse the caller can open, and edit for the target.
  */
 
 import { NextRequest } from 'next/server';
 import { apiOk, apiError, apiServerError } from '@/lib/api/respond';
 import { dedicatedTarget, executeQuery } from '@/lib/azure/synapse-sql-client';
 import { getPoolState } from '@/lib/azure/synapse-pool-arm';
-import { databricksConfigGate, listWarehouses, executeStatement } from '@/lib/azure/databricks-client';
+import { usableWarehouse } from '@/lib/api/databricks-access';
+import { databricksConfigGate, executeStatement } from '@/lib/azure/databricks-client';
 import { admitLakePath } from '@/lib/api/dq-access';
 import { cleanTablePath, isKnownContainer } from '@/lib/azure/delta-history';
 import { bracket } from '@/lib/sql/quoting';
@@ -99,9 +88,9 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     }
     let warehouseId: string;
     try {
-      const warehouses = await listWarehouses();
-      const wh = warehouses.find((w) => w.state === 'RUNNING') || warehouses[0];
+      const wh = await usableWarehouse(session);
       if (!wh) return apiError('Databricks has no SQL Warehouse to run the clone. Create one (Compute → SQL Warehouses).', 503, { gated: true, code: 'no_warehouse' });
+      if (wh.denied) return wh.denied;
       warehouseId = wh.id;
     } catch (e) {
       return apiServerError(e, 'Failed to resolve a Databricks warehouse', 'clone_setup_failed');

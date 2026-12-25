@@ -275,7 +275,7 @@ test('every access request is sent as the non-admin with random names; no gap is
   const declared = ACCESS_UNMEASURED.length + 1 + lookups.length + PG_UNMEASURED.length
     + RESOURCE_UNMEASURED.length + SHARED_UNMEASURED.length;
   assert.equal(result.rows.filter((r) => r.declared).length, declared);
-  assert.equal(declared, 400);
+  assert.equal(declared, 409);
   assert.ok(summaryTable(result).includes(`${declared} unmeasured (${declared} of them declared gaps)`));
   assert.equal(accessPath({ route: 'ai-search/indexes', query: { service: 'PROBE' } }, 'n1'), '/api/ai-search/indexes?service=n1');
 });
@@ -527,10 +527,10 @@ test('the shared-service lists are the handlers of the named routes', () => {
   const under = listAccessHandlers().filter((h) => SHARED_ROUTES.includes(h.route));
   // Red when a route is dropped from the list, or a handler has no request and no gap.
   assert.deepEqual(under.map(access).sort(), [...SHARED_REQUESTS, ...SHARED_UNMEASURED].map(access).sort());
-  assert.equal(SHARED_ROUTES.length, 160);
-  assert.equal(new Set(SHARED_ROUTES).size, 160);
-  assert.equal(SHARED_REQUESTS.length, 136);
-  assert.equal(SHARED_UNMEASURED.length, 165);
+  assert.equal(SHARED_ROUTES.length, 170);
+  assert.equal(new Set(SHARED_ROUTES).size, 170);
+  assert.equal(SHARED_REQUESTS.length, 142);
+  assert.equal(SHARED_UNMEASURED.length, 170);
   for (const g of SHARED_UNMEASURED) assert.ok(g.reason, access(g));
 });
 

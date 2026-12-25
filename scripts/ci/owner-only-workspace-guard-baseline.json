@@ -36,7 +36,6 @@
     "apps/fiab-console/lib/azure/feature-store-item.ts": 1,
     "apps/fiab-console/lib/azure/kusto-client.ts": 1,
     "apps/fiab-console/lib/azure/model-binding.ts": 1,
-    "apps/fiab-console/lib/azure/model-serving-item.ts": 1,
     "apps/fiab-console/lib/azure/power-app-binding.ts": 1,
     "apps/fiab-console/lib/azure/search-binding.ts": 1
   }

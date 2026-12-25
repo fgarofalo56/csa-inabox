@@ -19,6 +19,12 @@ vi.mock('@/lib/auth/session', () => ({ getSession: () => sessionValue }));
 
 const auditRows: any[] = [];
 vi.mock('@/lib/azure/cosmos-client', () => ({
+  // No item records an object, and no other request holds one.
+  itemsContainer: async () => ({ items: { query: () => ({ fetchAll: async () => ({ resources: [] }) }) } }),
+  rateLimitsContainer: async () => ({
+    items: { create: async (doc: any) => ({ resource: { ...doc, _etag: 'e' } }) },
+    item: () => ({ delete: async () => undefined }),
+  }),
   auditLogContainer: async () => ({ items: { create: async (doc: any) => { auditRows.push(doc); return { resource: doc }; } } }),
 }));
 const emitted: any[] = [];
@@ -85,6 +91,8 @@ function answer(sql: string): any {
   pgQueries.push(sql);
   assertCatalogColumns(sql);
   if (/version\(\)/i.test(sql)) return { fields: [{ name: 'v' }], rows: [{ v: 'RisingWave 2.1.3 (single-node)' }], rowCount: 1 };
+  // The lookup of a name before a create: it is free.
+  if (/WHERE name =/.test(sql)) return { fields: [{ name: 'name' }], rows: [], rowCount: 0 };
   if (/rw_materialized_views/i.test(sql)) {
     // The client must JOIN rw_schemas to get a schema NAME — the relation only
     // carries schema_id. Refuse to answer a query that does not.

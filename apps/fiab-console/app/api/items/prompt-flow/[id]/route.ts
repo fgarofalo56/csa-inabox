@@ -4,8 +4,7 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { denyMlObject, mlRef, mlWorkItem } from '@/lib/api/ml-object-access';
-import { adoptUnowned } from '@/lib/api/recorded-object-access';
-import { forgetObject } from '@/lib/azure/created-objects';
+import { adoptUnowned, deleteRecorded } from '@/lib/api/recorded-object-access';
 import { getPromptFlow, deletePromptFlow, updatePromptFlow, FoundryError, NotDeployedError } from '@/lib/azure/foundry-client';
 import { loadContentBackedItem, promptFlowFromContent } from '../../_lib/ai-content-fallback';
 import { withSession } from '@/lib/api/route-toolkit';
@@ -81,10 +80,7 @@ export const DELETE = withSession<{ id: string }>(async (req: NextRequest, { ses
   if (!project) return NextResponse.json({ ok: false, error: 'project query param required' }, { status: 400 });
   try {
     const { id } = params;
-    const denied = await denyMlObject(session, 'prompt-flow', id, project);
-    if (denied) return denied;
-    await deletePromptFlow(project, id);
-    await forgetObject(mlRef('prompt-flow', id, project));
-    return NextResponse.json({ ok: true });
+    return await deleteRecorded(mlRef('prompt-flow', id, project), 'prompt flow', id, () => denyMlObject(session, 'prompt-flow', id, project), () => deletePromptFlow(project, id))
+      ?? NextResponse.json({ ok: true });
   } catch (e: any) { return err(e); }
 });

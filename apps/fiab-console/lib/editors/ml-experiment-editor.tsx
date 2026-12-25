@@ -451,6 +451,8 @@ type ViewMode = 'runs' | 'detail' | 'compare' | 'copilot';
 
 function MlExperimentEditorBody({ item, id }: { item: FabricItemType; id: string }) {
   const s = useStyles();
+  // An item page names its experiment in the address; a page opened by name has it as the id.
+  const [experimentName] = useState(() => new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search).get('experiment') || id);
 
   // load state
   const [loading, setLoading] = useState(true);
@@ -491,7 +493,7 @@ function MlExperimentEditorBody({ item, id }: { item: FabricItemType; id: string
   const load = useCallback(async () => {
     setLoading(true); setError(null);
     try {
-      const r = await clientFetch(`/api/items/ml-experiment/${encodeURIComponent(id)}/runs?runViewType=${lifecycle}`);
+      const r = await clientFetch(`/api/items/ml-experiment/${encodeURIComponent(experimentName)}/runs?runViewType=${lifecycle}`);
       const j = await r.json();
       if (!j.ok) { setError(j.error || `HTTP ${r.status}`); setLoading(false); return; }
       if (j.configured === false) { setConfigured(false); setHint(j.hint || null); setRuns([]); setLoading(false); return; }
@@ -502,7 +504,7 @@ function MlExperimentEditorBody({ item, id }: { item: FabricItemType; id: string
       setDetailRunId((prev) => (prev && rows.some((x) => x.runId === prev) ? prev : rows[0]?.runId || null));
     } catch (e: any) { setError(e?.message || String(e)); }
     finally { setLoading(false); }
-  }, [id, lifecycle]);
+  }, [experimentName, lifecycle]);
   useEffect(() => { load(); }, [load]);
 
   // ---- server query (MLflow filter + orderBy) via /api/aml/runs ----
@@ -513,7 +515,7 @@ function MlExperimentEditorBody({ item, id }: { item: FabricItemType; id: string
       try {
         const params = new URLSearchParams({ runViewType: lifecycle });
         if (serverFilter) params.set('filter', serverFilter);
-        const r = await clientFetch(`/api/items/ml-experiment/${encodeURIComponent(id)}/runs?${params.toString()}`);
+        const r = await clientFetch(`/api/items/ml-experiment/${encodeURIComponent(experimentName)}/runs?${params.toString()}`);
         const j = await r.json();
         if (j.ok && j.configured !== false) setRuns(Array.isArray(j.runs) ? j.runs : []);
         else if (j.configured === false) { setConfigured(false); setHint(j.hint || null); }
@@ -540,7 +542,7 @@ function MlExperimentEditorBody({ item, id }: { item: FabricItemType; id: string
       setRuns(Array.isArray(j.runs) ? j.runs : []);
     } catch (e: any) { setError(e?.message || String(e)); }
     finally { setApplying(false); }
-  }, [experiment, id, serverFilter, sortCol, sortDir, lifecycle]);
+  }, [experiment, experimentName, serverFilter, sortCol, sortDir, lifecycle]);
 
   // ---- detail metric history ----
   const selectedRun = useMemo(() => runs.find((r) => r.runId === detailRunId) || null, [runs, detailRunId]);
@@ -688,7 +690,7 @@ function MlExperimentEditorBody({ item, id }: { item: FabricItemType; id: string
               <div style={{ display: 'flex', alignItems: 'baseline', gap: tokens.spacingHorizontalM, flexWrap: 'wrap' }}>
                 <span className={s.sectionHeader}>
                   <BeakerRegular className={s.sectionIcon} aria-hidden />
-                  <Subtitle2>Experiment: {experiment?.name || id}</Subtitle2>
+                  <Subtitle2>Experiment: {experiment?.name || experimentName}</Subtitle2>
                 </span>
                 <Caption1 style={{ color: tokens.colorNeutralForeground3 }}>
                   {experiment?.experimentId ? `id ${experiment.experimentId} · ` : ''}{runs.length} run(s)
@@ -754,8 +756,8 @@ function MlExperimentEditorBody({ item, id }: { item: FabricItemType; id: string
                       icon={<BeakerRegular />}
                       title={lifecycle === 'DELETED_ONLY' ? 'No archived runs' : 'No runs for this experiment'}
                       body={lifecycle === 'DELETED_ONLY'
-                        ? `No deleted/archived runs under "${experiment?.name || id}". Archive or delete a run from the Active view, then switch back here to restore it.`
-                        : `Log a run with mlflow.start_run() + mlflow.log_metric() under "${experiment?.name || id}", then reload to see its runs, metric step charts, params, tags, and artifacts.`}
+                        ? `No deleted/archived runs under "${experiment?.name || experimentName}". Archive or delete a run from the Active view, then switch back here to restore it.`
+                        : `Log a run with mlflow.start_run() + mlflow.log_metric() under "${experiment?.name || experimentName}", then reload to see its runs, metric step charts, params, tags, and artifacts.`}
                     />
                   ) : (
                     <div style={{ overflowX: 'auto' }}>

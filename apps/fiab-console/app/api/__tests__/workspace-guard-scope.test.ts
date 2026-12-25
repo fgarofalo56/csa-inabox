@@ -80,6 +80,10 @@ const MUTATING_GETS = [
  * exempted handler still fails, so the exemption cannot be widened silently.
  */
 const WRITE_SCOPE_EXEMPT = new Map<string, { readCalls: number; reason: string }>([
+  ['app/api/foundry/agents/run/route.ts:POST', {
+    readCalls: 1,
+    reason: "Asks an agent. It reads the shared memory of the workspace, and what it saves is private to the caller (scope 'agent-user').",
+  }],
   [
     'app/api/thread/kql-query-to-dashboard-tile/route.ts:POST',
     {

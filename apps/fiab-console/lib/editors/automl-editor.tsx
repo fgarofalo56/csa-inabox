@@ -211,6 +211,7 @@ export function AutoMlEditor({ item, id }: { item: FabricItemType; id: string })
   // ---- Submit + runs state ----
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [cancelError, setCancelError] = useState<string | null>(null);
   const [submitOk, setSubmitOk] = useState<string | null>(null);
   const [jobs, setJobs] = useState<AutoMlJobLite[]>([]);
   const [jobsLoading, setJobsLoading] = useState(false);
@@ -405,11 +406,14 @@ export function AutoMlEditor({ item, id }: { item: FabricItemType; id: string })
 
   const cancelJob = useCallback(async (name: string) => {
     setCancelingName(name);
+    setCancelError(null);
     try {
       const r = await clientFetch(`/api/items/automl/jobs/${encodeURIComponent(name)}`, { method: 'DELETE' });
       const j = await r.json();
       if (j.ok) setTimeout(loadJobs, 1200);
-      else setSubmitError(refusalText(j, r.status));
+      else setCancelError(refusalText(j, r.status));
+    } catch (e: any) {
+      setCancelError(e?.message || String(e));
     } finally {
       setCancelingName(null);
     }
@@ -720,6 +724,9 @@ export function AutoMlEditor({ item, id }: { item: FabricItemType; id: string })
 
         {tab === 'runs' && (
           <div className={styles.card}>
+            {cancelError && (
+              <MessageBar intent="error"><MessageBarBody><MessageBarTitle>The job was not canceled</MessageBarTitle>{cancelError}</MessageBarBody></MessageBar>
+            )}
             <div className={styles.runsToolbar}>
               <Subtitle2>AutoML runs</Subtitle2>
               {jobs.length > 0 && (

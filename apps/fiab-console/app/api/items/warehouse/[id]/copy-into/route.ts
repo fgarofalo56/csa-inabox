@@ -14,18 +14,8 @@
  * `COPY INTO` data-ingestion statement.
  *   https://learn.microsoft.com/sql/t-sql/statements/copy-into-transact-sql?view=azure-sqldw-latest
  *
- * SECURITY — GHSA-v2g8-gp3r-rg4r. Both handlers ran under `withSession`, which
- * resolves a session and authorizes nobody against `[id]` — the id was not read
- * at all. POST then wrote rows into a CALLER-NAMED `targetSchema.targetTable` in
- * the ONE shared Synapse dedicated pool, as the Console UAMI.
- *
- * Layer 1 now authorizes the caller against the warehouse item: WRITE-scoped on
- * POST (it loads data), read-scoped on the GET source picker. Per
- * `_lib/synapse-item-scope.ts` the shared pool has no item→table ownership, so
- * the target table is still caller-named — a FLOOR, not a BOUND. The SOURCE side
- * was already bounded to the deployment lake by `isKnownContainer`, but the PATH
- * within it stays caller-chosen; that residual is in the ledger alongside the
- * eventhouse continuous-export one it matches.
+ * Access: write access to the warehouse item to load, read access to list the
+ * folders of the source.
  */
 
 import { trimSlashes } from '@/lib/util/trim';

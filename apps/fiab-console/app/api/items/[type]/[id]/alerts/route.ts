@@ -34,10 +34,10 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { withSession } from '@/lib/api/route-toolkit';
-import { adoptUnowned, createForItem, denyUnlessOwnOrScale } from '@/lib/api/recorded-object-access';
+import { adoptUnowned, createForItem, deleteRecorded, denyUnlessOwnOrScale } from '@/lib/api/recorded-object-access';
 import { withReadableQueries } from '@/lib/api/alert-queries';
 import { denyWarehouseUse } from '@/lib/api/databricks-access';
-import { forgetObject, NameInUseError, objectRef, recordCreatedObject } from '@/lib/azure/created-objects';
+import { NameInUseError, objectRef, recordCreatedObject } from '@/lib/azure/created-objects';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import { guardSynapseItemRequest, UNSAVED_ITEM_ID } from '../../../_lib/synapse-item-scope';
 import { isGovCloud } from '@/lib/azure/cloud-endpoints';
@@ -189,6 +189,7 @@ async function authorizeAlertsRequest(
     itemId: id,
     itemType: type,
     notFound: ITEM_UNREACHABLE,
+    itemGrants: true,
     ...(opts.read ? { allowReadRoles: true } : {}),
   });
   if (guard.res) return { ok: false, res: guard.res };
@@ -448,13 +449,12 @@ export const DELETE = withSession<{ type: string; id: string }>(async (req: Next
   if (!auth.ok) return auth.res;
   const alertId = req.nextUrl.searchParams.get('alertId');
   if (!alertId) return NextResponse.json({ ok: false, error: 'alertId required' }, { status: 400 });
-  const denied = await denyUnlessOwnOrScale(session, alertRef(alertId), 'alert', alertId); if (denied) return denied;
+  const remove = (run: () => Promise<unknown>) => deleteRecorded(alertRef(alertId), 'alert', alertId, () => denyUnlessOwnOrScale(session, alertRef(alertId), 'alert', alertId), run);
 
   if (isGovCloud()) {
     try {
-      await deleteScheduledQueryRule(alertId); // alertId is the rule name on the Gov path
-      await forgetObject(alertRef(alertId));
-      return NextResponse.json({ ok: true, backend: 'azure-monitor', deleted: alertId });
+      // alertId is the rule name on the Gov path
+      return await remove(() => deleteScheduledQueryRule(alertId)) ?? NextResponse.json({ ok: true, backend: 'azure-monitor', deleted: alertId });
     } catch (e) {
       return monitorGate(e, monitorGateBodies) || NextResponse.json({ ok: false, error: (e as Error)?.message || String(e) }, { status: monitorStatus(e) });
     }
@@ -463,9 +463,7 @@ export const DELETE = withSession<{ type: string; id: string }>(async (req: Next
   const gate = databricksConfigGate();
   if (gate) return NextResponse.json({ ok: false, gated: true, error: `Set ${gate.missing}.` }, { status: 200 });
   try {
-    await trashDbxAlert(alertId);
-    await forgetObject(alertRef(alertId));
-    return NextResponse.json({ ok: true, backend: 'databricks', deleted: alertId });
+    return await remove(() => trashDbxAlert(alertId)) ?? NextResponse.json({ ok: true, backend: 'databricks', deleted: alertId });
   } catch (e) {
     return NextResponse.json({ ok: false, error: (e as Error)?.message || String(e) }, { status: 502 });
   }

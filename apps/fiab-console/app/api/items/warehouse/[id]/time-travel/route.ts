@@ -21,7 +21,8 @@
 
 import { NextRequest } from 'next/server';
 import { apiOk, apiError, apiServerError } from '@/lib/api/respond';
-import { databricksConfigGate, listWarehouses, executeStatement } from '@/lib/azure/databricks-client';
+import { usableWarehouse } from '@/lib/api/databricks-access';
+import { databricksConfigGate, executeStatement } from '@/lib/azure/databricks-client';
 import { admitLakePath } from '@/lib/api/dq-access';
 import { listDeltaVersions, cleanTablePath, isKnownContainer } from '@/lib/azure/delta-history';
 import { escapeSparkSqlLiteral } from '@/lib/sql/quoting';
@@ -88,9 +89,9 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
 
   let warehouseId: string;
   try {
-    const warehouses = await listWarehouses();
-    const wh = warehouses.find((w) => w.state === 'RUNNING') || warehouses[0];
+    const wh = await usableWarehouse(session);
     if (!wh) return apiError('Databricks has no SQL Warehouse to run the time-travel query. Create one (Compute → SQL Warehouses).', 503, { gated: true, code: 'no_warehouse' });
+    if (wh.denied) return wh.denied;
     warehouseId = wh.id;
   } catch (e) {
     return apiServerError(e, 'Failed to resolve a Databricks warehouse', 'setup_failed');

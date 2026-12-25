@@ -28,6 +28,7 @@ const h = vi.hoisted(() => {
   return {
     oid: 'user', dlz: false, tokens: 0,
     settings: {} as Record<string, object[]>,
+    grants: {} as Record<string, 'read' | 'write'>,
     items: {} as Record<string, { canWrite?: boolean; state: Record<string, any> }>,
     reply: undefined as undefined | ((method: string, path: string, body: any) => object | undefined),
   };
@@ -43,9 +44,13 @@ const doc = (key: string) => {
   const [itemType, id] = key.split('/');
   return { id, itemType, workspaceId: 'ws', displayName: id, state: structuredClone(h.items[key].state) };
 };
-/** `user` holds every item, `viewer` may read them, `admin` may edit them, nobody else can open one. */
+/**
+ * `user` holds every item, `viewer` may read them, `admin` may edit them. `guest` has no role in the
+ * workspace, only the grant on an item that `h.grants` names. Nobody else can open one.
+ */
 const accessOf = (oid: string, key: string) => {
   const it = h.items[key];
+  if (it && oid === 'guest' && h.grants[key]) return { item: doc(key), role: 'x', via: 'item-acl', canWrite: h.grants[key] === 'write' };
   if (!it || !['user', 'viewer', 'admin'].includes(oid)) return null;
   return { item: doc(key), role: 'x', via: oid === 'admin' ? 'tenant-admin' : 'workspace-acl', canWrite: oid === 'admin' || (oid === 'user' && it.canWrite !== false) };
 };
@@ -129,11 +134,17 @@ vi.mock('@/lib/azure/cosmos-client', async (orig) => ({
 }));
 
 let sent: string[] = [];
+let pgSql: string[] = [];
+let pgRows: (sql: string) => object[] = () => [];
 /** The SQL drivers: a statement counts as something sent. */
 vi.mock('pg', () => ({ Client: class {
   connect = async () => undefined;
   end = async () => undefined;
-  query = async () => { sent.push('POST pg'); return { fields: [], rows: [], rowCount: 0, command: 'X' }; };
+  query = async (sql: string) => {
+    sent.push('POST pg'); pgSql.push(sql);
+    const rows = pgRows(sql);
+    return { fields: Object.keys(rows[0] ?? {}).map((name) => ({ name })), rows, rowCount: rows.length, command: 'X' };
+  };
 } }));
 vi.mock('@/lib/azure/synapse-sql-client', async (orig) => ({
   ...(await orig<object>()),
@@ -163,10 +174,10 @@ const changes = () => sent.filter((s) => !s.startsWith('GET'));
 
 beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock);
-  h.reply = undefined; sent = []; bodies = []; historyPaths = []; claims.clear();
+  h.reply = undefined; pgSql = []; pgRows = () => []; sent = []; bodies = []; historyPaths = []; claims.clear();
   Object.assign(h, { oid: 'user', dlz: false, tokens: 0 });
   h.items = { 'report/r1': { state: {} } };
-  h.settings = {};
+  h.settings = {}; h.grants = {};
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
@@ -174,7 +185,7 @@ interface Call { mod: () => Promise<Record<string, any>>; verb: string; query?: 
 async function run(c: Call): Promise<Response> {
   const mod = await c.mod(); // some modules list the Spark pools when they load
   await new Promise((r) => { setTimeout(r, 0); });
-  sent = []; bodies = []; h.tokens = 0;
+  sent = []; bodies = []; pgSql = []; h.tokens = 0;
   const req = new NextRequest(`https://loom.test/api/x?${c.query ?? ''}`, {
     method: c.verb, headers: { 'content-type': 'application/json', ...(c.item ? { 'x-loom-item': c.item } : {}) },
     body: c.verb === 'GET' || c.verb === 'DELETE' ? undefined : JSON.stringify(c.body ?? {}),
@@ -189,11 +200,14 @@ async function denied(c: Call, status = 403) {
   if (status === 403) expect(String(b.reason ?? b.error).length).toBeGreaterThan(30);
   return b;
 }
-/** Past the check: the service was called. */
-async function works(c: Call) {
+/** The operation succeeded: a 2xx answer that does not say otherwise, after a call to the service. */
+async function works(c: Call, sends: 'change' | 'lookup' = c.verb === 'GET' ? 'lookup' : 'change') {
   const r = await run(c);
-  expect({ status: r.status, b: r.status === 403 ? await r.clone().json() : '' }).toEqual({ status: r.status, b: '' });
-  expect(sent.length).toBeGreaterThan(0);
+  const text = await r.clone().text();
+  const failed = r.status < 200 || r.status > 299 || /"ok":false/.test(text);
+  expect({ status: r.status, failed: failed && text }).toEqual({ status: r.status, failed: false });
+  // A lookup alone is not the operation of a change.
+  expect((sends === 'lookup' ? sent : changes()).length).toBeGreaterThan(0);
   return r;
 }
 const as = (oid: string, dlz = false) => { h.oid = oid; h.dlz = dlz; };
@@ -202,6 +216,13 @@ const as = (oid: string, dlz = false) => { h.oid = oid; h.dlz = dlz; };
 const ML = 'ml-experiment/exp';
 const own = (key: string, ...refs: string[]) => { h.items[key] = { state: { ...h.items[key]?.state, sharedObjectsCreated: refs } }; };
 const records = (key: string): string[] => h.items[key].state.sharedObjectsCreated ?? [];
+/** Databricks: a shared warehouse, statements that succeed, and an object for every lookup. */
+const databricks = (_m: string, p: string): object | undefined => {
+  if (/sql\/warehouses$/.test(p)) return { warehouses: [{ id: 'w', name: 'loom-default', state: 'RUNNING' }] };
+  if (/sql\/statements/.test(p)) return { statement_id: 's1', status: { state: 'SUCCEEDED' }, manifest: { schema: { columns: [{ name: 'n' }] } }, result: { data_array: [['1']] } };
+  if (/unity-catalog\/tables\//.test(p)) return { table_id: 't1' };
+  return undefined;
+};
 const missing = () => Response.json({ error: { message: 'none' } }, { status: 404 });
 
 /** `mine` can be edited, `shared` only read; every other folder has no lakehouse. */
@@ -219,6 +240,14 @@ async function lakehouses() {
 const lakeFolder = (id: string) => `lakehouses/ws/${id}/Tables/t`;
 
 describe('settings of the deployment need a tenant admin', () => {
+  beforeEach(() => {
+    h.reply = (_m, p) => {
+      if (p.endsWith('/generatevpnprofile')) return Response.json('https://files.example/profile.zip');
+      return p.endsWith('/virtualNetworkGateways')
+        ? { value: [{ id: '/subscriptions/s/resourceGroups/rg/providers/Microsoft.Network/virtualNetworkGateways/g', name: 'g', properties: { gatewayType: 'Vpn', provisioningState: 'Succeeded', vpnClientConfiguration: {} } }] }
+        : undefined;
+    };
+  });
   const CALLS: [string, Call][] = [
     ['VPN profile', { mod: () => import('@/app/api/network/vpn-profile/route'), verb: 'POST' }],
     ['share provider create', { mod: () => import('@/app/api/marketplace/sharing/providers/route'), verb: 'POST', body: { name: 'p', recipient_profile_str: '{}' } }],
@@ -232,8 +261,7 @@ describe('settings of the deployment need a tenant admin', () => {
       expect((await denied({ ...c, item: ML })).code).toBe('admin_only');
     }
     as('admin');
-    expect((await run(c)).status).not.toBe(403);
-    expect(sent.length).toBeGreaterThan(0);
+    await works(c);
     as('');
     await denied(c, 401);
   });
@@ -250,12 +278,19 @@ describe('machine learning and AI objects', () => {
   ];
   beforeEach(() => { h.items[ML] = { state: {} }; });
 
+  /** The name is free, and the run to clone or register from exists. */
+  const fresh = (m: string, p: string, body: any): object | undefined => {
+    if (/runs\/(get|create)$/.test(p)) return { run: { info: { run_id: 'run2', experiment_id: '1' }, data: { params: [], metrics: [], tags: body?.tags ?? [] } } };
+    return m === 'GET' && /(models|environments|agents|assistants)\/[^/]+$/.test(p) ? missing() : undefined;
+  };
+
   it.each(NEW)('new %s: an editor of the open item, or the Scale role', async (_n, c) => {
     // Breaking inputs: an item of any type counts; read access counts.
     await denied(c);
     await denied({ ...c, item: 'report/r1' });
     as('viewer');
     await denied({ ...c, item: ML });
+    h.reply = fresh;
     as('user');
     await works({ ...c, item: ML });
     as('other', true);
@@ -312,7 +347,7 @@ describe('machine learning and AI objects', () => {
     expect((await run({ ...flow, item: ML })).status).toBe(200);
     expect(records(ML)).toEqual(['prompt-flow:proj/f9']);
 
-    const asset: Call = { mod: () => import('@/app/api/items/dataset/route'), verb: 'POST', body: { name: 'Sales', dataType: 'uri_folder', dataUri: 'abfss://bronze@lake.dfs.core.windows.net/x', project: 'proj' } };
+    const asset: Call = { mod: () => import('@/app/api/items/dataset/route'), verb: 'POST', body: { name: 'Sales', dataType: 'uri_folder', dataUri: 'azureml://datastores/d/paths/x', project: 'proj' } };
     as('other');
     expect((await run(asset)).status).toBe(200);
     as('user');
@@ -337,6 +372,138 @@ describe('machine learning and AI objects', () => {
     expect(changes().length).toBeGreaterThan(0);
   });
 
+  it('an object in a workspace that does not exist gets no owner', async () => {
+    // Breaking input: take a 404 of the create for an answer.
+    h.items['ml-model/mm'] = { state: { modelName: 'Churn', workspaceName: 'gone' } };
+    const calls: Call[] = [
+      { mod: () => import('@/app/api/items/ml-model/[id]/register/route'), verb: 'POST', params: { id: 'mm' }, body: { modelUri: 'azureml://jobs/r/outputs/x' } },
+      { mod: () => import('@/app/api/items/dataset/route'), verb: 'POST', item: ML, body: { name: 'Sales', dataType: 'uri_folder', dataUri: 'azureml://datastores/d/paths/x', project: 'gone' } },
+    ];
+    h.reply = () => missing();
+    for (const c of calls) expect((await run(c)).status).toBe(404);
+    expect(changes().length).toBeGreaterThan(0);
+    expect([...records('ml-model/mm'), ...records(ML)]).toEqual([]);
+  });
+
+  it('data in the lake: from a lakehouse the caller can open, at the address that was checked', async () => {
+    await lakehouses();
+    const at = (path: string) => `abfss://bronze@lake.dfs.core.windows.net/${path}`;
+    const asset = (dataUri: string): Call => ({ mod: () => import('@/app/api/items/dataset/route'), verb: 'POST', item: ML, body: { name: 'Sales', dataType: 'uri_folder', dataUri, project: 'proj' } });
+    const train = (trainingDataUri: string): Call => ({ ...NEW[0][1], item: ML, body: { ...(NEW[0][1].body as object), trainingDataUri } });
+    const sentUri = () => JSON.stringify(bodies.filter(Boolean));
+    for (const make of [asset, train]) {
+      h.reply = (m) => (m === 'GET' ? missing() : { name: 'x', properties: {} });
+      for (const uri of [at('hr/pay'), 'https://lake.dfs.core.windows.net/bronze/hr/pay']) await denied(make(uri));
+      await denied(make('https://other.blob.core.windows.net/c/x'), 400);
+      // Breaking input: send the address of the request. The check reads `//` as one separator.
+      await works(make(at(lakeFolder('shared')).replace('/Tables/', '//Tables/')));
+      expect(sentUri()).toContain(at(lakeFolder('shared')));
+      expect(sentUri()).not.toContain('//Tables');
+      await works(make('azureml:d:1'));
+    }
+  });
+
+  it('a job runs without an identity, whatever the request says', async () => {
+    // Breaking input: copy the properties of the request into the job.
+    const identity = { identityType: 'Managed', clientId: 'c' };
+    h.reply = fresh;
+    for (const c of [NEW[0][1], NEW[1][1]]) {
+      await works({ ...c, item: ML, body: { ...(c.body as object), identity, properties: { identity } } });
+      expect(JSON.stringify(bodies.filter(Boolean))).not.toMatch(/identity/i);
+    }
+  });
+
+  it('the files of a run and a prompt flow: readers of the item that made them, or the Scale role', async () => {
+    const READS: [string, Call][] = [
+      ['aml-job:j1', { mod: () => import('@/app/api/aml/runs/[runId]/artifacts/route'), verb: 'GET', params: { runId: 'j1' } }],
+      ['aml-job:j1', { mod: () => import('@/app/api/aml/runs/[runId]/artifact/route'), verb: 'GET', params: { runId: 'j1' }, query: 'path=m.txt' }],
+      ['prompt-flow:proj/f1', { mod: () => import('@/app/api/items/prompt-flow/[id]/run/route'), verb: 'POST', params: { id: 'f1' }, body: { project: 'proj', inputs: {} } }],
+    ];
+    h.reply = (_m, p) => (/runs\/get$/.test(p) ? { run: { info: { run_id: 'j1', artifact_uri: 'azureml://x' }, data: {} } } : undefined);
+    for (const [ref, c] of READS) {
+      own(ML);
+      // Breaking input: accept the item that is open.
+      await denied({ ...c, item: ML });
+      own(ML, ref);
+      as('other');
+      await denied(c);
+      as('viewer');
+      expect((await run(c)).status).not.toBe(403);
+      expect(sent.length).toBeGreaterThan(0);
+      own(ML);
+      as('other', true);
+      expect((await run(c)).status).not.toBe(403);
+      as('user');
+    }
+    // The flow of the same id in another project is another flow.
+    own(ML, 'prompt-flow:proj/f1');
+    await denied({ ...READS[2][1], body: { project: 'proj2', inputs: {} } });
+  });
+
+  it('a new flow says when no item owns it', async () => {
+    const flow: Call = { mod: () => import('@/app/api/items/prompt-flow/route'), verb: 'POST', body: { project: 'proj', flowName: 'f', flowDefinition: {} } };
+    h.reply = () => ({ flowId: 'f9', properties: {} });
+    expect((await (await run({ ...flow, item: ML })).json()).warning).toBeUndefined();
+    expect((await (await run(flow)).json()).warning).toMatch(/without an item/);
+    h.reply = () => ({ properties: {} });
+    expect((await (await run({ ...flow, item: ML })).json()).warning).toMatch(/could not record/);
+  });
+
+  it('shared agent memory: a role in the workspace that the request names', async () => {
+    const ask = (workspaceId?: string): Call => ({ mod: () => import('@/app/api/foundry/agents/run/route'), verb: 'POST', body: { agent: 'helper', question: 'q', workspaceId } });
+    as('other');
+    await denied(ask('ws'), 404);
+    await run(ask());
+    expect(sent.length).toBeGreaterThan(0);
+    as('viewer');
+    await run(ask('ws'));
+    expect(sent.length).toBeGreaterThan(0);
+  });
+
+  it('the data science home page names the item of a run to people who can open it', async () => {
+    h.reply = (_m, p) => (/\/jobs$/.test(p) ? { value: [{ name: 'j1', properties: {} }, { name: 'j2', properties: {} }] } : undefined);
+    own(ML, 'aml-job:j1');
+    const home: Call = { mod: () => import('@/app/api/items/data-science/home/route'), verb: 'GET' };
+    for (const [oid, ids] of [['viewer', ['exp', undefined]], ['other', [undefined, undefined]]] as const) {
+      as(oid);
+      expect((await (await run(home)).json()).experiments.map((x: any) => x.itemId)).toEqual(ids);
+    }
+  });
+
+  it.each([NEW[2], NEW[3], NEW[4]])('two requests for one name do not overlap: %s', async (name, c) => {
+    // Breaking input: skip the claim for the Scale role outside an item.
+    h.reply = fresh;
+    const ref = { 'model from a run': 'aml-model:aml1/churn', agent: 'foundry-agent:helper', environment: 'aml-env:env1' }[name]!;
+    const { withObjectClaim } = await import('@/lib/azure/object-claims');
+    as('other', true);
+    const busy = await withObjectClaim(ref, () => run(c));
+    expect({ status: (busy as { value: Response }).value.status, changes: changes() }).toEqual({ status: 409, changes: [] });
+    await works(c);
+  });
+
+  it('two jobs sent in the same millisecond have different names', async () => {
+    // Breaking input: a name from the clock alone.
+    vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000);
+    const jobs = async (c: Call, item: string) => {
+      await works({ ...c, item });
+      return sent.find((x) => /^PUT .*\/jobs\//.test(x))!;
+    };
+    expect(await jobs(NEW[1][1], ML)).not.toBe(await jobs(NEW[1][1], ML));
+    // A scoring job, whose name is also its output folder.
+    h.reply = (_m, p) => (p.endsWith('/workspaceblobstore') ? { properties: { accountName: 'sa', containerName: 'c' } } : undefined);
+    const { submitAmlSparkCell } = await import('@/lib/azure/aml-spark-client');
+    const [a, b] = [await submitAmlSparkCell('1', 'predict'), await submitAmlSparkCell('1', 'predict')];
+    expect(a.jobName).not.toBe(b.jobName);
+    expect(a.resultBlobPath).not.toBe(b.resultBlobPath);
+    vi.mocked(Date.now).mockRestore();
+  });
+
+  it('a flow whose answer has only an id is recorded too', async () => {
+    h.reply = () => ({ id: 'f8', name: 'n' });
+    await works({ mod: () => import('@/app/api/items/prompt-flow/route'), verb: 'POST', item: ML, body: { project: 'proj', flowName: 'f', flowDefinition: {} } });
+    expect(records(ML)).toEqual(['prompt-flow:proj/f8']);
+  });
+
   it('a flow no item owns goes to the item from which the Scale role saves it', async () => {
     as('user', true);
     await works({ ...CHANGE[5][2], item: ML });
@@ -359,10 +526,10 @@ describe('registered models of a model item', () => {
     h.reply = (m) => (m === 'GET' ? missing() : undefined);
     await works(REG);
     expect(records('ml-model/mm')).toEqual(['aml-model:aml1/Churn']);
-    h.reply = undefined;
+    h.reply = (_m, p) => (p.endsWith('/transition-stage') ? { model_version: { name: 'Churn', version: '1', current_stage: 'Production' } } : undefined);
     await works(REG);
-    expect((await run(STAGE)).status).not.toBe(403);
-    expect(sent.length).toBeGreaterThan(0);
+    await works(STAGE);
+    expect(sent.some((x) => x.endsWith('/model-versions/transition-stage'))).toBe(true);
     // The same name in another workspace is another model.
     h.items['ml-model/mm'].state.workspaceName = 'aml2';
     await denied(STAGE);
@@ -374,17 +541,85 @@ describe('registered models of a model item', () => {
     expect((await run(BIND)).status).toBe(200);
     expect(records('ml-model/mm')).toEqual(['aml-model:aml1/Churn']);
   });
+  it('a workspace name is a plain name, in the request and in the item', async () => {
+    as('user', true);
+    // Breaking input: use the name as it is in the address of the service.
+    for (const workspaceName of ['x/../hub', '..', 'a?b', 'a b']) {
+      h.items['ml-model/mm'].state = { modelName: 'Churn', workspaceName: 'aml1' };
+      await denied({ ...BIND, body: { modelName: 'Churn', workspaceName } }, 400);
+      h.items['ml-model/mm'].state = { modelName: 'Churn', workspaceName };
+      await denied(REG, 412); // the item counts as not bound
+      expect(records('ml-model/mm')).toEqual([]);
+    }
+  });
+  it('a bind says when the model could not be recorded', async () => {
+    as('user', true);
+    const { withObjectClaim } = await import('@/lib/azure/object-claims');
+    const busy = await withObjectClaim('aml-model:aml1/Churn', () => run(BIND)) as { value: Response };
+    expect((await busy.value.json()).warning).toMatch(/could not record/);
+    expect((await (await run(BIND)).json()).warning).toBeUndefined();
+  });
+  it('the lookup, the owner and the write are in one registry', async () => {
+    // Breaking inputs: look up in the default workspace and write to another; name the owner after the item's workspace.
+    h.items['ml-model/mm'].state = { modelName: 'Churn' };
+    vi.stubEnv('LOOM_FOUNDRY_HUB_NAME', 'hub9');
+    const workspaces = () => new Set(sent.map((x) => /\/workspaces\/([^/]+)\/models/.exec(x)?.[1]).filter(Boolean));
+    h.reply = (m, p) => (m === 'GET' && p.includes('/models/') ? missing() : undefined);
+    await works(REG);
+    expect(workspaces().size).toBe(1);
+    expect(records('ml-model/mm')).toEqual([`aml-model:${[...workspaces()][0]}/Churn`]);
+    const FROM_RUN: Call = { mod: () => import('@/app/api/items/ml-experiment/[id]/register/route'), verb: 'POST', params: { id: 'run1' }, body: { modelName: 'churn' }, item: ML };
+    h.items[ML] = { state: {} };
+    await works(FROM_RUN);
+    expect(records(ML)).toEqual([`aml-model:${[...workspaces()][0]}/churn`]);
+    expect(workspaces().size).toBe(1);
+  });
+  it('a model from a run and a stage use the registry that MLflow reaches', async () => {
+    // Breaking input: check the workspace of the item while a fixed tracking address points elsewhere.
+    vi.stubEnv('LOOM_MLFLOW_TRACKING_URI', 'https://eastus2.api.azureml.ms/mlflow/v1.0/subscriptions/s/resourceGroups/rg/providers/Microsoft.MachineLearningServices/workspaces/Tracked');
+    const FROM_RUN = { ...REG, body: { ...(REG.body as object), runId: 'r1' } };
+    const mlflow = (exists: boolean) => (_m: string, p: string): object | undefined => {
+      if (p.endsWith('/registered-models/get')) return exists ? { registered_model: { name: 'Churn' } } : missing();
+      return /model-versions\/(create|transition-stage)$/.test(p) ? { model_version: { name: 'Churn', version: '1' } } : p.endsWith('/registered-models/create') ? {} : undefined;
+    };
+    h.reply = mlflow(true);
+    own('ml-model/mm', 'aml-model:aml1/Churn');
+    const taken = await run(FROM_RUN);
+    expect({ status: taken.status, changes: changes() }).toEqual({ status: 409, changes: [] });
+    await denied(STAGE);
+    own('ml-model/mm');
+    h.reply = mlflow(false);
+    await works(FROM_RUN);
+    expect(records('ml-model/mm')).toEqual(['aml-model:tracked/Churn']);
+    h.reply = mlflow(true);
+    await works(STAGE);
+    expect(changes().every((x) => x.includes('/workspaces/Tracked/'))).toBe(true);
+  });
+  it('someone with a grant on the item itself', async () => {
+    // Breaking inputs: open the item for the owner of its workspace only; accept a read grant for a change.
+    const READS: Call[] = [{ ...BIND, verb: 'GET' }, { ...STAGE, verb: 'GET' }, { ...REG, mod: () => import('@/app/api/items/ml-model/[id]/route'), verb: 'GET' }];
+    own('ml-model/mm', 'aml-model:aml1/Churn');
+    h.reply = (m, p) => (p.endsWith('/transition-stage') ? { model_version: { name: 'Churn', version: '1' } } : m === 'GET' && /\/models\/Churn$/.test(p) ? { name: 'Churn', properties: {} } : undefined);
+    as('guest');
+    for (const c of [...READS, REG, STAGE, BIND]) expect((await run(c)).status).toBe(404);
+    h.grants['ml-model/mm'] = 'read';
+    for (const c of READS) expect((await run(c)).status).toBe(200);
+    for (const c of [REG, STAGE, BIND]) expect((await denied(c)).code).toBe('read_only');
+    h.grants['ml-model/mm'] = 'write';
+    for (const c of [REG, STAGE, BIND]) expect((await run(c)).status).toBe(200);
+  });
 });
 
 describe('scoring with a model', () => {
   const PREDICT: Call = {
     mod: () => import('@/app/api/items/ml-model/[id]/predict/route'), verb: 'POST', params: { id: 'mm' },
-    body: { version: '1', inputRef: 'abfss://bronze@lake.dfs.core.windows.net/in', outputRef: 'abfss://bronze@lake.dfs.core.windows.net/out', features: [{ feature: 'a' }] },
+    body: { version: '1', inputRef: `abfss://bronze@lake.dfs.core.windows.net/${lakeFolder('shared')}`, outputRef: `abfss://bronze@lake.dfs.core.windows.net/${lakeFolder('mine')}`, features: [{ feature: 'a' }] },
   };
   const status = (runId: string): Call => ({ mod: () => import('@/app/api/items/ml-model/[id]/predict/status/route'), verb: 'GET', params: { id: 'mm' }, query: `runId=${encodeURIComponent(runId)}` });
   const mine = async (oid: string) => (await import('@/lib/api/synapse-access')).ownSparkSessionName({ claims: { oid } } as any);
   let session = 'loom-other';
-  beforeEach(() => {
+  beforeEach(async () => {
+    await lakehouses();
     h.items['ml-model/mm'] = { state: { modelName: 'Churn', predictSparkSession: { pool: 'spark1', id: 7, kind: 'pyspark' } } };
     h.reply = (m, p) => {
       if (/\/sessions\/7$/.test(p)) return { id: 7, state: 'idle', name: session };
@@ -400,7 +635,27 @@ describe('scoring with a model', () => {
     // Breaking input: always start a new one.
     session = `${await mine('user')}x`;
     h.items['ml-model/mm'].state.predictSparkSession = { pool: 'spark1', id: 7, kind: 'pyspark' };
-    expect((await (await works(PREDICT)).json()).runId).toBe('synapse-spark:spark1:7');
+    // It waits for the status route to start the statement.
+    expect((await (await works(PREDICT, 'lookup')).json()).runId).toBe('synapse-spark:spark1:7');
+  });
+  it('reads a lakehouse the caller can open, and writes one they can edit', async () => {
+    const at = (id: string) => `abfss://bronze@lake.dfs.core.windows.net/${lakeFolder(id)}`;
+    const score = (body: object): Call => ({ ...PREDICT, body: { ...(PREDICT.body as object), ...body } });
+    // Breaking inputs: check one of the two; read access for the output.
+    for (const body of [
+      { inputRef: 'abfss://bronze@lake.dfs.core.windows.net/hr/pay' }, { outputRef: 'abfss://bronze@lake.dfs.core.windows.net/hr/pay' },
+      { outputRef: at('shared') }, { inputMode: 'table', inputRef: 'hr.pay' }, { outputMode: 'table', outputRef: 'hr.pay' },
+    ]) {
+      await denied(score(body));
+      expect(h.items['ml-model/mm'].state.predictRuns).toBeUndefined();
+    }
+    // Breaking input: run with the address of the request. The check reads `//` as one separator.
+    await works(score({ inputRef: at('mine').replace('/Tables/', '//Tables/') }), 'lookup');
+    const code = JSON.stringify(h.items['ml-model/mm'].state.predictRuns);
+    expect(code).toContain(at('mine'));
+    expect(code).not.toContain('//Tables');
+    as('admin');
+    await works(score({ inputMode: 'table', inputRef: 'hr.pay' }), 'lookup');
   });
   it('the status of a run needs its session, or the job of the item', async () => {
     session = 'loom-other';
@@ -411,6 +666,10 @@ describe('scoring with a model', () => {
     await denied(status('aml:j9'));
     own('ml-model/mm', 'aml-job:j9');
     await works(status('aml:j9'));
+    // Readers of the item see the status, as they see the history.
+    as('viewer');
+    await works(status('aml:j9'));
+    await denied(status('aml:j9/../j8'), 400);
   });
 });
 
@@ -428,7 +687,8 @@ describe('data quality and record matching use data of an item the caller can op
   beforeEach(() => {
     h.items['databricks-notebook/nb'] = { state: {} };
     h.items['kql-database/kdb'] = { state: { databaseName: 'sales' } };
-    for (const oid of ['user', 'viewer', 'other', 'admin']) {
+    h.reply = databricks;
+    for (const oid of ['user', 'viewer', 'other', 'admin', 'guest']) {
       h.settings[`dq-rules:${oid}`] = [{ id: 'r1', name: 'n', check: 'not-null', scope: 'column:t.email', enabled: true }];
       h.settings[`mdm-models:${oid}`] = [MODEL];
     }
@@ -511,25 +771,110 @@ describe('data quality and record matching use data of an item the caller can op
     const refused = await run(run1({ backend: 'databricks', catalog: 'c', schema: 's', warehouseId: 'theirs' }));
     expect({ status: refused.status, changes: changes() }).toEqual({ status: 404, changes: [] });
   });
-  it('rules on Synapse: the database of an item', async () => {
-    const c = run1({ backend: 'synapse', synapsePool: 'dedicated' });
-    await denied(c);
-    h.items['synapse-dedicated-sql-pool/pool'] = { state: {} };
-    as('other');
-    await denied(c);
+  it('rules on Synapse: the database that one item received', async () => {
+    const at = (body: object): Call => run1({ backend: 'synapse', ...body });
+    const receipt = (database: string, status = 'created') => ({ state: { provisioning: { status, secondaryIds: { database } } } });
+    h.items['warehouse/w1'] = receipt('sales');
+    h.items['synapse-dedicated-sql-pool/pool'] = receipt('pool');
+    h.items['lakehouse/lh'] = receipt('loom_lakehouse');
     as('viewer');
-    await works(c);
+    await works(at({ database: 'sales' }));
+    as('guest');
+    await denied(at({ database: 'sales' }));
+    h.grants['warehouse/w1'] = 'read';
+    await works(at({ database: 'sales' }));
+    as('user');
     // Breaking input: compare only the database, not the catalog the rule names.
-    await denied(run1({ backend: 'synapse', synapsePool: 'dedicated', catalog: 'payroll' }));
-    await denied(run1({ backend: 'synapse', synapsePool: 'dedicated', schema: 'payroll.dbo' }));
-    await denied(run1({ backend: 'synapse', database: 'payroll' }));
+    for (const body of [{ database: 'sales', catalog: 'payroll' }, { database: 'sales', schema: 'payroll.dbo' }, { database: 'payroll' }]) await denied(at(body));
+    // Breaking inputs: the shared databases, which every such item receives; a name an editor typed; a receipt of a failed create.
+    for (const body of [{ synapsePool: 'dedicated' }, { database: 'pool' }, { database: 'loom_lakehouse' }, {}]) await denied(at(body));
+    h.items['warehouse/w2'] = { state: { database: 'typed', databaseName: 'typed' } };
+    await denied(at({ database: 'typed' }));
+    h.items['warehouse/w2'] = receipt('half', 'remediation');
+    await denied(at({ database: 'half' }));
+    // Two items received it, so it belongs to neither.
+    h.items['warehouse/w2'] = receipt('SALES');
+    await denied(at({ database: 'sales' }));
+    as('admin');
+    await works(at({ synapsePool: 'dedicated' }));
   });
   it('rules on Data Explorer: the database of an item', async () => {
     const c = run1({ backend: 'kusto', database: 'payroll' });
     const refused = await run(c);
     expect({ status: refused.status, sent }).toEqual({ status: 403, sent: [] });
+    // No item has this database.
     as('admin');
     await works(c);
+    // Breaking input: accept only a role in the workspace of the item.
+    h.items['kql-database/kdb'].state = { adxCreatedDatabases: ['payroll'], databaseName: 'payroll' };
+    h.reply = () => ({ Tables: [{ TableName: 'T', Columns: [{ ColumnName: 'n' }], Rows: [[1]] }] });
+    as('guest');
+    expect((await run(c)).status).toBe(403);
+    h.grants['kql-database/kdb'] = 'read';
+    await works(c);
+  });
+  it('checks on the transform runner: data the caller can open, on the engine of the deployment', async () => {
+    vi.stubEnv('LOOM_TRANSFORM_RUNNER_URL', 'https://runner.example');
+    vi.stubEnv('LOOM_DATABRICKS_SQL_WAREHOUSE_ID', 'wh9');
+    h.items['data-quality/dq'] = { state: {} };
+    h.items['warehouse/w1'] = { state: { provisioning: { status: 'created', secondaryIds: { database: 'sales' } } } };
+    own('databricks-notebook/nb', 'dbx-table:c.s.t');
+    h.reply = () => ({ ok: true, results: [] });
+    const checks = (target: object, table = 't'): Call => ({
+      mod: () => import('@/app/api/items/data-quality/[id]/checks/route'), verb: 'POST', params: { id: 'dq' },
+      body: { checks: [{ id: 'c1', table, column: 'k', rule: 'not_null' }], target },
+    });
+    const DBX = { engine: 'databricks', catalog: 'c', schema: 's' };
+    const SYN = { engine: 'synapse', database: 'sales', schema: 'dbo' };
+    // Breaking inputs: no check of the target; only the first table; the pool that every workspace shares.
+    for (const c of [
+      checks(DBX, 'pay'), checks({ ...DBX, schema: 'hr' }), checks({ ...DBX, catalog: undefined }), checks({ ...SYN, database: 'payroll' }),
+      checks({ engine: 'synapse', schema: 'dbo' }), checks({ engine: 'duckdb', schema: 'main' }), checks({ engine: 'fabric', schema: 'dbo' }),
+      { ...checks(DBX), body: { target: DBX, checks: [{ table: 't', column: 'k', rule: 'not_null' }, { table: 'pay', column: 'k', rule: 'not_null' }] } },
+    ]) await denied(c);
+    for (const name of ['a b', 'x"\nhost: h', "{{ 1 }}", 's.t']) for (const key of ['catalog', 'database', 'schema']) await denied(checks({ ...DBX, [key]: name }), 400);
+    // Breaking input: take the address of the engine from the request.
+    const elsewhere = { databricksHost: 'evil.example', databricksHttpPath: '/x', synapseServer: 'evil.example', environment: 'evil', gateway: 'evil' };
+    for (const [target, host] of [[DBX, 'adb-1.1.azuredatabricks.net'], [SYN, 'syn-a-ondemand']] as const) {
+      await works(checks({ ...target, ...elsewhere }));
+      const text = JSON.stringify(bodies.filter(Boolean));
+      expect(text).toContain(host);
+      expect(text).not.toContain('evil');
+    }
+    vi.stubEnv('LOOM_TENANT_ADMIN_OID', 'user');
+    await works(checks({ engine: 'duckdb', schema: 'main' }));
+  });
+  it('a data diff reads two tables of lakehouses the caller can open, at the checked address', async () => {
+    await lakehouses();
+    h.items['data-quality/dq'] = { state: {} };
+    const diff = await import('@/lib/azure/dq-data-diff');
+    const ran = vi.spyOn(diff, 'computeDataDiff').mockResolvedValue({ counts: { changed: 0, added: 0, removed: 0 } } as any);
+    const c = (a: object, b: object): Call => ({ mod: () => import('@/app/api/items/data-quality/[id]/diff/route'), verb: 'POST', params: { id: 'dq' }, body: { a, b, keyColumns: ['k'] } });
+    const at = (id: string) => ({ container: 'bronze', path: lakeFolder(id) });
+    const hr = { container: 'bronze', path: 'hr/pay' };
+    // Breaking input: check one of the two sides.
+    for (const x of [c(hr, at('mine')), c(at('mine'), hr)]) await denied(x);
+    // Breaking input: a container that is the start of a full address.
+    await denied(c({ container: 'abfss:', path: `/bronze@lake.dfs.core.windows.net/${lakeFolder('mine')}` }, at('mine')), 400);
+    expect(ran).not.toHaveBeenCalled();
+    expect((await run(c({ ...at('mine'), path: lakeFolder('mine').replace('/Tables/', '//Tables/') }, at('shared')))).status).toBe(200);
+    expect(ran.mock.calls[0][0]).toMatchObject({ a: { account: 'lake', ...at('mine') }, b: { account: 'lake', ...at('shared') } });
+    ran.mockRestore();
+  });
+  it('the monitor of a table: read access, and its own folder', async () => {
+    const get: Call = { mod: MON, verb: 'GET', query: 'table=c.s.t' };
+    await denied(get);
+    own('databricks-notebook/nb', 'dbx-table:c.s.t', 'dbx-schema:c.out');
+    as('viewer');
+    await works(get);
+    as('user');
+    const { monitorFolder } = await import('@/lib/azure/dq-monitor-folder');
+    const make = (table: string) => monitor({ action: 'create-monitor', outputSchema: 'c.out', assetsDir: monitorFolder(table) });
+    h.reply = () => ({ table_id: 't1', schema_id: 's1' });
+    // The folder exists: accepted for this table, and refused for the folder of another one.
+    expect((await run(make('c.s.t'))).status).toBe(200);
+    const refused = await run(make('c.s.pay'));
+    expect({ status: refused.status, changes: changes() }).toEqual({ status: 403, changes: [] });
   });
   it('the data quality item follows the same rule', async () => {
     h.items['data-quality/dq'] = { state: { backend: 'databricks', table: 'c.s.t' } };
@@ -560,7 +905,7 @@ describe('warehouse tables in the lake', () => {
   beforeEach(async () => {
     vi.stubEnv('LOOM_BRONZE_URL', 'https://lake.dfs.core.windows.net/bronze');
     h.items['warehouse/wh'] = { state: {} };
-    h.reply = (_m, p) => (/sql\/warehouses$/.test(p) ? { warehouses: [{ id: 'w', name: 'n', state: 'RUNNING' }] }
+    h.reply = (_m, p) => (/sql\/warehouses$/.test(p) ? { warehouses: [{ id: 'w', name: 'loom-default', state: 'RUNNING' }] }
       : /sql\/statements/.test(p) ? { statement_id: 's1', status: { state: 'SUCCEEDED' }, manifest: { schema: { columns: [] } }, result: { data_array: [] } } : undefined);
     await lakehouses();
   });
@@ -606,8 +951,54 @@ describe('warehouse tables in the lake', () => {
   it('the result cache setting of the shared pool needs the Scale role', async () => {
     const c: Call = { mod: () => import('@/app/api/items/warehouse/[id]/query-acceleration/route'), verb: 'POST', params: { id: 'wh' }, body: { kind: 'result-set-caching', enabled: true } };
     await denied({ ...c, item: 'warehouse/wh' });
+    h.reply = () => ({ properties: { status: 'Online' } });
     as('user', true);
-    expect((await run(c)).status).not.toBe(403);
+    await works(c);
+  });
+});
+
+describe('the SQL warehouse a request does not name', () => {
+  const wh = { params: { id: 'wh' } };
+  const PATH = { container: 'bronze', tablePath: lakeFolder('mine') };
+  const NEW_VIEW = { params: { catalog: 'main', schema: 's', name: 'mv', spec: { source: 'main.s.own', dimensions: [], measures: [{ name: 'n', aggregation: 'COUNT' }] } } };
+  const SEC = { mod: () => import('@/app/api/items/[type]/[id]/security/route'), params: { type: 'databricks-sql-warehouse', id: 'sw' } };
+  const CALLS: [string, Call][] = [
+    ['security read', { ...SEC, verb: 'GET', query: 'catalog=main' }],
+    ['security change', { ...SEC, verb: 'POST', body: { action: 'drop-mask', params: { catalog: 'c', schema: 's', tableName: 't', columnName: 'x' } } }],
+    ['time travel', { ...wh, mod: () => import('@/app/api/items/warehouse/[id]/time-travel/route'), verb: 'POST', body: { ...PATH, mode: 'version', version: 1 } }],
+    ['snapshot', { ...wh, mod: () => import('@/app/api/items/warehouse/[id]/snapshots/route'), verb: 'POST', body: { ...PATH, targetPath: `${lakeFolder('mine')}2` } }],
+    ['clone', { ...wh, mod: () => import('@/app/api/items/warehouse/[id]/clone/route'), verb: 'POST', body: { container: 'bronze', mode: 'delta-shallow', sourceTablePath: PATH.tablePath, targetTablePath: `${PATH.tablePath}2` } }],
+    ['lakehouse preview', { mod: () => import('@/app/api/lakehouse/history/route'), verb: 'POST', body: { action: 'preview', lakehouseId: 'mine', container: 'bronze', tablePath: PATH.tablePath, version: 1 } }],
+    ['metric view', { mod: () => import('@/app/api/databricks/unity-catalog/metric-views/route'), verb: 'POST', item: 'databricks-notebook/nb', body: { action: 'create', ...NEW_VIEW } }],
+  ];
+  const statements = () => bodies.filter((b) => b?.statement);
+  const pick = (b: any) => ({ code: b.code ?? b.error });
+  let listed: { id: string; name: string; state: string }[] = [];
+  beforeEach(async () => {
+    await lakehouses();
+    h.items['warehouse/wh'] = { state: {} };
+    h.items['databricks-sql-warehouse/sw'] = { state: {} };
+    own('databricks-notebook/nb', 'dbx-table:c.s.t', 'dbx-table:main.s.own', 'dbx-schema:main.s');
+    h.reply = (_m, p) => {
+      if (/sql\/warehouses$/.test(p)) return { warehouses: listed };
+      const id = /sql\/warehouses\/([\w-]+)$/.exec(p)?.[1];
+      if (id) return { ...listed.find((w) => w.id === id), tags: { custom_tags: id === 'mine' ? [{ key: 'loom_item_id', value: 'sw' }] : [] } };
+      if (/sql\/statements/.test(p)) return { statement_id: 's1', status: { state: 'SUCCEEDED' }, manifest: { schema: { columns: [] } }, result: { data_array: [] } };
+      return /unity-catalog\/tables\//.test(p) ? missing() : undefined;
+    };
+  });
+  it.each(CALLS)('%s: one the caller may use', async (_n, c) => {
+    // Breaking input: the first running warehouse.
+    listed = [{ id: 'theirs', name: 'x', state: 'RUNNING' }];
+    const refused = await run(c);
+    expect({ status: refused.status, ...pick(await refused.json()), statements: statements() }).toEqual({ status: 403, code: 'no_usable_warehouse', statements: [] });
+    listed.push({ id: 'mine', name: 'y', state: 'STOPPED' });
+    await works(c);
+    expect(statements().map((b) => b.warehouse_id)).toEqual(statements().map(() => 'mine'));
+    listed = [{ id: 'mine', name: 'y', state: 'RUNNING' }, { id: 'all', name: 'loom-default', state: 'RUNNING' }];
+    await works(c);
+    expect(statements().length).toBeGreaterThan(0);
+    expect(new Set(statements().map((b) => b.warehouse_id))).toEqual(new Set(['all']));
   });
 });
 
@@ -627,20 +1018,33 @@ describe('subscribed shares and metric views', () => {
     await run(Q({ catalog: 'main' }));
     expect(statements()).toEqual([]);
     expect((await run(Q({ catalog: 'main' }))).status).toBe(403);
-    expect((await run(Q({ catalog: 'shared', table: 't`; DROP' }))).status).not.toBe(403);
+    await works(Q({ catalog: 'shared', table: 't`; DROP' }));
     expect(statements()).toEqual(['SELECT * FROM `shared`.`s`.`t``; DROP` LIMIT 100']);
     as('admin');
     expect((await run(Q({ catalog: 'main', sql: 'SELECT 1' }))).status).toBe(200);
     expect(statements()).toEqual(['SELECT 1']);
   });
-  it('a metric view runs from a semantic model the caller can edit', async () => {
+  it('a share is looked up in the workspace that runs the SQL', async () => {
+    // Breaking input: look it up in the first workspace, where the same name is a share.
+    vi.stubEnv('LOOM_DATABRICKS_HOSTNAMES', 'adb-9.9.azuredatabricks.net,adb-1.1.azuredatabricks.net');
+    const hosts: string[] = [];
+    fetchMock.mockImplementationOnce(async (url: unknown) => {
+      hosts.push(new URL(String((url as Request)?.url ?? url)).host);
+      return Response.json({ catalogs: [{ name: 'shared' }] });
+    });
+    expect((await run(Q({ catalog: 'shared' }))).status).toBe(403);
+    expect({ hosts, statements: statements() }).toEqual({ hosts: ['adb-1.1.azuredatabricks.net'], statements: [] });
+  });
+  it('a metric view runs on the shared pool for the Scale role', async () => {
     const c: Call = { mod: () => import('@/app/api/semantic-model/metric-view/route'), verb: 'POST', body: { action: 'run', spec: { source: 's.p.o', dimensions: [{ name: 'd', expr: 'd' }], measures: [{ name: 'm', aggregation: 'SUM', expr: 'x' }] } } };
     h.items['semantic-model/sm'] = { state: {} };
     await denied(c);
-    as('viewer');
+    // Breaking input: accept edit access to a semantic model, whose metric can name any table.
     await denied({ ...c, item: 'semantic-model/sm' });
-    as('user');
-    await works({ ...c, item: 'semantic-model/sm' });
+    as('user', true);
+    await works(c);
+    as('admin');
+    await works(c);
     as('other');
     expect((await run({ ...c, body: { ...(c.body as object), action: 'compile' } })).status).toBe(200);
   });
@@ -670,13 +1074,89 @@ describe('streaming SQL', () => {
     const { reason } = await denied(mv({ sql: 'ALTER MATERIALIZED VIEW v RENAME TO w' }));
     expect(reason).toMatch(/one CREATE or DROP MATERIALIZED VIEW/);
     expect(reason).not.toMatch(/ALTER/);
+    // The SQL that the editor starts with has comments first.
+    await works(mv({ sql: `-- a view\n-- of one row\n${VIEW};` }));
     await works(mv({ sql: 'DROP MATERIALIZED VIEW v' }));
-    await works(mv({ sql: `${VIEW};` }));
     as('admin');
     await works(mv({ sql: 'CREATE SINK s FROM v WITH ()' }));
   });
+  const JOIN = (left: string, right: string) => mv({ kind: 'mv-join', spec: { name: 'j', left, right, leftKey: 'k', rightKey: 'k' } });
+  it('a view, source or sink belongs to the item that created it', async () => {
+    h.items['streaming-sql/st2'] = { canWrite: false, state: {} };
+    await works(mv({ sql: VIEW }));
+    await works(mv({ kind: 'eventhub-source', spec: { name: 'src', namespace: 'eha', eventHub: 'orders', columns: [{ name: 'id', type: 'VARCHAR' }] } }));
+    expect(records('streaming-sql/st')).toEqual(['stream:v', 'stream:src']);
+    // Reading: access to an item that created it.
+    const read = (sql: string) => ({ ...query, body: { sql, itemId: 'st' } });
+    as('viewer');
+    await works(read('SELECT * FROM v JOIN src ON v.a = src.a'));
+    as('guest');
+    h.grants['streaming-sql/st2'] = 'write';
+    const other = (sql: string) => ({ ...read(sql), body: { sql, itemId: 'st2' } });
+    await works(other('SELECT 1'));
+    // Breaking inputs: check the first name only; accept the item that is open.
+    for (const sql of ['SELECT * FROM v', 'SELECT (SELECT max(a) FROM src)', 'WITH x AS (SELECT * FROM v) SELECT * FROM x']) await denied(other(sql));
+    for (const c of [mv({ sql: 'CREATE MATERIALIZED VIEW w AS SELECT * FROM v', itemId: 'st2' }), mv({ sql: 'DROP MATERIALIZED VIEW v', itemId: 'st2' })]) await denied(c);
+    const join = JOIN('v', 'src');
+    await denied({ ...join, body: { ...(join.body as object), itemId: 'st2' } });
+    as('user');
+    await works(join);
+    // Nobody recorded it.
+    await denied(read('SELECT * FROM old'));
+    await denied(mv({ sql: 'DROP MATERIALIZED VIEW old' }));
+    await denied(JOIN('v', 'old'));
+    // Read access to the creating item is not enough to drop.
+    h.items['streaming-sql/st2'] = { canWrite: false, state: { sharedObjectsCreated: ['stream:shown'] } };
+    await works(read('SELECT * FROM shown'));
+    await denied(mv({ sql: 'DROP MATERIALIZED VIEW shown' }));
+    await works(mv({ sql: 'DROP MATERIALIZED VIEW v' }));
+    expect(records('streaming-sql/st')).toEqual(['stream:src', 'stream:j']);
+    as('admin');
+    await works(read('SELECT * FROM old'));
+  });
+  it('a new object cannot take a name that is in use', async () => {
+    // Breaking input: create it and move the record to this item.
+    pgRows = (sql) => (/WHERE name = 'v'/.test(sql) ? [{ name: 'v' }] : []);
+    const taken = await run(mv({ sql: VIEW }));
+    expect({ status: taken.status, code: (await taken.json()).code, ddl: pgSql.filter((q) => /^CREATE/.test(q)), records: records('streaming-sql/st') })
+      .toEqual({ status: 409, code: 'name_in_use', ddl: [], records: [] });
+  });
+  it('a statement Loom cannot follow needs a tenant admin', async () => {
+    const sql = 'SELECT * FROM rw_catalog.rw_sources';
+    expect((await denied({ ...query, body: { sql, itemId: 'st' } })).reason).toMatch(/another schema/);
+    as('admin');
+    await works({ ...query, body: { sql, itemId: 'st' } });
+  });
+  it('names of the engine and unknown functions need a tenant admin', async () => {
+    // A record of the name does not help: the engine reads its own catalog.
+    own('streaming-sql/st', 'stream:rw_sources');
+    for (const sql of ['SELECT * FROM rw_sources', "SELECT postgres_query('h')"]) await denied({ ...query, body: { sql, itemId: 'st' } });
+    as('admin');
+    await works({ ...query, body: { sql: 'SELECT * FROM rw_sources', itemId: 'st' } });
+  });
+  it('a view that another request is changing is not dropped, and keeps its record', async () => {
+    // Breaking input: drop and forget without the claim. A new view of the same name would lose its owner.
+    own('streaming-sql/st', 'stream:v');
+    const { withObjectClaim } = await import('@/lib/azure/object-claims');
+    const busy = (await withObjectClaim('stream:v', () => run(mv({ sql: 'DROP MATERIALIZED VIEW v' }))) as { value: Response }).value;
+    expect({ status: busy.status, code: (await busy.json()).code, sent, records: records('streaming-sql/st') }).toEqual({ status: 409, code: 'object_busy', sent: [], records: ['stream:v'] });
+    await works(mv({ sql: 'DROP MATERIALIZED VIEW v' }));
+  });
+  it('the status shows the definition of the views the caller can read', async () => {
+    const status: Call = { mod: () => import('@/app/api/streaming-sql/status/route'), verb: 'GET' };
+    pgRows = (sql) => (/rw_materialized_views/.test(sql) ? ['v', 'old'].map((name) => ({ name, schema_name: 'public', definition: `D-${name}` })) : [{ v: '1', n: 1 }]);
+    own('streaming-sql/st', 'stream:v');
+    for (const [oid, shown] of [['viewer', ['D-v', undefined]], ['other', [undefined, undefined]], ['admin', ['D-v', 'D-old']]] as const) {
+      as(oid);
+      const views = (await (await works(status)).json()).materializedViews as any[];
+      expect(views.map((v) => [v.name, v.definition])).toEqual([['v', shown[0]], ['old', shown[1]]]);
+    }
+  });
   it('a sink writes to a lakehouse the caller can edit', async () => {
     await lakehouses();
+    // Breaking input: check the folder and not the view it copies.
+    await denied(sink('bronze', lakeFolder('mine')));
+    own('streaming-sql/st', 'stream:v');
     await denied(sink('bronze', 'hr/payroll'));
     await denied(sink('bronze', lakeFolder('shared')));
     // Checked as one separator, so it would be another folder than the one written to.
@@ -684,7 +1164,7 @@ describe('streaming SQL', () => {
     expect(sent).toEqual([]);
     await works(sink('bronze', lakeFolder('mine')));
     as('admin');
-    expect((await run(sink('bronze', 'hr/payroll'))).status).not.toBe(403);
+    await works(sink('bronze', 'hr/payroll'));
   });
 });
 
@@ -761,6 +1241,51 @@ describe('alerts, monitoring and column security use the caller\'s warehouse and
       expect(bodies.filter((b) => b?.statement).map((b) => b.statement)).toEqual([`ALTER TABLE \`c\`.\`s\`.\`t\`\n${end}`]);
     }
   });
+  it('a grant on the item is enough', async () => {
+    // Breaking input: count only a role in the workspace.
+    const list = [...calls('mine'), ['alerts', at('alerts', { verb: 'GET' })] as const];
+    as('guest');
+    for (const [, c] of list) expect((await run(c)).status).toBe(404);
+    h.grants['databricks-sql-warehouse/sw'] = 'read';
+    for (const [name, c] of list) expect({ name, status: (await run(c)).status }).toEqual({ name, status: ['monitoring', 'alerts'].includes(name) ? 200 : 404 });
+    h.grants['databricks-sql-warehouse/sw'] = 'write';
+    for (const [name, c] of list) expect({ name, status: (await run(c)).status }).toEqual({ name, status: name === 'security change' ? 403 : 200 });
+    // The table of the change belongs to another item.
+    h.grants['report/r1'] = 'write';
+    await works(list[3][1]);
+  });
+  it('query text on a shared warehouse is shown with the Scale role', async () => {
+    const other = h.reply!;
+    h.reply = (m, p, b) => {
+      if (/warehouses\/shared$/.test(p)) return { id: 'shared', name: 'loom-default', state: 'RUNNING' };
+      return /history\/queries$/.test(p) ? { res: [{ query_id: 'q1', query_text: 'SELECT pay', user_name: 'ann' }] } : other(m, p, b);
+    };
+    const rows = async (id: string) => {
+      const b = await (await works(at('monitoring', { verb: 'GET', query: `warehouseId=${id}` }))).json();
+      return { hidden: !!b.queryTextHidden, text: b.queries[0].text, user: b.queries[0].user };
+    };
+    const shown = { hidden: false, text: 'SELECT pay', user: 'ann' };
+    expect(await rows('mine')).toEqual(shown);
+    expect((await rows('shared')).hidden).toBe(true);
+    expect(JSON.stringify(await rows('shared'))).not.toMatch(/pay|ann/);
+    as('user', true);
+    expect(await rows('shared')).toEqual(shown);
+  });
+  it('the security lists show tables the caller can read', async () => {
+    const names = ['t', 'pay'].map((t) => ['s', t]);
+    const other = h.reply!;
+    h.reply = (m, p, b) => (/sql\/statements/.test(p)
+      ? { statement_id: 's1', status: { state: 'SUCCEEDED' }, manifest: { schema: { columns: [{ name: 'schema_name' }, { name: 'table_name' }] } }, result: { data_array: names } }
+      : other(m, p, b));
+    const get = (extra = '') => at('security', { verb: 'GET', query: `catalog=c&schema=s&warehouseId=mine${extra}` });
+    const lists = async () => { const b = await (await works(get())).json(); return [b.columnMasks, b.rowFilters, b.tables].map((l) => l.map((r: any) => r.table_name)); };
+    expect(await lists()).toEqual([['t'], ['t'], ['t']]);
+    expect((await run(get('&table=pay'))).status).toBe(403);
+    expect(changes()).toEqual([]);
+    await works(get('&table=t'));
+    as('admin');
+    expect(await lists()).toEqual([['t', 'pay'], ['t', 'pay'], ['t', 'pay']]);
+  });
   it('in Azure Government: an action group of the deployment, and the query text of own rules', async () => {
     vi.stubEnv('AZURE_CLOUD', 'AzureUSGovernment');
     const group = (rg: string) => at('alerts', { body: { name: 'fresh', sql: 'T | count', threshold: 1, actionGroupId: `/subscriptions/${process.env.LOOM_SUBSCRIPTION_ID}/resourceGroups/${rg}/providers/Microsoft.Insights/actionGroups/g` } });
@@ -805,6 +1330,20 @@ describe('alerts, monitoring and column security use the caller\'s warehouse and
         expect({ name, oid, dlz, names: rules.map((r) => r.name), shown: rules.map((r) => r.query) }).toEqual({ name, oid, dlz, names: ['late', 'Mine'], shown });
       }
     }
-    expect((await tool.handler({}, { userOid: 'admin' } as any) as any[]).map((r) => r.query)).toEqual([undefined, undefined]);
+    // Breaking input: take the session of the tool context, which has no group claims. The request has them.
+    as('other');
+    expect((await tool.handler({}, { userOid: 'admin', session: getSession() } as any) as any[]).map((r) => r.query)).toEqual([undefined, 'Q-Mine']);
+    expect((await tool.handler({}, {} as any) as any[]).map((r) => r.query)).toEqual([undefined, undefined]);
+  });
+  it('an alert with the tag of an activator shows its query to readers of that item', async () => {
+    const rule = (name: string, id: string) => ({ name, id: `/x/${name}`, tags: { 'loom-item-id': id, 'loom-item-type': 'activator' }, properties: { enabled: true, criteria: { allOf: [{ query: `Q-${name}`, operator: 'GreaterThan', threshold: 1 }] } } });
+    h.reply = () => ({ value: [rule('a', 'act'), rule('b', 'gone'), rule('c', 'r1')] });
+    h.items['activator/act'] = { state: {} };
+    const list = async () => ((await (await run({ mod: () => import('@/app/api/monitor/alerts/route'), verb: 'GET', query: 'kind=scheduled&refresh=1' })).json()).rules as any[]).map((r) => r.query);
+    // Breaking input: accept the tag of an item of any type, such as the report r1.
+    as('viewer');
+    expect(await list()).toEqual(['Q-a', undefined, undefined]);
+    as('other');
+    expect(await list()).toEqual([undefined, undefined, undefined]);
   });
 });

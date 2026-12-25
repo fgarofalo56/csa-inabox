@@ -4,7 +4,8 @@ import type { SessionPayload } from '@/lib/auth/session';
 import { denyIfNoDlzAccess } from '@/lib/auth/dlz-gate';
 import { requireTenantAdmin } from '@/lib/auth/feature-gate';
 import { resolveItemAccessByOid } from '@/lib/auth/item-access';
-import { createdBy, itemsRecording, itemsRecordingAny, NameInUseError, ObjectBusyError, recordCreatedObject, type OwnerItem } from '@/lib/azure/created-objects';
+import { apiError } from '@/lib/api/respond';
+import { createdBy, forgetObject, itemsRecording, itemsRecordingAny, NameInUseError, ObjectBusyError, recordCreatedObject, type OwnerItem } from '@/lib/azure/created-objects';
 import { withObjectClaim } from '@/lib/azure/object-claims';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 
@@ -20,6 +21,14 @@ export async function canUseAnItem(session: SessionPayload, items: readonly Work
 /** True when `session` can read (or write) an item that records creating `ref`. */
 export async function mayUseRecordedObject(session: SessionPayload, ref: string, mode: 'read' | 'write'): Promise<boolean> {
   return canUseAnItem(session, await itemsRecording(ref), mode);
+}
+
+/** The item of this type that records `ref`, when `session` can open it. */
+export async function readableRecorder(session: SessionPayload, ref: string, itemType: string): Promise<WorkspaceItem | null> {
+  for (const item of await itemsRecording(ref)) {
+    if (item.itemType === itemType && await canUseAnItem(session, [item], 'read')) return item;
+  }
+  return null;
 }
 
 /** Everything that the items recording one of `refs` created, for the items `session` can open. */
@@ -88,4 +97,22 @@ export async function createForItem<T>(
   });
   if (claimed.busy) throw new ObjectBusyError(what, name);
   return claimed.value;
+}
+
+/**
+ * Check, delete and drop the records of an object while no other request creates
+ * or deletes one of that name, so a record made meanwhile is not dropped.
+ * Returns the refusal, or null when it was deleted.
+ */
+export async function deleteRecorded(
+  ref: string, what: string, name: string, check: () => Promise<NextResponse | null>, remove: () => Promise<unknown>,
+): Promise<NextResponse | null> {
+  const claimed = await withObjectClaim(ref, async () => {
+    const denied = await check();
+    if (denied) return denied;
+    await remove();
+    await forgetObject(ref);
+    return null;
+  });
+  return claimed.busy ? apiError(new ObjectBusyError(what, name).message, 409, { code: 'object_busy' }) : claimed.value;
 }

@@ -294,7 +294,7 @@ function shapeAutoMlJob(raw: any): AutoMlJob {
 function computeArmId(t: AmlTarget, computeName: string): string {
   return (
     `/subscriptions/${t.subscriptionId}/resourceGroups/${t.resourceGroup}` +
-    `/providers/Microsoft.MachineLearningServices/workspaces/${t.workspace}/computes/${computeName}`
+    `/providers/Microsoft.MachineLearningServices/workspaces/${t.workspace}/computes/${encodeURIComponent(computeName)}`
   );
 }
 

@@ -66,7 +66,9 @@ async function denyShareQuery(session: SessionPayload, catalog: string, sql: str
       remediation: 'Choose a table to preview it, or run the SQL in a Databricks SQL warehouse item.',
     });
   }
-  const shared = (await listCatalogs(await resolveShareHost())).some((c) => c.name.toLowerCase() === catalog.toLowerCase() && isShareCatalog(c));
+  // The workspace that runs the SQL, not the first registered one: the same name can be another catalog there.
+  const host = await resolveShareHost(process.env.LOOM_DATABRICKS_HOSTNAME);
+  const shared = (await listCatalogs(host)).some((c) => c.name.toLowerCase() === catalog.toLowerCase() && isShareCatalog(c));
   if (!shared) {
     return requireTenantAdmin(session, {
       reason: `The catalog "${catalog}" does not come from a subscribed share, so only a tenant admin can read it here.`,

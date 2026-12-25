@@ -22,6 +22,7 @@ import {
   getMonitor, createMonitor, refreshMonitor, listRefreshes, deleteMonitor,
   type MonitorProfileType,
 } from '@/lib/azure/dq-monitor-client';
+import { monitorFolder } from '@/lib/azure/dq-monitor-folder';
 import { apiServerError } from '@/lib/api/respond';
 import { WarehouseResolutionError, warehouseErrorBody, warehouseErrorStatus } from '@/lib/azure/databricks-sql-warehouse';
 import { withSession } from '@/lib/api/route-toolkit';
@@ -71,6 +72,8 @@ export const GET = withSession(async (req: NextRequest, { session: s }) => {
 
   const fullName = fullTableName(table, catalog, schema);
   try {
+    const denied = await denyTables(s, [fullName], 'read');
+    if (denied) return denied;
     const [constraints, monitor] = await Promise.all([
       // The constraints half resolves the warehouse; a classified failure is
       // surfaced with its kind/remediation rather than flattened to a message.
@@ -129,7 +132,8 @@ export const POST = withSession(async (req: NextRequest, { session: s }) => {
         // The monitor writes its result tables to the schema and its dashboard to the folder.
         const denied = await denyTables(s, [fullName], 'write')
           ?? await denyDatabricksObject(s, 'schema', outputSchema.includes('.') ? outputSchema : `${fullName.split('.')[0]}.${outputSchema}`)
-          ?? await denyExistingPath(s, assetsDir);
+          // The folder of this table is free to use for whoever may change the table.
+          ?? (assetsDir === monitorFolder(fullName) ? null : await denyExistingPath(s, assetsDir));
         if (denied) return denied;
         const monitor = await createMonitor({
           fullName, outputSchema, assetsDir, profileType,

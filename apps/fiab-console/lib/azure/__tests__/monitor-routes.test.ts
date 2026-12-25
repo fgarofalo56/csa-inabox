@@ -18,6 +18,7 @@ vi.mock('@/lib/auth/session', () => ({
 
 /** The rule records are covered by lib/api/__tests__/item-scope-rules.test.ts; here the caller is a tenant admin. */
 vi.mock('@/lib/azure/created-objects', async (orig) => ({ ...(await orig<object>()), itemsRecording: async () => [], itemsRecordingAny: async () => [], forgetObject: async () => undefined }));
+vi.mock('@/lib/azure/object-claims', () => ({ withObjectClaim: async (_ref: string, work: () => Promise<unknown>) => ({ busy: false, value: await work() }) }));
 vi.mock('@/lib/auth/load-domains', () => ({ loadTenantDomains: async () => [] }));
 
 vi.mock('@azure/identity', () => {

@@ -1,62 +1,27 @@
 /**
- * #3669 — the link from a Databricks SQL warehouse back to the Loom item that
- * owns it, and the check that uses it.
+ * The link from a Databricks SQL warehouse to the Loom item that owns it, and who
+ * may use the warehouse.
  *
- * WHERE THE LINK LIVES. On the warehouse itself, as the custom tag
- * `loom_item_id` (`LOOM_OWNER_KEY`, shared with jobs and pipelines in
- * `databricks-resource-binding.ts`). Item `state` cannot carry it: `PATCH
- * /api/cosmos-items/[type]/[id]` replaces `state` wholesale, so anything
- * recorded there is a claim the item's own editor can rewrite. The warehouse tag
- * is written only by Loom code paths that are themselves authorized:
+ * The link is the custom tag `loom_item_id` on the warehouse, read from Databricks
+ * on every check. Item `state` cannot carry it, because an editor can replace that.
+ * Loom writes the tag when an item creates its warehouse, keeps it on an edit,
+ * adds it when a tenant admin links an existing warehouse, and puts back a lost
+ * one for a writer of the item ({@link healWarehouseLink}). For that last case the
+ * item records the id at {@link WAREHOUSE_RECEIPT_PATH}, which only the server
+ * writes; it is not used to decide access.
  *
- *   - `databricks-sql-warehouse/[id]/create` stamps it at birth (write-scoped on
- *     the item) and refuses a caller-supplied `loom_item_id` in `body.tags`;
- *   - `editWarehouse` always re-sends the current tags, so a scale or edit
- *     cannot drop it;
- *   - `admin/databricks-warehouses/adopt` stamps an existing warehouse
- *     (tenant admin, write-scoped on the target item);
- *   - {@link healWarehouseLink} re-stamps a warehouse whose tag went missing,
- *     for a WRITER of the item, using only the warehouse id the item's own
- *     server-written receipt records (see SELF-HEAL below).
+ * {@link authorizeWarehouseTarget}: read access to the linked item, through a role
+ * in its workspace or a grant on the item. A warehouse without a tag, or whose tag
+ * names no item, needs a tenant admin. A refusal has one text, whatever the cause.
  *
- * The tag is read LIVE from Databricks (`getWarehouse` → `tags.custom_tags`) on
- * every check, never from a cache, so a re-link or a deletion takes effect on the
- * next request.
- *
- * THE RECEIPT. `create` also records the new warehouse id on the item at
- * `state.provisioning.secondaryIds.warehouseId` ({@link WAREHOUSE_RECEIPT_PATH}).
- * `provisioning` is a server-derived key (`server-derived-scope.ts`): a request
- * body cannot change it, and a save that omits it carries it forward. The
- * receipt is NOT an authorization input — the tag is — it only tells the
- * self-heal which warehouse this item was born with. Workspace teardown already
- * reads the same path (`resource-teardown.ts`), so a recorded warehouse is now
- * removed with its workspace, as every other Databricks item's resource is.
- *
- * THE CHECK ({@link authorizeWarehouseTarget}). A caller may target a warehouse
- * when its tagged item sits in a workspace the caller can READ — the canonical
- * `authorizeItemWorkspace` ladder with `allowReadRoles`, given the item's own
- * `workspaceId` explicitly (that function ALLOWS when it is handed no workspace
- * and finds no item, so an empty `workspaceId` is refused here before it is
- * reached). A tenant admin goes through the same ladder for a tagged warehouse,
- * so the tenant boundary the resolver enforces still applies to them.
- *
- * An UNTAGGED warehouse (created before this change, outside Loom, or the
- * deployment-shared `loom-default`) and an ORPHANED one (its tag names no
- * warehouse item) belong to no item, so only a tenant admin may target them —
- * unchanged from before this change for admins, and the adopt route is how such
- * a warehouse is brought into an item. Every refusal a non-admin can see is the
- * same 404 body, so the response does not reveal which of "unknown", "untagged",
- * "orphaned" or "not readable" applied.
- *
- * CLOUD BOUNDARIES. Databricks SQL warehouses are the Commercial / GCC backend.
- * On GCC-High / IL5 / DoD the same item type is backed by a Synapse dedicated
- * SQL pool (`create/route.ts`), which this module does not touch; callers must
- * only reach it on the Databricks path.
+ * On GCC-High, IL5 and DoD the same item type uses a Synapse dedicated SQL pool,
+ * so callers reach this module on the Databricks path only.
  */
 import { NextResponse } from 'next/server';
 import type { SessionPayload } from '@/lib/auth/session';
 import { authorizeItemWorkspace } from '@/lib/auth/workspace-guard';
 import { isTenantAdmin } from '@/lib/auth/feature-gate';
+import { resolveItemAccessByOid } from '@/lib/auth/item-access';
 import { itemsContainer } from '@/lib/azure/cosmos-client';
 import {
   databricksConfigGate,
@@ -228,8 +193,8 @@ function notAvailable(): WarehouseTargetVerdict {
 }
 
 /**
- * May this session run work on this Databricks SQL warehouse? Read scope: the
- * caller needs any role on the workspace of the item the warehouse is linked to.
+ * May this session run work on this Databricks SQL warehouse? The caller needs
+ * read access to the item the warehouse is linked to.
  */
 export async function authorizeWarehouseTarget(
   session: SessionPayload,
@@ -266,7 +231,8 @@ export async function authorizeWarehouseTarget(
       allowReadRoles: true,
       notFound: NOT_AVAILABLE_ERROR,
     });
-    if (!denied) return { ok: true, warehouse: r.warehouse, item: r.item };
+    // A grant on the item itself counts as well as a role in its workspace.
+    if (!denied || (denied.status === 404 && await resolveItemAccessByOid(session, r.item.id, WAREHOUSE_ITEM_TYPE))) return { ok: true, warehouse: r.warehouse, item: r.item };
     // An ordinary refusal gets the coded body; a tenancy refusal (409) is a
     // different, true statement and passes through unchanged.
     return denied.status === 404 ? notAvailable() : { ok: false, res: denied };

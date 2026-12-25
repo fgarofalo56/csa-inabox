@@ -75,7 +75,7 @@ const POOL_ITEM: any = {
 };
 const SIBLING_ITEM: any = {
   id: 'wh-2', itemType: 'warehouse', workspaceId: 'ws-1', displayName: 'Mart',
-  state: { database: SIBLING_DB },
+  state: { provisioning: { status: 'created', secondaryIds: { database: SIBLING_DB } } },
 };
 
 const cosmos = vi.hoisted(() => ({ byId: [] as any[], byWorkspace: [] as any[] }));

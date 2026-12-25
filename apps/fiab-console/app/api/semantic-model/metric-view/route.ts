@@ -13,14 +13,15 @@
  *     body { action:'run', spec, limit? }
  *        → { ok, sql, columns, rows, rowCount, executionMs }  (Synapse Dedicated)
  *        → { ok:false, gated:true, error } when Synapse isn't configured (honest gate)
+ *        The pool is shared by every workspace, so this needs the Scale role.
  *
  * No new Azure resource — reuses the Synapse Dedicated pool the warehouse item
  * already provisions (LOOM_SYNAPSE_WORKSPACE + LOOM_SYNAPSE_DEDICATED_POOL).
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+import { denyIfNoDlzAccess } from '@/lib/auth/dlz-gate';
 import { requireTenantAdmin } from '@/lib/auth/feature-gate';
-import { pageItemAccess } from '@/lib/api/page-item-access';
 import { executeQuery, dedicatedTarget } from '@/lib/azure/synapse-sql-client';
 import {
   MetricBuildError,
@@ -57,9 +58,6 @@ function parseSpec(raw: any): MetricViewSpec {
   };
 }
 
-/** Items whose editors build a metric view. */
-const METRIC_ITEM_TYPES: ReadonlySet<string> = new Set(['semantic-model', 'warehouse']);
-
 function synapseGate(): string | null {
   if (!process.env.LOOM_SYNAPSE_WORKSPACE || !process.env.LOOM_SYNAPSE_DEDICATED_POOL) {
     return 'Synapse Dedicated SQL pool is not configured in this deployment. Set LOOM_SYNAPSE_WORKSPACE and LOOM_SYNAPSE_DEDICATED_POOL (the warehouse-item bicep deploys the pool). The metric SQL is shown but not executed until then.';
@@ -91,11 +89,12 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
     }
 
     if (action === 'run') {
+      // Its source and expressions can name any table of the shared pool, and no item owns one there.
       const denied = requireTenantAdmin(session, {
-        reason: 'Running a metric view needs edit access to the semantic model you are working in.',
-        remediation: 'Open a saved semantic model you can edit and try again, or ask a tenant admin.',
+        reason: 'Running a metric view here reads the dedicated SQL pool that every workspace shares, so it needs the Scale role.',
+        remediation: 'Compile it and run the SQL from an item of your own, or ask a tenant admin.',
       });
-      if (denied && !(await pageItemAccess(req, session, METRIC_ITEM_TYPES))?.canWrite) return denied;
+      if (denied && await denyIfNoDlzAccess(session, 'scaling')) return denied;
       const gate = synapseGate();
       if (gate) return NextResponse.json({ ok: false, gated: true, error: gate }, { status: 200 });
       const limit = Number.isInteger(body?.limit) && body.limit > 0 ? Math.min(body.limit, 1000) : 200;

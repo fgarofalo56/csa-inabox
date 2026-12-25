@@ -306,7 +306,11 @@ export function DataScienceHomeContent() {
                     {e.startTimeUtc && <Caption1>{fmtWhen(e.startTimeUtc)}</Caption1>}
                   </span>
                 }
-                onClick={() => { window.location.href = `/items/ml-experiment/${encodeURIComponent(e.name)}`; }}
+                onClick={() => {
+                  window.location.href = e.itemId
+                    ? `/items/ml-experiment/${encodeURIComponent(e.itemId)}?experiment=${encodeURIComponent(e.experimentName || e.name)}`
+                    : `/items/ml-experiment/${encodeURIComponent(e.name)}`;
+                }}
               />
             ))}
           </TileGrid>

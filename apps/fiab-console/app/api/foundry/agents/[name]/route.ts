@@ -10,7 +10,7 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { denyMlObject, mlRef } from '@/lib/api/ml-object-access';
-import { forgetObject } from '@/lib/azure/created-objects';
+import { deleteRecorded } from '@/lib/api/recorded-object-access';
 import {
   getAgent,
   deleteAgent,
@@ -52,11 +52,8 @@ export const DELETE = withSession<{ name: string }>(async (_req: NextRequest, { 
   if (!name) return NextResponse.json({ ok: false, error: 'agent name required' }, { status: 400 });
   try {
     const projectId = getProjectId();
-    const denied = await denyMlObject(session, 'foundry-agent', name);
-    if (denied) return denied;
-    await deleteAgent(projectId, name);
-    await forgetObject(mlRef('foundry-agent', name));
-    return NextResponse.json({ ok: true });
+    return await deleteRecorded(mlRef('foundry-agent', name), 'agent', name, () => denyMlObject(session, 'foundry-agent', name), () => deleteAgent(projectId, name))
+      ?? NextResponse.json({ ok: true });
   } catch (e: any) {
     return errorResponse(e);
   }

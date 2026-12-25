@@ -27,7 +27,7 @@ import {
 } from '@/lib/azure/synapse-livy-client';
 import { parsePredictResult } from '@/lib/azure/predict-codegen';
 import { apiError, apiServerError } from '@/lib/api/respond';
-import { denyMlObject } from '@/lib/api/ml-object-access';
+import { denyMlRead } from '@/lib/api/ml-object-access';
 import { mayUseSparkSession, NOT_YOUR_SPARK_SESSION } from '@/lib/api/synapse-access';
 import { applyHistoryStatus, type PredictHistoryEntry } from '@/lib/azure/predict-history';
 
@@ -45,7 +45,7 @@ export const GET = withSession<{ id: string }>(async (req: NextRequest, { sessio
 
   let binding: Awaited<ReturnType<typeof resolveModelBinding>>;
   try {
-    binding = await resolveModelBinding(id, ML_MODEL_ITEM_TYPE, session.claims.oid);
+    binding = await resolveModelBinding(id, ML_MODEL_ITEM_TYPE, session, 'read');
   } catch (e) {
     const { status, body } = modelBindingErrorResponse(e);
     return NextResponse.json(body, { status });
@@ -81,8 +81,9 @@ export const GET = withSession<{ id: string }>(async (req: NextRequest, { sessio
     // ---- AML Serverless Spark ----
     if (runId.startsWith('aml:')) {
       const jobName = runId.slice('aml:'.length);
+      if (!/^[A-Za-z0-9_-]{1,255}$/.test(jobName)) return err('runId does not name a scoring job', 400);
       const { getAmlSparkJob, readAmlSparkResult } = await import('@/lib/azure/aml-spark-client');
-      const denied = await denyMlObject(session, 'aml-job', jobName);
+      const denied = await denyMlRead(session, 'aml-job', jobName);
       if (denied) return denied;
       const job = await getAmlSparkJob(jobName);
       if (!job.terminal) {

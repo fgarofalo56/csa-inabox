@@ -4772,6 +4772,29 @@ const ADMIN_SHAPE_UNSCOPED = new Map([
     },
   ],
   [
+    'lib/api/databricks-access.ts:readableTables',
+    {
+      verdict: 'ORG-WIDE',
+      requires: ['isTenantAdmin(', 'readableRecords('],
+      why:
+        'ORG-WIDE (the admin branch only). `isTenantAdmin` decides who sees every table of the Databricks workspace, ' +
+        'a resource of the deployment; no item document is read for it. Every other ' +
+        'caller is judged on the item that records the table or its schema, through `resolveItemAccessByOid`, ' +
+        'which carries the tenant boundary.',
+    },
+  ],
+  [
+    'app/api/items/dataset/_lib/dataset-item-scope.ts:datasetAssetOf',
+    {
+      verdict: 'ORG-WIDE',
+      requires: ['isTenantAdmin(', 'resolveItemAccessByOid(', 'datasetItemNotFound('],
+      why:
+        'ORG-WIDE (the admin branch only). `resolveItemAccessByOid(session, id, \'dataset\')` runs first and carries the ' +
+        'tenant boundary. `isTenantAdmin` decides whether a caller without that item may name a data asset of the ' +
+        'deployment\'s Foundry workspace; no item document is read for it. Anyone else gets a 404.',
+    },
+  ],
+  [
     'lib/api/databricks-access.ts:denyWarehouseUse',
     {
       verdict: 'ORG-WIDE',
@@ -5425,24 +5448,6 @@ const ADMIN_SHAPE_UNSCOPED = new Map([
         'text unchanged. No workspace document is read on the admin branch.',
     },
   ],
-  // The three dataset routes share one shape (#4822, #4826): the item check runs first, and
-  // the admin flag only decides whether a caller with no readable dataset item may still open
-  // a Foundry data asset by name.
-  ...['app/api/items/dataset/[id]/route.ts:GET',
-    'app/api/items/dataset/[id]/preview/route.ts:GET',
-    'app/api/items/dataset/[id]/lineage/route.ts:GET'].map((key) => [
-    key,
-    {
-      verdict: 'ORG-WIDE',
-      requires: ['resolveItemAccessByOid(', 'isTenantAdmin(', 'datasetItemNotFound('],
-      why:
-        'ORG-WIDE (the admin branch only). `resolveItemAccessByOid(session, id, \'dataset\')` runs ' +
-        'first (checked by 8a-8e) and a caller with no readable dataset item who is not a tenant ' +
-        'admin is answered 404 by datasetItemNotFound before any Foundry call. The isTenantAdmin ' +
-        'test only lets a tenant admin name a Foundry data asset directly; no workspace document is ' +
-        'read on that branch. Dataset items are not yet linked to Foundry assets (#4826).',
-    },
-  ]),
   [
     'app/api/lakehouse/permissions/route.ts:GET',
     {

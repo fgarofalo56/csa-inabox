@@ -43,6 +43,9 @@ import {
 } from '@/lib/azure/predict-codegen';
 import { createLivySession, getLivySession } from '@/lib/azure/synapse-livy-client';
 import { apiError, apiServerError } from '@/lib/api/respond';
+import { requireTenantAdmin } from '@/lib/auth/feature-gate';
+import { refusalOf } from '@/lib/api/dq-access';
+import { admitStorageRead } from '@/app/api/lakehouse/_lib/storage-read';
 import { recordMlObject } from '@/lib/api/ml-object-access';
 import { mayUseSparkSession, ownSparkSessionName } from '@/lib/api/synapse-access';
 import {
@@ -143,7 +146,7 @@ export const GET = withSession<{ id: string }>(async (req: NextRequest, { sessio
 
   let binding;
   try {
-    binding = await resolveModelBinding(id, ML_MODEL_ITEM_TYPE, session.claims.oid);
+    binding = await resolveModelBinding(id, ML_MODEL_ITEM_TYPE, session, 'read');
   } catch (e) {
     const { status, body } = modelBindingErrorResponse(e);
     return NextResponse.json(body, { status });
@@ -215,7 +218,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
 
   let binding: Awaited<ReturnType<typeof resolveModelBinding>>;
   try {
-    binding = await resolveModelBinding(id, ML_MODEL_ITEM_TYPE, session.claims.oid);
+    binding = await resolveModelBinding(id, ML_MODEL_ITEM_TYPE, session, 'write');
   } catch (e) {
     const { status, body } = modelBindingErrorResponse(e);
     return NextResponse.json(body, { status });
@@ -253,6 +256,21 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
 
   const specErr = validatePredictSpec(spec);
   if (specErr) return err(specErr, 400);
+
+  // The job runs with Loom's identity. A path must be in a lakehouse the caller can open, or edit for
+  // the output, and the job uses the address that was checked. A table name has no owner in Loom.
+  if (spec.inputMode === 'table' || spec.outputMode === 'table') {
+    const denied = requireTenantAdmin(session, {
+      reason: 'Loom has no record of who owns a Spark table, so only a tenant admin can score from or to one by name.',
+      remediation: 'Choose "Delta path" and the folder of a lakehouse table, or ask a tenant admin.',
+    });
+    if (denied) return denied;
+  }
+  const denied = await refusalOf(async () => {
+    if (spec.inputMode === 'delta-path') spec.inputRef = (await admitStorageRead(spec.inputRef, session)).abfss;
+    if (spec.outputMode === 'delta-path') spec.outputRef = (await admitStorageRead(spec.outputRef, session, { write: true })).abfss;
+  });
+  if (denied) return denied;
 
   let code: string;
   try {

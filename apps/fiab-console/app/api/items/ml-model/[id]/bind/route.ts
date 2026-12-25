@@ -21,8 +21,8 @@ import { mlRef } from '@/lib/api/ml-object-access';
 import { adoptUnowned } from '@/lib/api/recorded-object-access';
 import { listMlWorkspaces, listModels } from '@/lib/azure/foundry-client';
 import {
-  loadModelItem, persistModelBinding, readModelBindingFromState,
-  modelBindingErrorResponse, ModelItemNotFoundError, ML_MODEL_ITEM_TYPE,
+  openModelItem, persistModelBinding, readModelBindingFromState,
+  modelBindingErrorResponse, ML_MODEL_ITEM_TYPE, ML_WORKSPACE_NAME_RE, MODEL_NAME_RE,
 } from '@/lib/azure/model-binding';
 import { mlModelContentFromItem } from '../../../_lib/ai-content-fallback';
 import { withSession } from '@/lib/api/route-toolkit';
@@ -30,15 +30,12 @@ import { withSession } from '@/lib/api/route-toolkit';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const NAME_RE = /^[A-Za-z0-9_.-]{1,255}$/;
-
 export const GET = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
   const { id } = params;
   const url = new URL(req.url);
   const workspaceName = url.searchParams.get('workspaceName')?.trim() || undefined;
   try {
-    const item = await loadModelItem(id, ML_MODEL_ITEM_TYPE, session.claims.oid);
-    if (!item) throw new ModelItemNotFoundError(ML_MODEL_ITEM_TYPE, id);
+    const item = await openModelItem(id, ML_MODEL_ITEM_TYPE, session, 'read');
     const bound = readModelBindingFromState(item);
 
     // Best-effort: list real AML workspaces for the picker. Env-gate / RBAC
@@ -89,14 +86,21 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
   if (!modelName) {
     return NextResponse.json({ ok: false, error: 'modelName is required' }, { status: 400 });
   }
-  if (!NAME_RE.test(modelName)) {
-    return NextResponse.json({ ok: false, error: 'modelName must be 1-255 chars: letters, digits, . _ or -' }, { status: 400 });
+  if (!MODEL_NAME_RE.test(modelName) || (version && !MODEL_NAME_RE.test(version))) {
+    return NextResponse.json({ ok: false, error: 'modelName and version must be 1-255 chars: letters, digits, . _ or -' }, { status: 400 });
+  }
+  if (workspaceName && !ML_WORKSPACE_NAME_RE.test(workspaceName)) {
+    return NextResponse.json({ ok: false, error: 'workspaceName must start with a letter or digit and hold only letters, digits, _ or -' }, { status: 400 });
   }
   try {
-    const item = await persistModelBinding(id, ML_MODEL_ITEM_TYPE, session.claims.oid, { modelName, workspaceName, version });
+    const item = await persistModelBinding(id, ML_MODEL_ITEM_TYPE, session, { modelName, workspaceName, version });
     // A model no item owns becomes this item's when someone with the Scale role binds it.
-    if (!(await denyIfNoDlzAccess(session, 'scaling'))) await adoptUnowned(item, mlRef('aml-model', modelName, workspaceName));
-    return NextResponse.json({ ok: true, bound: { modelName, workspaceName, version }, item });
+    const noScaleRole = await denyIfNoDlzAccess(session, 'scaling');
+    const recorded = noScaleRole ? true : await adoptUnowned(item, mlRef('aml-model', modelName, workspaceName));
+    return NextResponse.json({
+      ok: true, bound: { modelName, workspaceName, version }, item,
+      ...(recorded ? {} : { warning: 'The model is bound, but Loom could not record this item as its owner, because another request is changing the model. Bind it again to record it.' }),
+    });
   } catch (e) {
     const { status, body: errBody } = modelBindingErrorResponse(e);
     return NextResponse.json(errBody, { status });

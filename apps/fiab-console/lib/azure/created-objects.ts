@@ -1,7 +1,7 @@
 /**
  * Which Loom item created an object on a service the deployment shares: event
- * hubs, queues, topics, published APIs, Stream Analytics jobs, alerts, model
- * serving endpoints and the objects of the Synapse and Databricks workspaces.
+ * hubs, queues, topics, published APIs, Stream Analytics jobs, streaming SQL
+ * objects, alerts, model serving endpoints and the objects of the Synapse and Databricks workspaces.
  *
  * The record is server-owned item state: one `<kind>:<name>` entry for each
  * object the item created. An item uses the objects it created. A hub or
@@ -20,12 +20,12 @@ export type ObjectKind =
   | 'synapse-pipeline' | 'synapse-dataset' | 'synapse-dataflow' | 'synapse-linkedservice' | 'synapse-trigger'
   | 'synapse-notebook' | 'synapse-runtime' | 'synapse-sqlscript' | 'synapse-kqlscript' | 'synapse-sparkjob'
   | 'asa' | 'alert' | 'dbx-alert' | 'aml-endpoint' | 'dbx-endpoint'
-  | 'aml-job' | 'aml-model' | 'aml-data' | 'aml-env' | 'foundry-agent' | 'prompt-flow'
+  | 'aml-job' | 'aml-model' | 'aml-data' | 'aml-env' | 'foundry-agent' | 'prompt-flow' | 'stream'
   | 'dbx-job' | 'dbx-pipeline' | 'dbx-path' | 'dbx-experiment' | 'dbx-model' | 'dbx-schema' | 'dbx-table' | 'dbx-volume';
 
 /** Names that differ only in case are different objects for these kinds. */
 const CASE_SENSITIVE: ReadonlySet<ObjectKind> = new Set([
-  'dbx-path', 'dbx-experiment', 'dbx-model', 'aml-job', 'aml-model', 'aml-data', 'aml-env', 'foundry-agent', 'prompt-flow',
+  'dbx-path', 'dbx-experiment', 'dbx-model', 'aml-job', 'aml-model', 'aml-data', 'aml-env', 'foundry-agent', 'prompt-flow', 'stream',
 ]);
 const nameKey = (kind: ObjectKind, name: string) => (CASE_SENSITIVE.has(kind) ? name.trim() : name.trim().toLowerCase());
 

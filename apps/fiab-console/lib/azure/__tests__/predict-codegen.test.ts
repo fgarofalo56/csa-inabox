@@ -155,3 +155,24 @@ describe('azuremlTrackingUri', () => {
     expect(azuremlTrackingUri(null)).toBeNull();
   });
 });
+
+describe('request values in the generated job', () => {
+  it('a model name or version with a line break, space or slash is refused', () => {
+    // Breaking input: check only that they are not empty.
+    for (const bad of ['1\nimport os', '1 2', 'a/b', "1'", 'x'.repeat(256)]) {
+      expect(validatePredictSpec(baseSpec({ version: bad }))).toMatch(/version/);
+      expect(validatePredictSpec(baseSpec({ modelName: bad }))).toMatch(/model name/i);
+    }
+    expect(validatePredictSpec(baseSpec({ version: '1.2-rc_1' }))).toBeNull();
+  });
+  it('each value appears only inside a string literal', () => {
+    // Breaking input: a comment with a value of the spec.
+    const mark = 'zz"\nimport os #';
+    const code = buildPredictPySpark(baseSpec({
+      inputRef: `abfss://${mark}`, outputRef: `abfss://${mark}`, trackingUri: mark, passthroughColumns: [mark], features: [{ feature: 'f', column: mark }],
+    }));
+    expect(code).toContain('zz\\"\\nimport os #');
+    expect(code).not.toContain('zz"');
+    expect(code.split('\n').filter((l) => l.startsWith('import os'))).toEqual([]);
+  });
+});

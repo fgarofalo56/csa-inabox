@@ -27,6 +27,8 @@ import { trimSlashes } from '@/lib/util/trim';
 
 /** One side of a diff: a table at a container/path, optionally pinned to a version. */
 export interface DiffSide {
+  /** The storage account that was checked. The diff reads the account of the deployment, so any other is refused. */
+  account?: string;
   container: string;
   /** The table folder (the one that contains `_delta_log/`). */
   path: string;
@@ -287,6 +289,7 @@ export async function computeDataDiff(req: DataDiffRequest): Promise<DataDiffRes
 
 /** Resolve one side to its concrete abfss file URIs (version-pinned when asked). */
 async function resolveSide(side: DiffSide, account: string): Promise<{ uris: string[]; version?: number }> {
+  if (side.account && side.account !== account) throw new DataDiffError('Loom compares tables in the storage account of the deployment only.', 400);
   const container = String(side.container || '').trim();
   const path = trimSlashes(String(side.path || '').trim());
   if (!CONTAINER_RE.test(container)) throw new DataDiffError(`"${container}" is not a valid container name.`, 400);

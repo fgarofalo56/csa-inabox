@@ -6,15 +6,17 @@
 import type { NextResponse } from 'next/server';
 import type { SessionPayload } from '@/lib/auth/session';
 import { isTenantAdmin, requireTenantAdmin } from '@/lib/auth/feature-gate';
-import { authorizeWorkspace } from '@/lib/auth/workspace-guard';
 import { denyTables, denyWarehouseUse, fullTableName } from '@/lib/api/databricks-access';
+import { canUseAnItem } from '@/lib/api/recorded-object-access';
 import { apiError } from '@/lib/api/respond';
 import { itemsContainer } from '@/lib/azure/cosmos-client';
 import { dqRuleTables, type DqRule, type DqRunOptions } from '@/lib/azure/data-quality-client';
+import type { DqCheckTarget } from '@/lib/azure/dq-check-compile';
 import { EndpointRefusedError } from '@/lib/azure/endpoint-host-policy';
 import { contextlessDatabaseRefusal } from '@/lib/azure/kql-workspace-db';
 import { admitCallerDatabase } from '@/app/api/items/_lib/adx-caller-databases';
-import { resolveItemSynapseDatabase, SYNAPSE_BACKED_ITEM_TYPES } from '@/app/api/items/_lib/synapse-item-scope';
+import { dedicatedTarget, serverlessTarget } from '@/lib/azure/synapse-sql-client';
+import { ownSynapseDatabase, SYNAPSE_BACKED_ITEM_TYPES } from '@/app/api/items/_lib/synapse-item-scope';
 import { admitStorageRead, type AdmittedStorageRead } from '@/app/api/lakehouse/_lib/storage-read';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 
@@ -42,7 +44,7 @@ export async function admitLakePath(
   return denied ? { denied } : { at: at! };
 }
 
-/** True when `session` can open an item that works on this Synapse SQL database. */
+/** True when this Synapse SQL database belongs to one item and `session` can open it. */
 async function mayReadSynapseDatabase(session: SessionPayload, database: string): Promise<boolean> {
   const { resources } = await (await itemsContainer()).items
     .query<WorkspaceItem>({
@@ -50,9 +52,8 @@ async function mayReadSynapseDatabase(session: SessionPayload, database: string)
       parameters: [{ name: '@types', value: [...SYNAPSE_BACKED_ITEM_TYPES] }],
     })
     .fetchAll();
-  const workspaces = new Set(resources.filter((i) => i.workspaceId && resolveItemSynapseDatabase(i) === database).map((i) => i.workspaceId));
-  for (const w of workspaces) if (!(await authorizeWorkspace(session, w, { allowReadRoles: true }))) return true;
-  return false;
+  const owners = resources.filter((i) => i.workspaceId && ownSynapseDatabase(i)?.toLowerCase() === database.toLowerCase());
+  return owners.length === 1 && canUseAnItem(session, owners, 'read');
 }
 
 async function denySynapseDatabase(session: SessionPayload, opts: DqRunOptions): Promise<NextResponse | null> {
@@ -63,8 +64,8 @@ async function denySynapseDatabase(session: SessionPayload, opts: DqRunOptions):
   return requireTenantAdmin(session, {
     reason: other
       ? 'Only a tenant admin can run rules on another database than the one that was chosen.'
-      : `The Synapse database "${database}" does not belong to a warehouse, lakehouse or semantic model you can open, so only a tenant admin can run rules on it.`,
-    remediation: 'Choose the database of an item you can open, or ask a tenant admin.',
+      : `Loom has no record that the Synapse database "${database}" belongs to one item you can open, so only a tenant admin can run rules on it. The dedicated pool and the lakehouse database are shared by every workspace.`,
+    remediation: 'Run the rules on Databricks or on a KQL database you can open, or ask a tenant admin.',
   });
 }
 
@@ -80,4 +81,42 @@ export async function denyDqTarget(session: SessionPayload, opts: DqRunOptions, 
   // The run itself answers a missing or platform database, before it queries.
   if (!database || isTenantAdmin(session) || contextlessDatabaseRefusal(database)) return null;
   return refusalOf(() => admitCallerDatabase({ database }, session));
+}
+
+/**
+ * The target of a check run on the transform runner with the engine address of
+ * the deployment, or the refusal. Synapse follows the rule of the database, and
+ * Databricks the rule of each table. Loom does not record who owns the data in
+ * the runner's DuckDB file or in a Fabric warehouse, so those need a tenant admin.
+ */
+export async function admitCheckTarget(
+  session: SessionPayload, asked: DqCheckTarget, tables: readonly string[],
+): Promise<{ target: DqCheckTarget; denied?: undefined } | { denied: NextResponse }> {
+  const { engine, schema } = asked;
+  if (engine === 'databricks') {
+    const catalog = asked.catalog || 'main';
+    const denied = await denyTables(session, tables.map((t) => [catalog, schema, t].join('.')), 'read');
+    const warehouse = (process.env.LOOM_DATABRICKS_SQL_WAREHOUSE_ID || '').trim();
+    return denied ? { denied } : {
+      target: {
+        engine, catalog, schema,
+        databricksHost: (process.env.LOOM_DATABRICKS_HOSTNAME || '').trim() || undefined,
+        databricksHttpPath: warehouse ? `/sql/1.0/warehouses/${warehouse}` : undefined,
+      },
+    };
+  }
+  if (engine === 'synapse') {
+    const pool = (process.env.LOOM_SYNAPSE_DEDICATED_POOL || '').trim();
+    const database = asked.database || pool;
+    const dedicated = database === pool;
+    const denied = await denySynapseDatabase(session, { backend: 'synapse', database, synapsePool: dedicated ? 'dedicated' : 'serverless' });
+    if (denied) return { denied };
+    const at = process.env.LOOM_SYNAPSE_WORKSPACE && database ? (dedicated ? dedicatedTarget() : serverlessTarget(database)) : undefined;
+    return { target: { engine, schema, database: database || undefined, synapseServer: at?.server } };
+  }
+  const denied = requireTenantAdmin(session, {
+    reason: `Loom has no record of who owns the data that checks on ${engine === 'duckdb' ? 'DuckDB' : 'Fabric'} read, so only a tenant admin can run them.`,
+    remediation: 'Run the checks on Databricks or on a Synapse database of an item you can open, or ask a tenant admin.',
+  });
+  return denied ? { denied } : { target: { engine, schema, database: asked.database } };
 }
