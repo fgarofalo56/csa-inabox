@@ -24,8 +24,9 @@
  * and an id naming no item fails closed rather than falling through.
  *
  * WHAT IT DOES NOT PROVE, because it is not true: that `catalog.schema.table`
- * (Unity Catalog), `warehouseId` (Databricks compute) or `tableName` (AAS) is
- * BOUND. None of the three has an item binding in this tree. Layer 1 is a FLOOR
+ * (Unity Catalog) or `warehouseId` (Databricks compute) is BOUND. Neither has an
+ * item binding in this tree. (Changing the shared AAS model takes a tenant admin,
+ * whatever `tableName` says.) Layer 1 is a FLOOR
  * on these routes, not a bound, and the residual is asserted at the bottom of
  * this file rather than left to be inferred from a green suite.
  */
@@ -141,6 +142,7 @@ beforeEach(() => {
   aas.aasConfigGate.mockReturnValue(null as any);
   aas.listPartitions.mockResolvedValue([{ name: 'p1' }] as any);
   process.env.LOOM_SEMANTIC_BACKEND = 'analysis-services';
+  delete process.env.LOOM_TENANT_ADMIN_OID;
   cosmos.byId = [DBX_ITEM, SM_ITEM];
   cosmos.byWorkspace = [DBX_ITEM, SM_ITEM];
 });
@@ -249,7 +251,8 @@ describe('a legitimate owner still succeeds', () => {
     expect(g.status).toBe(200);
   });
 
-  it('refresh-policy applies the real TMSL Alter + Refresh and returns partitions', async () => {
+  it('refresh-policy applies the real TMSL Alter + Refresh and returns partitions, for a tenant admin', async () => {
+    process.env.LOOM_TENANT_ADMIN_OID = 'oid-caller';
     const res = await rpPUT(req(RP_BODY), smCtx);
     expect(res.status).toBe(200);
     const j = await res.json();
@@ -272,7 +275,7 @@ describe('a legitimate owner still succeeds', () => {
 describe('RESIDUAL: the data coordinates are NOT bound', () => {
   /**
    * Made visible on purpose. If a later change binds `catalog.schema` or
-   * `warehouseId` or `tableName`, THESE are the tests that must fail, and their
+   * `warehouseId`, THESE are the tests that must fail, and their
    * replacements are the receipt. A green suite that silently stopped covering
    * the gap is the failure mode this whole advisory is about.
    */
@@ -289,10 +292,11 @@ describe('RESIDUAL: the data coordinates are NOT bound', () => {
     await ctasPOST(req({ ...CTAS_BODY, warehouseId: 'someone-elses-warehouse' }), dbxCtx);
     expect(dbx.getWarehouse).toHaveBeenCalledWith('someone-elses-warehouse');
   });
+});
 
-  it('an authorized semantic-model owner can still rewrite another model’s table policy', async () => {
-    const res = await rpPUT(req({ ...RP_BODY, tableName: 'SomeOtherModelsTable' }), smCtx);
-    expect(res.status).toBe(200);
-    expect(aas.setIncrementalRefreshPolicy).toHaveBeenCalledWith('SomeOtherModelsTable', RP_BODY.policy);
-  });
+it('the owner of a semantic model does not change the shared AAS model', async () => {
+  const res = await rpPUT(req({ ...RP_BODY, tableName: 'SomeOtherModelsTable' }), smCtx);
+  expect(res.status).toBe(403);
+  expect(aas.setIncrementalRefreshPolicy).not.toHaveBeenCalled();
+  expect(aas.applyRefreshPolicy).not.toHaveBeenCalled();
 });

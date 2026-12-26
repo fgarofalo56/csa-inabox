@@ -638,8 +638,8 @@ function TargetInspector({ value, onChange }: { value: DbtTarget; onChange: (p: 
           {ADAPTERS.map((a) => <Option key={a.value} value={a.value} text={a.label}>{a.label}</Option>)}
         </Dropdown>
       </Field>
-      <Field label="Default schema">
-        <Input value={value.schema || ''} placeholder="analytics" onChange={(_, d) => onChange({ schema: d.value })} />
+      <Field label="Default schema" hint={value.adapter === 'databricks' ? 'Leave blank for a schema of this item. A new schema is created on the first run.' : undefined}>
+        <Input value={value.schema || ''} placeholder={value.adapter === 'databricks' ? 'the schema of this item' : 'analytics'} onChange={(_, d) => onChange({ schema: d.value })} />
       </Field>
       <Field label="Threads">
         <SpinButton min={1} max={32} value={value.threads ?? 4}
@@ -650,7 +650,7 @@ function TargetInspector({ value, onChange }: { value: DbtTarget; onChange: (p: 
           <Field label="Unity Catalog" hint="profiles.yml catalog (default main)">
             <Input value={value.catalog || ''} placeholder="main" onChange={(_, d) => onChange({ catalog: d.value })} />
           </Field>
-          <Field label="HTTP path" hint="SQL warehouse or all-purpose compute HTTP path; blank → env DBT_DATABRICKS_HTTP_PATH">
+          <Field label="HTTP path" hint="A SQL warehouse you can use. Leave blank for the shared one.">
             <Input value={value.databricksHttpPath || ''} placeholder="/sql/1.0/warehouses/abc123"
               onChange={(_, d) => onChange({ databricksHttpPath: d.value })} />
           </Field>
@@ -659,14 +659,10 @@ function TargetInspector({ value, onChange }: { value: DbtTarget; onChange: (p: 
       )}
       {value.adapter === 'synapse' && (
         <>
-          <Field label="Synapse server (FQDN)">
-            <Input value={value.synapseServer || ''} placeholder="ws.sql.azuresynapse.net"
-              onChange={(_, d) => onChange({ synapseServer: d.value })} />
-          </Field>
-          <Field label="Database">
+          <Field label="Database" hint="The database of an item you can edit. Blank means the dedicated pool, which needs a tenant admin.">
             <Input value={value.database || ''} placeholder="pool01" onChange={(_, d) => onChange({ database: d.value })} />
           </Field>
-          <Text size={200}>Synapse has no native dbt task — runs in the loom-dbt-runner Container App (dbt-synapse + ODBC 18, managed identity).</Text>
+          <Text size={200}>Synapse has no native dbt task — runs in the loom-dbt-runner Container App (dbt-synapse + ODBC 18, managed identity) on the Synapse workspace of this deployment.</Text>
         </>
       )}
       {value.adapter === 'fabric' && (

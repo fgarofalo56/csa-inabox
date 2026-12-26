@@ -30,6 +30,12 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
+/** What the calls send. Whose account they may use: `lib/api/__tests__/service-account-rules.test.ts`. */
+vi.mock('@/lib/auth/own-account', async (actual) => ({
+  ...(await actual<typeof import('@/lib/auth/own-account')>()),
+  ownAccountOnly: () => false, sharedModelProblem: () => null, sharedModelReadProblem: () => null,
+}));
+
 const UAMI_TOKEN = 'tok-uami-4137';
 const USER_TOKEN = 'tok-user-4137';
 const MINT_FAILURE = 'AADSTS7000215: Invalid client secret provided. correlation_id=abc-123';

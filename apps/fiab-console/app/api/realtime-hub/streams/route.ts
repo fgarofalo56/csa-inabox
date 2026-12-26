@@ -11,6 +11,7 @@
  * aggregates eventstreams + KQL databases across the Fabric workspaces the
  * Console UAMI can see (the legacy Fabric REST path).
  */
+import { refusedOwnAccount } from '@/lib/auth/own-account';
 import { NextResponse } from 'next/server';
 import { listAllOwnedItems, listOwnedWorkspaces } from '../../items/_lib/item-crud';
 import {
@@ -64,7 +65,7 @@ export const GET = withSession(async (_req, { session }) => {
     workspaces = await listFabricWorkspaces();
   } catch (e: any) {
     const status = e instanceof FabricError ? e.status : 502;
-    return NextResponse.json({ ok: false, error: e?.message || String(e), endpoint: e?.endpoint, hint: e?.hint ?? fabricHint(status) }, { status });
+    return NextResponse.json({ ok: false, error: e?.message || String(e), endpoint: e?.endpoint, hint: refusedOwnAccount(e) ? undefined : e?.hint ?? fabricHint(status) }, { status });
   }
 
   const rows: DataStreamRow[] = [];

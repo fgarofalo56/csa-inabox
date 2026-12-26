@@ -11,6 +11,12 @@
  */
 import { describe, it, expect, afterEach, vi } from 'vitest';
 
+/** What the calls send. Whose account they may use: `lib/api/__tests__/service-account-rules.test.ts`. */
+vi.mock('@/lib/auth/own-account', async (actual) => ({
+  ...(await actual<typeof import('@/lib/auth/own-account')>()),
+  ownAccountOnly: () => false, sharedModelProblem: () => null, sharedModelReadProblem: () => null,
+}));
+
 vi.mock('@azure/identity', () => {
   class Cred { async getToken() { return { token: 'TOK', expiresOnTimestamp: Date.now() + 3600_000 }; } }
   return { DefaultAzureCredential: Cred, ManagedIdentityCredential: Cred, ChainedTokenCredential: Cred };

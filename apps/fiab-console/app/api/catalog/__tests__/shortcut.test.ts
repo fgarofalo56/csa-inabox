@@ -38,6 +38,8 @@ function getReq(qs: string) { return { nextUrl: new URL(`http://x/api/catalog/sh
 beforeEach(() => {
   vi.resetAllMocks();
   process.env.LOOM_PURVIEW_ACCOUNT = 'purview-test';
+  // These cases are about the call itself; who may make it is in lib/api/__tests__/service-account-rules.test.ts.
+  process.env.LOOM_TENANT_ADMIN_OID = 'u';
 });
 
 describe('POST /api/catalog/shortcut', () => {

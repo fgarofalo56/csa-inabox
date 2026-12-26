@@ -9,23 +9,24 @@
  *
  * Shape: { ok:true, data: { accepted:true, location? } } on 202.
  * 400 on missing source/target stage; gate on Fabric 401/403.
+ *
+ * Access: tenant admin.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import {
   deployStageContent,
   listDeploymentPipelineStages,
   FabricError,
   type DeployItemRef,
 } from '@/lib/azure/fabric-client';
+import { withTenantAdmin } from '@/lib/api/route-toolkit';
+import { FABRIC_ALM_ADMIN_ONLY } from '@/lib/api/fabric-alm-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { id } = await ctx.params;
+export const POST = withTenantAdmin<{ id: string }>(async (req: NextRequest, { params }) => {
+  const { id } = params;
   if (!id) return NextResponse.json({ ok: false, error: 'pipeline id required' }, { status: 400 });
 
   const body = await req.json().catch(() => ({}));
@@ -100,4 +101,4 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     const status = e instanceof FabricError ? e.status : 500;
     return NextResponse.json({ ok: false, error: (e as Error).message }, { status });
   }
-}
+}, FABRIC_ALM_ADMIN_ONLY);

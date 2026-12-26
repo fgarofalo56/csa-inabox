@@ -45,12 +45,13 @@ vi.mock('@azure/identity', () => {
 const ENDPOINT = 'https://eastus2.asazure.windows.net/servers/loom-aas/models/FiabModel';
 
 beforeEach(() => {
+  vi.stubEnv('LOOM_TENANT_ADMIN_OID', 'oid-test'); // only a tenant admin changes the model
   process.env.LOOM_SEMANTIC_BACKEND = 'analysis-services';
   process.env.LOOM_AAS_XMLA_ENDPOINT = ENDPOINT;
   delete process.env.LOOM_AAS_DATABASE;
 });
 
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.resetModules(); });
+afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.resetModules(); });
 
 function req(method: string, url: string, body?: unknown) {
   return new NextRequest(url, {

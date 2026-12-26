@@ -66,7 +66,9 @@ Two tabs: **Settings** and **Runs**.
    activation-sync materializer to the source software-defined asset — a new
    Delta commit on the source then runs this sync incrementally, automatically.
    **Open Assets** jumps to the Assets canvas. A failed run raises an alert
-   through the platform alert convention.
+   through the platform alert convention. When the destination is Dataverse, a
+   tenant admin saves the sync once before these runs can write; **Run** writes
+   with your own account.
 8. **Read the run history.** The **Runs** tab is a real, persisted table: started,
    mode, status, rows read, upserts, deletes, errors, the Delta version range
    (`from→to`), and a detail column.

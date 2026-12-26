@@ -20,6 +20,7 @@
  * from ./self-audit, so there is no module cycle.
  */
 import type { CheckResult } from './self-audit';
+import { asLoom } from '@/lib/auth/own-account';
 
 const env = (k: string) => (process.env[k] || '').trim();
 const has = (k: string) => env(k).length > 0;
@@ -590,7 +591,7 @@ async function probePowerPlatform(h: ProbeHelpers): Promise<CheckResult> {
         redeploy: true,
       };
     }
-    const envs = await withTimeout(listEnvironments(), 6000);
+    const envs = await withTimeout(asLoom('health check', listEnvironments), 6000);
     return { ...base, status: 'pass', detail: `Power Platform BAP API reachable + authorized: ${envs.length} environment(s).` };
   } catch (e: any) {
     const msg = e?.message || String(e);

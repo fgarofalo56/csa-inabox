@@ -510,8 +510,11 @@ const MIN_FREETEXT_SITES = 1800;
  *  Lowered 164 -> 163 in ib-04 (#3626): 166 measured on main (after ib-03), minus
  *  the 1 site ib-04 removed (unified-sql-database-editor.tsx, the ADF run id),
  *  gives 165, with 2 sites of headroom as before.
+ *  Lowered 163 -> 160: 162 measured after 4 sites became pickers
+ *  (cross-source-actions.tsx 2, deployment-pipelines-pane.tsx 2),
+ *  with 2 sites of headroom as before.
  *  */
-const MIN_LIVE_SITES = 163;
+const MIN_LIVE_SITES = 160;
 
 // ═══════════════════════════════════════════════════════════════════════════
 // PART 1 — raw-JSON-config surfaces (unchanged behaviour, HARD ZERO)

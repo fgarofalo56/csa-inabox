@@ -16,6 +16,7 @@
  */
 
 import { clientFetch } from '@/lib/client-fetch';
+import { refusalText } from '@/lib/util/admin-refusal';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
@@ -89,7 +90,7 @@ export default function GlossaryPage() {
         body: JSON.stringify({ term: { name: name.trim(), longDescription: desc.trim() || undefined } }),
       });
       const j = await r.json();
-      if (!j.ok) { setActionErr(j.error || `HTTP ${r.status}`); return; }
+      if (!j.ok) { setActionErr(refusalText(j, r.status)); return; }
       setOk(`Term "${j.term?.name || name.trim()}" saved to Microsoft Purview.`);
       setCreateOpen(false); setName(''); setDesc('');
       load();

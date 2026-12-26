@@ -37,6 +37,7 @@ import {
   DatabaseStack16Regular,
 } from '@fluentui/react-icons';
 import { SignInRequired } from '@/lib/components/sign-in-required';
+import { refusalText } from '@/lib/util/admin-refusal';
 import { QueryErrorBar } from '@/lib/components/ui/query-error-bar';
 import { EmptyState } from '@/lib/components/empty-state';
 
@@ -151,7 +152,7 @@ async function deployModel(body: { modelId: string; database: string }): Promise
     body: JSON.stringify({ action: 'deploy', ...body }),
   });
   const json = (await res.json().catch(() => ({}))) as DeployResult;
-  return json;
+  return json.ok ? json : { ...json, error: refusalText(json, res.status) };
 }
 
 export function SemanticModelWorkspacePane() {

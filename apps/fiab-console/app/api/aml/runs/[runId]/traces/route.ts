@@ -13,25 +13,31 @@
  * via lib/azure/foundry-client.ts (queryTracesByRunId / queryTraceDetail).
  *
  * Honest gate: 503 { ok:false, notDeployed:true, hint } when the Foundry hub has
- * no Application Insights bound (the OTel trace target). Authz mirrors the
- * sibling run routes (metrics/artifacts) — workspace-scoped AML/MLflow, not a
- * Cosmos-owned item, so a signed-in session is the gate.
+ * no Application Insights bound (the OTel trace target).
+ *
+ * Needs read access to the item that recorded the run, or the Scale role, like
+ * the other routes of a run. A trace opens only under the run it belongs to.
  */
 import { NextResponse } from 'next/server';
 import { withSession } from '@/lib/api/route-toolkit';
+import { denyMlRead } from '@/lib/api/ml-object-access';
 import { queryTracesByRunId, queryTraceDetail, FoundryError, NotDeployedError } from '@/lib/azure/foundry-client';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export const GET = withSession<{ runId: string }>(async (req, { params }) => {
+export const GET = withSession<{ runId: string }>(async (req, { session, params }) => {
   const runId = decodeURIComponent(params.runId);
   const traceId = new URL(req.url).searchParams.get('traceId') || undefined;
 
+  const denied = await denyMlRead(session, 'aml-job', runId);
+  if (denied) return denied;
   try {
     if (traceId) {
-      const { spans } = await queryTraceDetail(traceId);
-      return NextResponse.json({ ok: true, traceId, spans });
+      const [own] = await queryTracesByRunId(runId, 24 * 30, traceId);
+      if (!own) return NextResponse.json({ ok: false, error: 'This run has no trace with that id in the last 30 days.' }, { status: 404 });
+      const { spans } = await queryTraceDetail(own.traceId);
+      return NextResponse.json({ ok: true, traceId: own.traceId, spans });
     }
     const traces = await queryTracesByRunId(runId);
     return NextResponse.json({ ok: true, runId, traces });

@@ -33,9 +33,8 @@
  * the BFF route can surface them to the editor.
  */
 
+import { powerBiToken } from '@/lib/auth/service-token';
 import { fetchWithTimeout } from '@/lib/azure/fetch-with-timeout';
-import { ChainedTokenCredential, DefaultAzureCredential, ManagedIdentityCredential } from '@azure/identity';
-import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
 import { getPbiGovHost, getPbiScope, getPbiEmbedHostname } from './cloud-endpoints';
 
 export { getPbiEmbedHostname } from './cloud-endpoints';
@@ -55,11 +54,6 @@ const FABRIC_BASE = process.env.LOOM_FABRIC_BASE || 'https://api.fabric.microsof
 // (honoured inside getPbiScope) overrides outright.
 const POWERBI_SCOPE = getPbiScope();
 const FABRIC_SCOPE = 'https://api.fabric.microsoft.com/.default';
-
-const uamiClientId = process.env.LOOM_UAMI_CLIENT_ID || process.env.AZURE_CLIENT_ID;
-const credential = uamiClientId
-  ? new ChainedTokenCredential(new AcaManagedIdentityCredential(), new ManagedIdentityCredential({ clientId: uamiClientId }), new DefaultAzureCredential())
-  : new DefaultAzureCredential();
 
 export class PowerBiError extends Error {
   status: number;
@@ -84,38 +78,18 @@ export class PowerBiError extends Error {
  * had to change: the ambient session is resolved inside the OBO service.
  *
  *   - user token minted  → use it (the call runs under the user's Power BI RBAC).
- *   - `no_user_token`     → there is NO signed-in user in scope. This is a
- *     BACKGROUND / non-request context (provisioners, thread executors, login-less
- *     server tasks) — fall through to the console managed identity below. This is
- *     the ONLY sanctioned service-principal path.
+ *   - `no_user_token`     → Loom has no token of the user, or there is no user.
+ *     The call continues with Loom's identity only for a tenant admin and inside
+ *     `asLoom` (`lib/auth/own-account`); otherwise it is refused with the reason.
  *   - `consent_required` / `exchange_failed` → a user IS present but a delegated
  *     token can't be minted. Surface the honest gate (do NOT silently downgrade to
  *     the SP — that would defeat passthrough and leak the SP's broader rights).
  *
- * The whole user path is a single-flip kill switch: LOOM_POWERBI_USER_PASSTHROUGH=false
- * reverts to the pure service-principal behavior (byte-for-byte the pre-passthrough path).
+ * LOOM_POWERBI_USER_PASSTHROUGH=false turns the user's token off, so then only tenant
+ * admins and `asLoom` calls reach Power BI.
  */
-async function getToken(scope: string): Promise<string> {
-  const obo = await import('@/lib/auth/obo');
-  if (obo.userPassthroughEnabled()) {
-    const res = await obo.getUserPbiToken(scope);
-    if (res.ok) return res.token;
-    if (res.error !== 'no_user_token') {
-      throw new PowerBiError(
-        obo.oboRemediation(res.error),
-        res.error === 'consent_required' ? 403 : 401,
-        undefined,
-        scope,
-      );
-    }
-    // res.error === 'no_user_token' → background job; fall through to the SP.
-  }
-  // SERVICE-PRINCIPAL FALLBACK — background/non-request contexts (no signed-in
-  // user), or when user-passthrough is disabled. NOT the default for user traffic.
-  const t = await credential.getToken(scope);
-  if (!t?.token) throw new PowerBiError(`Failed to acquire AAD token for ${scope}`, 401);
-  return t.token;
-}
+const getToken = (scope: string): Promise<string> =>
+  powerBiToken(scope, { error: (message, status, body) => new PowerBiError(message, status, body, scope) });
 
 type Api = 'powerbi' | 'fabric';
 

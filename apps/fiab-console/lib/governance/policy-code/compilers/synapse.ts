@@ -17,6 +17,7 @@ import {
   RLS_SCHEMA,
   DEFAULT_IDENTITY_TSQL,
 } from '@/lib/azure/rls-compiler';
+import { dropRowPolicy, rowPolicyNames } from '@/lib/sql/security-names';
 import type { PolicyCodeSet, PolicyStatement } from '../dsl';
 import { type CompiledArtifact, type CompiledOp, dedupeOps } from './types';
 
@@ -108,18 +109,18 @@ function rlsOp(
   }
   const ssafe = safeIdent(stmt.id);
   const tsafe = safeIdent(table);
-  const fnName = `fn_pc_${ssafe}_${tsafe}`;
-  const polName = `pol_pc_${ssafe}_${tsafe}`;
+  const names = rowPolicyNames('pc', schema, table, [stmt.id]);
+  const { fnName, polName } = names;
   const fnFq = `${sqlBracket(RLS_SCHEMA)}.${sqlBracket(fnName)}`;
   const polFq = `${sqlBracket(RLS_SCHEMA)}.${sqlBracket(polName)}`;
   const tableFq = `${sqlBracket(schema)}.${sqlBracket(table)}`;
-  const params = tr.columns.map((c) => `@${safeIdent(c)} NVARCHAR(4000)`).join(', ');
+  const params = tr.params.map((p) => `${p} NVARCHAR(4000)`).join(', ');
   const bind = tr.columns.map((c) => sqlBracket(c)).join(', ');
 
+  const drops = dropRowPolicy(names, `pol_pc_${ssafe}_${tsafe}`, schema, table);
   const ddl = [
     `IF NOT EXISTS (SELECT 1 FROM sys.schemas WHERE name = N'${RLS_SCHEMA}') EXEC('CREATE SCHEMA ${RLS_SCHEMA}');`,
-    `IF EXISTS (SELECT 1 FROM sys.security_policies WHERE name = N'${polName}') DROP SECURITY POLICY ${polFq};`,
-    `IF OBJECT_ID('${RLS_SCHEMA}.${fnName}') IS NOT NULL DROP FUNCTION ${fnFq};`,
+    ...drops,
     `CREATE FUNCTION ${fnFq}(${params})\nRETURNS TABLE WITH SCHEMABINDING\nAS RETURN SELECT 1 AS rls_result WHERE (${tr.sql}) OR IS_MEMBER('db_owner') = 1;`,
     `CREATE SECURITY POLICY ${polFq}\nADD FILTER PREDICATE ${fnFq}(${bind}) ON ${tableFq}\nWITH (STATE = ON);`,
   ].join(SQL_BATCH_SEP);
@@ -128,10 +129,7 @@ function rlsOp(
     key: `synapse:rls:${schema}.${table}:${stmt.id}`,
     kind: 'rls',
     statement: ddl,
-    undo: [
-      `IF EXISTS (SELECT 1 FROM sys.security_policies WHERE name = N'${polName}') DROP SECURITY POLICY ${polFq};`,
-      `IF OBJECT_ID('${RLS_SCHEMA}.${fnName}') IS NOT NULL DROP FUNCTION ${fnFq};`,
-    ].join(SQL_BATCH_SEP),
+    undo: drops.join(SQL_BATCH_SEP),
     target: `${schema}.${table}`,
     principals: stmt.principals.map((p) => p.id),
     from: stmt.id,

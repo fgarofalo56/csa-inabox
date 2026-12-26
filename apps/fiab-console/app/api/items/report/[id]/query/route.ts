@@ -306,5 +306,5 @@ export const POST = withSession(async (req: NextRequest, { session, params }) =>
   // ------------------------------------------------------------------
   // Path 2 — Azure Analysis Services (advanced / back-compat)
   // ------------------------------------------------------------------
-  return executeAasQueryPath(resolved, rawQuery, body.visual, filters, userExec);
+  return executeAasQueryPath(session, resolved, rawQuery, body.visual, filters, userExec);
 });

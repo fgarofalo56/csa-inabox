@@ -14,11 +14,11 @@
  */
 
 import { NextRequest } from 'next/server';
-import { getSession } from '@/lib/auth/session';
-import { requireTenantAdmin } from '@/lib/auth/feature-gate';
+import type { SessionPayload } from '@/lib/auth/session';
+import { withTenantAdmin } from '@/lib/api/route-toolkit';
 import { apiOk, apiError, apiServerError } from '@/lib/api/respond';
 import { loadPolicySet } from '@/lib/governance/policy-code/store';
-import { reconcilePolicyCode } from '@/lib/governance/policy-code/reconcile';
+import { PolicySetRefusedError, reconcilePolicyCode } from '@/lib/governance/policy-code/reconcile';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -27,7 +27,7 @@ function tenantScope(claims: { tid?: string; oid: string }): string {
   return claims.tid || claims.oid;
 }
 
-async function run(s: NonNullable<ReturnType<typeof getSession>>, apply: boolean) {
+async function run(s: SessionPayload, apply: boolean) {
   const tenantId = tenantScope(s.claims);
   const { set, exists } = await loadPolicySet(tenantId);
   if (!exists || set.statements.length === 0) {
@@ -35,31 +35,28 @@ async function run(s: NonNullable<ReturnType<typeof getSession>>, apply: boolean
       hint: 'Author or import a policy set on /admin/policy-code first.',
     });
   }
-  const receipt = await reconcilePolicyCode(set, {
-    apply,
-    tenantId,
-    updatedBy: s.claims.upn || s.claims.oid,
-  });
-  return apiOk({ receipt });
+  try {
+    const receipt = await reconcilePolicyCode(set, {
+      apply,
+      tenantId,
+      updatedBy: s.claims.upn || s.claims.oid,
+    });
+    return apiOk({ receipt });
+  } catch (e) {
+    if (e instanceof PolicySetRefusedError) return apiError(e.message, 422, { code: 'row_filter_refused' });
+    throw e;
+  }
 }
 
-export async function GET() {
-  const s = getSession();
-  if (!s) return apiError('unauthenticated', 401);
-  const denied = requireTenantAdmin(s);
-  if (denied) return denied;
+export const GET = withTenantAdmin(async (_req: NextRequest, { session: s }) => {
   try {
     return await run(s, false);
   } catch (e) {
     return apiServerError(e, 'Reconcile dry run failed');
   }
-}
+});
 
-export async function POST(req: NextRequest) {
-  const s = getSession();
-  if (!s) return apiError('unauthenticated', 401);
-  const denied = requireTenantAdmin(s);
-  if (denied) return denied;
+export const POST = withTenantAdmin(async (req: NextRequest, { session: s }) => {
   const body = await req.json().catch(() => ({}));
   const apply = body?.apply === true;
   try {
@@ -67,4 +64,4 @@ export async function POST(req: NextRequest) {
   } catch (e) {
     return apiServerError(e, 'Reconcile failed');
   }
-}
+});

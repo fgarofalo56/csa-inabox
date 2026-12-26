@@ -344,6 +344,7 @@ export const NOT_A_BACKEND = new Map([
   ['host:adf.azure.com', 'the ADF STUDIO portal host, used by adfStudioBase() to build a deep link. The ADF control plane is Microsoft.DataFactory over ARM and is a separate entry.'],
   ['host:adf.azure.us', 'the Gov ADF Studio portal host — same as above.'],
   ['host:mcr.microsoft.com', 'a container image reference in the MCP server catalog — an image name, not a call.'],
+  ['host:storage.azure.net', 'the DNS-zone form of a storage account host. ml-data-uri.ts only compares a host with it, and never calls it.'],
   ['host:azurewebsites.net', 'the default App Service hostname, used to derive a site URL for display in a placeholder example.'],
   ['arm:Microsoft.Default', 'not a resource provider — the literal `Microsoft.Default` content-filter policy name in an Azure OpenAI deployment payload.'],
   ['arm:Microsoft.DefaultV2', 'ditto, the v2 content-filter policy name.'],

@@ -20,6 +20,7 @@ import {
 import {
   isLoomContentId, cosmosIdFromLoomId, loadContentBackedItem,
 } from '@/app/api/items/_lib/pbi-content-fallback';
+import { sharedModelProblem } from '@/lib/auth/own-account';
 import {
   aasAvailabilityGate, executeTmsl, buildCalcGroupTmsl, buildFieldParamTmsl, AasError,
 } from '@/lib/azure/aas-client';
@@ -78,13 +79,14 @@ function extractFromTmsl(bim: any): { calculationGroups: TmslCalcGroup[]; fieldP
 
 /**
  * Load calc groups + field parameters for the GET response. Never throws — a
- * backend read failure degrades to empty arrays so the model-view payload still
- * renders. Returns the effective backend used.
+ * backend read failure degrades to what Loom keeps, with a `notice`, so the
+ * model-view payload still renders. Returns the effective backend used.
  */
 export async function loadCalcObjects(
   req: NextRequest, id: string, tenantId: string,
-): Promise<{ calculationGroups: TmslCalcGroup[]; fieldParameters: FieldParamDef[]; backend: string }> {
+): Promise<{ calculationGroups: TmslCalcGroup[]; fieldParameters: FieldParamDef[]; backend: string; notice?: string }> {
   const backend = backendName();
+  let notice: string | undefined;
   if (backend === 'fabric') {
     const workspaceId = req.nextUrl.searchParams.get('workspaceId') || process.env.LOOM_DEFAULT_FABRIC_WORKSPACE;
     if (workspaceId && !isLoomContentId(id)) {
@@ -94,8 +96,9 @@ export async function loadCalcObjects(
         const bim = modelPart ? decodePart(modelPart.payload) : null;
         const { calculationGroups, fieldParameters } = extractFromTmsl(bim);
         return { calculationGroups, fieldParameters, backend };
-      } catch {
-        // fall through to Cosmos content
+      } catch (e: any) {
+        // The objects that Loom keeps are shown, with the reason.
+        notice = `Loom could not read the calculation groups and field parameters of the Fabric model: ${e?.message || String(e)}`;
       }
     }
   }
@@ -105,6 +108,7 @@ export async function loadCalcObjects(
     calculationGroups: Array.isArray(content.calculationGroups) ? content.calculationGroups : [],
     fieldParameters: Array.isArray(content.fieldParameters) ? content.fieldParameters : [],
     backend: backend === 'fabric' ? 'loom-native' : backend,
+    ...(notice ? { notice } : {}),
   };
 }
 
@@ -235,6 +239,11 @@ export async function handleCalcPost(
         steps,
         error: 'The AAS backend requires LOOM_AAS_SERVER (asazure://{region}.asazure.windows.net/{server}) and LOOM_AAS_DATABASE (model name). The config has been saved to this item; set these env vars to persist it to the live model.',
       }, { status: 400 });
+    }
+    const problem = sharedModelProblem();
+    if (problem) {
+      steps.push(`The live model was not changed. ${problem}`);
+      return NextResponse.json({ ok: true, backend: 'loom-native', steps });
     }
     try {
       for (const cg of calculationGroups) {

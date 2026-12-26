@@ -17,6 +17,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { listDashboards, PowerBiError } from '@/lib/azure/powerbi-client';
+import { refusedOwnAccount } from '@/lib/auth/own-account';
 import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
@@ -33,8 +34,9 @@ export const GET = withSession(async (req: NextRequest) => {
     const status = isPbi ? e.status : 502;
     const raw = (e?.message || String(e)).toString();
     // The status is prepended only when the message does not already carry it,
-    // so the reasoned `bareFailureMessage` text is not double-stamped.
-    const error = isPbi && !raw.includes(`HTTP ${status}`)
+    // so the reasoned `bareFailureMessage` text is not double-stamped, and not when
+    // Loom stopped the call itself: then Power BI returned nothing.
+    const error = isPbi && !refusedOwnAccount(e) && !raw.includes(`HTTP ${status}`)
       ? `Power BI returned HTTP ${status} listing the dashboards in workspace ${workspaceId}: ${raw}`
       : raw;
     return NextResponse.json(

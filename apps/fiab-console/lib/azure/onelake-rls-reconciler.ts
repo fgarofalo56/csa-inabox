@@ -40,7 +40,10 @@
 
 import { kqlEscapeDouble, kqlEscapeSingle } from '@/lib/azure/kql-escape';
 import { safeIdent, sqlBracket, splitSchemaTable, RLS_SCHEMA } from '@/lib/azure/rls-compiler';
+import { dropRowPolicy, rowPolicyNames } from '@/lib/sql/security-names';
 import { isValidRlsPredicate } from './onelake-security-rules';
+import { mayRunPoolSql } from '@/lib/api/shared-pool-access';
+import { requestSession } from './endpoint-host-policy';
 import type { RowLevelRule, ColumnLevelRule } from './onelake-security-rules';
 import type { OneLakeSecurityRole, SecurityRoleMember } from './onelake-security-client';
 
@@ -182,7 +185,7 @@ export function buildSynapseRlsSteps(
   const warnings: string[] = [];
   const v = isValidRlsPredicate(rule.predicate);
   if (!v.ok) {
-    return { steps: [], columns: [], warnings: [`RLS predicate for "${rule.table}" rejected: ${v.error}`] };
+    return { steps: [], columns: [], warnings: [`RLS predicate for "${rule.table}" rejected: ${v.error}. A policy already in place on this table stays.`] };
   }
   const { schema, table } = splitSchemaTable(rule.table);
   const rsafe = safeIdent(roleName);
@@ -196,21 +199,14 @@ export function buildSynapseRlsSteps(
       warnings: [`RLS predicate for "${rule.table}" references no columns; FILTER PREDICATE skipped (cannot bind a schemabinding TVF without a column).`],
     };
   }
-  const fnName = `fn_rls_${rsafe}_${tsafe}`;
-  const polName = `pol_rls_${rsafe}_${tsafe}`;
+  const names = rowPolicyNames('rls', schema, table, [roleName]);
+  const { fnName, polName } = names;
   const fnFq = `${sqlBracket(RLS_SCHEMA)}.${sqlBracket(fnName)}`;
   const polFq = `${sqlBracket(RLS_SCHEMA)}.${sqlBracket(polName)}`;
   const params = columns.map((c) => `@${safeIdent(c)} NVARCHAR(4000)`).join(', ');
   const bind = columns.map((c) => sqlBracket(c)).join(', ');
   const steps: ReconcileStep[] = [
-    {
-      kind: 'drop',
-      sql: `IF EXISTS (SELECT 1 FROM sys.security_policies WHERE name = N'${polName}') DROP SECURITY POLICY ${polFq};`,
-    },
-    {
-      kind: 'drop',
-      sql: `IF OBJECT_ID('${RLS_SCHEMA}.${fnName}') IS NOT NULL DROP FUNCTION ${fnFq};`,
-    },
+    ...dropRowPolicy(names, `pol_rls_${rsafe}_${tsafe}`, schema, table).map((sql): ReconcileStep => ({ kind: 'drop', sql })),
     {
       kind: 'function',
       sql:
@@ -312,6 +308,15 @@ async function reconcileSynapse(item: ReconcileItem, role: OneLakeSecurityRole):
       ],
       status: 'gated',
       gate: { missing: !hasWs ? 'LOOM_SYNAPSE_WORKSPACE' : 'LOOM_SYNAPSE_DEDICATED_POOL' },
+    };
+  }
+
+  if (!(await mayRunPoolSql(requestSession()))) {
+    return {
+      engine: 'synapse', applied: 0, steps: [], status: 'gated',
+      warnings: [
+        'The rule is saved, and Loom enforces it. The matching policy in the shared SQL pool was not changed: that needs the Scale role. Ask a tenant admin or someone with the Scale role to save the rule once.',
+      ],
     };
   }
 

@@ -21,6 +21,7 @@
 import { NextRequest } from 'next/server';
 import { apiOk, apiError, apiServerError } from '@/lib/api/respond';
 import { withSession } from '@/lib/api/route-toolkit';
+import { recordProjectSave } from '@/lib/api/project-saver';
 import { createOwnedItem, listOwnedItems } from '../_lib/item-crud';
 
 export const runtime = 'nodejs';
@@ -41,6 +42,7 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
   try {
     const r = await createOwnedItem(session, ITEM_TYPE, body);
     if (!r.ok) return apiError(r.error, r.status);
+    if (body?.state) await recordProjectSave(session, r.item);
     return apiOk({ item: r.item }, { status: 201 });
   } catch (e) {
     return apiServerError(e);

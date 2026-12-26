@@ -15,6 +15,8 @@
  * network imports here — this module is pure and unit-tested.
  */
 
+import { rowFilterProblem } from '@/lib/sql/row-filter';
+
 export const POLICY_CODE_API_VERSION = 'loom.governance/v1';
 
 // ── Backends the DSL compiles to ──────────────────────────────────────────────
@@ -183,6 +185,15 @@ export interface PolicyValidation {
   warnings: string[];
 }
 
+/** Backends whose compiler turns the row filter into SQL (`lib/sql/row-filter`). */
+const SQL_ROW_FILTER_BACKENDS: ReadonlySet<PolicyBackend> = new Set<PolicyBackend>(['synapse', 'unity-catalog', 'trino']);
+
+/** Why this statement's row filter cannot be compiled, or null. */
+export function statementFilterProblem(s: PolicyStatement): string | null {
+  const filter = s.condition?.rowFilter?.trim();
+  return filter && s.resources.some((r) => SQL_ROW_FILTER_BACKENDS.has(r.backend)) ? rowFilterProblem(filter) : null;
+}
+
 /**
  * Structural validation — catches empty/dangling statements, unknown enums, and
  * conditions on the wrong backend, BEFORE compilation. Pure.
@@ -204,6 +215,8 @@ export function validatePolicyCodeSet(set: PolicyCodeSet): PolicyValidation {
     if (!s.principals.length) errors.push(`${tag}: no principals.`);
     if (!s.resources.length) errors.push(`${tag}: no resources.`);
     if (!s.actions.length) errors.push(`${tag}: no actions.`);
+    const filterProblem = statementFilterProblem(s);
+    if (filterProblem) errors.push(`${tag}: ${filterProblem}`);
 
     const backends = new Set(s.resources.map((r) => r.backend));
     // Row filter / column mask only apply where the engine can enforce them.

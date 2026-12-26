@@ -10,11 +10,13 @@
  * role). Azure-native default — no Fabric / Power BI dependency.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import {
   addColumn, dataverseConfigGate, PowerPlatformError,
   type AddColumnSpec, type DataverseColumnType,
 } from '@/lib/azure/powerplatform-client';
+import { withSession } from '@/lib/api/route-toolkit';
+import { asCaller } from '@/lib/auth/own-account';
+import { ppGranted } from '@/lib/api/power-platform-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -29,9 +31,7 @@ function err(e: any) {
   );
 }
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
 
   const envId = req.nextUrl.searchParams.get('envId');
   if (!envId) return NextResponse.json({ ok: false, error: 'envId query param required' }, { status: 400 });
@@ -78,7 +78,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   };
 
   try {
-    const result = await addColumn(envId, (await ctx.params).id, spec);
+    const granted = await ppGranted(session, 'pp-table', envId, params.id, 'write');
+    const result = await asCaller(session, () => addColumn(envId, params.id, spec), granted);
     return NextResponse.json({ ok: true, envId, metadataId: result.metadataId, entityId: result.entityId });
   } catch (e: any) { return err(e); }
-}
+});

@@ -19,7 +19,8 @@
  * Docs: https://learn.microsoft.com/fabric/governance/endorsement-overview
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withSession } from '@/lib/api/route-toolkit';
+import { ownAccount, refusedOwnAccount } from '@/lib/auth/own-account';
 import {
   PowerBiError,
   powerbiConfigGate,
@@ -46,14 +47,7 @@ function gate(): NextResponse | null {
   if (g) return NextResponse.json({ ok: false, code: 'not_configured', error: g.detail, missing: g.missing }, { status: 503 });
   return null;
 }
-function requireAuth(): NextResponse | null {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  return null;
-}
-
-export async function GET(req: NextRequest) {
-  const unauth = requireAuth(); if (unauth) return unauth;
+export const GET = withSession(ownAccount(async (req: NextRequest) => {
   const g = gate(); if (g) return g;
   const workspaceId = req.nextUrl.searchParams.get('workspaceId')?.trim();
   const itemId = req.nextUrl.searchParams.get('itemId')?.trim();
@@ -64,13 +58,12 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ ok: true, endorsement: await getItemEndorsement(workspaceId, itemId) });
   } catch (e) {
     const status = e instanceof PowerBiError ? e.status : 502;
-    const hint = status === 401 || status === 403 ? POWERBI_SP_HINT : undefined;
+    const hint = (status === 401 || status === 403) && !refusedOwnAccount(e) ? POWERBI_SP_HINT : undefined;
     return NextResponse.json({ ok: false, error: e instanceof Error ? e.message : String(e), hint }, { status: status >= 400 ? status : 502 });
   }
-}
+}));
 
-export async function PUT(req: NextRequest) {
-  const unauth = requireAuth(); if (unauth) return unauth;
+export const PUT = withSession(ownAccount(async (req: NextRequest) => {
   const g = gate(); if (g) return g;
   const body = await req.json().catch(() => ({} as any));
   const workspaceId: string = (body?.workspaceId || '').trim();
@@ -95,7 +88,7 @@ export async function PUT(req: NextRequest) {
     return NextResponse.json({ ok: true, endorsement: await getItemEndorsement(workspaceId, itemId) });
   } catch (e) {
     const status = e instanceof PowerBiError ? e.status : 502;
-    const hint = status === 401 || status === 403 ? ENDORSE_ADMIN_HINT : undefined;
+    const hint = (status === 401 || status === 403) && !refusedOwnAccount(e) ? ENDORSE_ADMIN_HINT : undefined;
     return NextResponse.json({ ok: false, error: e instanceof Error ? e.message : String(e), hint }, { status: status >= 400 ? status : 502 });
   }
-}
+}));

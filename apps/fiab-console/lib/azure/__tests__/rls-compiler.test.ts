@@ -35,10 +35,8 @@ describe('rls-compiler / daxFilterToTSql', () => {
     expect(ne.columns).toEqual(['A']);
   });
 
-  it('4. unsupported function falls to falseLit and is warned', () => {
-    const r = daxFilterToTSql('[A]=BADFUNC()');
-    expect(r.sql).toContain('(1=0)');
-    expect(r.warnings[0]).toMatch(/unsupported function BADFUNC\(\)/);
+  it('4. an unsupported function is refused by name', () => {
+    expect(() => daxFilterToTSql('[A]=BADFUNC()')).toThrow(/BADFUNC/);
   });
 });
 

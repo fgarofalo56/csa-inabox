@@ -18,7 +18,9 @@ const h = vi.hoisted(() => ({
   engine: vi.fn(),
   duck: vi.fn(async () => ({ columns: ['a'], rows: [] })),
   bind: vi.fn(async () => ({})),
+  graph: 'not-member',
 }));
+vi.mock('@/lib/azure/workspace-roles-client', async (orig) => ({ ...(await orig<any>()), userTransitiveGroupMembership: async () => h.graph }));
 vi.mock('@/lib/auth/session', async (orig) => ({ ...(await orig<any>()), getSession: () => h.session }));
 vi.mock('@/lib/azure/endpoint-host-inventory', () => ({ listEndpointHosts: async () => ({ hosts: [], incomplete: '' }) }));
 vi.mock('@/lib/auth/item-access', async (orig) => ({
@@ -75,8 +77,9 @@ import { resetStorageReadCache } from '@/app/api/lakehouse/_lib/storage-read';
 import { resetEndpointCache } from '@/lib/azure/endpoint-host-policy';
 import { isSafeFilePath } from '../sync-engine';
 import { executeActivationRun } from '../run-service';
+import { ownAccountOnly } from '@/lib/auth/own-account';
 
-const ENV = ['LOOM_BRONZE_URL', 'LOOM_SUBSCRIPTION_ID', 'LOOM_TENANT_ADMIN_OID', 'LOOM_CLOUD'];
+const ENV = ['LOOM_BRONZE_URL', 'LOOM_SUBSCRIPTION_ID', 'LOOM_TENANT_ADMIN_OID', 'LOOM_TENANT_ADMIN_GROUP_ID', 'LOOM_CLOUD'];
 let saved: Record<string, string | undefined>;
 const MINE = 'lakehouses/Sales--lh1/Tables/vip';
 const THEIRS = 'lakehouses/Hr--lh2/Tables/pay';
@@ -111,6 +114,7 @@ beforeEach(() => {
   h.session = user('ann');
   h.readers = new Set(['ann:lh1', 'bob:lh2']);
   h.asked = [];
+  h.graph = 'not-member';
   h.items = new Map([['i1', { id: 'i1', workspaceId: 'w', itemType: 'activation-sync', state: {} }]]);
   h.engine.mockReset().mockResolvedValue({ run: { runId: 'r', mode: 'full', status: 'succeeded', rowsRead: 0, upserts: 0, deletes: 0, errors: 0 } });
   h.duck.mockClear();
@@ -199,6 +203,15 @@ describe('saving a source', () => {
     expect((await BIND(req('POST'), ctx)).status).toBe(200);
     expect(record()).toMatchObject({ oid: 'bob', path: THEIRS });
   });
+  it('binding the trigger replaces a record whose person can no longer read the source', async () => {
+    await save(spec(MINE));
+    h.readers = new Set(['cat:lh1']);
+    resetStorageReadCache();
+    h.session = user('cat');
+    expect((await BIND(req('POST'), ctx)).status).toBe(200);
+    expect(record().oid).toBe('cat');
+    expect((await scheduled()).ok).toBe(true);
+  });
 });
 
 describe('running', () => {
@@ -234,6 +247,75 @@ describe('running', () => {
     Object.assign(h.items.get('i1').state.sourceAuthorization, { [k]: v });
     expect((await scheduled()).ok).toBe(false);
     expect(h.engine).not.toHaveBeenCalled();
+  });
+});
+
+describe('rows that go to Dataverse', () => {
+  const DV = { destination: { kind: 'dataverse', environmentId: 'env1', entitySetName: 'contacts', keyAttribute: 'new_id' }, keyColumn: 'id' };
+  /** For each run that started: whether only the account of the signed-in person counts. */
+  let own: boolean[];
+  beforeEach(() => {
+    own = [];
+    const done = { run: { runId: 'r', mode: 'full', status: 'succeeded', rowsRead: 0, upserts: 0, deletes: 0, errors: 0 } };
+    h.engine.mockImplementation(async () => { own.push(ownAccountOnly()); return done; });
+  });
+  const press = async (oid: string) => { h.session = user(oid); return executeActivationRun(h.session, 'i1', 'full'); };
+
+  it('saved by someone else than a tenant admin: their own account, and no run with nobody signed in', async () => {
+    expect((await save(spec(MINE, DV))).status).toBe(200);
+    expect((await press('ann')).ok).toBe(true);
+    // Breaking input: a pressed run that counts as the deployment's own.
+    expect(own).toEqual([true]);
+    const none = await scheduled();
+    expect(none).toMatchObject({ ok: false, status: 403, error: expect.stringMatching(/tenant admin has to save this sync/) });
+    expect(own).toEqual([true]);
+    // The owner reads the reason in the history.
+    expect(JSON.stringify(h.items.get('i1').state)).toContain('tenant admin has to save this sync');
+  });
+  it('saved by a tenant admin: every run, until somebody else changes the destination', async () => {
+    await save(spec(MINE, DV));
+    h.session = user('admin');
+    // Nothing changed, and the admin still takes over the record.
+    expect((await save(spec(MINE, DV))).status).toBe(200);
+    expect(record().oid).toBe('admin');
+    expect((await scheduled()).ok).toBe(true);
+    expect((await press('ann')).ok).toBe(true);
+    expect(own).toEqual([false, false]);
+    h.session = user('ann');
+    await save(spec(MINE, { ...DV, destination: { ...DV.destination, entitySetName: 'accounts' } }));
+    expect(record().oid).toBe('ann');
+    expect((await scheduled()).status).toBe(403);
+  });
+  it('binding the trigger keeps the record of the tenant admin', async () => {
+    h.readers.add('ann:lh1');
+    h.session = user('admin');
+    await save(spec(MINE, DV));
+    h.session = user('ann');
+    expect((await save(spec(MINE, { ...DV, mode: 'incremental' }))).status).toBe(200);
+    // Breaking input: a bind that always writes a record of the caller.
+    expect((await BIND(req('POST'), ctx)).status).toBe(200);
+    expect(h.bind).toHaveBeenCalledTimes(1);
+    expect(record().oid).toBe('admin');
+    expect(await scheduled()).toMatchObject({ ok: true });
+    expect(own).toEqual([false]);
+  });
+  it('Microsoft Graph does not answer: no run, and the history says that', async () => {
+    process.env.LOOM_TENANT_ADMIN_GROUP_ID = 'admins';
+    await save(spec(MINE, DV));
+    h.graph = 'unknown';
+    const r = await scheduled();
+    expect(r).toMatchObject({ ok: false, status: 403, error: expect.stringMatching(/could not confirm .* Microsoft Graph did not answer/) });
+    expect(h.items.get('i1').state.runs[0].detail).toBe(r.error);
+    // Breaking input: the same words when Graph did answer.
+    h.graph = 'not-member';
+    expect((await scheduled()).error).toMatch(/tenant admin has to save this sync/);
+    expect(own).toEqual([]);
+    h.graph = 'member';
+    expect((await scheduled()).ok).toBe(true);
+  });
+  it('other destinations need no tenant admin', async () => {
+    await save(spec(MINE));
+    expect((await scheduled()).ok).toBe(true);
   });
 });
 

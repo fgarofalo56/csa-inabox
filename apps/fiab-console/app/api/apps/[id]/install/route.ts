@@ -61,6 +61,7 @@ import { decodeIdList } from '@/lib/install/secondary-id-list';
 import { withRequiredLibraryBootstrap } from '@/lib/install/provisioners/notebook'; // #3530
 import { runWithArmCaller } from '@/lib/azure/arm-read-gate';
 import { apiServerError } from '@/lib/api/respond';
+import { denyUnlessTenantAdmin } from '@/lib/api/scale-role';
 import { resolveSparkPoolOrThrow } from '@/lib/azure/spark-pool-resolver';
 
 export const runtime = 'nodejs';
@@ -101,6 +102,13 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
   const targetOverrides = body?.targetOverrides && typeof body.targetOverrides === 'object'
     ? body.targetOverrides
     : undefined;
+  if (targetOverrides) {
+    const refused = denyUnlessTenantAdmin(
+      s, 'Only a tenant admin can choose the Azure and Fabric resources that an app is installed into (targetOverrides).',
+      'Install without targetOverrides to use the resources of this deployment.',
+    );
+    if (refused) return refused;
+  }
 
   // Verify caller owns the workspace.
   const ws = await workspacesContainer();

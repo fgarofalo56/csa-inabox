@@ -449,16 +449,15 @@ export async function createRlsPolicy(
   if (cols.length === 0) throw new Error('The chosen filter column does not exist on the table.');
   const filterColumn = cols[0];
 
-  const fnName = `fn_rls_${safeSuffix(table)}`;
-  const polName = `pol_rls_${safeSuffix(table)}`;
+  const names = rowPolicyNames('rls', schema, table, []);
+  const { fnName, polName } = names;
   const fnFq = `${sqlBracket(RLS_SCHEMA)}.${sqlBracket(fnName)}`;
   const polFq = `${sqlBracket(RLS_SCHEMA)}.${sqlBracket(polName)}`;
   const tableFq = `${sqlBracket(schema)}.${sqlBracket(table)}`;
 
   await ensureRlsSchema(target);
   // Drop any existing policy first (it depends on the function).
-  await synapseExecute(target, `IF EXISTS (SELECT 1 FROM sys.security_policies WHERE name = ${sqlString(polName)}) DROP SECURITY POLICY ${polFq};`);
-  await synapseExecute(target, `IF OBJECT_ID('${RLS_SCHEMA}.${escapeSqlLiteral(fnName)}') IS NOT NULL DROP FUNCTION ${fnFq};`);
+  for (const sql of dropRowPolicy(names, `pol_rls_${safeSuffix(table)}`, schema, table)) await synapseExecute(target, sql);
   // CREATE FUNCTION must be the only statement in its batch.
   await synapseExecute(
     target,
@@ -485,6 +484,7 @@ export async function createRlsPolicy(
 export { RLS_WHERE_MAX, validateWhereClause } from './rls-predicate';
 import { validateWhereClause } from './rls-predicate';
 import { escapeSqlLiteral, bracket } from '@/lib/sql/quoting';
+import { dropRowPolicy, rowPolicyNames } from '@/lib/sql/security-names';
 
 function whereClauseError(message: string): Error & { status: number; code: string } {
   const err = new Error(message) as Error & { status: number; code: string };
@@ -498,7 +498,7 @@ function whereClauseError(message: string): Error & { status: number; code: stri
  * (F8). The clause is validated, parse/bind-probed (so an invalid predicate
  * never drops the existing policy), then embedded in the inline TVF:
  *
- *   CREATE FUNCTION LoomSecurity.fn_rls_<table>(@cmp sysname)
+ *   CREATE FUNCTION LoomSecurity.fn_rls_<table>_<hash>(@cmp sysname)
  *     RETURNS TABLE WITH SCHEMABINDING AS
  *     RETURN SELECT 1 AS rls_result
  *     WHERE (<user predicate>) OR IS_MEMBER('db_owner') = 1;
@@ -521,8 +521,8 @@ export async function createRlsPolicyWithPredicate(
   if (cols.length === 0) throw new Error('The chosen filter column does not exist on the table.');
   const filterColumn = cols[0];
 
-  const fnName = `fn_rls_${safeSuffix(table)}`;
-  const polName = `pol_rls_${safeSuffix(table)}`;
+  const names = rowPolicyNames('rls', schema, table, []);
+  const { fnName, polName } = names;
   const fnFq = `${sqlBracket(RLS_SCHEMA)}.${sqlBracket(fnName)}`;
   const polFq = `${sqlBracket(RLS_SCHEMA)}.${sqlBracket(polName)}`;
   const tableFq = `${sqlBracket(schema)}.${sqlBracket(table)}`;
@@ -540,14 +540,7 @@ export async function createRlsPolicyWithPredicate(
   );
 
   // Drop any existing policy first (it depends on the function).
-  await synapseExecute(
-    target,
-    `IF EXISTS (SELECT 1 FROM sys.security_policies WHERE name = ${sqlString(polName)}) DROP SECURITY POLICY ${polFq};`,
-  );
-  await synapseExecute(
-    target,
-    `IF OBJECT_ID('${RLS_SCHEMA}.${escapeSqlLiteral(fnName)}') IS NOT NULL DROP FUNCTION ${fnFq};`,
-  );
+  for (const sql of dropRowPolicy(names, `pol_rls_${safeSuffix(table)}`, schema, table)) await synapseExecute(target, sql);
   // CREATE FUNCTION must be the only statement in its batch.
   await synapseExecute(
     target,

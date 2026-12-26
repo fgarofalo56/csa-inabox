@@ -14,15 +14,14 @@
  * Fabric / Power BI workspace required.
  */
 import { NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { sharedModelReadProblem } from '@/lib/auth/own-account';
 import { listDatabases, aasServerConfigGate, envAasServerName, envAasServerRegion, AasError } from '@/lib/azure/aas-server-client';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET() {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async () => {
 
   const gate = aasServerConfigGate();
   if (gate) {
@@ -32,7 +31,7 @@ export async function GET() {
     );
   }
   try {
-    const databases = await listDatabases();
+    const databases = (await listDatabases()).filter((d) => !sharedModelReadProblem(d.name));
     const out = { ok: true as const, serverName: envAasServerName(), region: envAasServerRegion(), databases };
     try { console.info(`[aas/aas-databases.GET] receipt: ${JSON.stringify(out).slice(0, 300)}`); } catch { /* noop */ }
     return NextResponse.json(out);
@@ -40,4 +39,4 @@ export async function GET() {
     const status = e instanceof AasError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status });
   }
-}
+});

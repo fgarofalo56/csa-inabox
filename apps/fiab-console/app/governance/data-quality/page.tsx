@@ -1,6 +1,5 @@
 'use client';
 
-import { monitorFolder } from '@/lib/azure/dq-monitor-folder';
 import { clientFetch } from '@/lib/client-fetch';
 import { refusalText } from '@/lib/util/admin-refusal';
 /**
@@ -418,8 +417,6 @@ function MonitorsTab() {
     !constraintsGate && data?.constraints && !Array.isArray(data.constraints) ? String(data.constraints.error || 'Could not list constraints') : null;
   const constraints: DeltaConstraint[] = Array.isArray(data?.constraints) ? data.constraints : [];
   const monitor = data?.monitor && !data.monitor.error ? data.monitor : null;
-  // The folder of the loaded table, which whoever may change the table can use.
-  const folder = monitorFolder(String(data?.fullName || 'catalog.schema.table'));
   const refreshes: any[] = Array.isArray(data?.refreshes) ? data.refreshes : [];
 
   return (
@@ -473,8 +470,8 @@ function MonitorsTab() {
         </>) : (
           <div className={s.row}>
             <Field label="Output schema" style={{ minWidth: 200 }}><Input value={outputSchema} onChange={(_, d) => setOutputSchema(d.value)} placeholder="main.monitoring" /></Field>
-            <Field label="Assets dir" style={{ minWidth: 200 }}><Input value={assetsDir} onChange={(_, d) => setAssetsDir(d.value)} placeholder={folder} /></Field>
-            <Button appearance="primary" onClick={() => action({ action: 'create-monitor', outputSchema, assetsDir: assetsDir.trim() || folder, profileType: 'snapshot' })} disabled={busy || !outputSchema.trim()} style={{ alignSelf: 'flex-end' }}>Create snapshot monitor</Button>
+            <Field label="Assets dir" style={{ minWidth: 200 }}><Input value={assetsDir} onChange={(_, d) => setAssetsDir(d.value)} placeholder="Blank: the folder of this table" /></Field>
+            <Button appearance="primary" onClick={() => action({ action: 'create-monitor', outputSchema, assetsDir: assetsDir.trim() || undefined, profileType: 'snapshot' })} disabled={busy || !outputSchema.trim()} style={{ alignSelf: 'flex-end' }}>Create snapshot monitor</Button>
           </div>
         )}
       </>}

@@ -10,6 +10,7 @@ import {
 } from '@/lib/azure/copilot-studio-client';
 import { copilotStudioErrorEnvelope } from '@/lib/azure/copilot-studio-error';
 import { withSession } from '@/lib/api/route-toolkit';
+import { forgetAgent, withAgent } from '@/lib/api/power-platform-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -27,7 +28,7 @@ export const GET = withSession<{ id: string }>(async (req: NextRequest, { sessio
   const envId = envIdOf(req);
   if (!envId) return NextResponse.json({ ok: false, error: 'envId is required' }, { status: 400 });
   try {
-    const agent = await getAgent(envId, params.id);
+    const agent = await withAgent(session, envId, params.id, 'read', () => getAgent(envId, params.id));
     return NextResponse.json({ ok: true, agent });
   } catch (e: any) { return handleErr(e); }
 });
@@ -36,21 +37,22 @@ export const PATCH = withSession<{ id: string }>(async (req: NextRequest, { sess
   const body = await req.json().catch(() => ({}));
   if (!body?.envId) return NextResponse.json({ ok: false, error: 'envId is required' }, { status: 400 });
   try {
-    const agent = await updateAgent(String(body.envId), params.id, {
+    const agent = await withAgent(session, String(body.envId), params.id, 'write', () => updateAgent(String(body.envId), params.id, {
       name: body.name,
       description: body.description,
       instructions: body.instructions,
       modelDeployment: body.modelDeployment,
-    });
+    }));
     return NextResponse.json({ ok: true, agent });
   } catch (e: any) { return handleErr(e); }
 });
 
-export const DELETE = withSession<{ id: string }>(async (req: NextRequest, { params }) => {
+export const DELETE = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
   const envId = envIdOf(req);
   if (!envId) return NextResponse.json({ ok: false, error: 'envId is required' }, { status: 400 });
   try {
-    await deleteAgent(envId, params.id);
+    await withAgent(session, envId, params.id, 'write', () => deleteAgent(envId, params.id));
+    await forgetAgent(envId, params.id);
     return NextResponse.json({ ok: true });
   } catch (e: any) { return handleErr(e); }
 });

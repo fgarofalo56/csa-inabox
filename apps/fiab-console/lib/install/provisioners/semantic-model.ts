@@ -24,6 +24,8 @@
  *   - No Fabric AND no resolvable Power BI workspace → bind/set a target.
  *   - 401/403 → UAMI not a Contributor / SP not tenant-authorized; admin fix.
  */
+import { ownAccountGate } from '@/lib/install/fabric-object';
+import { fabricToken } from '@/lib/auth/service-token';
 import { fetchWithTimeout } from '@/lib/azure/fetch-with-timeout';
 import { FabricError, fabricHint } from '@/lib/azure/fabric-client';
 import { loomDocUrl } from '@/lib/learn/content';
@@ -39,23 +41,14 @@ import {
   type PushRelationship,
   type PushTable,
 } from '@/lib/azure/powerbi-client';
-import { ChainedTokenCredential, DefaultAzureCredential, ManagedIdentityCredential } from '@azure/identity';
-import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
 import type { Provisioner, ProvisionResult } from './types';
 import { resolveInfraResidual } from './types';
 import { confirmContentReadable } from './_content-readback';
 
 const FABRIC_BASE = process.env.LOOM_FABRIC_BASE || 'https://api.fabric.microsoft.com/v1';
-const uamiClientId = process.env.LOOM_UAMI_CLIENT_ID;
-const credential = uamiClientId
-  ? new ChainedTokenCredential(new AcaManagedIdentityCredential(), new ManagedIdentityCredential({ clientId: uamiClientId }), new DefaultAzureCredential())
-  : new DefaultAzureCredential();
 
-async function token(): Promise<string> {
-  const t = await credential.getToken('https://api.fabric.microsoft.com/.default');
-  if (!t?.token) throw new FabricError('Failed to acquire AAD token', 401);
-  return t.token;
-}
+const token = (): Promise<string> =>
+  fabricToken(undefined, { error: (message, status, body) => new FabricError(message, status, body) });
 
 /**
  * Build a lookup of every column the model actually defines, keyed by
@@ -401,6 +394,8 @@ async function provisionViaPowerBi(input: any, steps: string[]): Promise<Provisi
   try {
     pbi = await resolvePowerBiWorkspace();
   } catch (e) {
+    const personal = ownAccountGate(e, steps);
+    if (personal) return personal;
     if (e instanceof PowerBiError && (e.status === 401 || e.status === 403)) {
       return {
         status: 'remediation',
@@ -445,6 +440,8 @@ async function provisionViaPowerBi(input: any, steps: string[]): Promise<Provisi
   try {
     created = await createPushDataset(ws, request);
   } catch (e) {
+    const personal = ownAccountGate(e, steps);
+    if (personal) return personal;
     if (e instanceof PowerBiError && (e.status === 401 || e.status === 403)) {
       return {
         status: 'remediation',

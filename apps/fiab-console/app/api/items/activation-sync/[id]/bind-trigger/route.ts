@@ -17,7 +17,7 @@ import { saveAssetPolicy } from '@/lib/assets/asset-store';
 import { getAccountName } from '@/lib/azure/adls-client';
 import { dfsSuffix } from '@/lib/azure/cloud-endpoints';
 import { buildAbfssUri } from '@/lib/activation/sync-engine';
-import { authorizeActivation, saveSourceAuthorization } from '@/lib/activation/source-authorization';
+import { authorizeBinding, saveSourceAuthorization } from '@/lib/activation/source-authorization';
 import { coerceSpec } from '@/lib/activation/types';
 import { ownStoreResponse } from '@/lib/api/loom-own-store-response';
 
@@ -32,8 +32,8 @@ export const POST = withWorkspaceOwner('activation-sync', async (_req, { session
   }
 
   try {
-    // A data-change run has no signed-in user, so record who authorized this configuration.
-    const authorization = await authorizeActivation(session, item, spec);
+    // A data-change run has no signed-in user, so it needs a record of who authorized this configuration.
+    const authorization = await authorizeBinding(session, item);
     if (authorization) await saveSourceAuthorization(item, authorization);
     // Canonical lake asset key (path:<abfss uri>) — account resolved server-side.
     const uri = buildAbfssUri(getAccountName(), dfsSuffix(), spec.source.container, spec.source.path);

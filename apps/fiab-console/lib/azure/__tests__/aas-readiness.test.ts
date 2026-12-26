@@ -20,7 +20,7 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 async function start() {
   const pending = probeAasServer(uri, 'verified');
-  await Promise.resolve();
+  for (let i = 0; i < 50 && !m.spawn.mock.calls.length; i++) await Promise.resolve();
   return { pending };
 }
 it.each([0, 3])('accepts %i catalogs without claiming query success', async (catalogCount) => {

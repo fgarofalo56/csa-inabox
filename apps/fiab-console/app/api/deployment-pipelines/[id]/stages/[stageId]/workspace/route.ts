@@ -14,9 +14,10 @@
  *
  * Shape: { ok:true, data: { assigned|unassigned: true } }
  * Gate: Fabric 401/403 → 200 { ok:false, gate }.
+ *
+ * Access: tenant admin.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import {
   assignWorkspaceToStage,
   unassignWorkspaceFromStage,
@@ -25,6 +26,8 @@ import {
   fabricHint,
 } from '@/lib/azure/fabric-client';
 import { apiServerError } from '@/lib/api/respond';
+import { withTenantAdmin } from '@/lib/api/route-toolkit';
+import { FABRIC_ALM_ADMIN_ONLY } from '@/lib/api/fabric-alm-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -47,10 +50,8 @@ function gateOrError(e: unknown) {
   return apiServerError(e);
 }
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string; stageId: string }> }) {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { id, stageId } = await ctx.params;
+export const POST = withTenantAdmin<{ id: string; stageId: string }>(async (req: NextRequest, { session: s, params }) => {
+  const { id, stageId } = params;
   if (!id || !stageId) return NextResponse.json({ ok: false, error: 'pipeline id and stageId required' }, { status: 400 });
 
   const body = await req.json().catch(() => ({}));
@@ -85,12 +86,10 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   } catch (e) {
     return gateOrError(e);
   }
-}
+}, FABRIC_ALM_ADMIN_ONLY);
 
-export async function DELETE(_req: NextRequest, ctx: { params: Promise<{ id: string; stageId: string }> }) {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { id, stageId } = await ctx.params;
+export const DELETE = withTenantAdmin<{ id: string; stageId: string }>(async (_req: NextRequest, { params }) => {
+  const { id, stageId } = params;
   if (!id || !stageId) return NextResponse.json({ ok: false, error: 'pipeline id and stageId required' }, { status: 400 });
 
   try {
@@ -99,4 +98,4 @@ export async function DELETE(_req: NextRequest, ctx: { params: Promise<{ id: str
   } catch (e) {
     return gateOrError(e);
   }
-}
+}, FABRIC_ALM_ADMIN_ONLY);

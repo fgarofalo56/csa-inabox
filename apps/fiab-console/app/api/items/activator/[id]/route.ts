@@ -5,11 +5,12 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { authorizeItemWorkspace } from '@/lib/auth/workspace-guard';
 import { getActivator, updateActivator, deleteActivator, ActivatorError } from '@/lib/azure/activator-client';
 import { deleteMonitorActivatorRule } from '@/lib/azure/activator-monitor';
 import { loadContentBackedItem, activatorRuleFromContent } from '../../_lib/ai-content-fallback';
 import { loadOwnedItem, deleteOwnedItem, updateOwnedItem } from '../../_lib/item-crud';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -42,12 +43,10 @@ async function loomActivator(id: string, tenantId: string, workspaceId: string) 
   });
 }
 
-export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
   const workspaceId = req.nextUrl.searchParams.get('workspaceId');
   if (!workspaceId) return NextResponse.json({ ok: false, error: 'workspaceId required' }, { status: 400 });
-  const id = (await ctx.params).id;
+  const id = params.id;
 
   // ── Azure Monitor (DEFAULT) ── per no-fabric-dependency.md the activator detail
   // is built from the Cosmos item, NOT from a live Fabric reflex. The audit (B4)
@@ -78,6 +77,8 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
 
   // ── Fabric Reflex (opt-in only) ──
   try {
+    const denied = await authorizeItemWorkspace(session, { workspaceId, itemId: id, itemType: 'activator', allowReadRoles: true, notFound: 'activator not found' });
+    if (denied) return denied;
     const activator = await getActivator(workspaceId, id);
     return NextResponse.json({ ok: true, workspaceId, activator });
   } catch (e: any) {
@@ -88,11 +89,9 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     const status = e instanceof ActivatorError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status });
   }
-}
+});
 
-export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const PUT = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
   const workspaceId = req.nextUrl.searchParams.get('workspaceId');
   if (!workspaceId) return NextResponse.json({ ok: false, error: 'workspaceId required' }, { status: 400 });
   const body = await req.json().catch(() => ({}));
@@ -101,7 +100,7 @@ export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string 
   // Cosmos-owned item; patch its displayName/description directly (which also
   // re-indexes the search/governance/data-product mirrors) instead of calling
   // api.fabric.microsoft.com on the default path, matching GET/DELETE above.
-  const id = (await ctx.params).id;
+  const id = params.id;
   if (!useFabric()) {
     try {
       const updated = await updateOwnedItem(id, 'activator', session.claims.oid, {
@@ -117,6 +116,8 @@ export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string 
 
   // ── Fabric Reflex (opt-in only) ──
   try {
+    const denied = await authorizeItemWorkspace(session, { workspaceId, itemId: id, itemType: 'activator', notFound: 'activator not found' });
+    if (denied) return denied;
     const activator = await updateActivator(workspaceId, id, {
       displayName: body?.displayName ? String(body.displayName) : undefined,
       description: body?.description ? String(body.description) : undefined,
@@ -126,14 +127,12 @@ export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string 
     const status = e instanceof ActivatorError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status });
   }
-}
+});
 
-export async function DELETE(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const DELETE = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
   const workspaceId = req.nextUrl.searchParams.get('workspaceId');
   if (!workspaceId) return NextResponse.json({ ok: false, error: 'workspaceId required' }, { status: 400 });
-  const id = (await ctx.params).id;
+  const id = params.id;
 
   // ── Azure Monitor (DEFAULT) ── the activator is a Cosmos item; delete it and
   // best-effort remove its backing scheduledQueryRules. NO Fabric REST call on
@@ -159,10 +158,12 @@ export async function DELETE(req: NextRequest, ctx: { params: Promise<{ id: stri
 
   // ── Fabric Reflex (opt-in only) ──
   try {
+    const denied = await authorizeItemWorkspace(session, { workspaceId, itemId: id, itemType: 'activator', notFound: 'activator not found' });
+    if (denied) return denied;
     await deleteActivator(workspaceId, id);
     return NextResponse.json({ ok: true, backend: 'fabric' });
   } catch (e: any) {
     const status = e instanceof ActivatorError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status });
   }
-}
+});

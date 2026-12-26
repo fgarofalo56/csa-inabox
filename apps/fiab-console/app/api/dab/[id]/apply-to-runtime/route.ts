@@ -28,10 +28,13 @@ import { NextRequest } from 'next/server';
 import { isTenantAdminTier } from '@/lib/auth/domain-role';
 import { apiOk, apiError, apiForbidden, apiServerError } from '@/lib/api/respond';
 import { listOwnedItemsBounded } from '../../../items/_lib/item-crud';
+import { workspacesContainer } from '@/lib/azure/cosmos-client';
+import type { WorkspaceItem } from '@/lib/types/workspace';
 import { dabRuntimeGate, dabRuntimeTarget } from '../../_lib/dab-runtime';
 import { emitDabConfigJson, type DabConfig } from '../../_lib/dab-config-model';
 import { mergeDabConfigs } from '../../_lib/dab-merge';
 import { updateContainerAppEnv, AcaNotConfiguredError, AcaArmError } from '@/lib/azure/container-apps-arm-client';
+import { sameTenantConfirmed } from '@/lib/auth/tenant-boundary';
 import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
@@ -57,6 +60,33 @@ function resolveDabAppName(baseUrl: string): string | null {
   }
 }
 
+/**
+ * The items that could not be opened, for the tenant admin who has to clean them
+ * up: names for a workspace of the caller's organization, ids when Loom cannot
+ * tell whose workspace it is, and only a count for another organization.
+ */
+async function describeLeftOut(left: WorkspaceItem[], tid: string | undefined): Promise<string> {
+  const workspaces = await workspacesContainer();
+  const { resources } = await workspaces.items
+    .query<{ id: string; name?: string; tid?: string }>({
+      query: 'SELECT c.id, c.name, c.tid FROM c WHERE ARRAY_CONTAINS(@ids, c.id)',
+      parameters: [{ name: '@ids', value: [...new Set(left.map((it) => it.workspaceId))] }],
+    })
+    .fetchAll();
+  const byId = new Map(resources.map((w) => [w.id, w]));
+  const named: string[] = [];
+  let elsewhere = 0;
+  for (const it of left) {
+    const ws = byId.get(it.workspaceId);
+    if (ws && sameTenantConfirmed(tid, ws.tid)) named.push(`"${it.displayName}" (item ${it.id}) in workspace "${ws.name || ws.id}"`);
+    else if (ws?.tid) elsewhere += 1;
+    else named.push(`item ${it.id} in workspace ${it.workspaceId}${ws ? '' : ', which no longer exists'}`);
+  }
+  const more = named.length > 20 ? [`${named.length - 20} more`] : [];
+  if (elsewhere) more.push(`${elsewhere} of another organization`);
+  return [...named.slice(0, 20), ...more].join('; ');
+}
+
 export const POST = withSession<{ id: string }>(async (_req: NextRequest, { session }) => {
 
   // Shared-resource guard: only a tenant admin may roll the shared preview
@@ -78,11 +108,13 @@ export const POST = withSession<{ id: string }>(async (_req: NextRequest, { sess
 
   try {
     // Merge every DAB item's authored config into one runtime config.
-    const { items, scanned } = await listOwnedItemsBounded(DAB_ITEM_TYPE, session.claims.oid, { session });
+    const leftOut: WorkspaceItem[] = [];
+    const { items } = await listOwnedItemsBounded(DAB_ITEM_TYPE, session.claims.oid, { session, leftOut });
     // Applying replaces the whole configuration, so the entities of an item left out here would go.
-    if (items.length < scanned) {
+    if (leftOut.length) {
       return apiError(
-        `${scanned - items.length} of ${scanned} Data API items could not be opened with your account, so nothing was applied: their entities would be taken off the preview runtime. `
+        `${leftOut.length} of ${leftOut.length + items.length} Data API items could not be opened with your account, so nothing was applied: their entities would be taken off the preview runtime. `
+          + `Left out: ${await describeLeftOut(leftOut, session.claims.tid)}. `
           + 'Use an account that can open every workspace with a Data API item, or delete the items that are no longer used, and try again.',
         409, { code: 'items_unavailable' },
       );

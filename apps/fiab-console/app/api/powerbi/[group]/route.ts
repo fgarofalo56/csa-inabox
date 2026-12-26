@@ -28,7 +28,8 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withSession } from '@/lib/api/route-toolkit';
+import { ownAccount, refusedOwnAccount } from '@/lib/auth/own-account';
 import {
   PowerBiError,
   powerbiConfigGate,
@@ -68,22 +69,15 @@ function gate(): NextResponse | null {
 function fail(e: unknown): NextResponse {
   const status = e instanceof PowerBiError ? e.status : 502;
   const message = e instanceof Error ? e.message : String(e);
-  const hint = status === 401 || status === 403 ? POWERBI_SP_HINT : undefined;
+  const hint = (status === 401 || status === 403) && !refusedOwnAccount(e) ? POWERBI_SP_HINT : undefined;
   return NextResponse.json({ ok: false, error: message, hint }, { status: status >= 400 ? status : 502 });
 }
 
-function requireAuth(): NextResponse | null {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  return null;
-}
-
 // ------------------------------------------------------------------ GET (list)
-export async function GET(req: NextRequest, ctx: { params: Promise<{ group: string }> }) {
-  const unauth = requireAuth(); if (unauth) return unauth;
+export const GET = withSession<{ group: string }>(ownAccount(async (req: NextRequest, { params }) => {
   const g = gate(); if (g) return g;
 
-  const { group } = await ctx.params;
+  const { group } = params;
   if (!isGroup(group)) {
     return NextResponse.json({ ok: false, error: `unknown group '${group}'` }, { status: 404 });
   }
@@ -106,14 +100,13 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ group: stri
   } catch (e) {
     return fail(e);
   }
-}
+}));
 
 // --------------------------------------------------------------- POST (action)
-export async function POST(req: NextRequest, ctx: { params: Promise<{ group: string }> }) {
-  const unauth = requireAuth(); if (unauth) return unauth;
+export const POST = withSession<{ group: string }>(ownAccount(async (req: NextRequest, { params }) => {
   const g = gate(); if (g) return g;
 
-  const { group } = await ctx.params;
+  const { group } = params;
   if (!isGroup(group)) {
     return NextResponse.json({ ok: false, error: `unknown group '${group}'` }, { status: 404 });
   }
@@ -141,14 +134,13 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ group: str
   } catch (e) {
     return fail(e);
   }
-}
+}));
 
 // ------------------------------------------------------------------- DELETE
-export async function DELETE(req: NextRequest, ctx: { params: Promise<{ group: string }> }) {
-  const unauth = requireAuth(); if (unauth) return unauth;
+export const DELETE = withSession<{ group: string }>(ownAccount(async (req: NextRequest, { params }) => {
   const g = gate(); if (g) return g;
 
-  const { group } = await ctx.params;
+  const { group } = params;
   if (!isGroup(group)) {
     return NextResponse.json({ ok: false, error: `unknown group '${group}'` }, { status: 404 });
   }
@@ -187,4 +179,4 @@ export async function DELETE(req: NextRequest, ctx: { params: Promise<{ group: s
   } catch (e) {
     return fail(e);
   }
-}
+}));

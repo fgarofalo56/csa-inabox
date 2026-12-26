@@ -31,6 +31,7 @@
  * Fabric 401/403 (opt-in path) also gates with the verbatim error + the role
  * grant required.
  */
+import { createFabricObject, denyForeignObject, ownAccountGate } from '@/lib/install/fabric-object';
 import { createNotebook, listNotebooks, updateNotebookDefinition, FabricError, fabricHint } from '@/lib/azure/fabric-client';
 import {
   synapseConfigGate,
@@ -509,20 +510,24 @@ export const notebookProvisioner: Provisioner = async (input): Promise<Provision
     const existing = await listNotebooks(ws);
     const match = existing.find((n) => (n.displayName || '').toLowerCase() === input.displayName.toLowerCase());
     if (match?.id) {
+      const refused = await denyForeignObject(input, ws, 'notebook', match.id);
+      if (refused) return { ...refused, steps };
       steps.push(`Found existing notebook '${match.displayName}' (${match.id}); updating definition.`);
       await updateNotebookDefinition(ws, match.id, definition);
       steps.push('updateDefinition accepted (long-running).');
       return { status: 'exists', resourceId: match.id, secondaryIds: { fabricWorkspaceId: ws }, steps };
     }
     steps.push('Creating new Fabric notebook…');
-    const created = await createNotebook(ws, {
+    const created = await createFabricObject(input, ws, 'notebook', () => createNotebook(ws, {
       displayName: input.displayName,
       description: `Installed from ${input.appId}`,
       definition,
-    });
+    }), (a) => ({ id: a?.id }));
     steps.push(`Created notebook ${created.id}.`);
     return { status: 'created', resourceId: created.id, secondaryIds: { fabricWorkspaceId: ws }, steps };
   } catch (e: any) {
+    const personal = ownAccountGate(e, steps);
+    if (personal) return personal;
     if (e instanceof FabricError && (e.status === 401 || e.status === 403)) {
       return {
         status: 'remediation',

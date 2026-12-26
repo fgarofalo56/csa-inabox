@@ -36,7 +36,7 @@ vi.mock('../synapse-sql-client', () => ({
   executeQuery: vi.fn(async () => ({ columns: [], rows: [], rowCount: 0, executionMs: 1, truncated: false })),
 }));
 vi.mock('../databricks-client', () => ({
-  listWarehouses: vi.fn(async () => [{ id: 'wh1', name: 'wh', state: 'RUNNING' }]),
+  listWarehouses: vi.fn(async () => [{ id: 'wh1', name: 'loom-default', state: 'RUNNING' }]),
   executeStatement: vi.fn(async () => ({ columns: [], rows: [], rowCount: 0, executionMs: 1, truncated: false })),
   databricksConfigGate: vi.fn(() => null),
   writeUcVolumesFile: vi.fn(async () => {}),
@@ -45,6 +45,8 @@ vi.mock('../databricks-client', () => ({
 
 import { createTablesShortcut } from '../shortcut-engines';
 import { executeStatement } from '../databricks-client';
+
+const session = { claims: { oid: 'user', tid: 't' }, exp: 9e9 } as any;
 
 /** Read the Spark SQL literal whose opening quote is at `open` (backslash escapes). */
 function readSparkLiteral(s: string, open: number): { value: string; end: number } {
@@ -89,7 +91,7 @@ beforeEach(() => {
 describe('createTablesShortcut (Databricks UC): LOCATION literal follows the Spark SQL rule', () => {
   it('abfss LOCATION with a quote and a trailing backslash', async () => {
     const uri = "abfss://c@acct.dfs.core.windows.net/dir/o'neil\\";
-    const res = await createTablesShortcut({ lakehouseId: 'lh1', name: 'uc1', abfssUri: uri, format: 'delta' });
+    const res = await createTablesShortcut({ session, lakehouseId: 'lh1', name: 'uc1', abfssUri: uri, format: 'delta' });
     expect((res as any).engine).toBe('databricks');
     const { ddl, value, rest } = locationOf();
     // Exact text: backslash doubled first, then the quote backslash-escaped.
@@ -102,6 +104,7 @@ describe('createTablesShortcut (Databricks UC): LOCATION literal follows the Spa
   it('external object URI (S3) LOCATION with a quote and a trailing backslash', async () => {
     const objectUri = "s3://bucket/o'k\\";
     await createTablesShortcut({
+      session,
       lakehouseId: 'lh1', name: 'uc2', abfssUri: '', format: 'parquet',
       external: { objectUri, ucExternalLocation: 'loc' },
     });
@@ -116,6 +119,7 @@ describe('createTablesShortcut (Databricks UC): LOCATION literal follows the Spa
     // the NUL raw), or if the helper goes back to refusing control characters
     // (the statement is then never sent and locationOf() fails on the count).
     await createTablesShortcut({
+      session,
       lakehouseId: 'lh1', name: 'uc3', abfssUri: 'abfss://c@acct.dfs.core.windows.net/a\u0000b\u001b', format: 'delta',
     });
     const { ddl, rest } = locationOf();
@@ -128,6 +132,7 @@ describe('createTablesShortcut (Databricks UC): LOCATION literal follows the Spa
 describe('createTablesShortcut (Delta Sharing): LOCATION literal follows the Spark SQL rule', () => {
   it('credential path + share coordinates with a quote and a trailing backslash', async () => {
     await createTablesShortcut({
+      session,
       lakehouseId: 'lh1', name: 'ds1', abfssUri: '',
       external: {
         objectUri: '',

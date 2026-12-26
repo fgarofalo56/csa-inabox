@@ -4,9 +4,10 @@
  *   body: { name, dataType, dataUri, version?, description?, project? }
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { admitDataUri, mlRef, mlWorkItem, nameInUse } from '@/lib/api/ml-object-access';
+import { admitDataUri } from '@/lib/api/ml-data-uri';
+import { mlRef, mlWorkItem, nameInUse } from '@/lib/api/ml-object-access';
 import { createForItem } from '@/lib/api/recorded-object-access';
-import { listDataAssets, createDataAsset, getDataAsset, FoundryError, NotDeployedError } from '@/lib/azure/foundry-client';
+import { listDataAssets, createDataAsset, getDataAsset, getDatastore, FoundryError, NotDeployedError } from '@/lib/azure/foundry-client';
 import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
@@ -33,7 +34,7 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
       return NextResponse.json({ ok: false, error: 'name, dataType, dataUri required' }, { status: 400 });
     }
     const name = String(body.name);
-    const data = await admitDataUri(session, String(body.dataUri));
+    const data = await admitDataUri(session, String(body.dataUri), { name: body.project, store: (store) => getDatastore(store, body.project), asset: (asset) => getDataAsset(asset, body.project) });
     if (data.denied) return data.denied;
     // A new name is open to everyone; a new version of an asset is for its owner.
     // The open item owns a new asset, and its editors can add versions later.

@@ -6,15 +6,16 @@
  * parent→child tree client-side via each span's parentId.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withSession } from '@/lib/api/route-toolkit';
+import { denyWithoutScaleRole } from '@/lib/api/scale-role';
 import { queryTraceDetail, FoundryError, NotDeployedError } from '@/lib/azure/foundry-client';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET(_req: NextRequest, { params }: { params: { traceId: string } }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession<{ traceId: string }>(async (_req: NextRequest, { session, params }) => {
+  const denied = await denyWithoutScaleRole(session, 'Traces cover every agent and model call of this deployment, with the text of prompts and answers, so reading them needs the Scale role.');
+  if (denied) return denied;
   const traceId = decodeURIComponent(params.traceId || '');
   if (!traceId) return NextResponse.json({ ok: false, error: 'traceId required' }, { status: 400 });
   try {
@@ -25,4 +26,4 @@ export async function GET(_req: NextRequest, { params }: { params: { traceId: st
     const status = e instanceof FoundryError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e), body: e?.body }, { status });
   }
-}
+});

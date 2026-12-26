@@ -72,6 +72,8 @@ import {
 import { safeRecord } from '@/lib/security/safe-object';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import { withSession } from '@/lib/api/route-toolkit';
+import { ownAccount } from '@/lib/auth/own-account';
+import { denyAnalysisServices } from '@/app/api/items/_lib/power-bi-item-access';
 import { ownStoreResponse } from '@/lib/api/loom-own-store-response';
 
 export const runtime = 'nodejs';
@@ -218,7 +220,7 @@ const SCHEDULE_GATE =
 // POST — Azure-native re-materialization (default) / opt-in Power BI refresh.
 // ───────────────────────────────────────────────────────────────────────────
 
-export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+export const POST = withSession<{ id: string }>(ownAccount(async (req: NextRequest, { session, params }) => {
 
   const rawId = params.id;
   const cosmosId = isLoomContentId(rawId) ? cosmosIdFromLoomId(rawId) : rawId;
@@ -293,6 +295,8 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
         { status: 412 },
       );
     }
+    const refused = denyAnalysisServices(session);
+    if (refused) return refused;
     try {
       if (body.table) {
         // Per-table apply (rebuilds that table's incremental-refresh partitions).
@@ -385,7 +389,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
 
   await persist();
   return NextResponse.json({ ok: true, mode: 'materialize', refreshed, lastRefresh });
-});
+}));
 
 // ───────────────────────────────────────────────────────────────────────────
 // GET — last-refreshed state + recurring-schedule honest gate.

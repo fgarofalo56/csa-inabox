@@ -22,11 +22,12 @@
  * (LOOM_DATAVERSE_CLIENT_ID), an Application User with a customizing role.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import {
   getFlowDefinition, createFlow, updateFlowDefinition, setFlowStateViaDataverse,
   dataverseConfigGate, PowerPlatformError,
 } from '@/lib/azure/powerplatform-client';
+import { withSession } from '@/lib/api/route-toolkit';
+import { ownAccount } from '@/lib/auth/own-account';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -52,22 +53,18 @@ function gateResponse() {
   );
 }
 
-export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession<{ id: string }>(ownAccount(async (req: NextRequest, { session, params }) => {
   const envId = req.nextUrl.searchParams.get('envId');
   if (!envId) return NextResponse.json({ ok: false, error: 'envId query param required' }, { status: 400 });
   const gated = gateResponse();
   if (gated) return gated;
   try {
-    const flow = await getFlowDefinition(envId, (await ctx.params).id);
+    const flow = await getFlowDefinition(envId, params.id);
     return NextResponse.json({ ok: true, envId, flow });
   } catch (e: any) { return err(e); }
-}
+}));
 
-export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const PATCH = withSession<{ id: string }>(ownAccount(async (req: NextRequest, { session, params }) => {
   const envId = req.nextUrl.searchParams.get('envId');
   if (!envId) return NextResponse.json({ ok: false, error: 'envId query param required' }, { status: 400 });
   const gated = gateResponse();
@@ -78,7 +75,7 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
   if (!body || typeof body !== 'object') {
     return NextResponse.json({ ok: false, error: 'JSON body required' }, { status: 400 });
   }
-  const id = (await ctx.params).id;
+  const id = params.id;
   try {
     if (body.state === 'on' || body.state === 'off') {
       await setFlowStateViaDataverse(envId, id, body.state === 'on');
@@ -91,18 +88,15 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
     }
     return NextResponse.json({ ok: true, envId, workflowId: id });
   } catch (e: any) { return err(e); }
-}
+}));
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession<{ id: string }>(ownAccount(async (req: NextRequest) => {
   const envId = req.nextUrl.searchParams.get('envId');
   if (!envId) return NextResponse.json({ ok: false, error: 'envId query param required' }, { status: 400 });
   const gated = gateResponse();
   if (gated) return gated;
 
-  // POST is the create path (id is typically "new"); ignore the route id.
-  void ctx;
+  // POST is the create path (id is typically "new"); the route id is not used.
   let body: any;
   try { body = await req.json(); } catch { body = null; }
   if (!body || typeof body !== 'object') {
@@ -118,4 +112,4 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     const res = await createFlow(envId, { name: body.name, definition: body.definition });
     return NextResponse.json({ ok: true, envId, workflowId: res.workflowId, entityId: res.entityId });
   } catch (e: any) { return err(e); }
-}
+}));

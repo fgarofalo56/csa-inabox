@@ -22,13 +22,13 @@ import { loadOwnedItem } from '@/app/api/items/_lib/item-crud';
 import {
   getShortcut,
   deleteShortcut,
-  dropShortcutObject,
   createInternalShortcut,
   type ShortcutKind,
 } from '@/lib/azure/shortcut-client';
 import { shortcutId } from '@/lib/azure/lakehouse-shortcuts';
 import { trimSlashes } from '@/lib/util/trim';
 import { withSession } from '@/lib/api/route-toolkit';
+import { dropBeforeRow } from '@/app/api/lakehouse/_lib/shortcut-drop';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -51,9 +51,8 @@ export const DELETE = withSession<{ type: string; id: string; name: string }>(as
     const existing = await getShortcut(id, scId);
     if (existing) {
       // Drop the engine object (external table) — NEVER the underlying bytes.
-      await dropShortcutObject({ engine: existing.engine, engineObject: existing.engineObject }).catch(() => {
-        /* best-effort: a missing/already-dropped object must not block row delete */
-      });
+      const kept = await dropBeforeRow({ session, engine: existing.engine, engineObject: existing.engineObject });
+      if (kept) return kept;
     }
     await deleteShortcut(id, scId);
     return NextResponse.json({ ok: true, data: { id: scId } });
@@ -109,6 +108,7 @@ export const PATCH = withSession<{ type: string; id: string; name: string }>(asy
     // Re-create at the new id (real ADLS reachability probe + engine
     // re-registration for Tables). createInternalShortcut upserts the row.
     const result = await createInternalShortcut({
+      session,
       lakehouseId: id,
       tenantId: existing.tenantId,
       name: newName,
@@ -120,9 +120,11 @@ export const PATCH = withSession<{ type: string; id: string; name: string }>(asy
     });
 
     // If the deterministic id changed (rename / move / kind change), drop the
-    // old engine object + delete the stale row. Best-effort — never bytes.
+    // old engine object + delete the stale row, never bytes. The old row stays
+    // when its table cannot be dropped.
     if (newId !== scId) {
-      await dropShortcutObject({ engine: existing.engine, engineObject: existing.engineObject }).catch(() => {});
+      const kept = await dropBeforeRow({ session, engine: existing.engine, engineObject: existing.engineObject });
+      if (kept) return kept;
       await deleteShortcut(id, scId).catch(() => {});
     }
 

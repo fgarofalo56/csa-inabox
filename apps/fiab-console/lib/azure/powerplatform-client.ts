@@ -33,6 +33,7 @@ import {
 } from '@/lib/azure/power-platform-auth';
 // #4138 — every BAP call resolves HOST and SCOPE from ONE read of this.
 import { powerPlatformEndpoints } from '@/lib/azure/cloud-endpoints';
+import { environmentLookup } from '@/lib/auth/own-account';
 /**
  * Honest config gate for the Power Platform navigator routes.
  *
@@ -111,7 +112,7 @@ export class PowerPlatformError extends Error {
 }
 
 /** Bind the shared dual-identity transport to this client's error type. */
-const PP_AUTH = { tokenError: (m: string) => new PowerPlatformError(m, 401) };
+const PP_AUTH = { tokenError: (m: string, status = 401) => new PowerPlatformError(m, status) };
 const ppFetch = (url: string, scope: string, init: RequestInit) =>
   powerPlatformFetch(url, scope, init, PP_AUTH);
 
@@ -327,11 +328,10 @@ export async function listEnvironments(): Promise<PpEnvironment[]> {
 
 export async function getEnvironment(name: string): Promise<PpEnvironment> {
   const { bapBase: base, bapScope: scope } = powerPlatformEndpoints();
-  const j = await ppCall<any>(
-    `${base}/providers/Microsoft.BusinessAppPlatform/scopes/admin/environments/${encodeURIComponent(name)}`,
-    scope,
+  const j = await environmentLookup(() => ppCall<any>(
+    `${base}/providers/Microsoft.BusinessAppPlatform/scopes/admin/environments/${encodeURIComponent(name)}`, scope,
     { query: { 'api-version': ENV_API_VERSION, '$expand': 'permissions,properties/billingPolicy' } },
-  );
+  ));
   return mapEnvironment(j);
 }
 

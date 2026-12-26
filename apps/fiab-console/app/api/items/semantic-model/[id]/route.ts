@@ -5,7 +5,8 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withSession } from '@/lib/api/route-toolkit';
+import { ownAccount } from '@/lib/auth/own-account';
 import {
   getDataset, listDatasetTables, listDatasetRelationships, getRefreshSchedule, PowerBiError,
 } from '@/lib/azure/powerbi-client';
@@ -27,12 +28,10 @@ async function loomDetail(cosmosItemId: string, tenantId: string, workspaceId: s
   return NextResponse.json({ ok: true, workspaceId, ...built });
 }
 
-export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession<{ id: string }>(ownAccount(async (req: NextRequest, { session, params }) => {
   const workspaceId = req.nextUrl.searchParams.get('workspaceId');
   if (!workspaceId) return NextResponse.json({ ok: false, error: 'workspaceId required' }, { status: 400 });
-  const id = (await ctx.params).id;
+  const id = params.id;
 
   // Synthetic bundle-template id → serve from Cosmos state.content.
   if (isLoomContentId(id)) {
@@ -59,4 +58,4 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     const status = e instanceof PowerBiError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status });
   }
-}
+}));

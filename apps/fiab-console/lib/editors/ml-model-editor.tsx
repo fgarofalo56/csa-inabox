@@ -143,6 +143,7 @@ function MlModelEditorBody({ item, id }: { item: FabricItemType; id: string }) {
   const [pickModel, setPickModel] = useState<string>('');
   const [bindBusy, setBindBusy] = useState(false);
   const [bindError, setBindError] = useState<string | null>(null);
+  const [bindWarning, setBindWarning] = useState<string | null>(null);
   // Bundle-installed definition (algorithm + hyperparameters + features +
   // training code) stamped on the Cosmos item. Rendered as a read-only panel
   // so the model item opens fully built-out before it's registered/bound.
@@ -283,7 +284,7 @@ function MlModelEditorBody({ item, id }: { item: FabricItemType; id: string }) {
 
   const doBind = useCallback(async () => {
     if (!pickModel) { setBindError('Select a model to bind.'); return; }
-    setBindBusy(true); setBindError(null);
+    setBindBusy(true); setBindError(null); setBindWarning(null);
     try {
       const res = await fetch(`${apiBase}/bind`, {
         method: 'POST', headers: { 'content-type': 'application/json' },
@@ -292,11 +293,12 @@ function MlModelEditorBody({ item, id }: { item: FabricItemType; id: string }) {
       const j = await safeModelJson(res);
       if (!j.ok) { setBindError(j.reason || j.error || `HTTP ${j.status}`); return; }
       setBound(j.data?.bound || { modelName: pickModel, workspaceName: pickWs || undefined });
+      setBindWarning(j.data?.warning || null);
     } catch (e: any) { setBindError(e?.message || String(e)); }
     finally { setBindBusy(false); }
   }, [apiBase, pickModel, pickWs]);
 
-  const unbind = useCallback(() => { setBound(null); setModel(null); setVersions([]); setMlflowVersions([]); setMlflowGate(null); loadBinding(pickWs); }, [loadBinding, pickWs]);
+  const unbind = useCallback(() => { setBound(null); setBindWarning(null); setModel(null); setVersions([]); setMlflowVersions([]); setMlflowGate(null); loadBinding(pickWs); }, [loadBinding, pickWs]);
 
   const createEndpoint = useCallback(async () => {
     setDeploying(true); setEndpointMsg(null);
@@ -591,6 +593,7 @@ function MlModelEditorBody({ item, id }: { item: FabricItemType; id: string }) {
                 <Badge appearance="outline">{bound.workspaceName || 'Foundry hub'}</Badge>
                 <Button size="small" appearance="subtle" onClick={unbind}>Re-bind</Button>
               </div>
+              {bindWarning && <MessageBar intent="warning"><MessageBarBody>{bindWarning}</MessageBarBody></MessageBar>}
 
               {loading && <Spinner size="small" label="Loading model…" labelPosition="after" />}
               {error && (

@@ -62,6 +62,11 @@ function secretRefused(e: any) {
   return NextResponse.json({ ok: false, code: e?.code || 'shortcut_secret_refused', error: sanitize(e) }, { status });
 }
 
+/** Who tests it may not use a warehouse: that says nothing about the shortcut, so its status stays. */
+function warehouseRefused(e: any) {
+  return NextResponse.json({ ok: false, code: e.code, error: e.message }, { status: 403 });
+}
+
 export const POST = withSession(async (req: NextRequest, { session }) => {
 
   const body = await req.json().catch(() => ({}));
@@ -176,12 +181,13 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
           endpoint: profile.endpoint, bearerToken: profile.bearerToken,
           expirationTime: profile.expirationTime, shareCredentialsVersion: profile.shareCredentialsVersion,
         });
-        await testEngineObject(sc.engine, sc.engineObject);
+        await testEngineObject(sc.engine, sc.engineObject, session);
       }
       const updated = await updateShortcutStatus(key, id, 'active', undefined);
       return NextResponse.json({ ok: true, data: updated });
     } catch (e: any) {
       if (isShortcutSecretRefusal(e)) return secretRefused(e);
+      if (e?.code === 'no_usable_warehouse') return warehouseRefused(e);
       const msg = sanitize(e);
       const updated = await updateShortcutStatus(key, id, 'error', msg);
       return NextResponse.json({ ok: false, error: msg, code: e?.code || 'delta_sharing_unreachable', data: updated }, { status: 502 });
@@ -197,10 +203,11 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
       return NextResponse.json({ ok: true, data: updated });
     }
     try {
-      await testEngineObject(sc.engine, sc.engineObject);
+      await testEngineObject(sc.engine, sc.engineObject, session);
       const updated = await updateShortcutStatus(key, id, 'active', undefined);
       return NextResponse.json({ ok: true, data: updated });
     } catch (e: any) {
+      if (e?.code === 'no_usable_warehouse') return warehouseRefused(e);
       const msg = sanitize(e);
       const updated = await updateShortcutStatus(key, id, 'error', msg);
       return NextResponse.json({ ok: false, error: msg, code: e?.code || 'engine_unreachable', data: updated }, { status: 502 });
@@ -245,12 +252,13 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
       const parts = parseExternalAbfss(sc.abfssUri || sc.targetUri);
       await listAdlsWithSas({ account: parts.account, container: parts.container, path: parts.path, sasToken: sas, maxResults: 1 });
       if (sc.kind === 'tables' && sc.engine && sc.engine !== 'none' && sc.engineObject) {
-        await testEngineObject(sc.engine, sc.engineObject);
+        await testEngineObject(sc.engine, sc.engineObject, session);
       }
       const updated = await updateShortcutStatus(key, id, 'active', undefined);
       return NextResponse.json({ ok: true, data: updated });
     } catch (e: any) {
       if (isShortcutSecretRefusal(e)) return secretRefused(e);
+      if (e?.code === 'no_usable_warehouse') return warehouseRefused(e);
       const msg = sanitize(e);
       const updated = await updateShortcutStatus(key, id, 'error', msg);
       const code = e instanceof ShortcutSourceError ? e.code : e?.code || 'adls_sas_error';

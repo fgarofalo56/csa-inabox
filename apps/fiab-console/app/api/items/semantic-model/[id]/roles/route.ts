@@ -88,13 +88,18 @@ import {
   daxFilterToDatabricksSql,
   splitSchemaTable,
   bq,
-  sparkString,
+  RowFilterError,
+  rowFilterProblem,
   DEFAULT_IDENTITY_TSQL,
   type RlsEngine,
   type SecurityRoleDef,
   type MetaPerm,
 } from '@/lib/azure/rls-compiler';
 import { withSession } from '@/lib/api/route-toolkit';
+import { denyTables } from '@/lib/api/databricks-access';
+import { denyPoolSql, mayRunPoolSql } from '@/lib/api/shared-pool-access';
+import { denyUnlessTenantAdmin } from '@/lib/api/scale-role';
+import type { SessionPayload } from '@/lib/auth/session';
 import { isGovCloud } from '@/lib/azure/cloud-boundary';
 
 export const runtime = 'nodejs';
@@ -340,6 +345,26 @@ function validateRoles(roles: unknown): { error: string } | { roles: AasRole[] }
   return { roles: out };
 }
 
+/** The saved filters that Loom does not translate, each with its reason. */
+const refusedFilters = (roles: SecurityRoleDef[]): Array<{ role: string; table: string; error: string }> =>
+  roles.flatMap((r) => (r.tablePermissions || []).flatMap((tp) => {
+    const error = tp.filterExpression?.trim() ? rowFilterProblem(tp.filterExpression) : null;
+    return error ? [{ role: r.name, table: tp.table, error }] : [];
+  }));
+
+/** XMLA works with Loom's own identity on a database the caller names, so it is for tenant admins. */
+function denyXmla(session: SessionPayload) {
+  return denyUnlessTenantAdmin(
+    session,
+    'This deployment keeps semantic model roles in Analysis Services or Power BI, where only a tenant admin can change or test them from Loom.',
+    'Ask a tenant admin to do this.',
+  );
+}
+
+/** A refusal, or null when `session` may use each Databricks table a role names (lib/api/databricks-access). */
+const denyRoleTables = (session: SessionPayload, tables: readonly string[], mode: 'read' | 'write') =>
+  denyTables(session, tables.map((t) => [dbxCatalog(), dbxSchema(), splitSchemaTable(t).table.replace(/`/g, '')].join('.')), mode);
+
 // ═════════════════════════════════════════════════════════════════════════════
 // GET
 // ═════════════════════════════════════════════════════════════════════════════
@@ -370,18 +395,20 @@ export const GET = withSession<{ id: string }>(async (req: NextRequest, { sessio
   if (!item) return NextResponse.json({ ok: false, error: 'Semantic model not found or not owned by you.' }, { status: 404 });
 
   let deployed: unknown = undefined;
-  if (backend === 'synapse') {
+  if (backend === 'synapse' && (await mayRunPoolSql(session))) {
     try {
       deployed = await listRlsPolicies(dedicatedTarget());
     } catch {
       /* best-effort — deployed list is informational, never blocks the tab. */
     }
   }
+  const refused = refusedFilters(roles);
   return NextResponse.json({
     ok: true,
     backend,
     native: true,
     roles: roles.map(toEditorRole),
+    ...(refused.length ? { refusedFilters: refused } : {}),
     ...(deployed !== undefined ? { deployed } : {}),
   });
 });
@@ -406,6 +433,8 @@ export const PUT = withSession<{ id: string }>(async (req: NextRequest, { sessio
   if (backend === 'xmla') {
     const gate = aasConfigGate();
     if (gate) return NextResponse.json({ ok: false, gate }, { status: 501 });
+    const denied = denyXmla(session);
+    if (denied) return denied;
     try {
       await setRoles(catalogFrom(req, id), v.roles);
       return NextResponse.json({ ok: true, backend: 'xmla', native: false, roleCount: v.roles.length });
@@ -417,6 +446,14 @@ export const PUT = withSession<{ id: string }>(async (req: NextRequest, { sessio
 
   // ── Azure-native: persist FIRST (survives a deploy failure), then deploy ──────
   const defs = v.roles.map(toSecurityRoleDef);
+  // A role with a filter that is refused is not saved, and the deployed policy stays.
+  const refused = refusedFilters(defs)[0];
+  if (refused) {
+    return NextResponse.json(
+      { ok: false, code: 'row_filter_refused', error: `Role "${refused.role}" table "${refused.table}": ${refused.error} Nothing was saved.` },
+      { status: 400 },
+    );
+  }
   const { item } = await readSecurityRoles(id, session.claims.oid);
   if (!item) return NextResponse.json({ ok: false, error: 'Semantic model not found or not owned by you.' }, { status: 404 });
   const persisted = await writeSecurityRoles(item, session.claims.oid, defs);
@@ -434,6 +471,11 @@ export const PUT = withSession<{ id: string }>(async (req: NextRequest, { sessio
   const statements: string[] = [];
   let deployOk = true;
 
+  const denied = engine === 'synapse'
+    ? await denyPoolSql(session)
+    : await denyRoleTables(session, defs.flatMap((d) => d.tablePermissions.map((tp) => tp.table)), 'write');
+  // Roles ARE persisted above; only the deploy is refused.
+  if (denied) return NextResponse.json({ ...(await denied.json()), persisted: true }, { status: denied.status });
   if (engine === 'databricks') {
     try {
       // Resolved up front for the classified response; each DDL step then runs
@@ -519,6 +561,8 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     if (gate) return NextResponse.json({ ok: false, gate }, { status: 501 });
     const daxQuery = (body.daxQuery || '').trim();
     if (!daxQuery) return NextResponse.json({ ok: false, error: 'daxQuery is required' }, { status: 400 });
+    const denied = denyXmla(session);
+    if (denied) return denied;
     try {
       const rows = await testAsRole(catalogFrom(req, id), daxQuery, { effectiveUserName, roles: roleName });
       return NextResponse.json({ ok: true, backend: 'xmla', native: false, rows, rowCount: rows.length });
@@ -550,6 +594,8 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     });
   }
   const { schema, table } = splitSchemaTable(filtered.table);
+  const denied = backend === 'synapse' ? await denyPoolSql(session) : await denyRoleTables(session, [filtered.table], 'read');
+  if (denied) return denied;
 
   try {
     if (backend === 'synapse') {
@@ -577,15 +623,10 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
       });
     }
     // databricks
-    const tr = daxFilterToDatabricksSql(filtered.filterExpression);
-    // Substitute current_user() with the literal test UPN for a faithful receipt.
-    // A replacer FUNCTION, so the replacement text is inserted literally: a
-    // string replacement would expand `$&`, `` $` `` and `$'` in it (`$'` occurs
-    // when the UPN ends in `$`, since the literal then ends `$'`).
-    const upnLiteral = sparkString(effectiveUserName);
-    const predicate = tr.sql.replace(/current_user\(\)/gi, () => upnLiteral);
+    // The test UPN stands for the current user, as a literal, for a faithful receipt.
+    const tr = daxFilterToDatabricksSql(filtered.filterExpression, effectiveUserName);
     const tableFq = `${bq(dbxCatalog())}.${bq(dbxSchema())}.${bq(table)}`;
-    const stmt = `SELECT * FROM ${tableFq} WHERE (${predicate}) LIMIT 100;`;
+    const stmt = `SELECT * FROM ${tableFq} WHERE (${tr.sql}) LIMIT 100;`;
     const qr = await withResolvedWarehouse((id) => executeStatement(id, stmt, dbxCatalog(), dbxSchema()));
     const objs = rowsToObjects(qr);
     return NextResponse.json({
@@ -602,6 +643,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     if (e instanceof WarehouseResolutionError) {
       return NextResponse.json(warehouseErrorBody(e), { status: warehouseErrorStatus(e) });
     }
+    if (e instanceof RowFilterError) return NextResponse.json({ ok: false, code: 'row_filter_refused', error: e.message }, { status: 400 });
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
 });

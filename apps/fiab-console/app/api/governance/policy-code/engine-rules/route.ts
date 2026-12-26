@@ -58,6 +58,7 @@ import { withTenantAdmin } from '@/lib/api/route-toolkit';
 import { isValidInternalToken, INTERNAL_TOKEN_HEADER } from '@/lib/auth/internal-token';
 import { logSafeError } from '@/lib/util/log-safe';
 import { apiOk, apiError, apiServerError } from '@/lib/api/respond';
+import { RowFilterError } from '@/lib/sql/row-filter';
 import { loadPolicySet } from '@/lib/governance/policy-code/store';
 import { compileTrino, buildTrinoRulesDocument, rulesVersion, trinoCompileOptionsFromEnv } from '@/lib/governance/policy-code/compilers/trino';
 import {
@@ -113,8 +114,20 @@ function parseCatalogs(req: NextRequest): Array<{ name: string; allow: 'all' | '
     .map((name) => ({ name, allow: writable.has(name) ? ('all' as const) : ('read-only' as const) }));
 }
 
-/** Serve the compiled artifacts for one tenant. Shared by both caller paths. */
-async function serve(
+/**
+ * Serve the compiled artifacts for one tenant. Shared by both caller paths. A row
+ * filter that cannot be compiled answers 422, so the engine keeps the rules it has.
+ */
+async function serve(...args: Parameters<typeof serveRules>): Promise<Response> {
+  try {
+    return await serveRules(...args);
+  } catch (e) {
+    if (e instanceof RowFilterError) return apiError(e.message, 422, { code: 'row_filter_refused' });
+    throw e;
+  }
+}
+
+async function serveRules(
   req: NextRequest,
   tenantId: string,
   caller: { kind: 'engine' | 'admin'; who: string },

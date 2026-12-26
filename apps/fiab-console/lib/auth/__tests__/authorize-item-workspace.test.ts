@@ -118,7 +118,7 @@ function sessionFor(oid: string) {
   return { claims: { oid, tid: 'entra-tenant-1', groups: [] as string[] } } as any;
 }
 
-async function authorize(oid: string, opts: { workspaceId?: string | null; allowReadRoles?: boolean }) {
+async function authorize(oid: string, opts: { workspaceId?: string | null; allowReadRoles?: boolean; powerBiId?: boolean }) {
   const { authorizeItemWorkspace } = await import('@/lib/auth/workspace-guard');
   const session = sessionFor(oid);
   currentSession.value = session;
@@ -127,6 +127,7 @@ async function authorize(oid: string, opts: { workspaceId?: string | null; allow
     itemId: ITEM_ID,
     itemType: ITEM_TYPE,
     allowReadRoles: opts.allowReadRoles,
+    powerBiId: opts.powerBiId,
     notFound: NOT_FOUND,
   });
 }
@@ -259,10 +260,26 @@ describe('#2941 (c) unauthorized stays 404, and read access never confers write'
   });
 });
 
-describe('#2941 the documented pass-through: an id that names no item at all', () => {
-  it('proceeds (nothing of another tenant to gate) — the handlers are oid-partitioned from there', async () => {
+describe('the workspace that the request names', () => {
+  it('does not replace the one that the item is in', async () => {
+    // Breaking input: another workspace, which decides about an item that is not in it.
+    world.items = [{ ...itemDoc, workspaceId: 'elsewhere' }];
+    expect((await authorize(OWNER, { workspaceId: WS_ID, allowReadRoles: true }))!.status).toBe(404);
+    world.items = [itemDoc];
+    expect(await authorize(OWNER, { workspaceId: 'elsewhere', allowReadRoles: true })).toBeNull();
+  });
+});
+
+describe('an id that names no item at all', () => {
+  it('is refused, and passes only on a route whose id may be an object in Power BI', async () => {
     world.items = [];
-    expect(await authorize(STRANGER, { workspaceId: null })).toBeNull();
+    // Breaking input: allow an unknown id on every route.
+    expect((await authorize(STRANGER, { workspaceId: null }))!.status).toBe(404);
+    expect(await authorize(STRANGER, { workspaceId: null, powerBiId: true })).toBeNull();
+  });
+
+  it('powerBiId does not open an item of someone else', async () => {
+    expect((await authorize(STRANGER, { workspaceId: null, powerBiId: true }))!.status).toBe(404);
   });
 
   it('but an item that EXISTS in another tenant is still found and still refused', async () => {

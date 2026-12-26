@@ -45,6 +45,7 @@
  * Azure-native throughout; no Fabric / Power BI dependency (no-fabric-dependency.md).
  */
 
+import { OWN_ACCOUNT_NO_TOKEN, powerPlatformLoomToken } from '@/lib/auth/service-token';
 import { fetchWithTimeout } from '@/lib/azure/fetch-with-timeout';
 import {
   ChainedTokenCredential, DefaultAzureCredential, ManagedIdentityCredential,
@@ -53,6 +54,7 @@ import {
 import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
 import { powerPlatformEndpoints, assertPowerPlatformAvailable } from '@/lib/azure/cloud-endpoints';
 import { logSafe, logSafeError } from '@/lib/util/log-safe';
+import { ownAccountOnly } from '@/lib/auth/own-account';
 import { isAbsoluteHttpUrl, resolveSameOriginUrl } from '@/lib/util/same-origin-url';
 
 // ---------------------------------------------------------------------------
@@ -167,6 +169,9 @@ export type PpCallIdentity = 'user' | 'sp';
  *              The user was issued and refused, and then the SP token COULD NOT
  *              BE MINTED — so the service principal never made a request and
  *              received no denial.
+ *  - `{ ownAccountOnly }`
+ *              The user was refused, and the call may only use the user's own
+ *              account (`lib/auth/own-account`), so the SP was not asked.
  *
  * The third state is the defect this type exists to make unrepresentable-as-`true`.
  * `powerPlatformFetch` returned `triedUser: true` on the no-SP-token path and
@@ -187,12 +192,17 @@ export type PpCallIdentity = 'user' | 'sp';
  * gain. The name is now narrower than the type — that is a documented wart, not
  * an accident.
  */
-export type PpUserAttempt = boolean | { readonly spMintFailed: string };
+export type PpUserAttempt = boolean | { readonly spMintFailed: string } | { readonly ownAccountOnly: true };
 
 /** True when the SP leg was skipped because no SP token could be minted. */
 export function ppSpWasNotAttempted(a: PpUserAttempt): a is { readonly spMintFailed: string } {
-  return typeof a === 'object' && a !== null && typeof a.spMintFailed === 'string';
+  return typeof a === 'object' && a !== null && 'spMintFailed' in a && typeof a.spMintFailed === 'string';
 }
+
+/** What to do when Power Platform refuses the caller's own account. */
+export const OWN_ACCOUNT_REFUSED =
+  'Loom did this with your own account, and Power Platform refused it. Ask an administrator of this '
+  + 'environment for a role that allows it (and a Power Platform licence if you have none), or ask a Loom tenant admin.';
 
 export interface PpFetchResult {
   res: Response;
@@ -217,7 +227,7 @@ export interface PpFetchOptions {
    * `PowerPlatformError` / `CopilotStudioError` semantics (and the BFF routes'
    * `instanceof` status mapping) are preserved exactly.
    */
-  tokenError: (message: string) => Error;
+  tokenError: (message: string, status?: number) => Error;
 }
 
 /**
@@ -273,10 +283,10 @@ export function ppSpPrincipalForScope(scope: string): PpSpPrincipal {
  * organization" — which is actionable, unlike a silent empty result.
  */
 export async function getPowerPlatformSpToken(scope: string, opts: PpFetchOptions): Promise<string> {
-  const { cred } = spCredentialFor(scope);
-  const t = await cred.getToken(scope);
-  if (!t?.token) throw opts.tokenError(`Failed to acquire AAD token for ${scope}`);
-  return t.token;
+  return powerPlatformLoomToken(scope, {
+    credential: spCredentialFor(scope).cred,
+    error: (message, status) => (status === 401 ? opts.tokenError(message) : opts.tokenError(message, status)),
+  });
 }
 
 /**
@@ -326,6 +336,7 @@ export async function powerPlatformFetch(
   if (userToken) {
     const res = await fetchWithTimeout(url, withBearer(init, userToken));
     if (res.status !== 401 && res.status !== 403) return { res, identity: 'user', triedUser: true };
+    if (ownAccountOnly()) return { res, identity: 'user', triedUser: { ownAccountOnly: true } };
     // The delegated identity is not authorized for this surface — retry as the
     // service principal before surfacing the denial.
     //
@@ -353,6 +364,7 @@ export async function powerPlatformFetch(
     if (!spToken) return { res, identity: 'user', triedUser: { spMintFailed } };
     return { res: await fetchWithTimeout(url, withBearer(init, spToken)), identity: 'sp', triedUser: true };
   }
+  if (ownAccountOnly()) throw opts.tokenError(OWN_ACCOUNT_NO_TOKEN, 403);
   return {
     res: await fetchWithTimeout(url, withBearer(init, await getPowerPlatformSpToken(scope, opts))),
     identity: 'sp',
@@ -386,6 +398,7 @@ export async function powerPlatformFetch(
  * principal, not just the helper").
  */
 export function ppAuthHint(triedUser: PpUserAttempt, scope: string): string {
+  if (typeof triedUser === 'object' && 'ownAccountOnly' in triedUser) return OWN_ACCOUNT_REFUSED;
   const principal = ppSpPrincipalForScope(scope);
   // #4137 — THREE STATES, BECAUSE THE TRANSPORT HAS THREE. The middle one used
   // to be folded into "both refused" and it is the one that was untrue: when

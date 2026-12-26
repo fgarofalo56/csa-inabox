@@ -32,7 +32,7 @@ vi.mock('../synapse-sql-client', () => ({
   executeQuery: vi.fn(async () => ({ columns: [], rows: [], rowCount: 0, executionMs: 1, truncated: false })),
 }));
 vi.mock('../databricks-client', () => ({
-  listWarehouses: vi.fn(async () => [{ id: 'wh1', name: 'wh', state: 'RUNNING' }]),
+  listWarehouses: vi.fn(async () => [{ id: 'wh1', name: 'loom-default', state: 'RUNNING' }]),
   executeStatement: vi.fn(async () => ({ columns: [], rows: [], rowCount: 0, executionMs: 1, truncated: false })),
   databricksConfigGate: vi.fn(() => null),
   writeUcVolumesFile: vi.fn(async () => {}),
@@ -48,6 +48,8 @@ import {
   ensureUcExternalLocation,
 } from '../shortcut-credentials';
 import { executeQuery } from '../synapse-sql-client';
+
+const session = { claims: { oid: 'user', tid: 't' }, exp: 9e9 } as any;
 
 const OWNER = { kind: 'principal' as const, via: 'request' as const, oid: 'oid-u', upn: 'u@contoso.com' };
 
@@ -201,6 +203,7 @@ describe('bindExternalSource — S3 via Synapse (access keys)', () => {
     // Tables path — the doubled-quote form is then absent and the raw one present.
     process.env.LOOM_SYNAPSE_WORKSPACE = 'ws1';
     await createTablesShortcut({
+      session,
       lakehouseId: 'lh1', name: 'sasq', abfssUri: 'abfss://x@acct.dfs.core.windows.net/p',
       external: { objectUri: '', adlsSas: { sas: 'sv=2024&sig=x', account: 'acct', container: "da'ta", path: 'p' } } as any,
     });
@@ -425,6 +428,7 @@ describe('nested dynamic SQL: values are escaped for each literal level', () => 
 
   it('SAS Tables path: the object key inside BULK', async () => {
     await createTablesShortcut({
+      session,
       lakehouseId: 'lh1', name: 'sasv', abfssUri: 'abfss://x@acct.dfs.core.windows.net/p', format: 'parquet',
       external: { objectUri: '', adlsSas: { sas: 'sv=2024&sig=x', account: 'acct', container: 'data', path: "exports/o'neil.parquet" } } as any,
     });
@@ -438,6 +442,7 @@ describe('nested dynamic SQL: values are escaped for each literal level', () => 
 
   it('S3 over a Synapse data source: the object key inside BULK', async () => {
     await createTablesShortcut({
+      session,
       lakehouseId: 'lh1', name: 's3v', abfssUri: '', format: 'parquet',
       external: { objectUri: 's3://b/k', synapseDataSource: 'loom_s3_x_ds', objectKey: "in/o'k.parquet" } as any,
     });
@@ -450,6 +455,7 @@ describe('nested dynamic SQL: values are escaped for each literal level', () => 
 
   it('S3 over a Synapse data source: the data source name inside DATA_SOURCE', async () => {
     await createTablesShortcut({
+      session,
       lakehouseId: 'lh1', name: 's3d', abfssUri: '', format: 'parquet',
       external: { objectUri: 's3://b/k', synapseDataSource: "ds'x", objectKey: 'in/k.parquet' } as any,
     });
@@ -462,6 +468,7 @@ describe('nested dynamic SQL: values are escaped for each literal level', () => 
 
   it('in-tenant ADLS: the https URL inside BULK', async () => {
     await createTablesShortcut({
+      session,
       lakehouseId: 'lh1', name: 'adlsv', abfssUri: "abfss://c@acct.dfs.core.windows.net/dir/o'neil", format: 'delta',
     } as any);
     const ddl = viewDdl();

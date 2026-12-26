@@ -53,6 +53,7 @@ import { ITEM_PAIRING_RULES } from '@/lib/items/registry';
 import { createOwnedItem } from '@/app/api/items/_lib/item-crud';
 import { getPoolState, resumePool } from '@/lib/azure/synapse-pool-arm';
 import { isEstatePausedError } from '@/lib/estate/estate-wake-guard';
+import { asCaller } from '@/lib/auth/own-account';
 // #3537 — the SHARED Loom→ADX database-name mapping kql-db.ts provisions with.
 import { safeAdxDatabaseName } from '@/lib/azure/backing-name';
 
@@ -172,9 +173,18 @@ async function runWithRetry(p: Provisioner, input: ProvisionerInput): Promise<Pr
   return first;
 }
 
+/**
+ * Run a provisioner. It uses Loom's Fabric and Power BI account in the workspace that
+ * the deployment names; in another one the caller's own account, or a tenant admin.
+ */
+export function runProvisioner(p: Provisioner, input: ProvisionerInput): Promise<ProvisionResult> {
+  const deployed = (input.target.fabricWorkspaceId || '') === (process.env.LOOM_DEFAULT_FABRIC_WORKSPACE || '');
+  return asCaller(input.session, () => p(input), deployed);
+}
+
 async function safeRun(p: Provisioner, input: ProvisionerInput): Promise<ProvisionResult> {
   try {
-    return await p(input);
+    return await runProvisioner(p, input);
   } catch (e: any) {
     return { status: 'failed', error: e?.message || String(e), steps: ['unexpected exception'] };
   }

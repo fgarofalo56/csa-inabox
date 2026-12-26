@@ -194,6 +194,7 @@ export function DashboardEditor({ item, id }: { item: FabricItemType; id: string
         setLoomTiles(j.overlay?.loomTiles || []);
         setLayout(j.overlay?.layout || {});
         setDirty(false);
+        if (wsId && dId && j.pbiError) setErr(j.pbiError);
       } else if (wsId) { setErr(j.error); }
     } catch (e: any) { setErr(e?.message || String(e)); }
   }, [id]);
@@ -663,6 +664,7 @@ function PinTileDialog({ dashboardItemId, workspaceId, dashboards, selectedDashW
         const r = await clientFetch(`/api/items/dashboard/${encodeURIComponent(sourceDash)}?workspaceId=${encodeURIComponent(workspaceId)}`);
         const j = await r.json();
         setSrcTiles(j.ok ? (j.tiles || []) : []);
+        if (j.pbiError || !j.ok) setErr(j.pbiError || j.error);
       } catch { setSrcTiles([]); }
     })();
   }, [workspaceId, sourceDash]);

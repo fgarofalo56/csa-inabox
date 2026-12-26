@@ -136,6 +136,9 @@ vi.mock('@/lib/azure/delta-history', async (importOriginal) => ({
   isKnownContainer: (c: string) => ['bronze', 'silver', 'gold', 'landing'].includes(c),
 }));
 
+// Which source a caller may load is tested in lib/api/__tests__/remaining-route-rules.test.ts.
+vi.mock('@/lib/api/dq-access', () => ({ admitLakePath: async (_s: unknown, _c: string, path: string) => ({ at: { path } }) }));
+
 vi.mock('@/lib/azure/databricks-client', () => ({
   databricksConfigGate: () => ({ missing: 'LOOM_DATABRICKS_HOST' }),
   listWarehouses: vi.fn(async () => []),
@@ -338,9 +341,9 @@ describe('a legitimate owner still succeeds', () => {
   });
 
   it('copy-into runs the real COPY INTO and lists real storage paths', async () => {
-    const g = await copyGET(req({}, { container: 'bronze', prefix: '' }), whCtx);
+    const g = await copyGET(req({}, { container: 'bronze', prefix: 'in' }), whCtx);
     expect(g.status).toBe(200);
-    expect(adls.listPaths).toHaveBeenCalledWith('bronze', '', 200);
+    expect(adls.listPaths).toHaveBeenCalledWith('bronze', 'in', 200);
 
     const p = await copyPOST(req(COPY_BODY), whCtx);
     expect(p.status).toBe(200);

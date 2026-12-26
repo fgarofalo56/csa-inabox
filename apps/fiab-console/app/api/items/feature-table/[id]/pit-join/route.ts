@@ -10,7 +10,7 @@
  * Owner-scoped via resolveFeatureTableItem(id, session.claims.oid).
  */
 import { NextRequest } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withSession } from '@/lib/api/route-toolkit';
 import { apiOk, apiError, apiServerError, apiHonestError } from '@/lib/api/respond';
 import { resolveFeatureTableItem, featureTableItemErrorResponse } from '@/lib/azure/feature-store-item';
 import {
@@ -21,14 +21,12 @@ import {
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return apiError('unauthenticated', 401);
-  const { id } = await ctx.params;
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+  const { id } = params;
 
-  let spec;
+  let spec, item;
   try {
-    ({ spec } = await resolveFeatureTableItem(id, session.claims.oid));
+    ({ spec, item } = await resolveFeatureTableItem(id, session.claims.oid));
   } catch (e) {
     const { status, body } = featureTableItemErrorResponse(e);
     return apiError(body.error, status, { code: body.code });
@@ -59,7 +57,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   if (body?.preview) return apiOk({ preview: true, sql, backend });
 
   try {
-    const res = await runPitJoin(spine, spec);
+    const res = await runPitJoin(session, item, spine, spec);
     return apiOk({ sql: res.sql, backend: res.backend, columns: res.columns, rows: res.rows, rowCount: res.rowCount, executionMs: res.executionMs });
   } catch (e: any) {
     if (e instanceof FeatureStoreError) return apiHonestError(e, e.status);
@@ -67,4 +65,4 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     // message — surface it verbatim so the user can fix the spine, not a generic 500.
     return apiHonestError(e, 502);
   }
-}
+});

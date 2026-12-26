@@ -88,6 +88,12 @@ export function sqlTargetRecord(
   };
 }
 
+/** True for a server or database that the deployment itself configured, which every item shares. */
+export function isSharedSqlTarget(server: string, database?: string): boolean {
+  const host = sqlHostKey(server);
+  return !!host && isDeploymentTarget(host, database);
+}
+
 /** A target the deployment itself configured for every item. */
 function isDeploymentTarget(host: string, database: string | undefined): boolean {
   if (deploymentSynapseHosts().includes(host)) return true;

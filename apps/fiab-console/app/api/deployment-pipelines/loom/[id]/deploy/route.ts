@@ -29,6 +29,7 @@ import type { LoomApprovalRequest } from '@/lib/types/loom-pipeline';
 import {
   jok, jerr, loadPipeline, resolveCaller, loadApprovalPolicy, createApprovalRequest,
 } from '../../_lib/pipeline-store';
+import { StageRulesRefusedError } from '../../_lib/stage-rules';
 import { resolvePromotionStages, runPromotion } from '../../_lib/promote';
 
 export const runtime = 'nodejs';
@@ -149,6 +150,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
 
     return jok(result);
   } catch (e) {
+    if (e instanceof StageRulesRefusedError) return jerr(e.message, e.status, 'stage_rules_refused');
     return jerr((e as Error).message || 'Deploy failed');
   }
 }

@@ -27,6 +27,8 @@ beforeEach(() => {
   sessionValue = VALID_SESSION;
   process.env.LOOM_SUBSCRIPTION_ID = 'sub-1';
   process.env.LOOM_ADMIN_RG = 'rg-admin';
+  // These cases are about the call itself; who may make it is in lib/api/__tests__/service-account-rules.test.ts.
+  process.env.LOOM_TENANT_ADMIN_OID = 'oid-test';
 });
 afterEach(() => { vi.unstubAllGlobals(); });
 

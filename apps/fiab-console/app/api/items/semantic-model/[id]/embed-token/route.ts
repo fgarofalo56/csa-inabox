@@ -29,11 +29,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import { authorizeItemWorkspace } from '@/lib/auth/workspace-guard';
 import { generateDatasetEmbedToken, getDataset, PowerBiError } from '@/lib/azure/powerbi-client';
 import { withSession } from '@/lib/api/route-toolkit';
+import { ownAccount } from '@/lib/auth/own-account';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+export const POST = withSession<{ id: string }>(ownAccount(async (req: NextRequest, { session, params }) => {
   const modelId = params.id;
   const denied = await authorizeItemWorkspace(session, {
     workspaceId: null,
@@ -41,6 +42,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     itemType: 'semantic-model',
     allowReadRoles: true,
     notFound: 'semantic model not found',
+    powerBiId: true,
   });
   if (denied) return denied;
   const body = await req.json().catch(() => ({}));
@@ -60,4 +62,4 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     const status = e instanceof PowerBiError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status });
   }
-});
+}));

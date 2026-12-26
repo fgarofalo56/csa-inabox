@@ -29,7 +29,6 @@ interface MeasurePutBody {
   expression?: string;
   formatString?: string;
   displayFolder?: string;
-  database?: string;
 }
 
 /**
@@ -37,7 +36,7 @@ interface MeasurePutBody {
  * model (XMLA)" button). Honest 501 infra-gates when the AAS XMLA backend isn't
  * configured (no fake "Saved!" toast per no-vaporware.md); on success, evaluate
  * the just-saved measure so the response confirms it (and its dynamic format)
- * computes against the live model.
+ * computes against the live model. The database is the one the deployment names.
  */
 export async function handleMeasurePut(body: MeasurePutBody): Promise<NextResponse> {
   const tableName = body.tableName?.trim();
@@ -45,7 +44,6 @@ export async function handleMeasurePut(body: MeasurePutBody): Promise<NextRespon
   const expression = body.expression?.trim();
   const formatString = body.formatString?.trim() || undefined;
   const displayFolder = body.displayFolder?.trim() || undefined;
-  const database = body.database?.trim() || undefined;
   if (!tableName || !measureName || !expression) {
     return NextResponse.json(
       { ok: false, error: 'tableName, measureName, and expression are required' },
@@ -77,12 +75,12 @@ export async function handleMeasurePut(body: MeasurePutBody): Promise<NextRespon
   }
 
   try {
-    await upsertMeasure({ database, tableName, measureName, expression, formatString, displayFolder });
+    await upsertMeasure({ tableName, measureName, expression, formatString, displayFolder });
     // Best-effort evaluate so the response confirms the measure (and its
     // dynamic format string) computes — failure does NOT fail the save.
     let evaluate: { value: unknown } | undefined;
     try {
-      const r = await evaluateMeasure({ database, tableName, measureName });
+      const r = await evaluateMeasure({ tableName, measureName });
       evaluate = { value: r.value };
     } catch {
       evaluate = undefined;
@@ -93,7 +91,7 @@ export async function handleMeasurePut(body: MeasurePutBody): Promise<NextRespon
       backend: 'analysis-services',
       measure: { tableName, measureName, expression, formatString, displayFolder },
       evaluate,
-      database: database || aasDefaultDatabase() || null,
+      database: aasDefaultDatabase() || null,
     });
   } catch (e: any) {
     const status = e instanceof AasError ? e.status : 502;

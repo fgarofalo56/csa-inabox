@@ -26,6 +26,7 @@ vi.mock('@/lib/auth/session', () => ({ getSession: vi.fn() }));
 vi.mock('@/lib/auth/workspace-guard', () => ({
   authorizeItemWorkspace: vi.fn(async () => null),
 }));
+vi.mock('@/app/api/items/_lib/power-bi-item-access', () => ({ denyPowerBiItem: vi.fn(async () => null) }));
 vi.mock('@/lib/azure/powerbi-client', () => ({
   getDataset: vi.fn(),
   executeDatasetQueries: vi.fn(),

@@ -43,6 +43,7 @@ import { EmptyState } from '@/lib/components/empty-state';
 import { HonestGate } from '@/lib/components/shared/honest-gate';
 import { ItemEditorChrome } from './item-editor-chrome';
 import { NewItemCreateGate } from './new-item-gate';
+import { DatasetAssetForm, MissingAssetNotice } from './dataset-asset-form';
 import { DATASET_ITEM_NOT_FOUND, DatasetItemMappingNotice } from './dataset-item-mapping-notice';
 import type { FabricItemType } from '@/lib/catalog/fabric-item-types';
 import type { RibbonTab } from '@/lib/components/ribbon';
@@ -3549,7 +3550,7 @@ export function DatasetEditor({ item, id }: { item: FabricItemType; id: string }
   const isNew = id === 'new' || id === 'create';
   const [project, setProject] = useState<string>('');
   const listUrl = `/api/items/dataset${project ? `?project=${encodeURIComponent(project)}` : ''}`;
-  const [detail, reloadDetail] = useApi<{ asset: any; versions: any[] }>(isNew ? null : `/api/items/dataset/${encodeURIComponent(id)}${project ? `?project=${encodeURIComponent(project)}` : ''}`, [id, project]);
+  const [detail, reloadDetail] = useApi<{ asset: any; versions: any[]; project?: string; missing?: { name: string } }>(isNew ? null : `/api/items/dataset/${encodeURIComponent(id)}${project ? `?project=${encodeURIComponent(project)}` : ''}`, [id, project]);
   const unlinked = !!detail.data && detail.data.asset === null;
   const [list, reload] = useApi<{ assets: any[] }>(unlinked ? listUrl : null, [project]);
 
@@ -3561,24 +3562,11 @@ export function DatasetEditor({ item, id }: { item: FabricItemType; id: string }
   }, [unlinked, reload, reloadDetail, project]);
 
   const [typeFilter, setTypeFilter] = useState<string>('');
-  const [form, setForm] = useState({ name: '', dataType: 'uri_folder', dataUri: '', version: '1', description: '' });
-  const [msg, setMsg] = useState<string | null>(null);
-  const [browseOpen, setBrowseOpen] = useState(false);
   const [tab, setTab] = useState<'versions' | 'preview' | 'lineage' | 'quality'>('versions');
   const [diffA, setDiffA] = useState<string>('');
   const [diffB, setDiffB] = useState<string>('');
   const [lineage] = useApi<{ producers: any[]; consumers: any[]; jobsScanned: number }>(
     isNew ? null : `/api/items/dataset/${encodeURIComponent(id)}/lineage${project ? `?project=${encodeURIComponent(project)}` : ''}`, [id, project]);
-
-  const create = async () => {
-    setMsg(null);
-    const r = await clientFetch('/api/items/dataset', {
-      method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ ...form, project: project || undefined }),
-    });
-    const j = await r.json();
-    if (!j.ok) setMsg(refusalText(j, r.status)); else { setMsg('Created'); reloadDetail(); }
-  };
 
   const filtered = (list.data?.assets || []).filter((a: any) => !typeFilter || a.dataType === typeFilter);
 
@@ -3606,37 +3594,9 @@ export function DatasetEditor({ item, id }: { item: FabricItemType; id: string }
             </Dropdown>
           </Field>
         </div>
-        <div className={s.card}>
-          <Subtitle2>New asset</Subtitle2>
-          <div className={s.formRow}>
-            <span>Name</span><Input value={form.name} onChange={(_, d) => setForm((f) => ({ ...f, name: d.value }))} />
-            <span>Type</span>
-            <Dropdown value={form.dataType} selectedOptions={[form.dataType]}
-              onOptionSelect={(_, d) => d.optionValue && setForm((f) => ({ ...f, dataType: d.optionValue! }))}>
-              <Option value="uri_file">uri_file</Option>
-              <Option value="uri_folder">uri_folder</Option>
-              <Option value="mltable">mltable</Option>
-            </Dropdown>
-            <span>URI</span>
-            {/* AUTO-BIND (#3543, boy-scout on this file): the data URI is PICKED
-                — never typed — from EITHER address family AML accepts, through
-                DataUriPickDialog's two source tabs: the real DLZ ADLS Gen2
-                containers (`abfss://…`) and the workspace's registered
-                datastores (`azureml://datastores/<ds>/paths/<p>`). The field
-                stays read-only; both families stay registerable, and neither
-                tab's gate can block the other. */}
-            <div className={s.toolbar} style={{ gap: tokens.spacingHorizontalS }}>
-              <Input readOnly value={form.dataUri} aria-label="Data asset URI"
-                placeholder="Pick a lake path or datastore path with Browse…" style={{ flex: 1, minWidth: 240 }} />
-              <Button icon={<FolderOpen20Regular />} onClick={() => setBrowseOpen(true)}>Browse…</Button>
-              {form.dataUri && <Button appearance="subtle" onClick={() => setForm((f) => ({ ...f, dataUri: '' }))}>Clear</Button>}
-            </div>
-            <span>Version</span><Input value={form.version} onChange={(_, d) => setForm((f) => ({ ...f, version: d.value }))} />
-            <span>Description</span><Input value={form.description} onChange={(_, d) => setForm((f) => ({ ...f, description: d.value }))} />
-          </div>
-          <Button appearance="primary" onClick={create} disabled={!form.name || !form.dataUri}>Create asset</Button>
-          {msg && <Caption1> {msg}</Caption1>}
-        </div>
+        {detail.data?.missing && <MissingAssetNotice name={detail.data.missing.name} />}
+        <DatasetAssetForm key={detail.data?.missing?.name} initialName={detail.data?.missing?.name} project={project} onDone={reloadDetail}
+          picker={(p) => <DataUriPickDialog {...p} />} />
         {list.loading ? <TableSkeleton /> : list.error ? <ErrorBar msg={list.error} hint={list.hint} notDeployed={list.notDeployed} /> : filtered.length === 0 ? (
           <EmptyState icon={<Database20Regular />} title="No data assets yet"
             body="Register a uri_file, uri_folder, or mltable asset above to use it in flows, evaluations, and training jobs. Adjust the scope or type filter to broaden the list." />
@@ -3661,8 +3621,6 @@ export function DatasetEditor({ item, id }: { item: FabricItemType; id: string }
           </div>
         )}
       </div>
-      <DataUriPickDialog open={browseOpen} onClose={() => setBrowseOpen(false)}
-        onPick={(uri, dataType) => { setForm((f) => ({ ...f, dataUri: uri, dataType })); setBrowseOpen(false); }} />
     </Shell>;
   }
 
@@ -3725,6 +3683,8 @@ export function DatasetEditor({ item, id }: { item: FabricItemType; id: string }
                 </TableBody>
               </Table>
             </div>
+            <DatasetAssetForm key={versions.length} existing={detail.data.asset} versions={versions} project={detail.data.project} onDone={reloadDetail}
+              picker={(p) => <DataUriPickDialog {...p} />} />
             </>
           )}
           {tab === 'preview' && <DatasetPreviewPanel datasetId={id} project={project} uri={activeUri} />}

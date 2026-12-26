@@ -73,12 +73,12 @@
  *   - Get lakehouse properties (oneLakeFilesPath):
  *     https://learn.microsoft.com/fabric/data-engineering/lakehouse-api#get-lakehouse-properties
  */
+import { createFabricObject, denyForeignObject } from '@/lib/install/fabric-object';
+import { fabricToken } from '@/lib/auth/service-token';
 import { FabricError, fabricHint } from '@/lib/azure/fabric-client';
 import { fetchWithTimeout } from '@/lib/azure/fetch-with-timeout';
 import type { Provisioner, ProvisionResult } from './types';
 import { resolveInfraResidual } from './types';
-import { ChainedTokenCredential, DefaultAzureCredential, ManagedIdentityCredential } from '@azure/identity';
-import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
 import {
   KNOWN_CONTAINERS,
   createDirectory as adlsCreateDirectory,
@@ -110,16 +110,10 @@ const FABRIC_SCOPE = 'https://api.fabric.microsoft.com/.default';
 // OneLake data-plane (ADLS Gen2 / DFS) — same UAMI, storage scope.
 const ONELAKE_DFS_BASE = process.env.LOOM_ONELAKE_DFS_BASE || 'https://onelake.dfs.fabric.microsoft.com';
 const STORAGE_SCOPE = 'https://storage.azure.com/.default';
-const uamiClientId = process.env.LOOM_UAMI_CLIENT_ID;
-const credential = uamiClientId
-  ? new ChainedTokenCredential(new AcaManagedIdentityCredential(), new ManagedIdentityCredential({ clientId: uamiClientId }), new DefaultAzureCredential())
-  : new DefaultAzureCredential();
 
-async function getToken(scope: string): Promise<string> {
-  const t = await credential.getToken(scope);
-  if (!t?.token) throw new FabricError('Failed to acquire AAD token', 401, undefined, undefined, fabricHint(401));
-  return t.token;
-}
+const getToken = (scope: string): Promise<string> => fabricToken(scope, {
+  error: (message, status, body) => new FabricError(message, status, body, undefined, status === 401 ? fabricHint(401) : undefined),
+});
 
 /**
  * Write a small text file to OneLake via the DFS create → append → flush
@@ -1038,13 +1032,15 @@ export const lakehouseProvisioner: Provisioner = async (input): Promise<Provisio
 
   let lakehouseId = existing?.id as string | undefined;
   if (lakehouseId) {
+    const refused = await denyForeignObject(input, ws, 'lakehouse', lakehouseId);
+    if (refused) return { ...refused, steps };
     steps.push(`Found existing lakehouse ${lakehouseId}; reusing.`);
   } else {
     steps.push('Creating new lakehouse…');
-    const create = await fabricCall(`/workspaces/${encodeURIComponent(ws)}/lakehouses`, 'POST', {
+    const create = await createFabricObject(input, ws, 'lakehouse', () => fabricCall(`/workspaces/${encodeURIComponent(ws)}/lakehouses`, 'POST', {
       displayName: input.displayName,
       description: `Installed from ${input.appId}`,
-    });
+    }), (a) => ({ id: a.body?.id, refused: a.status >= 400 && a.status < 500 }));
     if (create.status === 401 || create.status === 403) {
       return {
         status: 'remediation',

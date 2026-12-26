@@ -45,6 +45,8 @@
  * either succeeds with real Azure data or throws AasError with a status + body.
  */
 
+import { sharedModelProblem } from '@/lib/auth/own-account';
+import { analysisServicesToken, type ModelUse } from '@/lib/auth/service-token';
 import { armCountedFetch } from '@/lib/azure/arm-counted-fetch';
 import {
   ChainedTokenCredential,
@@ -157,14 +159,15 @@ async function armJson<T>(url: string, label: string, init?: RequestInit): Promi
   try { return JSON.parse(text) as T; } catch { return {} as T; }
 }
 
-async function dpCall(url: string, init?: RequestInit): Promise<Response> {
-  const tok = await credential.getToken(aasScope());
-  if (!tok?.token) throw new AasError('Failed to acquire AAS data-plane token', 401);
+const aasToken = (use: ModelUse): Promise<string> => analysisServicesToken(aasScope(), use, { error: (message, status, body) => new AasError(message, status, body) });
+
+async function dpCall(url: string, use: ModelUse, init?: RequestInit): Promise<Response> {
+  const token = await aasToken(use);
   return armCountedFetch(url, {
     ...init,
     headers: {
       ...(init?.headers || {}),
-      authorization: `Bearer ${tok.token}`,
+      authorization: `Bearer ${token}`,
       'content-type': 'application/json',
     },
     cache: 'no-store',
@@ -295,7 +298,7 @@ export async function refresh(
     ...(body?.retryCount !== undefined ? { RetryCount: body.retryCount } : {}),
     ...(body?.objects && body.objects.length ? { Objects: body.objects } : {}),
   };
-  const r = await dpCall(url, { method: 'POST', body: JSON.stringify(payload) });
+  const r = await dpCall(url, 'write', { method: 'POST', body: JSON.stringify(payload) });
   if (!r.ok && r.status !== 202) {
     const text = await r.text();
     throw new AasError(text || `refresh(${dbName}) failed`, r.status, text, url);
@@ -325,7 +328,7 @@ export async function refresh(
  */
 export async function getRefreshes(dbName: string): Promise<AasRefresh[]> {
   const url = `${dataPlaneBase(dbName)}/refreshes`;
-  const r = await dpCall(url, { method: 'GET' });
+  const r = await dpCall(url, { database: dbName }, { method: 'GET' });
   const text = await r.text();
   if (!r.ok) {
     let body: unknown = text;
@@ -381,12 +384,11 @@ export async function command(dbName: string, tmslJson: string): Promise<AasComm
     + '</PropertyList></Properties>'
     + '</Execute>'
     + '</Body></Envelope>';
-  const tok = await credential.getToken(aasScope());
-  if (!tok?.token) throw new AasError('Failed to acquire AAS XMLA token', 401);
+  const token = await aasToken('write');
   const r = await armCountedFetch(url, {
     method: 'POST',
     headers: {
-      authorization: `Bearer ${tok.token}`,
+      authorization: `Bearer ${token}`,
       'content-type': 'text/xml; charset=utf-8',
       soapaction: '"urn:schemas-microsoft-com:xml-analysis:Execute"',
     },
@@ -421,6 +423,8 @@ function normalizeSchedule(s: AasScheduleWrite): AasScheduleWrite {
  * the returned schedule is the authoritative stored value (idempotency proof).
  */
 export async function setRefreshSchedule(schedule: AasScheduleWrite): Promise<AasSchedule> {
+  const problem = sharedModelProblem();
+  if (problem) throw new AasError(problem, 403);
   const stored: AasSchedule = { ...normalizeSchedule(schedule), updatedAt: new Date().toISOString() };
   const encoded = JSON.stringify(stored);
   // ARM tag value limit is 256 chars — guard so we fail loudly, not silently.

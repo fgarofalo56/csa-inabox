@@ -41,6 +41,13 @@ vi.mock('@/app/api/items/_lib/item-crud', async (orig) => ({
   ...(await orig<any>()),
   loadOwnedItem: async (id: string, type: string, oid: string) => (oid === 'stranger' ? null : h.items[`${type}/${id}`] ?? null),
 }));
+vi.mock('@/lib/auth/item-access', async (orig) => ({
+  ...(await orig<any>()),
+  resolveItemAccessByOid: async (s: any, id: string, type: string) => {
+    const item = s.claims.oid === 'stranger' ? null : h.items[`${type}/${id}`];
+    return item ? { item, role: 'x', via: 'workspace-acl', canWrite: true } : null;
+  },
+}));
 vi.mock('@/lib/azure/lakehouse-abfss', async (orig) => ({
   ...(await orig<any>()),
   resolveLakehouseStorage: async (id: string) => ({ ok: true, bound: { abfss: `abfss://bronze@lake.dfs.core.windows.net/${id}`, container: 'bronze', root: id } }),

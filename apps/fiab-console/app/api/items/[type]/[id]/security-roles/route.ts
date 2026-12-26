@@ -17,6 +17,7 @@
  * boundary). See no-fabric-dependency.md + no-vaporware.md.
  */
 
+import { fabricToken } from '@/lib/auth/service-token';
 import { NextResponse } from 'next/server';
 import { fabricPathProblem } from '@/lib/azure/fabric-path';
 import { type SessionPayload } from '@/lib/auth/session';
@@ -25,7 +26,6 @@ import { pdpCheck } from '@/lib/auth/pdp/enforce';
 import { authorizeItemWorkspace } from '@/lib/auth/workspace-guard';
 import { loadOwnedItem } from '../../../_lib/item-crud';
 import { isGovCloud } from '@/lib/azure/cloud-endpoints';
-import { uamiArmCredential } from '@/lib/azure/arm-credential';
 import {
   listRoles,
   getRole,
@@ -261,8 +261,6 @@ function defaultRoleSpansAll(roles: OneLakeSecurityRole[]): boolean {
 }
 
 // ── Opt-in Fabric dataAccessRoles sync ───────────────────────────────────────
-// ACA-first UAMI chain (see lib/azure/arm-credential.ts — the ACA MI token bug).
-const fabricCredential = uamiArmCredential();
 const FABRIC_BASE = process.env.LOOM_FABRIC_BASE || 'https://api.fabric.microsoft.com/v1';
 const FABRIC_SCOPE = 'https://api.fabric.microsoft.com/.default';
 
@@ -302,12 +300,11 @@ async function syncToFabric(
   const path = `/workspaces/${encodeURIComponent(workspaceId)}/items/${encodeURIComponent(fabricItemId)}/dataAccessRoles`;
   const problem = fabricPathProblem(path);
   if (problem) throw Object.assign(new Error(problem), { status: 400 });
-  const t = await fabricCredential.getToken(FABRIC_SCOPE);
-  if (!t?.token) throw Object.assign(new Error('Failed to acquire Fabric token'), { status: 401 });
+  const token = await fabricToken(FABRIC_SCOPE);
   const res = await fetch(`${FABRIC_BASE}${path}`, {
     method: 'PUT',
     headers: {
-      authorization: `Bearer ${t.token}`,
+      authorization: `Bearer ${token}`,
       'content-type': 'application/json',
       accept: 'application/json',
     },

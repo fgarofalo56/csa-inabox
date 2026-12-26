@@ -2238,9 +2238,8 @@ function AuditSystemDialog({ open, onOpenChange, warehouseId, catalog, schema }:
   const [gateEnv, setGateEnv] = useState<GateEnvelopeGate | null>(null);
   const [gateCode, setGateCode] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [columns, setColumns] = useState<string[]>([]);
   const [rows, setRows] = useState<Record<string, unknown>[]>([]);
-  const [execMs, setExecMs] = useState<number | null>(null);
+  const [{ columns, execMs, note }, setMeta] = useState<{ columns: string[]; execMs?: number; note?: string }>({ columns: [] });
   // shared filters
   const [days, setDays] = useState('7');
   const [limit, setLimit] = useState('100');
@@ -2259,7 +2258,7 @@ function AuditSystemDialog({ open, onOpenChange, warehouseId, catalog, schema }:
 
   const load = useCallback(async () => {
     setLoading(true); setErr(null); setGate(null); setGateEnv(null); setGateCode(null);
-    setColumns([]); setRows([]); setExecMs(null);
+    setRows([]); setMeta({ columns: [] });
     try {
       let url: string;
       if (tab === 'classification') {
@@ -2289,9 +2288,8 @@ function AuditSystemDialog({ open, onOpenChange, warehouseId, catalog, schema }:
       const j = await r.json();
       if (j.gated) { setGate(j.error); setGateEnv(j.gate ?? null); setGateCode(j.code ?? null); return; }
       if (!j.ok) { setErr(j?.error ? refusalText(j) : 'failed to read system table'); return; }
-      setColumns(j.columns || []);
       setRows(j.rows || []);
-      setExecMs(typeof j.executionMs === 'number' ? j.executionMs : null);
+      setMeta({ columns: j.columns || [], execMs: j.executionMs, note: j.note });
     } catch (e: any) { setErr(e?.message || String(e)); }
     finally { setLoading(false); }
   }, [tab, days, limit, service, action, status, clCatalog, clSchema, clConfidence, qStatus, wq]);
@@ -2411,6 +2409,7 @@ function AuditSystemDialog({ open, onOpenChange, warehouseId, catalog, schema }:
                 )
               )}
               {err && <MessageBar intent="error"><MessageBarBody><MessageBarTitle>Read failed</MessageBarTitle>{err}</MessageBarBody></MessageBar>}
+              {note && !err && <MessageBar intent="info"><MessageBarBody>{note}</MessageBarBody></MessageBar>}
 
               {tab === 'classification' && !gate && !err && (
                 <Caption1 style={{ color: tokens.colorNeutralForeground3 }}>

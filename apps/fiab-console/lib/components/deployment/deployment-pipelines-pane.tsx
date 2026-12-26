@@ -1,6 +1,8 @@
 'use client';
 
 import { clientFetch } from '@/lib/client-fetch';
+import { refusalText } from '@/lib/util/admin-refusal';
+import { changeError } from '@/lib/util/change-request';
 /**
  * DeploymentPipelinesPane — the CSA Loom Deployment surface, one-for-one with
  * the Fabric Deployment Pipelines experience plus the platform's own ARM /
@@ -40,6 +42,8 @@ import {
   ShieldCheckmark20Regular, People20Regular, Checkmark20Regular, Dismiss20Regular,
 } from '@fluentui/react-icons';
 import { SignInRequired } from '@/lib/components/sign-in-required';
+import { ApproversField, type Approver } from '@/lib/components/deployment/approvers-field';
+import { StageRuleValue } from '@/lib/components/deployment/stage-rule-value';
 import { Section } from '@/lib/components/ui/section';
 import { LoomDataTable, type LoomColumn } from '@/lib/components/ui/loom-data-table';
 
@@ -601,7 +605,7 @@ function DeployDialog({
       });
       const j = await r.json();
       if (j.gate) { setMsg({ kind: 'error', text: j.gate.message }); return; }
-      if (!j.ok) { setMsg({ kind: 'error', text: j.error || 'Deployment failed' }); return; }
+      if (!j.ok) { setMsg({ kind: 'error', text: refusalText(j, r.status) }); return; }
       setMsg({ kind: 'success', text: 'Deployment started. Track its status in Deployment history.' });
       onDeployed();
       setTimeout(() => setOpen(false), 1200);
@@ -751,7 +755,7 @@ function CreatePipelineDialog({ onCreated }: { onCreated: (id: string) => void }
       });
       const j = await r.json();
       if (j.gate) { setMsg({ kind: 'error', text: j.gate.message }); return; }
-      if (!j.ok) { setMsg({ kind: 'error', text: j.error || 'Create failed' }); return; }
+      if (!j.ok) { setMsg({ kind: 'error', text: refusalText(j, r.status) }); return; }
       setMsg({ kind: 'success', text: 'Pipeline created.' });
       onCreated(j.data.pipeline.id);
       setTimeout(() => setOpen(false), 800);
@@ -824,7 +828,7 @@ function AssignWorkspaceInline({ pipelineId, stage, onChanged }: { pipelineId: s
       });
       const j = await r.json();
       if (j.gate) { setErr(j.gate.message); return; }
-      if (!j.ok) { setErr(j.error || 'Assign failed'); return; }
+      if (!j.ok) { setErr(refusalText(j, r.status)); return; }
       onChanged();
     } catch (e) { setErr(String(e)); } finally { setBusy(false); }
   }, [pipelineId, stage.id, selected, onChanged]);
@@ -869,7 +873,7 @@ function UnassignWorkspaceButton({ pipelineId, stage, onChanged }: { pipelineId:
       const r = await clientFetch(`/api/deployment-pipelines/${pipelineId}/stages/${stage.id}/workspace`, { method: 'DELETE' });
       const j = await r.json();
       if (j.gate) { setErr(j.gate.message); return; }
-      if (!j.ok) { setErr(j.error || 'Unassign failed'); return; }
+      if (!j.ok) { setErr(refusalText(j, r.status)); return; }
       onChanged(); setOpen(false);
     } catch (e) { setErr(String(e)); } finally { setBusy(false); }
   }, [pipelineId, stage.id, onChanged]);
@@ -1197,7 +1201,7 @@ function GitConnectForm({ workspaceId, onConnected }: { workspaceId: string; onC
       });
       const j = await r.json();
       if (j.gate) { setMsg({ kind: 'error', text: j.gate.message }); return; }
-      if (!j.ok) { setMsg({ kind: 'error', text: j.error || 'Connect failed' }); return; }
+      if (!j.ok) { setMsg({ kind: 'error', text: refusalText(j, r.status) }); return; }
       setMsg({ kind: 'success', text: 'Connected. Initialize the connection to complete the first sync.' });
       onConnected();
     } catch (e) { setMsg({ kind: 'error', text: String(e) }); } finally { setBusy(false); }
@@ -1238,26 +1242,36 @@ function GitConnectForm({ workspaceId, onConnected }: { workspaceId: string; onC
 
 function InitializeButton({ workspaceId, onDone }: { workspaceId: string; onDone: () => void }) {
   const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
   const init = useCallback(async () => {
-    setBusy(true);
+    setBusy(true); setErr(null);
     try {
-      await clientFetch(`/api/deployment-pipelines/git/${workspaceId}/initialize`, { method: 'POST' });
+      const failed = await changeError(`/api/deployment-pipelines/git/${workspaceId}/initialize`, 'POST');
+      if (failed) { setErr(failed); return; }
       onDone();
     } finally { setBusy(false); }
   }, [workspaceId, onDone]);
-  return <Button appearance="primary" icon={<ArrowSync20Regular />} onClick={init} disabled={busy}>{busy ? 'Initializing…' : 'Initialize connection'}</Button>;
+  return <>
+    <Button appearance="primary" icon={<ArrowSync20Regular />} onClick={init} disabled={busy}>{busy ? 'Initializing…' : 'Initialize connection'}</Button>
+    {err && <MessageBar intent="error"><MessageBarBody>{err}</MessageBarBody></MessageBar>}
+  </>;
 }
 
 function DisconnectButton({ workspaceId, onDone }: { workspaceId: string; onDone: () => void }) {
   const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
   const disconnect = useCallback(async () => {
-    setBusy(true);
+    setBusy(true); setErr(null);
     try {
-      await clientFetch(`/api/deployment-pipelines/git/${workspaceId}/connection`, { method: 'DELETE' });
+      const failed = await changeError(`/api/deployment-pipelines/git/${workspaceId}/connection`, 'DELETE');
+      if (failed) { setErr(failed); return; }
       onDone();
     } finally { setBusy(false); }
   }, [workspaceId, onDone]);
-  return <Button appearance="subtle" icon={<PlugDisconnected20Regular />} onClick={disconnect} disabled={busy}>{busy ? 'Disconnecting…' : 'Disconnect'}</Button>;
+  return <>
+    <Button appearance="subtle" icon={<PlugDisconnected20Regular />} onClick={disconnect} disabled={busy}>{busy ? 'Disconnecting…' : 'Disconnect'}</Button>
+    {err && <MessageBar intent="error"><MessageBarBody>{err}</MessageBarBody></MessageBar>}
+  </>;
 }
 
 function GitStatusPanel({ workspaceId, tick, onChanged }: { workspaceId: string; tick: number; onChanged: () => void }) {
@@ -1299,7 +1313,7 @@ function GitStatusPanel({ workspaceId, tick, onChanged }: { workspaceId: string;
       });
       const j = await r.json();
       if (j.gate) { setMsg({ kind: 'error', text: j.gate.message }); return; }
-      if (!j.ok) { setMsg({ kind: 'error', text: j.error || 'Commit failed' }); return; }
+      if (!j.ok) { setMsg({ kind: 'error', text: refusalText(j, r.status) }); return; }
       setMsg({ kind: 'success', text: 'Commit started.' });
       setTimeout(() => { setStatusTick((t) => t + 1); onChanged(); }, 1500);
     } catch (e) { setMsg({ kind: 'error', text: String(e) }); } finally { setBusy(null); }
@@ -1314,7 +1328,7 @@ function GitStatusPanel({ workspaceId, tick, onChanged }: { workspaceId: string;
       });
       const j = await r.json();
       if (j.gate) { setMsg({ kind: 'error', text: j.gate.message }); return; }
-      if (!j.ok) { setMsg({ kind: 'error', text: j.error || 'Update failed' }); return; }
+      if (!j.ok) { setMsg({ kind: 'error', text: refusalText(j, r.status) }); return; }
       setMsg({ kind: 'success', text: 'Update from Git started.' });
       setTimeout(() => { setStatusTick((t) => t + 1); onChanged(); }, 1500);
     } catch (e) { setMsg({ kind: 'error', text: String(e) }); } finally { setBusy(null); }
@@ -1698,7 +1712,7 @@ function LoomCreatePipelineDialog({ onCreated }: { onCreated: (id: string) => vo
         body: JSON.stringify({ displayName: name.trim(), description: description.trim() || undefined, stages: clean }),
       });
       const j = await r.json();
-      if (!j.ok) { setMsg({ kind: 'error', text: j.error || 'Create failed' }); return; }
+      if (!j.ok) { setMsg({ kind: 'error', text: refusalText(j, r.status) }); return; }
       setMsg({ kind: 'success', text: 'Pipeline created.' });
       onCreated(j.data.pipeline.id);
       setTimeout(() => setOpen(false), 700);
@@ -2019,7 +2033,7 @@ function LoomDeployDialog({ pipelineId, source, target, onDeployed }: { pipeline
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
       });
       const j = await r.json();
-      if (!j.ok) { setMsg({ kind: 'error', text: j.error || 'Deployment failed' }); return; }
+      if (!j.ok) { setMsg({ kind: 'error', text: refusalText(j, r.status) }); return; }
       // BR-APPROVAL — a gated target defers the promotion to a pending request.
       if (j.data.status === 'pending-approval') {
         setMsg({ kind: 'success', text: `${target.displayName} requires ${j.data.requiredApprovals} approval(s) before promoting. A request was submitted — track it under Approvals (what would promote: ${j.data.diffSummary}).` });
@@ -2192,7 +2206,7 @@ function LoomRulesDialog({ pipelineId, stage }: { pipelineId: string; stage: Loo
                             </Dropdown>
                           </TableCell>
                           <TableCell>
-                            <Input aria-label="Value" value={r.value} placeholder="e.g. test-wh.database.windows.net" onChange={(_, d) => setRule(i, { value: d.value })} style={{ minWidth: 200 }} />
+                            <StageRuleValue ruleKey={r.key} value={r.value} onChange={(value) => setRule(i, { value })} />
                           </TableCell>
                           <TableCell>
                             <Button appearance="subtle" size="small" icon={<Delete20Regular />} onClick={() => removeRule(i)} aria-label={`Remove rule ${i + 1}`} />
@@ -2310,7 +2324,6 @@ function LoomVariableOverrides({ pipelineId, stages, tick }: { pipelineId: strin
 // pending request per gated promotion, with approve/reject/cancel + diff.
 // ---------------------------------------------------------------------------
 
-interface Approver { id: string; type: 'user' | 'group'; displayName: string }
 interface ApprovalPolicy { enabled: boolean; requiredApprovals: number; approvers: Approver[] }
 interface ApprovalDecision { approverOid: string; approverName: string; decision: 'approve' | 'reject'; comment?: string; at: string }
 interface ApprovalRequest {
@@ -2351,9 +2364,6 @@ function LoomApprovalPolicyDialog({ pipelineId, stage, onChanged }: { pipelineId
   }, [open, pipelineId, stage.id]);
 
   const patch = (p: Partial<ApprovalPolicy>) => setPolicy((prev) => (prev ? { ...prev, ...p } : prev));
-  const setApprover = (i: number, a: Partial<Approver>) => setPolicy((prev) => prev ? { ...prev, approvers: prev.approvers.map((x, idx) => idx === i ? { ...x, ...a } : x) } : prev);
-  const addApprover = () => setPolicy((prev) => prev ? { ...prev, approvers: [...prev.approvers, { id: '', type: 'user', displayName: '' }] } : prev);
-  const removeApprover = (i: number) => setPolicy((prev) => prev ? { ...prev, approvers: prev.approvers.filter((_, idx) => idx !== i) } : prev);
 
   const save = useCallback(async () => {
     if (!policy) return;
@@ -2396,33 +2406,7 @@ function LoomApprovalPolicyDialog({ pipelineId, stage, onChanged }: { pipelineId
                     if (typeof v === 'number' && Number.isFinite(v)) patch({ requiredApprovals: Math.min(10, Math.max(1, v)) });
                   }} style={{ maxWidth: 140 }} />
                 </Field>
-                <Text weight="semibold">Approvers (users or Entra groups)</Text>
-                <Table aria-label="Approvers" size="small">
-                  <TableHeader><TableRow>
-                    <TableHeaderCell>Kind</TableHeaderCell>
-                    <TableHeaderCell>Object id (user oid / group id)</TableHeaderCell>
-                    <TableHeaderCell>Display name</TableHeaderCell>
-                    <TableHeaderCell style={{ width: 40 }} />
-                  </TableRow></TableHeader>
-                  <TableBody>
-                    {policy.approvers.length === 0 ? (
-                      <TableRow><TableCell colSpan={4}><Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>No approvers yet — add a user or group.</Text></TableCell></TableRow>
-                    ) : policy.approvers.map((a, i) => (
-                      <TableRow key={i}>
-                        <TableCell>
-                          <Dropdown aria-label="Approver kind" value={a.type === 'group' ? 'Group' : 'User'} selectedOptions={[a.type]} onOptionSelect={(_, d) => d.optionValue && setApprover(i, { type: d.optionValue as Approver['type'] })} style={{ minWidth: 110 }}>
-                            <Option value="user" text="User">User</Option>
-                            <Option value="group" text="Group">Group</Option>
-                          </Dropdown>
-                        </TableCell>
-                        <TableCell><Input aria-label="Object id" value={a.id} placeholder="00000000-0000-0000-0000-000000000000" onChange={(_, d) => setApprover(i, { id: d.value })} style={{ minWidth: 240 }} /></TableCell>
-                        <TableCell><Input aria-label="Display name" value={a.displayName} placeholder="optional" onChange={(_, d) => setApprover(i, { displayName: d.value })} style={{ minWidth: 140 }} /></TableCell>
-                        <TableCell><Button appearance="subtle" size="small" icon={<Delete20Regular />} onClick={() => removeApprover(i)} aria-label={`Remove approver ${i + 1}`} /></TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-                <div><Button appearance="subtle" icon={<Add20Regular />} onClick={addApprover}>Add approver</Button></div>
+                <ApproversField approvers={policy.approvers} onChange={(approvers) => patch({ approvers })} />
               </div>
             )}
             {msg && <MessageBar intent={msg.kind === 'success' ? 'success' : 'error'} style={{ marginTop: tokens.spacingVerticalMNudge }}><MessageBarBody>{msg.text}</MessageBarBody></MessageBar>}

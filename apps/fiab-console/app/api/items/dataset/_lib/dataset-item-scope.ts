@@ -44,8 +44,8 @@ function recordedAsset(item: OwnerItem, project?: string): DatasetAsset | null {
 /** The asset of the route's `[id]`; null for an item without one. */
 export async function datasetAssetOf(
   session: SessionPayload, id: string, project?: string,
-): Promise<{ asset: DatasetAsset | null; denied?: undefined } | { denied: NextResponse }> {
+): Promise<{ asset: DatasetAsset | null; byName?: boolean; denied?: undefined } | { denied: NextResponse }> {
   const access = await resolveItemAccessByOid(session, id, 'dataset');
   if (access) return { asset: recordedAsset(access.item, project) };
-  return isTenantAdmin(session) ? { asset: { name: id, project } } : { denied: datasetItemNotFound() };
+  return isTenantAdmin(session) ? { asset: { name: id, project }, byName: true } : { denied: datasetItemNotFound() };
 }

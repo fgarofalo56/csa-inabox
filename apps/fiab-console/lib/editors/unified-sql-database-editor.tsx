@@ -1,6 +1,7 @@
 'use client';
 
 import { clientFetch } from '@/lib/client-fetch';
+import { refusalText } from '@/lib/util/admin-refusal';
 /**
  * UnifiedSqlDatabaseEditor — the Loom "SQL database" surface, backed by REAL
  * Azure database services (NOT Fabric SQL). Replaces the misleading
@@ -234,7 +235,7 @@ function useStyles() {
 async function fetchJson(input: string, init?: RequestInit): Promise<any> {
   let r: Response;
   try {
-    r = await fetch(input, init);
+    r = await clientFetch(input, init);
   } catch (e: any) {
     return { ok: false, status: 0, error: e?.message || String(e) };
   }
@@ -1400,7 +1401,7 @@ export function UnifiedSqlDatabaseEditor({ item, id }: { item: FabricItemType; i
     });
     setCatMsg(j.ok
       ? { ok: true, text: `Registered as Purview asset (${j.typeName}).`, link: j.purviewDeepLink }
-      : { ok: false, text: j.hint ? `${j.error} — ${j.hint}` : (j.error || 'register failed') });
+      : { ok: false, text: j.hint ? `${j.error} — ${j.hint}` : refusalText(j, j.status) });
     setCatBusy(false);
   }, [family, serverFqdn, database, server]);
 

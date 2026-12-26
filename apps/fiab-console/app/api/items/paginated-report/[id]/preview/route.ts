@@ -12,7 +12,9 @@
  */
 import { NextResponse } from 'next/server';
 import { withWorkspaceOwner } from '@/lib/api/route-toolkit';
+import { denyReportSource } from '@/lib/api/paginated-report-access';
 import { denyItemSqlTarget } from '@/lib/api/sql-refusal';
+import { isSharedSqlTarget } from '@/lib/azure/sql-connection-record';
 import { executeQuery as executeAzureSql } from '@/lib/azure/azure-sql-client';
 import { executeQuery as executeSynapse, type SynapseTarget } from '@/lib/azure/synapse-sql-client';
 import type { RdlDataSourceType, RdlFieldType } from '@/lib/azure/paginated-report-client';
@@ -30,7 +32,8 @@ function inferType(v: unknown): RdlFieldType {
   return 'String';
 }
 
-// The caller writes the SQL, so this takes write access to the report.
+// The caller writes the SQL, so this takes write access to the report, and the Scale
+// role where the SQL runs on a server that every item shares.
 export const POST = withWorkspaceOwner('paginated-report', async (req, { session, item }) => {
   let body: { dataSource?: { type?: RdlDataSourceType; server?: string; database?: string }; query?: string };
   try { body = await req.json(); } catch { return NextResponse.json({ ok: false, error: 'invalid json body' }, { status: 400 }); }
@@ -45,6 +48,9 @@ export const POST = withWorkspaceOwner('paginated-report', async (req, { session
   if (ds.type === 'AzureSQL' || ds.type === 'Synapse') {
     const denied = await denyItemSqlTarget(session, item, ds.server, ds.database);
     if (denied) return denied;
+    // On what every item shares, the SQL needs the same right as rendering it.
+    const refused = isSharedSqlTarget(ds.server, ds.database) ? await denyReportSource(session, null)('sql') : null;
+    if (refused) return refused;
   }
 
   try {

@@ -8,7 +8,7 @@ import {
   buildLatestOfflineSql,
   buildOnlineLookupSql,
   mergeFeaturesIntoPayload,
-  defaultOnlineTable,
+  onlineTableOf,
   pgTypeFor,
   sparkTypeFor,
   featureStoreConfigGate,
@@ -111,7 +111,7 @@ describe('feature-store: DDL builders', () => {
   });
   it('builds the online table with a composite PK + _feature_ts', () => {
     const sql = buildOnlineTableDdl(SPEC);
-    expect(sql).toContain(`CREATE TABLE IF NOT EXISTS "${defaultOnlineTable(SPEC.fullName)}"`);
+    expect(sql).toContain(`CREATE TABLE IF NOT EXISTS "${onlineTableOf(SPEC)}"`);
     expect(sql).toContain('"_feature_ts" timestamptz');
     expect(sql).toContain('PRIMARY KEY ("customer_id")');
   });

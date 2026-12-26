@@ -95,7 +95,7 @@ beforeEach(() => {
   upsert.mockImplementation(async (doc: any) => ({ resource: doc }));
   itemRead.mockRejectedValue({ code: 404 });
   databricksConfigGate.mockReturnValue(null);
-  listWarehouses.mockResolvedValue([{ id: 'wh-1', state: 'RUNNING' }]);
+  listWarehouses.mockResolvedValue([{ id: 'wh-1', name: 'loom-default', state: 'RUNNING' }]);
   executeStatement.mockResolvedValue({ rows: [] });
   (listLakehouseRootFacts as any).mockResolvedValue([]);
   (readWorkspaceById as any).mockResolvedValue({ id: 'ws-1', tenantId: 'tenant-1' });

@@ -40,6 +40,12 @@ vi.mock('@azure/identity', async (importActual) => {
     .map(([name, value]) => [name, /Credential$/.test(name) ? Fake : value]));
 });
 
+/** A session made for the probe never signed in, so the sign-in cache holds no account for it. */
+vi.mock('@/lib/auth/msal', async (importActual) => ({
+  ...(await (importActual as Actual)()),
+  getMsalClient: () => ({ getTokenCache: () => ({ getAllAccounts: async () => [] }) }),
+}));
+
 /** An empty store that records writes. */
 const store = vi.hoisted(() => {
   const wrote = (what: string) => async () => { h.calls.push({ kind: `store-${what}` }); return { resource: {} }; };
@@ -141,6 +147,9 @@ async function invoke(q: ProbeRequest) {
 
 const INVENTORY = /^\/subscriptions\/[^/]+\/resourceGroups\/rg-[a-z]+\/resources$/;
 
+/** The traces of a run are in the App Insights of the deployment's own ML workspace, whose record names it. */
+const OWN_WORKSPACE = `/subscriptions/${SUB}/resourceGroups/rg-admin/providers/Microsoft.MachineLearningServices/workspaces/foundry-own`;
+
 /** Key reads are POST calls; each must name an object with the random name. */
 const KEY_READ = /\/(listAuthKeys|listKeys|listSecrets)$/;
 
@@ -149,7 +158,7 @@ const unsafe = () => h.calls.filter((c) => {
   if (c.kind !== 'http') return true;
   const url = new URL(c.url!);
   const random = [NAME, UNDERSCORED].some((n) => decodeURIComponent(c.url!).includes(n));
-  if (c.method === 'GET') return !(INVENTORY.test(url.pathname) || random);
+  if (c.method === 'GET') return !(INVENTORY.test(url.pathname) || url.pathname === OWN_WORKSPACE || random);
   // The workspace client asks once where its own workspace is.
   if (url.pathname === '/providers/Microsoft.ResourceGraph/resources') return false;
   return !(c.method === 'POST' && KEY_READ.test(url.pathname) && random);

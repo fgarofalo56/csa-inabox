@@ -39,25 +39,19 @@
  * Per .claude/rules/no-vaporware.md no mock fallback — every error surfaces
  * verbatim with the exact remediation in the wizard MessageBar.
  */
+import { createFabricObject, denyForeignObject } from '@/lib/install/fabric-object';
+import { fabricToken } from '@/lib/auth/service-token';
 import { fetchWithTimeout } from '@/lib/azure/fetch-with-timeout';
-import { ChainedTokenCredential, DefaultAzureCredential, ManagedIdentityCredential } from '@azure/identity';
-import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
 import { FabricError, fabricHint } from '@/lib/azure/fabric-client';
 import type { Provisioner, ProvisionResult } from './types';
 import { resolveInfraResidual } from './types';
 
 const FABRIC_BASE = process.env.LOOM_FABRIC_BASE || 'https://api.fabric.microsoft.com/v1';
 const FABRIC_SCOPE = 'https://api.fabric.microsoft.com/.default';
-const uamiClientId = process.env.LOOM_UAMI_CLIENT_ID;
-const credential = uamiClientId
-  ? new ChainedTokenCredential(new AcaManagedIdentityCredential(), new ManagedIdentityCredential({ clientId: uamiClientId }), new DefaultAzureCredential())
-  : new DefaultAzureCredential();
 
-async function getToken(scope: string): Promise<string> {
-  const t = await credential.getToken(scope);
-  if (!t?.token) throw new FabricError('Failed to acquire AAD token', 401, undefined, undefined, fabricHint(401));
-  return t.token;
-}
+const getToken = (scope: string): Promise<string> => fabricToken(scope, {
+  error: (message, status, body) => new FabricError(message, status, body, undefined, status === 401 ? fabricHint(401) : undefined),
+});
 
 async function fabricCall(
   path: string,
@@ -386,6 +380,8 @@ export const kqlDashboardProvisioner: Provisioner = async (input): Promise<Provi
 
   // 2. Update existing or create new.
   if (existing?.id) {
+    const refused = await denyForeignObject(input, ws, 'KQL dashboard', existing.id);
+    if (refused) return { ...refused, steps };
     steps.push(`Found existing KQL dashboard ${existing.id}; updating definition.`);
     const upd = await fabricCall(
       `/workspaces/${encodeURIComponent(ws)}/kqlDashboards/${encodeURIComponent(existing.id)}/updateDefinition`,
@@ -420,11 +416,11 @@ export const kqlDashboardProvisioner: Provisioner = async (input): Promise<Provi
   }
 
   steps.push('Creating new Fabric KQL dashboard…');
-  const create = await fabricCall(`/workspaces/${encodeURIComponent(ws)}/kqlDashboards`, 'POST', {
+  const create = await createFabricObject(input, ws, 'KQL dashboard', () => fabricCall(`/workspaces/${encodeURIComponent(ws)}/kqlDashboards`, 'POST', {
     displayName: input.displayName,
     description: `Installed from ${input.appId}`,
     definition,
-  });
+  }), (a) => ({ id: a.body?.id, refused: a.status >= 400 && a.status < 500 }));
   if (create.status === 401 || create.status === 403) {
     return {
       status: 'remediation',

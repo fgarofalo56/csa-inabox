@@ -26,8 +26,8 @@ const ROUTES: Array<[string, (ws: string, id: string) => Promise<Response>]> = [
   ['asset', async (ws, id) => ASSET(url(ws, id), { params: Promise.resolve({ id: encodeURIComponent(id) }) })],
   ['lineage', async (ws, id) => LINEAGE(url(ws, id), { params: Promise.resolve({}) })],
 ];
-beforeEach(() => { sent.mockClear(); vi.stubGlobal('fetch', sent); });
-afterEach(() => { vi.unstubAllGlobals(); });
+beforeEach(() => { vi.stubEnv('LOOM_TENANT_ADMIN_OID', 'u'); sent.mockClear(); vi.stubGlobal('fetch', sent); });
+afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 describe.each(ROUTES)('%s', (_n, get) => {
   // Breaks if a refused id is answered as an item without details or lineage.

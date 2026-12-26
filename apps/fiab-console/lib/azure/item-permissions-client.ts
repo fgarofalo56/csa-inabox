@@ -27,15 +27,9 @@
  * there is no mock list.
  */
 
+import { fabricToken } from '@/lib/auth/service-token';
 import { fetchWithTimeout } from '@/lib/azure/fetch-with-timeout';
 import { fabricPathProblem } from '@/lib/azure/fabric-path';
-import {
-  ChainedTokenCredential,
-  DefaultAzureCredential,
-  ManagedIdentityCredential,
-  type TokenCredential,
-} from '@azure/identity';
-import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
 import { itemPermissionsContainer } from './cosmos-client';
 import {
   getAcl,
@@ -163,16 +157,6 @@ async function removeAclEntry(
 const FABRIC_BASE = process.env.LOOM_FABRIC_BASE || 'https://api.fabric.microsoft.com/v1';
 const FABRIC_SCOPE = 'https://api.fabric.microsoft.com/.default';
 
-let _fabricCred: TokenCredential | null = null;
-function fabricCredential(): TokenCredential {
-  if (_fabricCred) return _fabricCred;
-  const uami = process.env.LOOM_UAMI_CLIENT_ID || process.env.AZURE_CLIENT_ID;
-  _fabricCred = uami
-    ? new ChainedTokenCredential(new AcaManagedIdentityCredential(), new ManagedIdentityCredential({ clientId: uami }), new DefaultAzureCredential())
-    : new DefaultAzureCredential();
-  return _fabricCred;
-}
-
 /**
  * Opt-in mirror of the grant to the Fabric item /share endpoint. Returns a
  * hint string on failure (surfaced to the caller as a non-fatal note); never
@@ -195,11 +179,10 @@ async function maybeFabricShare(opts: {
   const problem = fabricPathProblem(path);
   if (problem) return { shared: false, hint: `${problem} The opt-in Fabric share was skipped.` };
   try {
-    const t = await fabricCredential().getToken(FABRIC_SCOPE);
-    if (!t?.token) return { shared: false, hint: 'Could not acquire a Fabric token for the opt-in /share mirror.' };
+    const token = await fabricToken(FABRIC_SCOPE);
     const res = await fetchWithTimeout(`${FABRIC_BASE}${path}`, {
       method: 'POST',
-      headers: { authorization: `Bearer ${t.token}`, 'content-type': 'application/json' },
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
       body: JSON.stringify({
         principal: { id: opts.principalId, type: opts.principalType === 'group' ? 'Group' : 'User' },
         itemPermissions: opts.permissionTypes,

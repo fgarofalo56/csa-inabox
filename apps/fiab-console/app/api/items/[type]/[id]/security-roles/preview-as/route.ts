@@ -36,6 +36,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { withSession } from '@/lib/api/route-toolkit';
+import { denyPoolSql } from '@/lib/api/shared-pool-access';
 import { pdpCheck } from '@/lib/auth/pdp/enforce';
 import { isTenantAdmin } from '@/lib/auth/feature-gate';
 import { loadOwnedItem } from '../../../../_lib/item-crud';
@@ -45,6 +46,7 @@ import {
   getRole,
   roleDocId,
   isValidRlsPredicate,
+  bindIdentity,
   isValidColumnList,
   type OneLakeSecurityItemType,
   type OneLakeSecurityRole,
@@ -154,12 +156,7 @@ async function previewSynapse(
   if (rls && rls.predicate && rls.predicate.trim()) {
     const v = isValidRlsPredicate(rls.predicate);
     if (!v.ok) return NextResponse.json({ ok: false, error: `RLS predicate invalid: ${v.error}` }, { status: 400 });
-    const lit = sqlString(principal);
-    const substituted = rls.predicate
-      .replace(/USER_NAME\s*\(\s*\)/gi, lit)
-      .replace(/SUSER_SNAME\s*\(\s*\)/gi, lit)
-      .replace(/SUSER_NAME\s*\(\s*\)/gi, lit)
-      .replace(/CURRENT_USER\b/gi, lit);
+    const substituted = bindIdentity(rls.predicate, sqlString(principal));
     whereClause = ` WHERE (${substituted})`;
     effectivePredicate = substituted;
   }
@@ -302,6 +299,8 @@ export const POST = withSession<{ type: string; id: string }>(async (req: NextRe
       const adxItem = await loadAdxItemRaw(params.id, params.type);
       return previewAdx(adxItem, table, principal, rls, cls, top);
     }
+    const denied = await denyPoolSql(session);
+    if (denied) return denied;
     return previewSynapse(table, principal, rls, cls, top);
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: e?.status || 502 });

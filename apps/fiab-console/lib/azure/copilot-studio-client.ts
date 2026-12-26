@@ -45,8 +45,9 @@ import {
   CopilotStudioError, COPILOT_STUDIO_NOT_ENABLED,
 } from '@/lib/azure/copilot-studio-error';
 import { escapeSqlLiteral } from '@/lib/sql/quoting';
+import { environmentLookup } from '@/lib/auth/own-account';
 import {
-  powerPlatformFetch, bapBase, bapScope, type PpCallIdentity,
+  OWN_ACCOUNT_REFUSED, powerPlatformFetch, bapBase, bapScope, type PpCallIdentity,
 } from '@/lib/azure/power-platform-auth';
 
 // CLOUD-AWARE BAP ENDPOINT + DUAL-IDENTITY AUTH — both now come from the single
@@ -100,7 +101,7 @@ export {
  * Kill switch: LOOM_POWERPLATFORM_USER_PASSTHROUGH=false → pure SP behavior.
  */
 /** Bind the shared dual-identity transport to this client's error type. */
-const CS_AUTH = { tokenError: (m: string) => new CopilotStudioError(m, 401) };
+const CS_AUTH = { tokenError: (m: string, status = 401) => new CopilotStudioError(m, status) };
 
 /** Which identity produced the token an outbound call actually used. */
 export type CopilotStudioCallIdentity = PpCallIdentity;
@@ -113,10 +114,7 @@ export type CopilotStudioCallIdentity = PpCallIdentity;
  * management-application-only, so each surface is served by whichever principal
  * actually holds the right.
  */
-async function csFetch(url: string, scope: string, init: RequestInit): Promise<Response> {
-  const { res } = await powerPlatformFetch(url, scope, init, CS_AUTH);
-  return res;
-}
+const csFetch = (url: string, scope: string, init: RequestInit) => powerPlatformFetch(url, scope, init, CS_AUTH);
 
 interface CallOpts {
   method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
@@ -126,7 +124,7 @@ interface CallOpts {
 }
 
 async function rawCall<T = any>(url: string, opts: CallOpts): Promise<T> {
-  const res = await csFetch(url, opts.scope, {
+  const { res, triedUser } = await csFetch(url, opts.scope, {
     method: opts.method ?? 'GET',
     headers: {
       accept: 'application/json',
@@ -214,7 +212,8 @@ async function rawCall<T = any>(url: string, opts: CallOpts): Promise<T> {
       );
     }
 
-    throw new CopilotStudioError(msg, res.status, json || text, url);
+    const own = typeof triedUser === 'object' && 'ownAccountOnly' in triedUser;
+    throw new CopilotStudioError(own ? `${msg} ${OWN_ACCOUNT_REFUSED}` : msg, res.status, json || text, url);
   }
   return (json as T) ?? ({} as T);
 }
@@ -270,7 +269,7 @@ export async function listEnvironments(): Promise<PpEnvironment[]> {
 }
 
 async function envHost(envId: string): Promise<string> {
-  const envs = await listEnvironments();
+  const envs = await environmentLookup(listEnvironments);
   const env = envs.find((e) => e.id === envId || e.name === envId);
   if (!env) throw new CopilotStudioError(`Environment ${envId} not found`, 404);
   if (!env.dataverseHost) {
@@ -763,13 +762,14 @@ function actionEntitySupportsAttribute(host: string, attribute: string): Promise
   const cached = _actionAttrCache.get(key);
   if (cached) return cached;
   const safe = escapeSqlLiteral(attribute);
-  const probe = rawCall<{ value: any[] }>(
+  // The answer is kept for everyone, so it does not depend on the caller's own rights.
+  const probe = environmentLookup(() => rawCall<{ value: any[] }>(
     dvUrl(host, `/EntityDefinitions(LogicalName='msdyn_pluginaction')/Attributes`, {
       $select: 'LogicalName',
       $filter: `LogicalName eq '${safe}'`,
     }),
     { scope: dvScope(host) },
-  )
+  ))
     .then((j) => Array.isArray(j?.value) && j.value.length > 0)
     .catch(() => false);
   _actionAttrCache.set(key, probe);
@@ -1021,14 +1021,14 @@ function channelEnablementGate(channelType: ChannelType): string | null {
       return (
         'Direct Line requires an Azure Bot Service Direct Line channel + site secret. ' +
         'Add the Direct Line channel on the Azure Bot resource and capture a site secret; ' +
-        'set LOOM_COPILOT_DIRECTLINE_SECRET (or the per-agent variant) — used by the ' +
+        'set LOOM_COPILOT_DIRECTLINE_SECRET and LOOM_COPILOT_DIRECTLINE_AGENT (or the per-agent variant) — used by the ' +
         'Test chat panel. A Dataverse row does not provision Direct Line.'
       );
     case 'web':
       return (
         'Web Chat requires a Direct Line secret (Web Chat is a Direct Line client). ' +
         'Provision Direct Line on the Azure Bot resource, then embed the Web Chat ' +
-        'control with a token minted from that secret. Set LOOM_COPILOT_DIRECTLINE_SECRET.'
+        'control with a token minted from that secret. Set LOOM_COPILOT_DIRECTLINE_SECRET and LOOM_COPILOT_DIRECTLINE_AGENT.'
       );
     case 'slack':
       return (
@@ -1049,7 +1049,7 @@ function channelEnablementGate(channelType: ChannelType): string | null {
         'A custom channel maps to Copilot Studio’s "publish to a mobile or custom app" ' +
         '(a Direct Line token + endpoint your app exchanges) or an Azure Bot Service relay bot ' +
         'with a custom adapter — NOT a Dataverse row. Provision Direct Line on the Azure Bot ' +
-        'resource and set LOOM_COPILOT_DIRECTLINE_SECRET, and/or register the Azure Bot ' +
+        'resource and set LOOM_COPILOT_DIRECTLINE_SECRET with LOOM_COPILOT_DIRECTLINE_AGENT, and/or register the Azure Bot ' +
         '(LOOM_BOTSERVICE_RESOURCE_ID) for a custom-adapter relay. A msdyn_botchannels insert does ' +
         'not wire a custom channel, so Loom will not report it published off one.'
       );
@@ -1417,7 +1417,7 @@ export async function getAnalytics(envId: string, agentId: string, days = 30): P
   // MessageBar instead of fake numbers. Only a genuine, non-empty backend
   // response yields `available: true` with measured values.
   const url = bapUrl(
-    `/providers/Microsoft.BusinessAppPlatform/scopes/admin/environments/${envId}/copilots/${agentId}/analytics`,
+    `/providers/Microsoft.BusinessAppPlatform/scopes/admin/environments/${encodeURIComponent(envId)}/copilots/${encodeURIComponent(agentId)}/analytics`,
     { window: `${days}d` },
   );
   let j: any;
@@ -1474,18 +1474,24 @@ export async function getAnalytics(envId: string, agentId: string, days = 30): P
 // https://directline.botframework.com/v3/directline/tokens/generate.
 //
 // Copilot Studio does not expose the per-agent Direct Line secret through
-// Dataverse, so the secret is supplied out-of-band as an env var
-// (LOOM_COPILOT_DIRECTLINE_SECRET) for the deployment's shared test agent,
-// or per-agent via LOOM_COPILOT_DIRECTLINE_SECRET_<AGENTID-UPPER-NODASH>.
+// Dataverse, so the secret is supplied out-of-band as an env var. A secret is for
+// one agent in one environment:
+//   LOOM_COPILOT_DIRECTLINE_SECRET_<ENVID>_<AGENTID>  (letters and digits, upper case), or
+//   LOOM_COPILOT_DIRECTLINE_SECRET with LOOM_COPILOT_DIRECTLINE_AGENT=<envId>/<agentId>.
 // When no secret is configured we surface an honest infra-gate to the UI.
 
 const DIRECTLINE_TOKEN_URL =
   process.env.LOOM_DIRECTLINE_TOKEN_URL || 'https://directline.botframework.com/v3/directline/tokens/generate';
 
-/** Resolve a Direct Line secret for the given agent, if configured. */
-function directLineSecretFor(agentId: string): string | undefined {
-  const perAgentKey = `LOOM_COPILOT_DIRECTLINE_SECRET_${agentId.replace(/[^a-zA-Z0-9]/g, '').toUpperCase()}`;
-  return process.env[perAgentKey] || process.env.LOOM_COPILOT_DIRECTLINE_SECRET || undefined;
+const directLineKey = (envId: string, agentId: string): string =>
+  `LOOM_COPILOT_DIRECTLINE_SECRET_${[envId, agentId].map((s) => s.replace(/[^a-zA-Z0-9]/g, '').toUpperCase()).join('_')}`;
+
+/** The Direct Line secret configured for this agent in this environment, if any. */
+function directLineSecretFor(envId: string, agentId: string): string | undefined {
+  const own = process.env[directLineKey(envId, agentId)];
+  if (own) return own;
+  const shared = (process.env.LOOM_COPILOT_DIRECTLINE_AGENT || '').trim().toLowerCase();
+  return shared === `${envId}/${agentId}`.toLowerCase() ? process.env.LOOM_COPILOT_DIRECTLINE_SECRET || undefined : undefined;
 }
 
 export interface DirectLineToken {
@@ -1500,14 +1506,14 @@ export interface DirectLineToken {
  * Throws CopilotStudioError(424) when no Direct Line secret is configured so
  * the BFF can render an honest infra-gate MessageBar (no mock token).
  */
-export async function getDirectLineToken(agentId: string): Promise<DirectLineToken> {
-  const secret = directLineSecretFor(agentId);
+export async function getDirectLineToken(envId: string, agentId: string): Promise<DirectLineToken> {
+  const secret = directLineSecretFor(envId, agentId);
   if (!secret) {
     throw new CopilotStudioError(
       'Test chat requires a Direct Line secret. Publish this agent in Copilot Studio, ' +
       'open Settings → Channels → Web/Direct Line, copy a channel secret, and set ' +
-      `LOOM_COPILOT_DIRECTLINE_SECRET_${agentId.replace(/[^a-zA-Z0-9]/g, '').toUpperCase()} ` +
-      '(or LOOM_COPILOT_DIRECTLINE_SECRET for a shared test agent) on the console app.',
+      `${directLineKey(envId, agentId)} on the console app (or LOOM_COPILOT_DIRECTLINE_SECRET ` +
+      `with LOOM_COPILOT_DIRECTLINE_AGENT=${envId}/${agentId}). A secret is used only for the agent it is set for.`,
       424,
     );
   }

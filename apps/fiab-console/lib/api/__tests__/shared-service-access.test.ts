@@ -118,12 +118,12 @@ const answer = async (url: unknown, init?: RequestInit) => {
   }
   if (/\/jobs\/create$/.test(u.pathname)) return Response.json({ job_id: 70 });
   if (/\/clusters\/list$/.test(u.pathname)) return Response.json({ clusters: [{ cluster_id: 'c-1', cluster_source: 'UI', state: 'RUNNING' }] });
-  if (init?.method === 'POST' && /\/jobs\//.test(u.pathname)) bodies[u.pathname.split('/').pop()!] = JSON.parse(String(init.body));
+  if (init?.method === 'POST' && /\/api\/2\.\d\/jobs\//.test(u.pathname)) bodies[u.pathname.split('/').pop()!] = JSON.parse(String(init.body));
   const named = /\/(eventhubs|queues|topics|notebooks|pipelines|datasets|dataflows|linkedservices|triggers|sqlScripts|kqlScripts|sparkJobDefinitions|integrationRuntimes)\/([^/]+)(\/getStatus)?$/.exec(u.pathname);
   if (((init?.method ?? 'GET') === 'GET' || named?.[3]) && named && !h.exists.has(named[2].toLowerCase())) {
     return Response.json({ error: { code: 'NotFound' } }, { status: h.exists.has('*error*') ? 500 : 404 });
   }
-  return Response.json({ value: [], name: 'n', id: 1, state: 'idle', properties: { gatewayUrl: 'https://gw.example', eventHubEndpoints: { events: { endpoint: 'sb://x.example/', path: 'p' } } } });
+  return Response.json({ value: [], name: 'n', id: 1, state: 'idle', properties: { targetBigDataPool: { referenceName: 'spark1' }, jobProperties: { file: 'abfss://c@lake.dfs.core.windows.net/a.py' }, gatewayUrl: 'https://gw.example', eventHubEndpoints: { events: { endpoint: 'sb://x.example/', path: 'p' } } } });
 };
 const fetchMock = vi.fn(answer);
 
@@ -175,8 +175,9 @@ async function refused(c: Call, status = 403) {
 }
 async function reaches(c: Call, want?: string) {
   const r = await run(c);
-  expect(r.status).not.toBe(403);
-  expect(r.status).not.toBe(400);
+  const text = await r.clone().text();
+  const failed = r.status < 200 || r.status > 299 || /"ok":false/.test(text);
+  expect({ status: r.status, failed: failed && text }).toEqual({ status: r.status, failed: false });
   if (want) expect(sent).toContain(want); else expect(sent.length).toBeGreaterThan(0);
   return r;
 }
@@ -399,9 +400,14 @@ describe('Synapse workspace objects', () => {
     await refused({ ...c, item: 'data-pipeline/shared' });
     await refused({ ...c, item: 'data-pipeline/unknown' });
     await refused({ ...c, item: 'report/r1' });
+    h.reply = (_m, p) => (p.endsWith('/bigDataPools') ? { value: [{ name: 'spark1', properties: { provisioningState: 'Succeeded' } }] } : undefined);
     await reaches({ ...c, item: 'data-pipeline/etl' });
     // The catalog tile of a stored data pipeline.
     await reaches({ ...c, item: 'synapse-pipeline/etl' });
+    // The list of pools is cached: leave it as the other tests expect it.
+    (await import('@/lib/azure/spark-pool-resolver')).resetSparkPoolListCache();
+    h.reply = undefined;
+    await run({ ...c, item: 'data-pipeline/etl' });
   });
   it('a tenant admin needs no item, and lists stay open', async () => {
     await reaches({ mod: () => import('@/app/api/synapse/pipelines/route'), verb: 'GET' });
@@ -465,7 +471,7 @@ describe('marketplace subscriptions', () => {
 
   it('a subscriber manages only their own; a tenant admin manages all', async () => {
     // Breaking inputs: drop the check from one route, or decide by the display name.
-    const own = await mine('open-api'); h.exists.add(own);
+    const own = await mine('open-api'); h.exists.add(own); h.exists.add('api1');
     for (const [, c] of uses(own)) { sent = []; await reaches(c); }
     for (const sid of ['master', 'sub-open-api', own.replace('mkt-', 'mkt-0'), own.slice(0, 20)]) {
       sent = [];

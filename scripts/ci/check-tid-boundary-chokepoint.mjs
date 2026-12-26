@@ -403,7 +403,7 @@ const REQUIRED_AUTHORIZERS = new Map([
   [
     'lib/auth/workspace-guard.ts:authorizeItemWorkspace',
     {
-      pin: 'c1e48321592d',
+      pin: '738ece0217f4',
       why:
         'the item-scoped authorizer; it carries one of the two pinned pre-delegation ' +
         'ALLOWs (PROLOGUE_PINS), which is unverifiable if it is not being checked.',
@@ -801,15 +801,17 @@ const PROLOGUE_PINS = new Map([
     'lib/auth/workspace-guard.ts:authorizeItemWorkspace',
     {
       text:
-        "{ let workspaceId = (opts.workspaceId || '').trim(); if (!workspaceId) { " +
-        "workspaceId = (await workspaceIdOfItem(opts.itemId, opts.itemType)) || ''; " +
-        'if (!workspaceId) return null;',
+        '{ const workspaceId = (await workspaceIdOfItem(opts.itemId, opts.itemType)) || ' +
+        "(opts.workspaceId || '').trim(); " +
+        'if (!workspaceId && opts.powerBiId) return null;',
       reason:
-        'the route id names NO item of that type anywhere in the estate, so there is no ' +
+        'the route id names NO item of that type anywhere in the estate, and the route says ' +
+        'the id may be an object in Power BI, which it opens with the caller’s own account ' +
+        '(any other route answers 404 on the next line), so there is no ' +
         "other tenant's resource to authorize. The lookup is a cross-partition query, not " +
         'an owner-scoped one, so an item belonging to a DIFFERENT tenant is still found ' +
-        'and still reaches the delegation below. The pin covers the two assignments that ' +
-        'produce `workspaceId`, because the ALLOW is only sound while its input is the ' +
+        'and still reaches the delegation below. The pin covers the assignment that ' +
+        'produces `workspaceId`, because the ALLOW is only sound while its input is the ' +
         'unforged result of that lookup (N7).',
     },
   ],
@@ -4760,6 +4762,17 @@ const CENSUS_VERDICTS = new Set(['NARROWS', 'ORG-WIDE', 'UNRESOLVED']);
 
 const ADMIN_SHAPE_UNSCOPED = new Map([
   [
+    'lib/api/feature-table-access.ts:featureTableNameProblem',
+    {
+      verdict: 'ORG-WIDE',
+      requires: ['isTenantAdmin(', 'split('],
+      why:
+        'ORG-WIDE (the admin branch only), and a check of the name. `isTenantAdmin` decides who may leave out the catalog ' +
+        'of a Databricks table; no item document is read for it. Who may use the table is decided by ' +
+        '`denyFeatureTable`, on the item that records it.',
+    },
+  ],
+  [
     'lib/api/databricks-access.ts:denyTables',
     {
       verdict: 'ORG-WIDE',
@@ -4792,6 +4805,18 @@ const ADMIN_SHAPE_UNSCOPED = new Map([
         'ORG-WIDE (the admin branch only). `resolveItemAccessByOid(session, id, \'dataset\')` runs first and carries the ' +
         'tenant boundary. `isTenantAdmin` decides whether a caller without that item may name a data asset of the ' +
         'deployment\'s Foundry workspace; no item document is read for it. Anyone else gets a 404.',
+    },
+  ],
+  [
+    'lib/api/databricks-access.ts:readablePage',
+    {
+      verdict: 'ORG-WIDE',
+      requires: ['isTenantAdmin(', 'readableTableRows('],
+      why:
+        'ORG-WIDE (the admin branch only). `isTenantAdmin` decides who sees every row about the tables of the Databricks workspace, ' +
+        'a resource of the deployment; no item document is read for it. Every other ' +
+        'caller gets the rows that `readableTableRows` admits, through `readableTables` and `resolveItemAccessByOid`, ' +
+        'which carries the tenant boundary.',
     },
   ],
   [

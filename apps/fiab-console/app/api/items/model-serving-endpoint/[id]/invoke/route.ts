@@ -57,10 +57,10 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
   const fl = body?.featureLookup;
   if (fl && typeof fl === 'object' && fl.featureTableItemId) {
     try {
-      const { spec } = await resolveFeatureTableItem(String(fl.featureTableItemId), session.claims.oid);
+      const { spec, item } = await resolveFeatureTableItem(String(fl.featureTableItemId), session.claims.oid);
       if (!spec) return NextResponse.json({ ok: false, error: 'The referenced feature table has no saved spec.' }, { status: 409 });
       const entityKeys = (fl.entityKeys && typeof fl.entityKeys === 'object') ? fl.entityKeys : {};
-      const lookup = await lookupOnlineFeatures(spec, entityKeys);
+      const lookup = await lookupOnlineFeatures(session, item, spec, entityKeys);
       if (!lookup.found) {
         return NextResponse.json({ ok: false, error: `No online feature row for the entity keys in ${lookup.onlineTable}.`, code: 'feature_not_found' }, { status: 404 });
       }

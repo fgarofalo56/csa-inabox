@@ -19,9 +19,10 @@
  *
  * Note: SPN/UAMI connect requires a ConfiguredConnection (Git provider
  * credentials) connectionId; GitHub always requires one. Surfaced in the gate.
+ *
+ * Access: changes need a tenant admin; GET needs a session.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import {
   getWorkspaceGitConnection,
   connectWorkspaceGit,
@@ -29,6 +30,8 @@ import {
   FabricError,
   type GitProviderDetails,
 } from '@/lib/azure/fabric-client';
+import { withSession, withTenantAdmin } from '@/lib/api/route-toolkit';
+import { FABRIC_ALM_ADMIN_ONLY } from '@/lib/api/fabric-alm-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -43,10 +46,8 @@ function gate(e: FabricError) {
   });
 }
 
-export async function GET(_req: NextRequest, ctx: { params: Promise<{ workspaceId: string }> }) {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { workspaceId } = await ctx.params;
+export const GET = withSession<{ workspaceId: string }>(async (_req: NextRequest, { session: s, params }) => {
+  const { workspaceId } = params;
   if (!workspaceId) return NextResponse.json({ ok: false, error: 'workspaceId required' }, { status: 400 });
 
   try {
@@ -57,12 +58,10 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ workspaceI
     const status = e instanceof FabricError ? e.status : 500;
     return NextResponse.json({ ok: false, error: (e as Error).message }, { status });
   }
-}
+});
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ workspaceId: string }> }) {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { workspaceId } = await ctx.params;
+export const POST = withTenantAdmin<{ workspaceId: string }>(async (req: NextRequest, { session: s, params }) => {
+  const { workspaceId } = params;
   if (!workspaceId) return NextResponse.json({ ok: false, error: 'workspaceId required' }, { status: 400 });
 
   const body = await req.json().catch(() => ({}));
@@ -94,12 +93,10 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ workspaceI
     const status = e instanceof FabricError ? e.status : 500;
     return NextResponse.json({ ok: false, error: (e as Error).message }, { status });
   }
-}
+}, FABRIC_ALM_ADMIN_ONLY);
 
-export async function DELETE(_req: NextRequest, ctx: { params: Promise<{ workspaceId: string }> }) {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { workspaceId } = await ctx.params;
+export const DELETE = withTenantAdmin<{ workspaceId: string }>(async (_req: NextRequest, { params }) => {
+  const { workspaceId } = params;
   if (!workspaceId) return NextResponse.json({ ok: false, error: 'workspaceId required' }, { status: 400 });
 
   try {
@@ -110,4 +107,4 @@ export async function DELETE(_req: NextRequest, ctx: { params: Promise<{ workspa
     const status = e instanceof FabricError ? e.status : 500;
     return NextResponse.json({ ok: false, error: (e as Error).message }, { status });
   }
-}
+}, FABRIC_ALM_ADMIN_ONLY);

@@ -32,6 +32,7 @@ import {
   Play20Regular, Warning20Regular,
 } from '@fluentui/react-icons';
 import { clientFetch } from '@/lib/client-fetch';
+import { refusalText } from '@/lib/util/admin-refusal';
 import { EmptyState } from '@/lib/components/empty-state';
 import type {
   ColumnImpact, ImpactRow, ImpactSeverity, PlanImpact,
@@ -96,6 +97,8 @@ interface EnvOption {
 export interface PlanApplyWizardProps {
   itemId: string;
   project: TransformProject;
+  /** Saves unsaved edits: the engine works on the saved project. Rejects when that fails. */
+  beforeRun?: () => Promise<void>;
   backend: TransformBackend;
   /** Deployed-state dbt artifacts from the last apply (the plan diffs against them). */
   previousManifest?: unknown;
@@ -118,7 +121,7 @@ function columnSummary(columns: ColumnImpact[]): string {
 }
 
 export function PlanApplyWizard({
-  itemId, project, backend, previousManifest, previousCatalog, onPlanned, onApplied,
+  itemId, project, backend, previousManifest, previousCatalog, beforeRun, onPlanned, onApplied,
 }: PlanApplyWizardProps) {
   const s = useStyles();
   const declared = project.environments || [];
@@ -151,12 +154,13 @@ export function PlanApplyWizard({
   const loadEnvironments = useCallback(async () => {
     setBusy('env'); setError(null);
     try {
+      await beforeRun?.();
       const r = await clientFetch(`/api/transform/${encodeURIComponent(itemId)}/environments`, {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ project }),
+        body: '{}',
       });
       const j = await r.json();
-      if (!j.ok) throw new Error(j.hint ? `${j.error} — ${j.hint}` : (j.error || 'environment list failed'));
+      if (!j.ok) throw new Error(j.hint ? `${j.error} — ${j.hint}` : refusalText(j, r.status));
       setEngineEnvs((Array.isArray(j.environments) ? j.environments : []).map((e: Record<string, unknown>) => ({
         name: String(e.name), isProd: !!e.isProd, materialized: true,
         models: typeof e.models === 'number' ? e.models : undefined,
@@ -165,33 +169,35 @@ export function PlanApplyWizard({
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally { setBusy(null); }
-  }, [itemId, project]);
+  }, [itemId, beforeRun]);
 
   const runPlan = useCallback(async () => {
     setBusy('plan'); setError(null); setApplyResult(null);
     try {
+      await beforeRun?.();
       const r = await clientFetch(`/api/transform/${encodeURIComponent(itemId)}/plan`, {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ project, environment, previousManifest, previousCatalog }),
+        body: JSON.stringify({ environment, previousManifest, previousCatalog }),
       });
       const j = await r.json();
-      if (!j.ok) throw new Error(j.hint ? `${j.error} — ${j.hint}` : (j.error || 'plan failed'));
+      if (!j.ok) throw new Error(j.hint ? `${j.error} — ${j.hint}` : refusalText(j, r.status));
       setImpact(j.impact as PlanImpact);
       onPlanned?.(j.impact as PlanImpact, { manifest: j.manifest, catalog: j.catalog });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally { setBusy(null); }
-  }, [itemId, project, environment, previousManifest, previousCatalog, onPlanned]);
+  }, [itemId, beforeRun, environment, previousManifest, previousCatalog, onPlanned]);
 
   const runApply = useCallback(async () => {
     setBusy('apply'); setError(null);
     try {
+      await beforeRun?.();
       const r = await clientFetch(`/api/transform/${encodeURIComponent(itemId)}/apply`, {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ project, environment, confirmProd: isProd ? confirmProd : undefined }),
+        body: JSON.stringify({ environment, confirmProd: isProd ? confirmProd : undefined }),
       });
       const j = await r.json();
-      if (!j.ok) throw new Error(j.hint ? `${j.error} — ${j.hint}` : (j.error || 'apply failed'));
+      if (!j.ok) throw new Error(j.hint ? `${j.error} — ${j.hint}` : refusalText(j, r.status));
       setApplyResult({ ok: true, note: j.note, log: j.log });
       if (j.impact) setImpact(j.impact as PlanImpact);
       onApplied?.(j.impact as PlanImpact, { manifest: j.manifest, catalog: j.catalog });
@@ -199,7 +205,7 @@ export function PlanApplyWizard({
       setError(e instanceof Error ? e.message : String(e));
       setApplyResult({ ok: false });
     } finally { setBusy(null); }
-  }, [itemId, project, environment, isProd, confirmProd, onApplied]);
+  }, [itemId, beforeRun, environment, isProd, confirmProd, onApplied]);
 
   const canApply = !!impact && impact.hasChanges && busy === null && (!isProd || confirmProd);
 

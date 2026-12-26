@@ -207,6 +207,7 @@ describe('#3611 — engineObject may not carry SQL into DROP', () => {
     await DELETE(delReq('workspaceId=ws1&id=sc8'));
 
     expect(dropShortcutObject).toHaveBeenCalledWith({
+      session: expect.anything(),
       engine: 'synapse', engineObject: 'loom_lakehouse.shortcuts.sc8_orders', scope: { itemId: 'sc8' },
     });
   });
@@ -297,7 +298,7 @@ describe('#3611 — the allow-set is DERIVED from the mint, not hand-typed', () 
 
     await DELETE(delReq(`workspaceId=ws1&id=${id}`));
 
-    expect(dropShortcutObject).toHaveBeenCalledWith({ engine: 'synapse', engineObject, scope: { itemId: id } });
+    expect(dropShortcutObject).toHaveBeenCalledWith({ session: expect.anything(), engine: 'synapse', engineObject, scope: { itemId: id } });
   });
 
   it('DOES query a digit-headed object that Loom itself minted', async () => {
@@ -317,7 +318,7 @@ describe('#3611 — the allow-set is DERIVED from the mint, not hand-typed', () 
 
     await DELETE(delReq(`workspaceId=ws1&id=${id}`));
 
-    expect(dropShortcutObject).toHaveBeenCalledWith({ engine: 'synapse', engineObject, scope: { itemId: id } });
+    expect(dropShortcutObject).toHaveBeenCalledWith({ session: expect.anything(), engine: 'synapse', engineObject, scope: { itemId: id } });
   });
 
   it('still refuses injection when the object is digit-headed (widening the head class widened NOTHING else)', async () => {
@@ -400,6 +401,7 @@ describe('#3611 — engineObject must be inside the name-space Loom registers in
     await DELETE(delReq('workspaceId=ws1&id=n3'));
 
     expect(dropShortcutObject).toHaveBeenCalledWith({
+      session: expect.anything(),
       engine: 'databricks', engineObject: 'loom.sc_n3.n3_mytable', scope: { itemId: 'n3' },
     });
   });
@@ -435,6 +437,7 @@ describe('#3611 — engineObject must be inside the name-space Loom registers in
 
       await DELETE(delReq('workspaceId=ws1&id=n6'));
       expect(dropShortcutObject).toHaveBeenCalledWith({
+        session: expect.anything(),
         engine: 'synapse', engineObject: 'custom_lh.shortcuts.n6_x', scope: { itemId: 'n6' },
       });
 
@@ -633,6 +636,7 @@ describe('#3611 — DELETE reports whether the engine object was actually droppe
     const body = await res.json();
 
     expect(dropShortcutObject).toHaveBeenCalledWith({
+      session: expect.anything(),
       engine: 'synapse', engineObject: 'lakehouse.shortcut_nyc_taxi', scope: { itemId: 'h5' },
     });
     expect(body).not.toHaveProperty('engineObjectDropped');

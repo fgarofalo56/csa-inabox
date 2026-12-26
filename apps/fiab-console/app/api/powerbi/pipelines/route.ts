@@ -7,21 +7,20 @@
  * for Power BI) is surfaced verbatim with the standard remediation hint. No mocks.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import {
   listPipelines, getPipelineStages, deployPipelineAll,
   PowerBiError, POWERBI_SP_HINT,
 } from '@/lib/azure/powerbi-client';
+import { withSession } from '@/lib/api/route-toolkit';
+import { ownAccount, refusedOwnAccount } from '@/lib/auth/own-account';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 function status(e: any): number { return e instanceof PowerBiError ? e.status : 502; }
-function hint(s: number): string | undefined { return (s === 401 || s === 403) ? POWERBI_SP_HINT : undefined; }
+function hint(e: unknown): string | undefined { return [401, 403].includes(status(e)) && !refusedOwnAccount(e) ? POWERBI_SP_HINT : undefined; }
 
-export async function GET() {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(ownAccount(async (_req, { session }) => {
   try {
     const pipelines = await listPipelines();
     // Attach stages per pipeline (best-effort; a stage read failure leaves []).
@@ -31,13 +30,11 @@ export async function GET() {
     return NextResponse.json({ ok: true, pipelines: withStages });
   } catch (e: any) {
     const s = status(e);
-    return NextResponse.json({ ok: false, error: e?.message || String(e), hint: hint(s) }, { status: s });
+    return NextResponse.json({ ok: false, error: e?.message || String(e), hint: hint(e) }, { status: s });
   }
-}
+}));
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession(ownAccount(async (req: NextRequest) => {
   const body = await req.json().catch(() => ({} as any));
   const pipelineId = String(body?.pipelineId || '').trim();
   const sourceStageOrder = Number(body?.sourceStageOrder);
@@ -48,6 +45,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true, message: `Deployment from stage ${sourceStageOrder} started.` });
   } catch (e: any) {
     const s = status(e);
-    return NextResponse.json({ ok: false, error: e?.message || String(e), hint: hint(s) }, { status: s });
+    return NextResponse.json({ ok: false, error: e?.message || String(e), hint: hint(e) }, { status: s });
   }
-}
+}));

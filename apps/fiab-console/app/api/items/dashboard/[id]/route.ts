@@ -13,16 +13,20 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { withSession } from '@/lib/api/route-toolkit';
+import { ownAccount } from '@/lib/auth/own-account';
+import { denyPowerBiItem } from '@/app/api/items/_lib/power-bi-item-access';
 import type { SessionPayload } from '@/lib/auth/session';
 import { authorizeItemWorkspace } from '@/lib/auth/workspace-guard';
 import { getDashboard, listDashboardTiles, PowerBiError } from '@/lib/azure/powerbi-client';
 import { pbiDashboardOverlaysContainer } from '@/lib/azure/cosmos-client';
 import { sanitizeOverlay, type DashboardOverlay } from '@/lib/azure/dashboard-overlay';
+import { readDashboardOverlay as readOverlay } from '@/lib/azure/dashboard-overlay-store';
+import { recordTileAuthors } from '@/lib/api/own-dax';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const DASHBOARD_ITEM_TYPE = 'dashboard';
+const DASHBOARD_ITEM_TYPE = 'dashboard' as const;
 const DASHBOARD_NOT_FOUND = 'dashboard not found';
 
 /**
@@ -39,37 +43,29 @@ const DASHBOARD_NOT_FOUND = 'dashboard not found';
  *
  * `authorizeItemWorkspace` runs the canonical owner → tenant-admin → shared-ACL
  * ladder and resolves the workspace FROM THE ITEM when `?workspaceId=` is
- * absent, so authorization cannot be skipped by dropping the parameter. Its one
- * permissive case — an id naming no `dashboard` item anywhere — is deliberately
- * kept here: a raw Power BI dashboard id with no Loom item is still reachable,
- * so the opt-in Power BI path (no-fabric-dependency.md) is unchanged.
+ * absent, so authorization cannot be skipped by dropping the parameter. An id
+ * that names no `dashboard` item may be a dashboard in Power BI: `denyOverlay`
+ * then asks Power BI with the caller's own account.
  */
-async function denyUnlessAuthorized(session: SessionPayload, id: string, workspaceId: string | null, opts?: { allowReadRoles?: boolean }) {
-  return authorizeItemWorkspace(session, {
-    workspaceId,
+async function denyOverlay(session: SessionPayload, id: string, workspaceId: string, mode: 'read' | 'write') {
+  return await authorizeItemWorkspace(session, {
+    workspaceId: null,
     itemId: id,
     itemType: DASHBOARD_ITEM_TYPE,
     notFound: DASHBOARD_NOT_FOUND,
-    ...(opts?.allowReadRoles ? { allowReadRoles: true } : {}),
-  });
+    powerBiId: !!workspaceId,
+    ...(mode === 'read' ? { allowReadRoles: true } : {}),
+  }) ?? await denyPowerBiItem(session, {
+    id, itemType: DASHBOARD_ITEM_TYPE, label: 'dashboard',
+    open: workspaceId ? () => getDashboard(workspaceId, id) : undefined,
+  }, mode);
 }
 
-async function readOverlay(id: string): Promise<DashboardOverlay | null> {
-  const container = await pbiDashboardOverlaysContainer();
-  try {
-    const { resource } = await container.item(id, id).read<DashboardOverlay>();
-    return resource ?? null;
-  } catch (e: any) {
-    if (e?.code === 404) return null;
-    throw e;
-  }
-}
-
-export const GET = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+export const GET = withSession<{ id: string }>(ownAccount(async (req: NextRequest, { session, params }) => {
   const id = params.id;
   const workspaceId = req.nextUrl.searchParams.get('workspaceId') || '';
   // READ surface → any workspace role may look at the dashboard.
-  const denied = await denyUnlessAuthorized(session, id, workspaceId || null, { allowReadRoles: true });
+  const denied = await denyOverlay(session, id, workspaceId, 'read');
   if (denied) return denied;
 
   // Loom overlay (always available — Azure-native, no PBI workspace required).
@@ -87,9 +83,14 @@ export const GET = withSession<{ id: string }>(async (req: NextRequest, { sessio
   let tiles: unknown[] = [];
   if (workspaceId) {
     try {
+      // Not a Power BI dashboard: empty. Not open to the caller's account: say so.
+      const unlessRefused = <T,>(empty: T) => (e: any): T => {
+        if (e?.status === 401 || e?.status === 403) throw e;
+        return empty;
+      };
       [dashboard, tiles] = await Promise.all([
-        getDashboard(workspaceId, id).catch(() => null),
-        listDashboardTiles(workspaceId, id).catch(() => []),
+        getDashboard(workspaceId, id).catch(unlessRefused(null)),
+        listDashboardTiles(workspaceId, id).catch(unlessRefused([])),
       ]);
     } catch (e: any) {
       // Non-fatal: the Loom overlay is the source of truth.
@@ -101,13 +102,13 @@ export const GET = withSession<{ id: string }>(async (req: NextRequest, { sessio
   }
 
   return NextResponse.json({ ok: true, workspaceId, dashboard, tiles, overlay });
-});
+}));
 
 export const PUT = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
   const id = params.id;
   // WRITE surface → intentionally NO `allowReadRoles`: a read-only Viewer must
   // not be able to rewrite another member's dashboard layout.
-  const denied = await denyUnlessAuthorized(session, id, req.nextUrl.searchParams.get('workspaceId'));
+  const denied = await denyOverlay(session, id, req.nextUrl.searchParams.get('workspaceId') || '', 'write');
   if (denied) return denied;
   const body = await req.json().catch(() => null);
   if (!body || typeof body !== 'object') {
@@ -115,6 +116,7 @@ export const PUT = withSession<{ id: string }>(async (req: NextRequest, { sessio
   }
   const doc = sanitizeOverlay(id, body, session.claims.upn || session.claims.oid);
   try {
+    recordTileAuthors(session, doc, await readOverlay(id));
     const container = await pbiDashboardOverlaysContainer();
     const { resource } = await container.items.upsert<DashboardOverlay>(doc);
     return NextResponse.json({ ok: true, overlay: resource ?? doc });
@@ -126,7 +128,7 @@ export const PUT = withSession<{ id: string }>(async (req: NextRequest, { sessio
 export const DELETE = withSession<{ id: string }>(async (_req: NextRequest, { session, params }) => {
   const id = params.id;
   // WRITE surface → write-scoped (no `allowReadRoles`).
-  const denied = await denyUnlessAuthorized(session, id, _req.nextUrl.searchParams.get('workspaceId'));
+  const denied = await denyOverlay(session, id, _req.nextUrl.searchParams.get('workspaceId') || '', 'write');
   if (denied) return denied;
   try {
     const container = await pbiDashboardOverlaysContainer();

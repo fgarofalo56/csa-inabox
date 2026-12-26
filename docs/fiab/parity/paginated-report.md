@@ -78,7 +78,7 @@ These are not stubs — they do not exist in the paginated SDK surface.
 |---------|---------|
 | Import .rdl | `PUT /api/items/paginated-report/[id]/definition` → `saveItemState` (Cosmos) |
 | Load params | `GET /api/items/paginated-report/[id]/definition` → `parseRdlMetadata` |
-| Run / page nav | `POST /api/items/paginated-report/[id]/render` → `renderPaginatedReport` |
+| Run / page nav | `POST /api/items/paginated-report/[id]/render` → `renderPaginatedReport`; who may run which source: `domain-rbac-tiers.md` |
 | SQL dataset | `synapse-sql-client.executeQuery` (TDS, parameter binds) |
 | DAX dataset (`asazure://`) | `aas-client.executeDaxQuery` (AAS XMLA) |
 | DAX dataset (opt-in Power BI) | `powerbi-client.executeDatasetQueries` |

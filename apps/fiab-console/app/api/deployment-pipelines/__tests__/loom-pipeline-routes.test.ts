@@ -37,6 +37,7 @@ vi.mock('@/app/api/items/_lib/item-crud', () => ({
 // provisioning-engine — capture the patched target each provisioner receives.
 const semanticProvisioner = vi.fn(async (input: any) => ({ status: 'created', resourceId: input.cosmosItemId, secondaryIds: { backend: 'loom-native' } }));
 vi.mock('@/lib/install/provisioning-engine', () => ({
+  runProvisioner: (p: (i: unknown) => unknown, input: unknown) => p(input),
   PROVISIONERS: { 'semantic-model': semanticProvisioner },
   resolveTarget: vi.fn(() => ({ mode: 'shared', warehouseServer: 'base-wh.database.windows.net' })),
 }));
@@ -86,7 +87,10 @@ vi.mock('@/lib/azure/cosmos-client', () => ({
 const ctx = <T extends Record<string, string>>(params: T) => ({ params: Promise.resolve(params) });
 const sm = (name: string, tables: any[]) => ({ id: `${name}-id`, workspaceId: 'ws-dev', itemType: 'semantic-model', displayName: name, state: { content: { tables, measures: [], relationships: [] } }, createdBy: 'u', createdAt: 'n', updatedAt: 'n' });
 
+const ADMIN = 'oid-admin';
+
 beforeEach(() => {
+  vi.stubEnv('LOOM_TENANT_ADMIN_OID', ADMIN);
   session = { claims: { oid: 'oid-1', upn: 'u@t.com' }, exp: Date.now() / 1000 + 3600 };
   rulesDoc = null;
   vi.clearAllMocks();
@@ -169,9 +173,47 @@ describe('POST /api/deployment-pipelines/loom/[id]/deploy', () => {
   function req(body: unknown) {
     return new NextRequest('https://loom.test/x', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   }
+  const RULES = [{ itemType: 'semantic-model', kind: 'datasource', key: 'warehouseServer', value: 'test-wh.database.windows.net' }];
+  const deploy = async () => {
+    listAllOwnedItems.mockImplementation(async (_t: string, ws: string) => ws === 'ws-dev' ? [sm('Sales', [{ name: 'F', columns: [] }])] : []);
+    createOwnedItem.mockResolvedValue({ ok: true, item: { id: 'test-item-1', workspaceId: 'ws-test', itemType: 'semantic-model', displayName: 'Sales' } });
+    updateOwnedItem.mockResolvedValue({ id: 'test-item-1' });
+    const { POST } = await import('@/app/api/deployment-pipelines/loom/[id]/deploy/route');
+    return POST(req({ sourceStageId: 'dev', targetStageId: 'test' }), ctx({ id: 'p1' }));
+  };
+  it.each([['no record of who saved the rules', undefined], ['rules saved by someone without admin rights', 'oid-2']])(
+    'nothing is deployed: %s', async (_name, updatedBy) => {
+      rulesDoc = { id: 'rules:p1:test', pipelineId: 'p1', stageId: 'test', rules: RULES, updatedBy };
+      const r = await deploy();
+      expect(r.status).toBe(403);
+      expect((await r.json()).error).toContain('Ask a tenant admin to save the rules of this stage.');
+      expect(semanticProvisioner).not.toHaveBeenCalled();
+      expect(createOwnedItem).not.toHaveBeenCalled();
+    });
+  it('nothing is deployed when Microsoft Graph does not answer, and the reason says so', async () => {
+    vi.stubEnv('LOOM_TENANT_ADMIN_GROUP_ID', 'admins');
+    vi.spyOn(await import('@/lib/azure/workspace-roles-client'), 'userTransitiveGroupMembership').mockResolvedValue('unknown');
+    rulesDoc = { id: 'rules:p1:test', pipelineId: 'p1', stageId: 'test', rules: RULES, updatedBy: 'oid-2' };
+    const r = await deploy();
+    expect(r.status).toBe(403);
+    expect((await r.json()).error).toContain('Microsoft Graph did not answer');
+    expect(semanticProvisioner).not.toHaveBeenCalled();
+    vi.restoreAllMocks();
+  });
+  it('a tenant admin deploys with rules that have no record', async () => {
+    vi.stubEnv('LOOM_TENANT_ADMIN_OID', 'oid-1');
+    rulesDoc = { id: 'rules:p1:test', pipelineId: 'p1', stageId: 'test', rules: RULES };
+    expect((await deploy()).status).toBe(200);
+    expect((semanticProvisioner.mock.calls[0][0] as any).target.warehouseServer).toBe('test-wh.database.windows.net');
+  });
+  it('a stage without rules deploys to the targets of the deployment', async () => {
+    rulesDoc = { id: 'rules:p1:test', pipelineId: 'p1', stageId: 'test', rules: [] };
+    expect((await deploy()).status).toBe(200);
+    expect((semanticProvisioner.mock.calls[0][0] as any).target.warehouseServer).toBe('base-wh.database.windows.net');
+  });
   it('re-provisions the chosen model into Test with the Test data-source rule applied', async () => {
-    // Test stage rule rebinds the warehouse server.
-    rulesDoc = { id: 'rules:p1:test', pipelineId: 'p1', stageId: 'test', rules: [{ itemType: 'semantic-model', kind: 'datasource', key: 'warehouseServer', value: 'test-wh.database.windows.net' }] };
+    // Test stage rule rebinds the warehouse server; a tenant admin saved it.
+    rulesDoc = { id: 'rules:p1:test', pipelineId: 'p1', stageId: 'test', updatedBy: ADMIN, rules: RULES };
     listAllOwnedItems.mockImplementation(async (_t: string, ws: string) => ws === 'ws-dev' ? [sm('Sales', [{ name: 'F', columns: [{ name: 'Id', dataType: 'int64' }] }])] : []);
     createOwnedItem.mockResolvedValue({ ok: true, item: { id: 'test-item-1', workspaceId: 'ws-test', itemType: 'semantic-model', displayName: 'Sales' } });
     updateOwnedItem.mockResolvedValue({ id: 'test-item-1' });
@@ -224,13 +266,26 @@ describe('GET/PUT /api/deployment-pipelines/loom/[id]/stages/[stageId]/rules', (
     expect(r.status).toBe(200);
     expect((await r.json()).data.rules).toEqual([]);
   });
-  it('PUT round-trips a valid rule set', async () => {
+  const put = async (rules: unknown[]) => {
+    const { PUT } = await import('@/app/api/deployment-pipelines/loom/[id]/stages/[stageId]/rules/route');
+    return PUT(new NextRequest('https://loom.test/x', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ rules }) }), ctx({ id: 'p1', stageId: 'test' }));
+  };
+  it('PUT needs a tenant admin; clearing the rules does not', async () => {
+    const r = await put([{ itemType: '*', kind: 'parameter', key: 'adlsAccount', value: 'other' }]);
+    expect(r.status).toBe(403);
+    expect((await r.json()).error).toContain('only a tenant admin can set them');
+    expect(rulesUpsert).not.toHaveBeenCalled();
+    expect((await put([])).status).toBe(200);
+    expect(rulesUpsert).toHaveBeenCalledTimes(1);
+  });
+  it('PUT round-trips a valid rule set and records who saved it', async () => {
+    vi.stubEnv('LOOM_TENANT_ADMIN_OID', 'oid-1');
     const { PUT } = await import('@/app/api/deployment-pipelines/loom/[id]/stages/[stageId]/rules/route');
     const body = { rules: [{ itemType: 'semantic-model', kind: 'datasource', key: 'warehouseServer', value: 'test-wh' }] };
     const r = await PUT(new NextRequest('https://loom.test/x', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }), ctx({ id: 'p1', stageId: 'test' }));
     expect(r.status).toBe(200);
     expect((await r.json()).data.rules[0].value).toBe('test-wh');
-    expect(rulesUpsert).toHaveBeenCalled();
+    expect((rulesUpsert.mock.calls[0][0] as any).updatedBy).toBe('oid-1');
   });
   it('PUT rejects an unknown key → 400', async () => {
     const { PUT } = await import('@/app/api/deployment-pipelines/loom/[id]/stages/[stageId]/rules/route');

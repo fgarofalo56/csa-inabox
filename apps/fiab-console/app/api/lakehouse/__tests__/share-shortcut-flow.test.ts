@@ -49,7 +49,7 @@ vi.mock('@/lib/azure/unity-catalog-client', () => ({
   listProviders: vi.fn(),
 }));
 vi.mock('@/lib/azure/databricks-client', () => ({
-  listWarehouses: vi.fn(async () => [{ id: 'wh1', name: 'wh', state: 'RUNNING' }]),
+  listWarehouses: vi.fn(async () => [{ id: 'wh1', name: 'loom-default', state: 'RUNNING' }]),
   executeStatement: vi.fn(async () => ({ columns: [], rows: [], rowCount: 0, executionMs: 1, truncated: false })),
   databricksConfigGate: vi.fn(() => null),
   writeUcVolumesFile: vi.fn(async () => {}),

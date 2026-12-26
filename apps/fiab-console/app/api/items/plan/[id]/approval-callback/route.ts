@@ -24,6 +24,7 @@
  *   ADF WebHook callBackUri contract:
  *     https://learn.microsoft.com/azure/data-factory/control-flow-webhook-activity#additional-notes
  */
+import { asLoom } from '@/lib/auth/own-account';
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'node:crypto';
 import { itemsContainer } from '@/lib/azure/cosmos-client';
@@ -102,9 +103,11 @@ async function writebackToSemanticModel(
     return { ok: false, backend: 'loom-native', detail: 'LOOM_AAS_DATABASE not set; cannot target a live model.' };
   }
   const { tasksTmsl, metricsTmsl } = buildPlanStatusMeasuresTmsl(database, tasks, approvalStatus);
-  const t = await executeAasXmla(tasksTmsl, database);
+  // The approval service calls this with its secret, without a signed-in user.
+  const write = (tmsl: string) => asLoom('an approved plan', () => executeAasXmla(tmsl, database));
+  const t = await write(tasksTmsl);
   if (!t.ok) return { ok: false, backend: 'aas-xmla', detail: `Writing _PlanTasks failed: ${t.error}` };
-  const m = await executeAasXmla(metricsTmsl, database);
+  const m = await write(metricsTmsl);
   if (!m.ok) return { ok: false, backend: 'aas-xmla', detail: `Writing _PlanMetrics failed: ${m.error}` };
   return { ok: true, backend: 'aas-xmla', detail: `Plan metrics written to model ${database} (linked ${linkedSemanticModelId}).` };
 }

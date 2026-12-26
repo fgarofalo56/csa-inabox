@@ -69,7 +69,7 @@ vi.mock('@/lib/azure/synapse-sql-client', () => ({
   executeQuery: vi.fn(async () => ({ columns: [], rows: [], rowCount: 0 })),
 }));
 vi.mock('@/lib/azure/databricks-client', () => ({
-  listWarehouses: vi.fn(async () => [{ id: 'wh1', state: 'RUNNING' }]),
+  listWarehouses: vi.fn(async () => [{ id: 'wh1', name: 'loom-default', state: 'RUNNING' }]),
   executeStatement: vi.fn(async () => ({})),
   databricksConfigGate: vi.fn(() => null),
   writeUcVolumesFile: vi.fn(async () => {}),
@@ -84,6 +84,8 @@ import {
 } from '../shortcut-engines';
 import { executeQuery } from '@/lib/azure/synapse-sql-client';
 import { executeStatement } from '@/lib/azure/databricks-client';
+
+const session = { claims: { oid: 'user', tid: 't' }, exp: 9e9 } as any;
 
 /**
  * Objects OUTSIDE the minted name-space. Every one is a well-formed 1–3 part
@@ -123,14 +125,14 @@ beforeEach(() => {
 describe('#3611 — dropShortcutObject refuses outside the minted name-space', () => {
   for (const obj of OUTSIDE_NAMESPACE) {
     it(`throws and builds NO SQL for "${obj}" (synapse)`, async () => {
-      await expect(dropShortcutObject({ engine: 'synapse', engineObject: obj }))
+      await expect(dropShortcutObject({ session, engine: 'synapse', engineObject: obj }))
         .rejects.toBeInstanceOf(EngineObjectNamespaceError);
 
       expect(executeQuery).not.toHaveBeenCalled();
     });
 
     it(`throws and builds NO SQL for "${obj}" (databricks)`, async () => {
-      await expect(dropShortcutObject({ engine: 'databricks', engineObject: obj }))
+      await expect(dropShortcutObject({ session, engine: 'databricks', engineObject: obj }))
         .rejects.toBeInstanceOf(EngineObjectNamespaceError);
 
       expect(executeStatement).not.toHaveBeenCalled();
@@ -138,7 +140,7 @@ describe('#3611 — dropShortcutObject refuses outside the minted name-space', (
   }
 
   it('DOES drop a minted Synapse object, in the minted database', async () => {
-    await dropShortcutObject({ engine: 'synapse', engineObject: 'loom_lakehouse.shortcuts.sc_abc12345' });
+    await dropShortcutObject({ session, engine: 'synapse', engineObject: 'loom_lakehouse.shortcuts.sc_abc12345' });
 
     expect(executeQuery).toHaveBeenCalledTimes(1);
     const [target, sql] = (executeQuery as any).mock.calls[0];
@@ -149,7 +151,7 @@ describe('#3611 — dropShortcutObject refuses outside the minted name-space', (
   });
 
   it('DOES drop a minted Databricks object', async () => {
-    await dropShortcutObject({ engine: 'databricks', engineObject: 'loom.sc_abc12345.mytable' });
+    await dropShortcutObject({ session, engine: 'databricks', engineObject: 'loom.sc_abc12345.mytable' });
 
     expect(executeStatement).toHaveBeenCalledTimes(1);
     expect(String((executeStatement as any).mock.calls[0][1]))
@@ -160,9 +162,9 @@ describe('#3611 — dropShortcutObject refuses outside the minted name-space', (
     // The pre-existing contract: a Files shortcut has no engine object and
     // deleting it must not error. Turning that into a throw would break every
     // Files-shortcut delete, so it gets its own control.
-    await dropShortcutObject({ engine: 'none', engineObject: undefined });
-    await dropShortcutObject({ engine: 'synapse', engineObject: undefined });
-    await dropShortcutObject({});
+    await dropShortcutObject({ session, engine: 'none', engineObject: undefined });
+    await dropShortcutObject({ session, engine: 'synapse', engineObject: undefined });
+    await dropShortcutObject({ session });
 
     expect(executeQuery).not.toHaveBeenCalled();
     expect(executeStatement).not.toHaveBeenCalled();
@@ -172,14 +174,14 @@ describe('#3611 — dropShortcutObject refuses outside the minted name-space', (
 describe('#3611 — testEngineObject refuses outside the minted name-space', () => {
   for (const obj of OUTSIDE_NAMESPACE) {
     it(`throws and builds NO SELECT for "${obj}" (synapse)`, async () => {
-      await expect(testEngineObject('synapse', obj))
+      await expect(testEngineObject('synapse', obj, session))
         .rejects.toBeInstanceOf(EngineObjectNamespaceError);
 
       expect(executeQuery).not.toHaveBeenCalled();
     });
 
     it(`throws and builds NO SELECT for "${obj}" (databricks)`, async () => {
-      await expect(testEngineObject('databricks', obj))
+      await expect(testEngineObject('databricks', obj, session))
         .rejects.toBeInstanceOf(EngineObjectNamespaceError);
 
       expect(executeStatement).not.toHaveBeenCalled();
@@ -187,7 +189,7 @@ describe('#3611 — testEngineObject refuses outside the minted name-space', () 
   }
 
   it('DOES test a minted Synapse object', async () => {
-    await testEngineObject('synapse', 'loom_lakehouse.shortcuts.sc_ok');
+    await testEngineObject('synapse', 'loom_lakehouse.shortcuts.sc_ok', session);
 
     expect(executeQuery).toHaveBeenCalledTimes(1);
     expect(String((executeQuery as any).mock.calls[0][1]))
@@ -195,7 +197,7 @@ describe('#3611 — testEngineObject refuses outside the minted name-space', () 
   });
 
   it('DOES test a minted Databricks object', async () => {
-    await testEngineObject('databricks', 'loom.sc_abc12345.mytable');
+    await testEngineObject('databricks', 'loom.sc_abc12345.mytable', session);
 
     expect(executeStatement).toHaveBeenCalledTimes(1);
     expect(String((executeStatement as any).mock.calls[0][1]))
@@ -297,7 +299,7 @@ describe('#3611 — the provisioner mint `lakehouse.<leaf>` is inside the name-s
     it(`accepts 2-part "lakehouse.${leaf}" and DROPs it in the serverless DB`, async () => {
       expect(isMintedEngineObject(`lakehouse.${leaf}`, 'synapse')).toBe(true);
 
-      await dropShortcutObject({ engine: 'synapse', engineObject: `lakehouse.${leaf}` });
+      await dropShortcutObject({ session, engine: 'synapse', engineObject: `lakehouse.${leaf}` });
       expect(executeQuery).toHaveBeenCalledTimes(1);
       const [target, sql] = (executeQuery as any).mock.calls[0];
       // A 2-part name substitutes the serverless DB — assert WHICH database,
@@ -345,7 +347,7 @@ describe('#3611 — a non-identifier LOOM_SERVERLESS_DB cannot desync mint and g
 
         // The SINK agrees with the guard — this is the property that matters:
         // the DROP runs against the same database name the guard admitted.
-        await dropShortcutObject({ engine: 'synapse', engineObject: `${sanitized}.shortcuts.sc_x` });
+        await dropShortcutObject({ session, engine: 'synapse', engineObject: `${sanitized}.shortcuts.sc_x` });
         expect((executeQuery as any).mock.calls[0][0]).toEqual({ db: sanitized });
       } finally {
         delete process.env.LOOM_SERVERLESS_DB;
@@ -469,11 +471,11 @@ describe('#3960 — item scoping and the UC schema residual', () => {
   it('the sinks refuse a cross-item object before any SQL is built', async () => {
     const bsObject = `loom_lakehouse.shortcuts.${b8}_payroll`;
 
-    await expect(dropShortcutObject({ engine: 'synapse', engineObject: bsObject, scope: { itemId: ID_A } }))
+    await expect(dropShortcutObject({ session, engine: 'synapse', engineObject: bsObject, scope: { itemId: ID_A } }))
       .rejects.toBeInstanceOf(EngineObjectNamespaceError);
-    await expect(testEngineObject('databricks', `loom.sc_${b8}.${b8}_payroll`, { itemId: ID_A }))
+    await expect(testEngineObject('databricks', `loom.sc_${b8}.${b8}_payroll`, session, { itemId: ID_A }))
       .rejects.toBeInstanceOf(EngineObjectNamespaceError);
-    await expect(testEngineObject('databricks', 'loom.information_schema.tables'))
+    await expect(testEngineObject('databricks', 'loom.information_schema.tables', session))
       .rejects.toBeInstanceOf(EngineObjectNamespaceError);
 
     // No SQL was built on ANY of the three — the refusal is before the string,

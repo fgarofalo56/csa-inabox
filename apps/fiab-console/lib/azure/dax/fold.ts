@@ -24,6 +24,7 @@ import { escapeSqlLiteral } from '@/lib/sql/quoting';
 import type {
   Expr, Query, FunctionCall, ColumnRef, Binary, Unary,
 } from './ast';
+import { bracket } from '@/lib/sql/quoting';
 
 export interface FoldModelMeasure { name: string; table: string; expression: string; }
 export interface FoldModelRelationship { from: string; to: string; cardinality: string; }
@@ -45,8 +46,6 @@ const X_ITER_TO_SQL: Record<string, string> = {
 interface ScalarFold { sql: string; table?: string; qualify?: boolean; }
 
 class FoldError extends Error {}
-
-function bracket(name: string): string { return `[${name}]`; }
 
 const AGGREGATE_NAMES = new Set([
   ...Object.keys(AGG_TO_SQL), ...Object.keys(X_ITER_TO_SQL),

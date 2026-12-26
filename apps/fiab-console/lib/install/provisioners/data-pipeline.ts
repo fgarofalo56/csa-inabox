@@ -18,6 +18,7 @@
  *   2. Trigger an on-demand job run + poll job-instance history.
  *   https://learn.microsoft.com/fabric/data-factory/pipeline-rest-api-capabilities
  */
+import { createFabricObject, denyForeignObject, ownAccountGate } from '@/lib/install/fabric-object';
 import { listDataPipelines, upsertDataPipeline, FabricError, fabricHint } from '@/lib/azure/fabric-client';
 import type { Provisioner, ProvisionResult } from './types';
 import { resolveInfraResidual } from './types';
@@ -88,16 +89,18 @@ export const dataPipelineProvisioner: Provisioner = async (input): Promise<Provi
     let baseStatus: ProvisionResult['status'];
 
     if (match?.id) {
+      const refused = await denyForeignObject(input, ws, 'data pipeline', match.id);
+      if (refused) return { ...refused, steps };
       await upsertDataPipeline(ws, { id: match.id, displayName: match.displayName, definition: def });
       steps.push(`Updated pipeline ${match.id}.`);
       pipelineId = match.id;
       baseStatus = 'exists';
     } else {
-      const created = await upsertDataPipeline(ws, {
+      const created = await createFabricObject(input, ws, 'data pipeline', () => upsertDataPipeline(ws, {
         displayName: input.displayName,
         description: `Installed from ${input.appId}`,
         definition: def,
-      });
+      }), (a) => ({ id: (a as { id?: string } | null)?.id }));
       pipelineId = (created as any)?.id;
       // A create can return 202 (long-running) without an inline id; resolve
       // it from the workspace listing so we can still trigger the run.
@@ -146,6 +149,8 @@ export const dataPipelineProvisioner: Provisioner = async (input): Promise<Provi
 
     return { status: baseStatus, resourceId: pipelineId, secondaryIds, steps };
   } catch (e: any) {
+    const personal = ownAccountGate(e, steps);
+    if (personal) return personal;
     if (e instanceof FabricError && (e.status === 401 || e.status === 403)) {
       return {
         status: 'remediation',

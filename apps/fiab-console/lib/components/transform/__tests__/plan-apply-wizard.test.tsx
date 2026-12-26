@@ -9,8 +9,9 @@
  *   • Applying to production is gated behind an explicit confirmation.
  */
 import { describe, expect, it, afterEach, vi } from 'vitest';
-import { render, screen, cleanup, fireEvent } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
+import { clientFetch } from '@/lib/client-fetch';
 import { PlanApplyWizard } from '../plan-apply-wizard';
 import {
   emptyTransformProject, type TransformProject,
@@ -92,5 +93,49 @@ describe('PlanApplyWizard', () => {
   it('does not offer a production confirmation for a non-prod environment', () => {
     wrap(<PlanApplyWizard itemId="i1" project={project()} backend="sqlmesh" />);
     expect(screen.queryByLabelText(/I understand this changes production/i)).not.toBeInTheDocument();
+  });
+
+  it('saves the project before a plan, and sends none of it', async () => {
+    const calls: string[] = [];
+    vi.mocked(clientFetch).mockImplementation(async (url: any, init?: any) => {
+      calls.push(`${url} ${init?.body}`);
+      return new Response(JSON.stringify({ ok: true, environments: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
+    });
+    const beforeRun = vi.fn(async () => { calls.push('saved'); });
+    wrap(<PlanApplyWizard itemId="i1" project={project()} backend="dbt" beforeRun={beforeRun} />);
+    calls.length = 0;
+    fireEvent.click(screen.getAllByRole('button', { name: /plan/i })[0]);
+    await waitFor(() => expect(calls.length).toBeGreaterThan(1));
+    expect(calls[0]).toBe('saved');
+    expect(calls[1]).toMatch(/\/plan/);
+    expect(calls[1]).not.toContain('fct_orders');
+    // When it cannot be saved, nothing runs.
+    for (const name of [/^plan$/i, /refresh from engine/i]) {
+      await waitFor(() => expect(screen.getAllByRole('button', { name })[0]).toBeEnabled());
+      calls.length = 0;
+      beforeRun.mockRejectedValueOnce(new Error(`could not save ${name}`));
+      fireEvent.click(screen.getAllByRole('button', { name })[0]);
+      expect(await screen.findByText(`could not save ${name}`)).toBeInTheDocument();
+      expect(calls).toEqual([]);
+    }
+  });
+
+  it('saves the project before it applies a plan', async () => {
+    const calls: string[] = [];
+    vi.mocked(clientFetch).mockImplementation(async (url: any) => {
+      calls.push(String(url));
+      const impact = { engine: 'sqlmesh', environment: 'dev', hasChanges: true, rows: [], summary: { added: 1, modified: 0, removed: 0, unchanged: 0, breaking: 0, backfills: 0 } };
+      return new Response(JSON.stringify({ ok: true, impact }), { status: 200, headers: { 'content-type': 'application/json' } });
+    });
+    const beforeRun = vi.fn(async () => {});
+    wrap(<PlanApplyWizard itemId="i1" project={project()} backend="sqlmesh" beforeRun={beforeRun} />);
+    fireEvent.click(screen.getAllByRole('button', { name: /^plan$/i })[0]);
+    const apply = screen.getByRole('button', { name: /Apply to dev/i });
+    await waitFor(() => expect(apply).toBeEnabled());
+    calls.length = 0;
+    beforeRun.mockRejectedValueOnce(new Error('could not save'));
+    fireEvent.click(apply);
+    expect(await screen.findByText('could not save')).toBeInTheDocument();
+    expect(calls).toEqual([]);
   });
 });

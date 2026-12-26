@@ -56,7 +56,9 @@ import {
   type AasScheduleWrite,
 } from '@/lib/azure/aas-server-client';
 import { usingAasAsync } from '../../_lib/bi-backend';
+import { denyAnalysisServices } from '@/app/api/items/_lib/power-bi-item-access';
 import { withSession } from '@/lib/api/route-toolkit';
+import { ownAccount } from '@/lib/auth/own-account';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -76,11 +78,12 @@ async function denyUnlessAuthorized(session: SessionPayload, id: string, opts?: 
     itemId: id,
     itemType: 'semantic-model',
     notFound: 'semantic model not found',
+    powerBiId: true,
     ...(opts?.allowReadRoles ? { allowReadRoles: true } : {}),
   });
 }
 
-export const GET = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+export const GET = withSession<{ id: string }>(ownAccount(async (req: NextRequest, { session, params }) => {
   const id = params.id;
   // READ surface → any workspace role may view the schedule.
   const denied = await denyUnlessAuthorized(session, id, { allowReadRoles: true });
@@ -110,9 +113,9 @@ export const GET = withSession<{ id: string }>(async (req: NextRequest, { sessio
     const status = e instanceof PowerBiError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status });
   }
-});
+}));
 
-export const PATCH = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+export const PATCH = withSession<{ id: string }>(ownAccount(async (req: NextRequest, { session, params }) => {
   const id = params.id;
   // WRITE surface → no `allowReadRoles`.
   const denied = await denyUnlessAuthorized(session, id);
@@ -125,6 +128,8 @@ export const PATCH = withSession<{ id: string }>(async (req: NextRequest, { sess
     if (gate) {
       return NextResponse.json({ ok: false, error: `Azure Analysis Services not configured: ${gate.missing}`, gate }, { status: 503 });
     }
+    const refused = denyAnalysisServices(session);
+    if (refused) return refused;
     const enabled = !!body.enabled;
     const days = Array.isArray(body.days) ? (body.days as string[]) : [];
     const times = Array.isArray(body.times) ? (body.times as string[]) : [];
@@ -186,4 +191,4 @@ export const PATCH = withSession<{ id: string }>(async (req: NextRequest, { sess
     const status = e instanceof PowerBiError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e), status }, { status });
   }
-});
+}));

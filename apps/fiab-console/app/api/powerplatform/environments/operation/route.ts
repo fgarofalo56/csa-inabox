@@ -7,10 +7,11 @@
  * be on the BAP control-plane host. Session-guarded; honest 503 gate.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import {
   getEnvironmentLifecycleOperation, powerPlatformConfigGate, PowerPlatformError,
 } from '@/lib/azure/powerplatform-client';
+import { withSession } from '@/lib/api/route-toolkit';
+import { ownAccount } from '@/lib/auth/own-account';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -28,9 +29,7 @@ function gate() {
   return null;
 }
 
-export async function GET(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(ownAccount(async (req: NextRequest) => {
   const g = gate(); if (g) return g;
   const url = req.nextUrl.searchParams.get('url');
   if (!url) return NextResponse.json({ ok: false, error: 'url query param is required' }, { status: 400 });
@@ -48,4 +47,4 @@ export async function GET(req: NextRequest) {
     const status = e instanceof PowerPlatformError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e), hint: e?.hint }, { status });
   }
-}
+}));

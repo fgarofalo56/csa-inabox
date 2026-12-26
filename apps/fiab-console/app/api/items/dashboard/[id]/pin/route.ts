@@ -35,11 +35,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import { authorizeItemWorkspace } from '@/lib/auth/workspace-guard';
 import { cloneDashboardTile, PowerBiError, powerbiConfigGate } from '@/lib/azure/powerbi-client';
 import { withSession } from '@/lib/api/route-toolkit';
+import { ownAccount } from '@/lib/auth/own-account';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+export const POST = withSession<{ id: string }>(ownAccount(async (req: NextRequest, { session, params }) => {
   const targetDashboardId = params.id;
 
   // Authorization runs BEFORE the honest config gate so an unreachable id gets
@@ -49,6 +50,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     itemId: targetDashboardId,
     itemType: 'dashboard',
     notFound: 'dashboard not found',
+    powerBiId: true,
   });
   if (denied) return denied;
 
@@ -77,4 +79,4 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     const status = e instanceof PowerBiError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status });
   }
-});
+}));

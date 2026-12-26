@@ -5,7 +5,7 @@ import { denyIfNoDlzAccess } from '@/lib/auth/dlz-gate';
 import { requireTenantAdmin } from '@/lib/auth/feature-gate';
 import { resolveItemAccessByOid } from '@/lib/auth/item-access';
 import { apiError } from '@/lib/api/respond';
-import { createdBy, forgetObject, itemsRecording, itemsRecordingAny, NameInUseError, ObjectBusyError, recordCreatedObject, type OwnerItem } from '@/lib/azure/created-objects';
+import { createdBy, forgetObject, itemsRecording, itemsRecordingAny, itemsRecordingUnder, NameInUseError, ObjectBusyError, recordCreatedObject, type OwnerItem } from '@/lib/azure/created-objects';
 import { withObjectClaim } from '@/lib/azure/object-claims';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 
@@ -36,6 +36,15 @@ export async function readableRecords(session: SessionPayload, refs: readonly st
   const open = new Set<string>();
   for (const item of await itemsRecordingAny(refs)) {
     if (await canUseAnItem(session, [item], 'read')) for (const ref of createdBy(item)) open.add(ref);
+  }
+  return open;
+}
+
+/** The recorded references that start with `prefix`, of the items `session` can open. */
+export async function readableRecordsUnder(session: SessionPayload, prefix: string): Promise<Set<string>> {
+  const open = new Set<string>();
+  for (const item of await itemsRecordingUnder(prefix)) {
+    if (await canUseAnItem(session, [item], 'read')) for (const ref of createdBy(item)) if (ref.startsWith(prefix)) open.add(ref);
   }
   return open;
 }

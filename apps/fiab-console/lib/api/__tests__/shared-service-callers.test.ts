@@ -47,7 +47,7 @@ vi.mock('@/lib/auth/item-access', () => ({
   },
 }));
 vi.mock('@/lib/auth/workspace-access', async (orig) => ({ ...(await orig<object>()), resolveWorkspaceAccessByOid: async () => ({ canWrite: true }) }));
-vi.mock('@/lib/azure/workspace-roles-client', async (orig) => ({ ...(await orig<object>()), userIsTransitiveGroupMember: async (oid: string) => h.groupAdmins.includes(oid) }));
+vi.mock('@/lib/azure/workspace-roles-client', async (orig) => ({ ...(await orig<object>()), userTransitiveGroupMembership: async (oid: string) => (h.groupAdmins.includes(oid) ? 'member' : 'not-member') }));
 vi.mock('@/lib/auth/dlz-gate', () => ({ denyIfNoDlzAccess: async () => (h.dlz ? null : NextResponse.json({ ok: false, error: 'forbidden' }, { status: 403 })) }));
 vi.mock('@/lib/azure/rate-limiter', () => ({ enforceRateLimit: async () => null }));
 vi.mock('@/lib/admin/self-audit', async (orig) => ({ ...(await orig<object>()), applyFix: async (id: string) => { h.fixes.push(id); return { ok: true }; } }));

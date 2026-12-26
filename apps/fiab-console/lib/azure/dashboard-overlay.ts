@@ -30,6 +30,8 @@ export interface LoomTile {
   /** Default grid span (columns of 12 / row units) when no explicit layout entry. */
   w?: number;
   h?: number;
+  /** kind=dax: who wrote the query. Written by the server only (`lib/api/own-dax.ts`). */
+  writtenBy?: { oid: string; tid?: string; upn?: string };
 }
 
 export interface TileLayout {

@@ -66,7 +66,10 @@ import {
   type ReportFilterInput,
   type VisualCompileOptions,
 } from '@/lib/azure/wells-to-sql';
-import { buildDaxFromVisual, executeAasQuery, flattenAasRows, type DaxVisual } from '@/lib/azure/aas-client';
+import { daxIsWritten } from '@/lib/azure/aas-dax';
+import { denyOwnDax } from '@/lib/api/own-dax';
+import type { SessionPayload } from '@/lib/auth/session';
+import { AasError, buildDaxFromVisual, executeAasQuery, flattenAasRows, type DaxVisual } from '@/lib/azure/aas-client';
 import { recordsetsToXlsxBuffer } from '@/lib/azure/sql-xlsx-export';
 import { getSensitivityLabel } from '@/lib/azure/mip-graph-client';
 import { checkExportProtection } from '@/lib/azure/label-protection';
@@ -194,6 +197,7 @@ function objectRowsToRecordset(objRows: Record<string, unknown>[]): Recordset {
 /** Build the recordset for a visual against the resolved backend, OR an honest
  *  NextResponse gate / error. A backend execution throw becomes a verbatim 502. */
 async function buildRecordset(
+  session: SessionPayload,
   resolved: ResolvedReportModel,
   visual: DaxVisual & Record<string, unknown>,
   filters: ReportFilterInput[] | undefined,
@@ -275,6 +279,8 @@ async function buildRecordset(
           { status: 412 },
         );
       }
+      const refused = daxIsWritten(visual) ? await denyOwnDax(session) : null;
+      if (refused) return refused;
       const dax = buildDaxFromVisual(visual);
       if (!dax) {
         return NextResponse.json(
@@ -294,7 +300,7 @@ async function buildRecordset(
 
     return NextResponse.json({ ok: false, error: 'This report’s data source does not support export.' }, { status: 412 });
   } catch (e: any) {
-    return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
+    return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: e instanceof AasError ? e.status : 502 });
   }
 }
 
@@ -384,7 +390,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
   }
 
   // ── Build the rows ─────────────────────────────────────────────────────────
-  const built = await buildRecordset(resolved, visual, filters, mode, cap);
+  const built = await buildRecordset(session, resolved, visual, filters, mode, cap);
   if (built instanceof NextResponse) return built;
 
   const slug = slugify(String((visual as Record<string, unknown>).title ?? 'visual'));

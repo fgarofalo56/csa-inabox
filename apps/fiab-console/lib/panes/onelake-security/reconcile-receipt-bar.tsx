@@ -38,7 +38,7 @@ export function ReconcileReceiptBar({ receipt }: { receipt: ReconcileReceipt | n
     receipt.status === 'applied'
       ? `Enforced on the ${receipt.engine.toUpperCase()} source`
       : receipt.status === 'gated'
-        ? 'Saved — enforcement gated on infrastructure'
+        ? (receipt.gate ? 'Saved — enforcement gated on infrastructure' : 'Saved. The SQL pool was not changed')
         : 'Saved — enforcement partially applied';
 
   return (

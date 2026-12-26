@@ -51,6 +51,7 @@ import { NextRequest, NextResponse } from 'next/server';
 // it also genericizes an unexpected throw through apiServerError, so no stack
 // trace or Dataverse error body can leak out of a 500.
 import { withSession } from '@/lib/api/route-toolkit';
+import { ownAccount } from '@/lib/auth/own-account';
 import {
   listSolutions, powerPlatformConfigGate, dataverseConfigGate, PowerPlatformError,
 } from '@/lib/azure/powerplatform-client';
@@ -120,7 +121,7 @@ export const GET = withSession(async (req: NextRequest) => {
   } catch (ex: any) { return err(ex); }
 });
 
-export const POST = withSession(async (req: NextRequest) => {
+export const POST = withSession(ownAccount(async (req: NextRequest) => {
   const g = gate('Solution import/export');
   if (g) return g;
   const e = requireEnv(req);
@@ -214,9 +215,9 @@ export const POST = withSession(async (req: NextRequest) => {
         );
     }
   } catch (ex: any) { return err(ex); }
-});
+}));
 
-export const DELETE = withSession(async (req: NextRequest) => {
+export const DELETE = withSession(ownAccount(async (req: NextRequest) => {
   const g = gate('Deleting a solution');
   if (g) return g;
   const e = requireEnv(req);
@@ -227,4 +228,4 @@ export const DELETE = withSession(async (req: NextRequest) => {
     await deleteSolution(e.envId, solutionId);
     return NextResponse.json({ ok: true });
   } catch (ex: any) { return err(ex); }
-});
+}));

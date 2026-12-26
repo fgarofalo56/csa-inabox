@@ -31,7 +31,8 @@ import { writeToDataverse } from './dataverse-sink';
 import { sendWebhook, sendEventGrid, sendServiceBus } from './destinations';
 import { runActivationSync, type SyncEngineDeps } from './sync-engine';
 import { commitFileName } from './cdf-planner';
-import { admitActivationSource } from './source-authorization';
+import { admitActivationSource, savedByTenantAdmin } from './source-authorization';
+import { asLoom } from '@/lib/auth/own-account';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import {
   coerceSpec, validateForRun, MAX_RUN_HISTORY,
@@ -124,7 +125,21 @@ export async function executeActivationRun(
     return { ...refused, run: await recordRefusal(session, item, mode, e.message) };
   }
 
-  const outcome = await runActivationSync(deps, { itemId, spec, mode });
+  const toDataverse = spec.destination?.kind === 'dataverse';
+  const saver = toDataverse ? await savedByTenantAdmin(item) : 'not-held';
+  const byAdmin = saver === 'held';
+  if (toDataverse && !byAdmin && !user) {
+    const error = saver === 'unknown'
+      ? 'Loom could not confirm that the person who saved this sync is a tenant admin, because Microsoft Graph did not answer, so the run did not start. '
+        + 'The next data change tries again. Until then, press Run to write with your own account.'
+      : 'With nobody signed in, Loom writes to Dataverse with its own application user, so a tenant admin has to save this sync first. '
+        + 'Ask one to open it, check where it sends rows, and save it. Until then, press Run to write with your own account.';
+    return { ok: false, status: 403, error, run: await recordRefusal(session, item, mode, error) };
+  }
+  const start = () => runActivationSync(deps, { itemId, spec, mode });
+  const outcome = byAdmin
+    ? await asLoom('a tenant admin saved this sync with its Dataverse destination', start)
+    : await start();
   const run = outcome.run;
 
   // Prepend to bounded run history + advance the watermark on success.

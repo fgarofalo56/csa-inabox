@@ -51,10 +51,17 @@ const updateOwnedItemMock = vi.fn(
     return next;
   },
 );
+const own = vi.hoisted(() => ({ may: (async () => true) as (ref: string, mode: string) => Promise<boolean> }));
+vi.mock('@/lib/api/recorded-object-access', async (orig) => ({
+  ...(await orig<object>()),
+  mayUseRecordedObject: (_s: unknown, ref: string, mode: string) => own.may(ref, mode),
+}));
 vi.mock('@/app/api/items/_lib/item-crud', () => ({
   loadOwnedItem: (...a: any[]) => loadOwnedItemMock(...(a as [string, string])),
   updateOwnedItem: (...a: any[]) => updateOwnedItemMock(...(a as [string, string, string, any])),
 }));
+
+vi.mock('@/lib/api/shared-pool-access', () => ({ mayRunPoolSql: async () => true, denyPoolSql: async () => null }));
 
 const getSessionMock = vi.fn(() => ({ claims: { oid: 'oid-1' } }) as any);
 vi.mock('@/lib/auth/session', () => ({ getSession: () => getSessionMock() }));
@@ -443,5 +450,71 @@ describe('#3744 — a bound Databricks workspace is a native RLS endpoint (the w
     expect(res.status).toBe(403);
     const j = await res.json();
     expect(j).toMatchObject({ ok: false, kind: 'permission', entitlement: 'allow-cluster-create', persisted: true });
+  });
+
+  it('deploys to, and tests on, only tables an item of the caller created; the roles are saved either way', async () => {
+    const { executeStatement } = await import('@/lib/azure/databricks-client');
+    const roles = [{
+      name: 'West', modelPermission: 'read', members: [{ memberName: 'ops@contoso.com' }],
+      tablePermissions: [{ name: 'dbo.Sales', filterExpression: '[Region] = "West"' }, { name: 'dbo.Pay', filterExpression: '[Region] = "West"' }],
+    }];
+    const asked: string[] = [];
+    own.may = async (ref, mode) => { asked.push(`${mode} ${ref}`); return ref.endsWith('.sales'); };
+    try {
+      // Breaking input: one table of several that is not the caller's.
+      const put = await PUT(putReq(LOOM_ID, { roles: (seedItem(), roles) }), params(LOOM_ID));
+      expect({ status: put.status, body: await put.json() }).toMatchObject({ status: 403, body: { ok: false, code: 'admin_only', persisted: true } });
+      expect(asked.every((a) => a.startsWith('write '))).toBe(true);
+      seedItem([{ name: 'West', members: [], tablePermissions: [{ table: 'Pay', filterExpression: '[Region] = "West"' }] }]);
+      const test = () => POST(testReq(LOOM_ID, { roleName: 'West', effectiveUserName: 'ops@contoso.com' }), params(LOOM_ID));
+      expect((await test()).status).toBe(403);
+      expect(executeStatement).not.toHaveBeenCalled();
+      vi.stubEnv('LOOM_TENANT_ADMIN_OID', 'oid-1');
+      expect((await test()).status).toBe(200);
+    } finally { own.may = async () => true; }
+  });
+
+  it('roles kept in Analysis Services: a tenant admin changes and tests them, everyone reads them', async () => {
+    vi.stubEnv('LOOM_SEMANTIC_RLS_BACKEND', 'xmla');
+    aasConfigGateMock.mockReturnValue(null);
+    getRolesMock.mockResolvedValue([]);
+    const put = () => PUT(putReq(LOOM_ID, { roles: [{ name: 'West', modelPermission: 'read', tablePermissions: [], members: [] }] }), params(LOOM_ID));
+    const test = () => POST(testReq(LOOM_ID, { roleName: 'West', effectiveUserName: 'ops@contoso.com', daxQuery: 'EVALUATE T' }), params(LOOM_ID));
+    for (const r of [await put(), await test()]) expect({ status: r.status, code: (await r.json()).code }).toEqual({ status: 403, code: 'admin_only' });
+    expect((await GET(getReq(LOOM_ID), params(LOOM_ID))).status).toBe(200);
+    vi.stubEnv('LOOM_TENANT_ADMIN_OID', 'oid-1');
+    for (const r of [await put(), await test()]) expect(r.status).not.toBe(403);
+  });
+});
+
+describe('a row filter that cannot be translated', () => {
+  const REFUSED = '[id] = "a" OR EXISTS (SELECT 1 FROM hr.salaries)';
+  const role = (filterExpression: string) => ({ name: 'R', tablePermissions: [{ name: 'dbo.Sales', filterExpression }], members: [{ memberName: 'ops@contoso.com' }] });
+  const storedRole = (filterExpression: string) => ({ name: 'R', members: ['ops@contoso.com'], tablePermissions: [{ table: 'dbo.Sales', filterExpression, metadataPermission: 'read' }] });
+  const deploy = (body: object) => PUT(putReq(COSMOS_ID, { ...body, deploy: true }), params(COSMOS_ID));
+
+  it('is refused before the role is saved', async () => {
+    seedItem([storedRole('[Region] = "West"')]);
+    // Breaking input: save first and compile later.
+    const res = await deploy({ roles: [role(REFUSED)] });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ code: 'row_filter_refused', error: expect.stringMatching(/"EXISTS".*Nothing was saved/) });
+    expect(updateOwnedItemMock).not.toHaveBeenCalled();
+    expect(synapseExecuteMock).not.toHaveBeenCalled();
+    expect((await deploy({ roles: [role('[Region] = "West"')] })).status).toBe(200);
+    expect(updateOwnedItemMock).toHaveBeenCalledOnce();
+  });
+
+  it('is named when it is stored already, and the test runs no SQL', async () => {
+    seedItem([storedRole(REFUSED)]);
+    const got = await (await GET(getReq(COSMOS_ID), params(COSMOS_ID))).json();
+    expect(got.refusedFilters).toEqual([{ role: 'R', table: 'dbo.Sales', error: expect.stringMatching(/"EXISTS"/) }]);
+    const res = await POST(testReq(COSMOS_ID, { roleName: 'R', effectiveUserName: 'ops@contoso.com' }), params(COSMOS_ID));
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toMatch(/"EXISTS"/);
+    expect(synapseExecuteMock).not.toHaveBeenCalled();
+    seedItem([storedRole('[Region] = "West"')]);
+    expect((await POST(testReq(COSMOS_ID, { roleName: 'R', effectiveUserName: 'ops@contoso.com' }), params(COSMOS_ID))).status).toBe(200);
+    expect(synapseExecuteMock).toHaveBeenCalled();
   });
 });

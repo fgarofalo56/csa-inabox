@@ -4,8 +4,9 @@
  *   Runs a real-time prediction via the Dataverse unbound action Predict.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import { predictAiBuilderModel, PowerPlatformError } from '@/lib/azure/powerplatform-client';
+import { withSession } from '@/lib/api/route-toolkit';
+import { ownAccount } from '@/lib/auth/own-account';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -18,9 +19,7 @@ function err(e: any) {
   );
 }
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession<{ id: string }>(ownAccount(async (req: NextRequest, { params }) => {
   const body = await req.json().catch(() => ({}));
   if (!body?.envId) return NextResponse.json({ ok: false, error: 'envId is required' }, { status: 400 });
   let request: Record<string, unknown>;
@@ -33,7 +32,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     return NextResponse.json({ ok: false, error: 'request (object) or requestJson (string) is required' }, { status: 400 });
   }
   try {
-    const r = await predictAiBuilderModel(String(body.envId), (await ctx.params).id, request);
+    const r = await predictAiBuilderModel(String(body.envId), params.id, request);
     return NextResponse.json(r);
   } catch (e: any) { return err(e); }
-}
+}));

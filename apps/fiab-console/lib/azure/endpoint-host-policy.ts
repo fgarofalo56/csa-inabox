@@ -245,8 +245,8 @@ export type RecordedService = 'servicebus' | 'eventhubs' | 'eventgrid' | 'foundr
 const RECORDED_SERVICE: Record<RecordedService, { suffixes: () => string[]; configured: () => string | undefined }> = {
   servicebus: { suffixes: () => [serviceBusSuffix()], configured: () => namespaceFqdn(process.env.LOOM_SERVICEBUS_NAMESPACE) },
   eventhubs: { suffixes: () => [serviceBusSuffix()], configured: () => namespaceFqdn(process.env.LOOM_EVENTHUB_NAMESPACE) },
-  eventgrid: { suffixes: eventGridSuffixes, configured: () => process.env.LOOM_EVENTGRID_TOPIC_ENDPOINT },
-  foundry: { suffixes: foundryProjectSuffixes, configured: () => process.env.LOOM_FOUNDRY_PROJECT_ENDPOINT },
+  eventgrid: { suffixes: () => eventGridSuffixes(), configured: () => process.env.LOOM_EVENTGRID_TOPIC_ENDPOINT },
+  foundry: { suffixes: () => foundryProjectSuffixes(), configured: () => process.env.LOOM_FOUNDRY_PROJECT_ENDPOINT },
 };
 
 function namespaceFqdn(name: string | undefined): string | undefined {
@@ -336,6 +336,9 @@ export async function admitKustoCluster(clusterUri: string, list: EndpointLister
 function lakeAccounts(): string[] {
   return LAKE_URL_ENV.map((k) => storageAccountOf(endpointHost(process.env[k]))).filter(Boolean);
 }
+
+/** True for a storage account of the deployment's own lake. */
+export const isLakeAccount = (account: string): boolean => lakeAccounts().includes(account.trim().toLowerCase());
 
 /** The storage account name to connect to, or {@link EndpointRefusedError}. */
 export async function admitStorageAccount(account: string, list: EndpointLister = listEndpointHosts): Promise<string> {

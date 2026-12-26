@@ -6,13 +6,16 @@
  *
  * Body:
  *   {
- *     rdl?: string,                     // live import preview (overrides stored)
+ *     rdl?: string,                     // changed definition (needs edit access)
  *     params?: Record<string,string[]>, // { State: ['WA'] }
  *     page?: number,                    // 1-based page, default 1
  *     run?: boolean,                    // false → return param schema only
  *     workspaceId?: string,             // opt-in Power BI backend only
  *     reportId?: string, datasetId?: string,
  *   }
+ *
+ * `[id]` is a saved item that the caller can open. Who may run which data source of
+ * the report is in `lib/api/paginated-report-access`.
  *
  * RDL source precedence: body.rdl → item.state.rdlXml (Cosmos) → opt-in Power BI
  * (LOOM_PAGINATED_REPORT_BACKEND=powerbi|fabric + workspace/report). Datasets
@@ -24,9 +27,11 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
-import { loadKustoItem, KustoError } from '@/lib/azure/kusto-client';
-import { renderPaginatedReport, RdlRenderError } from '@/lib/azure/paginated-report-renderer';
+import { withSession } from '@/lib/api/route-toolkit';
+import { apiError } from '@/lib/api/respond';
+import { denyReportSource } from '@/lib/api/paginated-report-access';
+import { resolveItemAccessByOid } from '@/lib/auth/item-access';
+import { renderPaginatedReport, RdlRenderError, RdlSourceRefused } from '@/lib/azure/paginated-report-renderer';
 import { PowerBiError } from '@/lib/azure/powerbi-client';
 import { AasError } from '@/lib/azure/aas-client';
 
@@ -34,13 +39,9 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-
-  const { id } = await ctx.params;
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
   const body = await req.json().catch(() => ({} as Record<string, unknown>));
-  const bodyRdl = typeof body?.rdl === 'string' ? body.rdl : '';
+  const bodyRdl = typeof body?.rdl === 'string' ? body.rdl.trim() : '';
   const userParams = (body?.params && typeof body.params === 'object') ? (body.params as Record<string, string[]>) : {};
   const page = parseInt(String(body?.page ?? '1'), 10) || 1;
   const run = body?.run !== false;
@@ -49,13 +50,15 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   const datasetId = typeof body?.datasetId === 'string' ? body.datasetId.trim() : '';
 
   try {
+    const access = await resolveItemAccessByOid(session, params.id, 'paginated-report');
+    if (!access) return apiError('No saved paginated report you can open has this id. Save the report first, or ask its owner for access.', 404, { code: 'not_found' });
     // Default Azure-native source: the Loom item's stored RDL definition.
-    let storedRdl = '';
-    let reportName = '';
-    const item = await loadKustoItem(id, 'paginated-report', session.claims.oid);
-    if (item) {
-      storedRdl = typeof item.state?.rdlXml === 'string' ? item.state.rdlXml : '';
-      reportName = item.displayName || '';
+    const { item } = access;
+    const storedRdl = typeof item.state?.rdlXml === 'string' ? item.state.rdlXml.trim() : '';
+    const reportName = item.displayName || '';
+    const ownRdl = !!bodyRdl && bodyRdl !== storedRdl;
+    if (ownRdl && !access.canWrite) {
+      return apiError('You can open this report but not change it, so only its saved definition can be rendered. Ask its owner for edit rights.', 403, { code: 'read_only' });
     }
 
     const result = await renderPaginatedReport({
@@ -68,9 +71,11 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       pbiWorkspaceId: workspaceId || undefined,
       pbiReportId: reportId || undefined,
       pbiDatasetId: datasetId || undefined,
+      denySource: denyReportSource(session, ownRdl || !storedRdl ? null : item),
     });
     return NextResponse.json(result);
   } catch (e: any) {
+    if (e instanceof RdlSourceRefused) return e.response as NextResponse;
     if (e instanceof RdlRenderError) {
       return NextResponse.json({ ok: false, error: e.message, hint: e.hint }, { status: e.status });
     }
@@ -90,7 +95,6 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
           + 'Set LOOM_SYNAPSE_WORKSPACE (and deploy the Synapse workspace) to enable rendering.',
       }, { status: 409 });
     }
-    const status = e instanceof KustoError ? e.status : 500;
-    return NextResponse.json({ ok: false, error: msg }, { status });
+    return NextResponse.json({ ok: false, error: msg }, { status: 500 });
   }
-}
+});

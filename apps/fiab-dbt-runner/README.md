@@ -31,6 +31,12 @@ the Fabric adapter on a `dbt-job` item.
   ```
   → `{ "ok": true, "exitCode": 0, "log": "…", "results": [{ "name": "stg_orders", "status": "success" }] }`
 
+`commands` takes the dbt commands and options of the Console's own list
+(`app/invoke.py`), and `env` the four `DBT_SYNAPSE_*` / `DBT_FABRIC_*` values
+(server or endpoint, and database). Anything else is answered with `ok: false` and the reason, and
+nothing runs. Each command has a process of its own, whose environment holds
+only these values, the managed identity and the settings of the container.
+
 The Console reaches this app over the internal CAE network via
 `LOOM_DBT_RUNNER_URL`. Deploy it with the `dbtRunnerEnabled` bicep flag
 (`platform/fiab/bicep/modules/integration/dbt-runner.bicep`).

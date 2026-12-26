@@ -109,6 +109,17 @@ describe('dataset routes — require access to the dataset item', () => {
       expect(synapse.executeQuery).not.toHaveBeenCalled();
     });
 
+    if (name === 'dataset/[id]') it('says which recorded asset is gone, and a name that never existed is a 404', async () => {
+      foundry.getDataAsset.mockResolvedValue({ container: null, versions: [] } as any);
+      const gone = await GET(req(), ctx);
+      expect(gone.status).toBe(200);
+      expect(await gone.json()).toMatchObject({ ok: true, asset: null, missing: { name: 'orders' } });
+      access.resolveItemAccessByOid.mockResolvedValue(null);
+      admin.isTenantAdmin.mockReturnValue(true);
+      expect((await GET(req(), ctx)).status).toBe(404);
+      foundry.getDataAsset.mockResolvedValue({ container: { name: 'orders', dataUri: 'abfss://gold@acct1.dfs.core.windows.net/data/orders.parquet', latestVersion: '1' }, versions: [{ version: '1' }] });
+    });
+
     it(`${name}: a tenant admin opens a data asset by name without a Loom item`, async () => {
       access.resolveItemAccessByOid.mockResolvedValue(null);
       admin.isTenantAdmin.mockReturnValue(true);

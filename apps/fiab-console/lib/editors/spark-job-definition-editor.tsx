@@ -283,7 +283,7 @@ function linesToArr(s: string): string[] {
  * caller cannot browse today; blanking those on open is how a Save silently
  * erases a binding, which is the defect the picker's own header records.
  */
-function LakeUriList({
+export function LakeUriList({
   label, hint, value, mode = 'file', onChange,
 }: {
   label: string;

@@ -33,13 +33,10 @@
  *   client in this directory. Config is env-only (loom-no-freeform-config).
  */
 
+import { analysisServicesToken } from '@/lib/auth/service-token';
+import { denyOwnDax } from '@/lib/api/own-dax';
+import { requestSession } from './endpoint-host-policy';
 import { fetchWithTimeout } from '@/lib/azure/fetch-with-timeout';
-import {
-  ChainedTokenCredential,
-  DefaultAzureCredential,
-  ManagedIdentityCredential,
-} from '@azure/identity';
-import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
 import { aasScope, aasXmlaUrl } from './cloud-endpoints';
 import { listOwnedItems } from '@/app/api/items/_lib/item-crud';
 import { cosmosIdFromLoomId } from '@/app/api/items/_lib/loom-content-id';
@@ -112,15 +109,6 @@ export type {
 // Credential (module singleton — same pattern as the other clients)
 // ---------------------------------------------------------------------------
 
-const uamiClientId = process.env.LOOM_UAMI_CLIENT_ID || process.env.AZURE_CLIENT_ID;
-const credential = uamiClientId
-  ? new ChainedTokenCredential(
-      new AcaManagedIdentityCredential(),
-      new ManagedIdentityCredential({ clientId: uamiClientId }),
-      new DefaultAzureCredential(),
-    )
-  : new DefaultAzureCredential();
-
 // ---------------------------------------------------------------------------
 // Model lookup (Cosmos) — used by both backends to resolve a model item
 // ---------------------------------------------------------------------------
@@ -185,8 +173,20 @@ export async function evalDax(
   daxQuery: string,
   tenantId: string,
   database?: string,
+  /** Loom built the query from the names of fields; no part of it is text that a person or the assistant wrote. */
+  fromFields = false,
 ): Promise<TabularQueryResult> {
   const backend = resolveBackend();
+  if (backend === 'analysis-services' && !fromFields) {
+    const session = requestSession();
+    const refused = session ? await denyOwnDax(session) : null;
+    if (!session || refused) {
+      throw new TabularError(
+        refused ? (await refused.json()).error : 'DAX on the Analysis Services model of this deployment runs only for a signed-in person with the Scale role.',
+        403, 'analysis-services',
+      );
+    }
+  }
 
   // PSR-5: consult the always-on result cache first. A report re-issues the SAME
   // aggregate DAX constantly (page loads, cross-filter, multiple users) — each is
@@ -355,11 +355,10 @@ function aasDatabase(): string {
   return (process.env.LOOM_AAS_DATABASE ?? 'model').trim() || 'model';
 }
 
-async function aasToken(): Promise<string> {
-  const token = await credential.getToken(aasScope(aasServer()));
-  if (!token?.token) throw new TabularError('Failed to acquire an Azure Analysis Services token.', 401, 'analysis-services');
-  return token.token;
-}
+/** Server and model come from the deployment's settings only. */
+const aasToken = (): Promise<string> => analysisServicesToken(aasScope(aasServer()), 'deployment model', {
+  error: (message, status) => new TabularError(message, status, 'analysis-services'),
+});
 
 async function xmlaPost(envelope: string, soapAction: 'Discover' | 'Execute'): Promise<string> {
   const url = aasXmlaUrl(aasServer(), aasDatabase());

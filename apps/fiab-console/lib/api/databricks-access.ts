@@ -17,10 +17,10 @@ import type { SessionPayload } from '@/lib/auth/session';
 import { denyIfNoDlzAccess } from '@/lib/auth/dlz-gate';
 import { isTenantAdmin, requireTenantAdmin, type TenantAdminRefusal } from '@/lib/auth/feature-gate';
 import { resolveItemAccessByOid } from '@/lib/auth/item-access';
-import { pageItemAccess } from '@/lib/api/page-item-access';
+import { pageItemAccess, refItemAccess } from '@/lib/api/page-item-access';
 import { apiError } from '@/lib/api/respond';
 import { mayUseRecordedObject, readableRecords } from '@/lib/api/recorded-object-access';
-import { forgetObject, objectRef, recordCreatedObject } from '@/lib/azure/created-objects';
+import { forgetObject, itemsRecording, objectRef, recordCreatedObject } from '@/lib/azure/created-objects';
 import { dbxFetch, getDltPipeline, getJob, listWarehouses } from '@/lib/azure/databricks-client';
 import { jobOwnerMarker } from '@/app/api/items/databricks-job/_lib/job-scope';
 import { pipelineOwnerMarker } from '@/app/api/items/databricks-pipeline/_lib/pipeline-scope';
@@ -42,7 +42,7 @@ export type DatabricksKind = keyof typeof KINDS;
 /** Items whose editors author objects in the shared Databricks workspace. */
 const DATABRICKS_ITEM_TYPES: ReadonlySet<string> = new Set([
   'databricks-cluster', 'databricks-job', 'databricks-notebook', 'databricks-pipeline', 'databricks-sql-warehouse',
-  'feature-table', 'ml-experiment', 'ml-model', 'notebook',
+  'dbt-job', 'feature-table', 'ml-experiment', 'ml-model', 'notebook', 'transformation-project',
 ]);
 /** Metric views are also built in the semantic model editor. */
 export const METRIC_VIEW_ITEM_TYPES: ReadonlySet<string> = new Set([...DATABRICKS_ITEM_TYPES, 'semantic-model']);
@@ -141,6 +141,33 @@ export async function readableTables(session: SessionPayload, tables: readonly s
   return new Set(tables.filter((t) => refs(t).some((r) => open.has(r))));
 }
 
+/** Said next to a list that leaves out the tables the caller cannot read. */
+export const READABLE_TABLES_ONLY = 'Shows only the tables that an item you can open created. A tenant admin sees all of them.';
+
+/** The rows (catalog_name, schema_name, table_name, ...) about tables `session` can read. */
+export async function readableTableRows<T extends object>(session: SessionPayload, rows: readonly T[]): Promise<T[]> {
+  const tableOf = (row: T) => ['catalog_name', 'schema_name', 'table_name'].map((c) => (row as Record<string, unknown>)[c]).join('.');
+  const shown = await readableTables(session, rows.map(tableOf));
+  return rows.filter((row) => shown.has(tableOf(row)));
+}
+
+/** The most rows that Loom reads from a system table at once. */
+const MOST_ROWS = 1000;
+
+/** How many rows to read for a list of `limit` rows. Without admin rights rows are left out after the read, so it reads as many as it can. */
+export const readLimit = (session: SessionPayload, limit?: number): number | undefined => (isTenantAdmin(session) ? limit : MOST_ROWS);
+
+/** The first `limit` of `rows` about tables `session` can read, with a note on what is left out. */
+export async function readablePage<T extends object>(session: SessionPayload, rows: readonly T[], limit = 200): Promise<{ rows: T[]; rowCount: number; note?: string }> {
+  if (isTenantAdmin(session)) return { rows: [...rows], rowCount: rows.length };
+  const readable = await readableTableRows(session, rows);
+  const shown = readable.slice(0, Math.min(MOST_ROWS, Math.max(1, Math.round(limit))));
+  const partial = rows.length >= MOST_ROWS
+    ? ` The list is not complete: Loom looked at the first ${MOST_ROWS} rows only. Give a catalog, schema or table to narrow it.`
+    : '';
+  return { rows: shown, rowCount: shown.length, note: READABLE_TABLES_ONLY + partial };
+}
+
 /** `denyDatabricksObject` for a workspace path that may not exist yet. */
 export async function denyExistingPath(session: SessionPayload, path: string): Promise<NextResponse | null> {
   const res = await dbxFetch(`/api/2.0/workspace/get-status?path=${encodeURIComponent(path)}`);
@@ -157,17 +184,29 @@ export async function denyDatabricksWork(
   return (await pageItemAccess(req, session, types))?.canWrite ? null : requireTenantAdmin(session, ITEM_NEEDED);
 }
 
+/** True when any item records creating the schema (catalog.schema). */
+export const schemaIsRecorded = async (name: string): Promise<boolean> => (await itemsRecording(refOf('schema', name))).length > 0;
+
+/** True when the schema (catalog.schema) exists. */
+export async function schemaExists(name: string): Promise<boolean> {
+  const res = await dbxFetch(`/api/2.1/unity-catalog/schemas/${encodeURIComponent(name)}`);
+  if (!res.ok && res.status !== 404) throw new Error(`Databricks could not look up the schema "${name}" (HTTP ${res.status}).`);
+  return res.ok;
+}
+
 /**
- * Create an object from the item the request names, and record it there. When a
+ * Create an object from an item, and record it there. The item is the one the
+ * request names in its header, or `{ item }` with its id and type. When a
  * tenant admin creates it without an item, older records of the name are dropped.
  * `create` must fail when the name is in use, or `replaces` be set, which keeps
  * the records; `name` may come from its result.
  */
 export async function createDatabricksObject<T>(
-  req: NextRequest, session: SessionPayload, kind: DatabricksKind, name: string | ((made: T) => string), create: () => Promise<T>,
+  from: NextRequest | { item: { id: string; type: string } }, session: SessionPayload, kind: DatabricksKind,
+  name: string | ((made: T) => string), create: () => Promise<T>,
   { types = DATABRICKS_ITEM_TYPES, replaces = false }: { types?: ReadonlySet<string>; replaces?: boolean } = {},
 ): Promise<{ made: T } | { denied: NextResponse }> {
-  const access = await pageItemAccess(req, session, types);
+  const access = await ('item' in from ? refItemAccess(session, from.item, types) : pageItemAccess(from, session, types));
   const item = access?.canWrite ? access.item : null;
   const denied = item ? null : requireTenantAdmin(session, ITEM_NEEDED);
   if (denied) return { denied };
@@ -214,13 +253,26 @@ export async function usableWarehouse(
   for (const w of all) {
     if (isDeploymentSharedWarehouse(w) || !(await denyWarehouseUse(session, w.id))) return { id: w.id };
   }
-  if (!all.length) return null;
-  return {
-    denied: apiError(
-      'No SQL warehouse here is shared with everyone or linked to an item you can open. Create a Databricks SQL warehouse item, or ask a tenant admin for access to one.',
-      403, { code: 'no_usable_warehouse' },
-    ),
-  };
+  return all.length ? { denied: apiError(NO_USABLE_WAREHOUSE, 403, { code: 'no_usable_warehouse' }) } : null;
+}
+
+const NO_USABLE_WAREHOUSE = 'No SQL warehouse here is shared with everyone or linked to an item you can open. Create a Databricks SQL warehouse item, or ask a tenant admin for access to one.';
+
+/** `session` may use none of the workspace's SQL warehouses. */
+export class NoUsableWarehouseError extends Error {
+  readonly status = 403;
+  readonly code = 'no_usable_warehouse';
+  constructor() {
+    super(NO_USABLE_WAREHOUSE);
+    this.name = 'NoUsableWarehouseError';
+  }
+}
+
+/** {@link usableWarehouse} for a library: the id, null when there is none, else {@link NoUsableWarehouseError}. */
+export async function usableWarehouseId(session: SessionPayload): Promise<string | null> {
+  const w = await usableWarehouse(session);
+  if (w?.denied) throw new NoUsableWarehouseError();
+  return w?.id ?? null;
 }
 
 /**

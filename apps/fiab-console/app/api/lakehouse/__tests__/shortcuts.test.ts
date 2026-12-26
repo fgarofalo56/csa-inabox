@@ -183,7 +183,7 @@ describe('DELETE /api/lakehouse/shortcuts', () => {
     const res = await DELETE(delReq('lakehouseId=lh&id=lh:tables::a'));
     const j = await res.json();
     expect(j.ok).toBe(true);
-    expect(dropShortcutObject).toHaveBeenCalledWith({ engine: 'synapse', engineObject: 'shortcuts.a' });
+    expect(dropShortcutObject).toHaveBeenCalledWith({ session: expect.anything(), engine: 'synapse', engineObject: 'shortcuts.a' });
     expect(deleteShortcut).toHaveBeenCalledTimes(1);
   });
 });
@@ -334,7 +334,7 @@ describe('/api/lakehouse/shortcuts — rows saved under the container key', () =
     // Breaks if the delete still targets the item key (the row would stay).
     expect((deleteShortcut as any).mock.calls).toEqual([['bronze', 'bronze:tables::ds']]);
     expect((dropDeltaSharingCredential as any).mock.calls).toEqual([['bronze', 'ds']]);
-    expect(dropShortcutObject).toHaveBeenCalledWith({ engine: 'databricks', engineObject: 'loom.x.ds' });
+    expect(dropShortcutObject).toHaveBeenCalledWith({ session: expect.anything(), engine: 'databricks', engineObject: 'loom.x.ds' });
   });
 
   it('does not touch the container key for a delete when no key is attributed', async () => {

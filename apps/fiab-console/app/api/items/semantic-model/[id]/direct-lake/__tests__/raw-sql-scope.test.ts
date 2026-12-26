@@ -4,7 +4,7 @@
  * and a caller who is not a tenant admin runs only classifier-accepted text over
  * the lakehouses of the model's own workspace, in `master`, on this path's own
  * pool (`direct-lake-reader:`), with a `USE [master];` prefix. A tenant admin's
- * SQL runs unchanged. The TABLE branch is not touched.
+ * SQL runs unchanged. The TABLE branch reads the folder that was checked.
  *
  * Each test names the change that turns it red in its label or at the site:
  *   - non-owner / invented id: the `loadOwnedItem` check removed (200, one run).
@@ -34,6 +34,10 @@ vi.mock('@/lib/auth/workspace-guard', async () => ({
   ...(await vi.importActual<any>('@/lib/auth/workspace-guard')),
   authorizeItemWorkspace: guard.authorizeItemWorkspace,
 }));
+
+// The table's folder is checked for the caller; that rule has its own tests in remaining-route-rules.
+const storageRead = vi.hoisted(() => ({ admitStorageRead: vi.fn(async (raw: string) => ({ url: raw })) }));
+vi.mock('@/app/api/lakehouse/_lib/storage-read', () => storageRead);
 
 const crud = vi.hoisted(() => ({ loadOwnedItem: vi.fn(async (..._a: any[]) => null as any) }));
 vi.mock('@/app/api/items/_lib/item-crud', () => ({ loadOwnedItem: crud.loadOwnedItem }));
@@ -297,7 +301,7 @@ describe('a tenant admin', () => {
 });
 
 describe('the TABLE branch', () => {
-  it('is unchanged for a caller who is not a tenant admin: no item lookup, the shared target, the built SQL', async () => {
+  it('reads the checked folder: no item lookup, the shared target, the built SQL', async () => {
     const res = await POST(req({ table: 'FactSales' }), ctx());
     expect(res.status).toBe(200);
     expect(crud.loadOwnedItem).not.toHaveBeenCalled();
@@ -305,5 +309,7 @@ describe('the TABLE branch', () => {
     // 'direct-lake-reader:k:master' here means the raw branch's target leaked into this one.
     expect(target.cacheKey).toBe('k:master');
     expect(batch).toBe('SELECT-DELTA-TABLE');
+    // Breaking input: the read without a check of its folder.
+    expect(storageRead.admitStorageRead).toHaveBeenCalledTimes(1);
   });
 });

@@ -9,16 +9,14 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import { listScorecards, PowerBiError } from '@/lib/azure/powerbi-client';
 import { listContentBackedItems, scorecardListEntry } from '../_lib/pbi-content-fallback';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (req: NextRequest, { session }) => {
   const workspaceId = req.nextUrl.searchParams.get('workspaceId');
   // Cosmos-backed scorecards carry their goals in state.content (bundle
   // installs) and their check-ins / rollup config in the scorecard containers.
@@ -34,9 +32,9 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ ok: true, workspaceId, scorecards: [...loomEntries, ...scorecards] });
   } catch (e: any) {
     if (loomEntries.length > 0) {
-      return NextResponse.json({ ok: true, workspaceId, scorecards: loomEntries });
+      return NextResponse.json({ ok: true, workspaceId, scorecards: loomEntries, pbiError: e?.message || String(e), pbiStatus: e instanceof PowerBiError ? e.status : 502 });
     }
     const status = e instanceof PowerBiError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status });
   }
-}
+});

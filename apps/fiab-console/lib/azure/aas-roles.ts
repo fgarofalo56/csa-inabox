@@ -38,15 +38,9 @@
  * `AasError` (status + body) for the BFF to surface verbatim per no-vaporware.md.
  */
 
+import { analysisServicesToken, powerBiToken, type ModelUse } from '@/lib/auth/service-token';
 import { fetchWithTimeout } from '@/lib/azure/fetch-with-timeout';
-import {
-  ClientSecretCredential,
-  ChainedTokenCredential,
-  DefaultAzureCredential,
-  ManagedIdentityCredential,
-  type TokenCredential,
-} from '@azure/identity';
-import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
+import { ClientSecretCredential, type TokenCredential } from '@azure/identity';
 import { aasSuffix, pbiXmlaScope, detectLoomCloud } from './cloud-endpoints';
 // AasError is shared with aas-client.ts so that `e instanceof AasError` in the
 // BFF route holds regardless of which module threw.
@@ -65,7 +59,6 @@ export { validateRlsDax } from './aas-dax-validate';
 function aasRegionScope(region: string): string {
   return `https://${region}.${aasSuffix()}/.default`;
 }
-
 
 // ============================================================
 // Role / permission types (mirror the TMSL Roles object)
@@ -129,7 +122,7 @@ export function parseAasServer(
   server: string | undefined,
 ): { region: string; serverName: string } | null {
   if (!server) return null;
-  const m = server.match(/^asazure:\/\/([^.]+)\.[^/]+\/(.+)$/i);
+  const m = server.match(/^asazure:\/\/([a-z0-9-]+)\.[^/]+\/(.+)$/i);
   if (!m) return null;
   return { region: m[1], serverName: m[2] };
 }
@@ -232,39 +225,23 @@ export function aasConfigGate(): { missing: string; detail: string } | null {
 // Credentials + token
 // ============================================================
 
-let _cred: TokenCredential | undefined;
-
-function credentialFor(backend: Backend): TokenCredential {
-  if (backend === 'aas') {
-    // AAS requires a real SPN (UAMI is not supported as an AAS admin).
-    const tenantId = process.env.LOOM_AAS_TENANT_ID || process.env.AZURE_TENANT_ID;
-    const clientId = process.env.LOOM_AAS_CLIENT_ID;
-    const secret = process.env.LOOM_AAS_CLIENT_SECRET;
-    if (tenantId && clientId && secret) {
-      return new ClientSecretCredential(tenantId, clientId, secret);
-    }
-    // No explicit SPN — fall back to the ambient chain for local dev
-    // (`az login`). aasConfigGate() already blocks the deployed path.
-    return new DefaultAzureCredential();
-  }
-  // Power BI XMLA — Console UAMI chained with DefaultAzureCredential.
-  if (!_cred) {
-    const uamiClientId = process.env.LOOM_UAMI_CLIENT_ID || process.env.AZURE_CLIENT_ID;
-    _cred = uamiClientId
-      ? new ChainedTokenCredential(
-          new AcaManagedIdentityCredential(),
-          new ManagedIdentityCredential({ clientId: uamiClientId }),
-          new DefaultAzureCredential(),
-        )
-      : new DefaultAzureCredential();
-  }
-  return _cred;
+/**
+ * Analysis Services takes no managed identity as a server admin, so the deployment
+ * names an application for it. Without one, Loom's usual identity is used (local development).
+ */
+function aasCredential(): TokenCredential | undefined {
+  const tenantId = process.env.LOOM_AAS_TENANT_ID || process.env.AZURE_TENANT_ID;
+  const clientId = process.env.LOOM_AAS_CLIENT_ID;
+  const secret = process.env.LOOM_AAS_CLIENT_SECRET;
+  return tenantId && clientId && secret ? new ClientSecretCredential(tenantId, clientId, secret) : undefined;
 }
 
-async function getToken(rb: ResolvedBackend): Promise<string> {
-  const t = await credentialFor(rb.backend).getToken(rb.scope);
-  if (!t?.token) throw new AasError(`Failed to acquire AAD token for ${rb.scope}`, 401);
-  return t.token;
+/** A Power BI model with the person's own account; the deployment's Analysis Services model by the rule of `lib/auth/service-token`. */
+function getToken(rb: ResolvedBackend, use: ModelUse): Promise<string> {
+  const error = (message: string, status: number, body?: unknown) => new AasError(message, status, body);
+  return rb.backend === 'aas'
+    ? analysisServicesToken(rb.scope, use, { error, credential: aasCredential() })
+    : powerBiToken(rb.scope, { error });
 }
 
 // ============================================================
@@ -426,8 +403,8 @@ export function buildSetRolesTmsl(catalog: string, roles: AasRole[]): Record<str
 // XMLA HTTP execution
 // ============================================================
 
-async function postXmla(rb: ResolvedBackend, envelope: string): Promise<string> {
-  const token = await getToken(rb);
+async function postXmla(rb: ResolvedBackend, envelope: string, use: ModelUse): Promise<string> {
+  const token = await getToken(rb, use);
   let res: Response;
   try {
     res = await fetchWithTimeout(rb.endpointUrl, {
@@ -464,6 +441,10 @@ async function postXmla(rb: ResolvedBackend, envelope: string): Promise<string> 
   return text;
 }
 
+/** Reading `catalog`: the model of the deployment, or another one by its name. */
+const reading = (rb: ResolvedBackend, catalog: string): ModelUse =>
+  (catalog === rb.defaultCatalog ? 'deployment model' : { database: catalog });
+
 /** Send a raw TMSL command (createOrReplace / alter / etc.). */
 export async function command(
   catalog: string,
@@ -472,7 +453,7 @@ export async function command(
 ): Promise<void> {
   const rb = resolveBackend();
   const cat = catalog || rb.defaultCatalog;
-  await postXmla(rb, buildExecuteEnvelope(JSON.stringify(tmsl), cat, opts));
+  await postXmla(rb, buildExecuteEnvelope(JSON.stringify(tmsl), cat, opts), 'write');
 }
 
 /**
@@ -482,12 +463,13 @@ export async function command(
 export async function getRoles(catalog: string): Promise<AasRole[]> {
   const rb = resolveBackend();
   const cat = catalog || rb.defaultCatalog;
+  const use = reading(rb, cat);
 
   const [rolesXml, tpXml, cpXml, memXml] = await Promise.all([
-    postXmla(rb, buildDiscoverEnvelope('TMSCHEMA_ROLES', cat)),
-    postXmla(rb, buildDiscoverEnvelope('TMSCHEMA_TABLE_PERMISSIONS', cat)).catch(() => ''),
-    postXmla(rb, buildDiscoverEnvelope('TMSCHEMA_COLUMN_PERMISSIONS', cat)).catch(() => ''),
-    postXmla(rb, buildDiscoverEnvelope('TMSCHEMA_ROLE_MEMBERSHIPS', cat)).catch(() => ''),
+    postXmla(rb, buildDiscoverEnvelope('TMSCHEMA_ROLES', cat), use),
+    postXmla(rb, buildDiscoverEnvelope('TMSCHEMA_TABLE_PERMISSIONS', cat), use).catch(() => ''),
+    postXmla(rb, buildDiscoverEnvelope('TMSCHEMA_COLUMN_PERMISSIONS', cat), use).catch(() => ''),
+    postXmla(rb, buildDiscoverEnvelope('TMSCHEMA_ROLE_MEMBERSHIPS', cat), use).catch(() => ''),
   ]);
 
   const roleRows = parseDiscoverRows(rolesXml);
@@ -551,7 +533,7 @@ export async function getRoles(catalog: string): Promise<AasRole[]> {
 export async function setRoles(catalog: string, roles: AasRole[]): Promise<void> {
   const rb = resolveBackend();
   const cat = catalog || rb.defaultCatalog;
-  await postXmla(rb, buildExecuteEnvelope(JSON.stringify(buildSetRolesTmsl(cat, roles)), cat));
+  await postXmla(rb, buildExecuteEnvelope(JSON.stringify(buildSetRolesTmsl(cat, roles)), cat), 'write');
 }
 
 /**
@@ -574,6 +556,7 @@ export async function testAsRole(
       effectiveUserName: opts.effectiveUserName,
       roles: opts.roles,
     }),
+    reading(rb, cat),
   );
   return parseDiscoverRows(xml);
 }

@@ -22,21 +22,22 @@ import { NextRequest, NextResponse } from 'next/server';
 import { publishToChannel } from '@/lib/azure/copilot-studio-client';
 import { copilotStudioErrorEnvelope } from '@/lib/azure/copilot-studio-error';
 import { withSession } from '@/lib/api/route-toolkit';
+import { withAgent } from '@/lib/api/power-platform-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export const POST = withSession<{ id: string }>(async (req: NextRequest, { params }) => {
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
   const body = await req.json().catch(() => ({}));
   if (!body?.envId) return NextResponse.json({ ok: false, error: 'envId is required' }, { status: 400 });
   if (!body?.channelType) return NextResponse.json({ ok: false, error: 'channelType is required' }, { status: 400 });
   try {
-    const channel = await publishToChannel(
+    const channel = await withAgent(session, String(body.envId), params.id, 'write', () => publishToChannel(
       String(body.envId),
       params.id,
       String(body.channelType),
       body.config || {},
-    );
+    ));
     return NextResponse.json({ ok: true, channel });
   } catch (e: any) {
     // Forward the client's status verbatim so honest gates reach the UI intact:

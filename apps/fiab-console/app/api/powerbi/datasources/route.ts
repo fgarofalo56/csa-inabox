@@ -15,7 +15,8 @@
  * Docs: https://learn.microsoft.com/rest/api/power-bi/datasets/bind-to-gateway-in-group
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withSession } from '@/lib/api/route-toolkit';
+import { ownAccount, refusedOwnAccount } from '@/lib/auth/own-account';
 import {
   PowerBiError,
   powerbiConfigGate,
@@ -39,17 +40,10 @@ function gate(): NextResponse | null {
 function fail(e: unknown): NextResponse {
   const status = e instanceof PowerBiError ? e.status : 502;
   const message = e instanceof Error ? e.message : String(e);
-  const hint = status === 401 || status === 403 ? POWERBI_SP_HINT : undefined;
+  const hint = (status === 401 || status === 403) && !refusedOwnAccount(e) ? POWERBI_SP_HINT : undefined;
   return NextResponse.json({ ok: false, error: message, hint }, { status: status >= 400 ? status : 502 });
 }
-function requireAuth(): NextResponse | null {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  return null;
-}
-
-export async function GET(req: NextRequest) {
-  const unauth = requireAuth(); if (unauth) return unauth;
+export const GET = withSession(ownAccount(async (req: NextRequest) => {
   const g = gate(); if (g) return g;
   const workspaceId = req.nextUrl.searchParams.get('workspaceId')?.trim();
   const datasetId = req.nextUrl.searchParams.get('datasetId')?.trim();
@@ -64,10 +58,9 @@ export async function GET(req: NextRequest) {
     ]);
     return NextResponse.json({ ok: true, datasources, boundGatewayDatasources, gateways });
   } catch (e) { return fail(e); }
-}
+}));
 
-export async function POST(req: NextRequest) {
-  const unauth = requireAuth(); if (unauth) return unauth;
+export const POST = withSession(ownAccount(async (req: NextRequest) => {
   const g = gate(); if (g) return g;
   const body = await req.json().catch(() => ({} as any));
   const workspaceId: string = (body?.workspaceId || '').trim();
@@ -94,4 +87,4 @@ export async function POST(req: NextRequest) {
     }
     return NextResponse.json({ ok: false, error: `action '${action}' is not supported (use 'bind' or 'updateDatasources')` }, { status: 400 });
   } catch (e) { return fail(e); }
-}
+}));

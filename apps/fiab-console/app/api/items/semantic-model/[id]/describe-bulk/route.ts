@@ -36,7 +36,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { aoaiChat } from '@/lib/azure/aoai-chat-client';
 import { loadTenantCopilotConfig } from '@/lib/azure/copilot-config-store';
 import {
-  getDataset, listDatasetTables, type PbiTable,
+  getDataset, listDatasetTables, PowerBiError, type PbiTable,
 } from '@/lib/azure/powerbi-client';
 import {
   isLoomContentId, cosmosIdFromLoomId, loadContentBackedItem, semanticModelDetailFromContent,
@@ -50,6 +50,9 @@ import {
   aasXmlaConfig, command as executeXmlaCommand, AasError,
 } from '@/lib/azure/aas-client';
 import { withSession } from '@/lib/api/route-toolkit';
+import { ownAccount } from '@/lib/auth/own-account';
+import { requireTenantAdmin } from '@/lib/auth/feature-gate';
+import type { SessionPayload } from '@/lib/auth/session';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -134,7 +137,11 @@ async function loadBulkContext(
   try {
     const [dataset, pbiTables] = await Promise.all([
       getDataset(workspaceId, id).catch(() => null),
-      listDatasetTables(workspaceId, id).catch(() => [] as PbiTable[]),
+      // Only some datasets list their tables; a refusal is shown as the notice.
+      listDatasetTables(workspaceId, id).catch((e): PbiTable[] => {
+        if (e instanceof PowerBiError && (e.status === 401 || e.status === 403)) throw e;
+        return [];
+      }),
     ]);
     const tables: BulkTable[] = (pbiTables || []).map((t) => ({
       name: t.name,
@@ -211,6 +218,7 @@ async function generateProposals(
  * backend is configured (never required).
  */
 async function persistDescriptions(
+  session: SessionPayload,
   id: string,
   workspaceId: string | null,
   tenantId: string,
@@ -251,10 +259,14 @@ async function persistDescriptions(
 
   // 3. Opt-in: push the table + column descriptions live via the AAS XMLA
   //    endpoint (Alter Table / Alter Column with a `description`). Never on the
-  //    default path; failure does not fail the request.
+  //    default path; failure does not fail the request. The server is called with
+  //    Loom's identity and the model is found by its name, so only a tenant admin's
+  //    request pushes.
   let xmla: { ok: boolean; pushed: number; error?: string } | undefined;
   const cfg = aasXmlaConfig();
-  if (cfg && tableProposals.length > 0) {
+  if (cfg && tableProposals.length > 0 && requireTenantAdmin(session)) {
+    xmla = { ok: false, pushed: 0, error: 'The descriptions are saved in Loom. Only a tenant admin can also write them to the live model, because Loom does that with its own identity.' };
+  } else if (cfg && tableProposals.length > 0) {
     let pushed = 0;
     try {
       const db = cfg.database;
@@ -286,7 +298,7 @@ async function persistDescriptions(
 
 // ── Handlers ─────────────────────────────────────────────────────────────────
 
-export const GET = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+export const GET = withSession<{ id: string }>(ownAccount(async (req: NextRequest, { session, params }) => {
   const { id } = params;
   const workspaceId = req.nextUrl.searchParams.get('workspaceId');
   const tenantId = session.claims.oid;
@@ -311,9 +323,9 @@ export const GET = withSession<{ id: string }>(async (req: NextRequest, { sessio
     existingTableDescriptions: state.tableDescriptions || [],
     ...(mctx.notice ? { notice: mctx.notice } : {}),
   });
-});
+}));
 
-export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+export const POST = withSession<{ id: string }>(ownAccount(async (req: NextRequest, { session, params }) => {
   const { id } = params;
   const workspaceId = req.nextUrl.searchParams.get('workspaceId');
   const tenantId = session.claims.oid;
@@ -347,7 +359,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
       .filter((m: any) => m && typeof m.name === 'string' && typeof m.description === 'string' && validMeasures.has(m.name))
       .map((m: any) => ({ name: m.name, description: String(m.description).trim() }))
       .filter((m: MeasureProposal) => m.description);
-    const applied = await persistDescriptions(id, workspaceId, tenantId, mctx.modelName, tableProposals, measureProposals);
+    const applied = await persistDescriptions(session, id, workspaceId, tenantId, mctx.modelName, tableProposals, measureProposals);
     return NextResponse.json({ ok: true, applied: true, ...applied, modelName: mctx.modelName });
   }
 
@@ -376,6 +388,6 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
   }
 
   // apply:true with no operator overrides → generate AND persist.
-  const applied = await persistDescriptions(id, workspaceId, tenantId, mctx.modelName, proposals.tables, proposals.measures);
+  const applied = await persistDescriptions(session, id, workspaceId, tenantId, mctx.modelName, proposals.tables, proposals.measures);
   return NextResponse.json({ ok: true, applied: true, ...applied, proposals, modelName: mctx.modelName });
-});
+}));

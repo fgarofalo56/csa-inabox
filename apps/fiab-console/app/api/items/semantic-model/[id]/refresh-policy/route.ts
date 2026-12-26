@@ -26,28 +26,14 @@
  *
  * Docs: https://learn.microsoft.com/power-bi/connect-data/incremental-refresh-xmla
  *
- * SECURITY — GHSA-v2g8-gp3r-rg4r. `withSession` resolved a session and
- * authorized nobody against `[id]` — which the header above even says out loud
- * ("`[id]` is the model") while nothing read it. The AAS server AND database are
- * env-pinned (`LOOM_AAS_XMLA_ENDPOINT` / `LOOM_AAS_DATABASE`), so EVERY
- * semantic-model item in every workspace shares ONE tabular database, and
- * `tableName` came straight from the body into a TMSL **Alter** followed by a
- * TMSL **Refresh** with `applyRefreshPolicy`. That is not a read: applying a
- * refresh policy REBUILDS the table's partition structure, and a rolling window
- * shorter than the data's history DROPS the partitions outside it. Any signed-in
- * user could rewrite another tenant's incremental-refresh policy and destroy
- * their historical partitions in one PUT.
+ * WHO MAY CALL IT. The server and the database come from the deployment
+ * (`LOOM_AAS_XMLA_ENDPOINT` / `LOOM_AAS_DATABASE`), so every semantic-model item
+ * shares one tabular database, and the request names the table. Applying a
+ * policy rebuilds the partitions of that table, and a rolling window shorter
+ * than its history drops the partitions outside it. So:
  *
- * Layer 1 (`guardSynapseItemRequest`) now authorizes the caller against the
- * semantic-model item — write-scoped on PUT, read-scoped on the GET partition
- * list. The guard is backend-agnostic (session → `authorizeItemWorkspace` →
- * fail-closed item load); its Synapse-specific `database` field is unused here.
- *
- * NOT closed: `tableName` remains caller-supplied inside the one shared AAS
- * database, because no item→table binding exists for the tabular layer. A
- * caller authorized for their own model can still name another model's table.
- * FLOOR, not BOUND — see the PR ledger. The correct fix is to resolve the
- * table set from the item's own model definition, which is its own change.
+ *   - GET needs read access to the semantic-model item (`guardSynapseItemRequest`);
+ *   - PUT needs edit access to the item and a tenant admin (`denyAnalysisServices`).
  */
 import { NextRequest, NextResponse } from 'next/server';
 import {
@@ -58,6 +44,7 @@ import {
   AasError,
   type AasRefreshPolicy,
 } from '@/lib/azure/aas-incremental-refresh';
+import { denyAnalysisServices } from '../../../_lib/power-bi-item-access';
 import { guardSynapseItemRequest } from '../../../_lib/synapse-item-scope';
 
 export const runtime = 'nodejs';
@@ -129,6 +116,8 @@ export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string 
 
   const gate = backendGate();
   if (gate) return gate;
+  const refused = denyAnalysisServices(guard.ctx.session);
+  if (refused) return refused;
 
   const body = (await req.json().catch(() => ({}))) as {
     tableName?: string;

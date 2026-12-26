@@ -14,8 +14,8 @@
  * aren't set, the item installs to Cosmos and surfaces the exact env var to set.
  *   https://learn.microsoft.com/azure/event-hubs/event-hubs-about
  */
-import { ChainedTokenCredential, DefaultAzureCredential, ManagedIdentityCredential } from '@azure/identity';
-import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
+import { createFabricObject, denyForeignObject } from '@/lib/install/fabric-object';
+import { fabricToken } from '@/lib/auth/service-token';
 import { FabricError, fabricHint } from '@/lib/azure/fabric-client';
 import { EventHubsArmError, EventHubConsumerGroupCapError } from '@/lib/azure/eventhubs-client';
 import { encodeIdList } from '@/lib/install/secondary-id-list';
@@ -32,16 +32,9 @@ import { resolveInfraResidual } from './types';
 import { fetchWithTimeout } from '@/lib/azure/fetch-with-timeout';
 
 const FABRIC_BASE = process.env.LOOM_FABRIC_BASE || 'https://api.fabric.microsoft.com/v1';
-const uamiClientId = process.env.LOOM_UAMI_CLIENT_ID;
-const credential = uamiClientId
-  ? new ChainedTokenCredential(new AcaManagedIdentityCredential(), new ManagedIdentityCredential({ clientId: uamiClientId }), new DefaultAzureCredential())
-  : new DefaultAzureCredential();
 
-async function token(): Promise<string> {
-  const t = await credential.getToken('https://api.fabric.microsoft.com/.default');
-  if (!t?.token) throw new FabricError('Failed to acquire AAD token', 401);
-  return t.token;
-}
+const token = (): Promise<string> =>
+  fabricToken(undefined, { error: (message, status, body) => new FabricError(message, status, body) });
 
 /**
  * Persist the Azure-native backend refs onto the Cosmos item's state so the
@@ -343,6 +336,8 @@ async function provisionFabricEventstream(input: any, steps: string[], ws: strin
   const definition = buildDefinition(input.content, input.displayName);
 
   if (match?.id) {
+    const refused = await denyForeignObject(input, ws, 'eventstream', match.id);
+    if (refused) return { ...refused, steps };
     const updateRes = await fetchWithTimeout(`${FABRIC_BASE}/workspaces/${encodeURIComponent(ws)}/eventstreams/${encodeURIComponent(match.id)}/updateDefinition`, {
       method: 'POST',
       headers: { authorization: `Bearer ${tok}`, 'content-type': 'application/json' },
@@ -357,12 +352,13 @@ async function provisionFabricEventstream(input: any, steps: string[], ws: strin
     return { status: 'exists', resourceId: match.id, secondaryIds: { backend: 'fabric', fabricWorkspaceId: ws }, steps };
   }
 
-  const createRes = await fetchWithTimeout(`${FABRIC_BASE}/workspaces/${encodeURIComponent(ws)}/eventstreams`, {
+  const createRes = await createFabricObject(input, ws, 'eventstream', () => fetchWithTimeout(`${FABRIC_BASE}/workspaces/${encodeURIComponent(ws)}/eventstreams`, {
     method: 'POST',
     headers: { authorization: `Bearer ${tok}`, 'content-type': 'application/json' },
     body: JSON.stringify({ displayName: input.displayName, description: `Installed from ${input.appId}`, definition }),
     cache: 'no-store',
-  });
+  }).then(async (res) => ({ res, body: await res.clone().json().catch(() => null) })),
+  (a) => ({ id: a.body?.id, refused: a.res.status >= 400 && a.res.status < 500 })).then((a) => a.res);
   if (createRes.status === 401 || createRes.status === 403) {
     return {
       status: 'remediation',

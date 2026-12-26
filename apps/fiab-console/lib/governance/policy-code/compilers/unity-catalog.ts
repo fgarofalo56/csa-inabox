@@ -12,7 +12,8 @@
  * Reuses `bq` / `sparkString` / `daxFilterToDatabricksSql` from the RLS compiler.
  */
 
-import { bq, daxFilterToDatabricksSql, safeIdent } from '@/lib/azure/rls-compiler';
+import { bq, daxFilterToDatabricksSql } from '@/lib/azure/rls-compiler';
+import { ownObjectName, readablePart } from '@/lib/sql/security-names';
 import type { PolicyCodeSet, PolicyStatement } from '../dsl';
 import { type CompiledArtifact, type CompiledOp, dedupeOps } from './types';
 
@@ -56,7 +57,7 @@ export function compileUnityCatalog(set: PolicyCodeSet, opts: UcCompileOptions =
   const ops: CompiledOp[] = [];
   const warnings: string[] = [];
   const summary: string[] = [];
-  let maskFnEmitted = false;
+  const maskFnEmitted = new Set<string>();
 
   for (const stmt of set.statements) {
     for (const res of stmt.resources) {
@@ -123,9 +124,9 @@ export function compileUnityCatalog(set: PolicyCodeSet, opts: UcCompileOptions =
           }
           for (const col of maskCols) {
             const parts: string[] = [];
-            if (!maskFnEmitted) {
+            if (!maskFnEmitted.has(home)) {
               parts.push(`CREATE OR REPLACE FUNCTION ${home}.${bq('loom_mask_hide')}(c STRING) RETURNS STRING RETURN NULL`);
-              maskFnEmitted = true;
+              maskFnEmitted.add(home);
             }
             parts.push(`ALTER TABLE ${fq} ALTER COLUMN ${bq(col)} SET MASK ${home}.${bq('loom_mask_hide')}`);
             ops.push({
@@ -169,7 +170,7 @@ function ucRowFilterOp(
     return null;
   }
   const parsed = ucFqLoose(object);
-  const fnName = `rls_pc_${safeIdent(stmt.id)}_${safeIdent(parsed.table)}`;
+  const fnName = ownObjectName('rls_pc', readablePart(stmt.id, parsed.table), [home, parsed.table, stmt.id]);
   const fnFq = `${home}.${bq(fnName)}`;
   const sig = tr.columns.map((c) => `${bq(c)} STRING`).join(', ');
   const onCols = tr.columns.map((c) => bq(c)).join(', ');

@@ -129,6 +129,33 @@ async function callerCanRead(
   return false;
 }
 
+/**
+ * The folders directly under `prefix` that are, or lead to, the storage root of
+ * a lakehouse `session` can open: what a file picker shows above such a root.
+ */
+export async function lakehouseFoldersUnder(session: SessionPayload, container: string, prefix: string): Promise<string[]> {
+  // An empty prefix is the container itself: every root is below it.
+  const at = prefix ? pathSegments(prefix) : [];
+  if (!at) return [];
+  const under = (path: string[]) => !at.length || segmentsWithin(path, at, false);
+  const primary = getAccountName().toLowerCase();
+  const below = (await listLakehouseRootFacts())
+    .map(lakehouseRootLocation)
+    .filter((l) => l && (l.container === null || l.container === container) && under(l.segments));
+  const folders = new Set<string>();
+  for (let i = 0; i < below.length; i += 10) {
+    await Promise.all(below.slice(i, i + 10).map(async (l) => {
+      const access = await resolveItemAccessByOid(session, l!.id, 'lakehouse');
+      if (!access) return;
+      const storage = await resolveLakehouseStorage(l!.id, access.item.workspaceId);
+      if (!storage.ok || storage.bound.container !== container || boundAccountOf(storage.bound.abfss) !== primary) return;
+      const root = pathSegments(storage.bound.root) ?? [];
+      if (root.length > at.length && under(root)) folders.add(root.slice(0, at.length + 1).join('/'));
+    }));
+  }
+  return [...folders].sort();
+}
+
 const ALLOWED_TTL_MS = 60_000;
 const allowed = new Map<string, number>();
 

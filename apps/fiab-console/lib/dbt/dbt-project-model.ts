@@ -117,14 +117,14 @@ export function defaultMaterializationForLayer(layer: MedallionLayer): Materiali
   }
 }
 
-/** An empty, valid starter graph (used when an item has no project yet). */
-export function emptyProjectGraph(projectName = 'loom_dbt_project'): DbtProjectGraph {
+/** An empty, valid starter graph (used when an item has no project yet). `schema` is the one the item builds into. */
+export function emptyProjectGraph(projectName = 'loom_dbt_project', schema?: string): DbtProjectGraph {
   return {
     projectName,
     profileName: projectName,
     sources: [],
     models: [],
-    target: { adapter: 'databricks', catalog: 'main', schema: 'analytics', threads: 4 },
+    target: { adapter: 'databricks', catalog: 'main', ...(schema ? { schema } : {}), threads: 4 },
   };
 }
 

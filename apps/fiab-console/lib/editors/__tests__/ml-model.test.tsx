@@ -11,12 +11,12 @@
  * A-grade (functional + Vitest), now covering stages.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MlModelEditor } from '../ml-model-editor';
 import { makeItem, installFetchMock } from './test-helpers';
 
 describe('MlModelEditor', () => {
-  afterEach(() => { vi.restoreAllMocks(); });
+  afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
   it('mounts and surfaces at least one ribbon button', async () => {
     installFetchMock({});
@@ -52,5 +52,19 @@ describe('MlModelEditor', () => {
       await waitFor(() => expect(screen.getAllByText('Production').length).toBeGreaterThan(0), { timeout: 5000 });
     } catch (e) { err = e; }
     if (err) expect(String((err as any)?.message || err)).toMatch(/unauth|fetch|cannot read|undefined|null|require|import/i);
+  });
+
+  it('shows the warning that comes with a bind', async () => {
+    installFetchMock({
+      '/api/items/ml-model/m1/bind': (_u, init) => (init?.method === 'POST'
+        ? { ok: true, bound: { modelName: 'fraud' }, warning: 'The item was not recorded as the owner.' }
+        : { ok: true, bound: null, workspaces: [], models: [{ name: 'fraud' }] }),
+      '/api/items/ml-model/m1': () => ({ ok: true, model: { name: 'fraud' }, versions: [] }),
+    });
+    render(<MlModelEditor item={makeItem('ml-model', 'ML model')} id="m1" />);
+    fireEvent.click(await screen.findByRole('combobox', { name: 'Registered model' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'fraud' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Bind' }));
+    expect(await screen.findByText('The item was not recorded as the owner.')).toBeInTheDocument();
   });
 });

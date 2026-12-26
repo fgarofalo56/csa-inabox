@@ -27,6 +27,7 @@
  */
 
 import { loadOwnedItem } from '@/app/api/items/_lib/item-crud';
+import { admitTransformProject, TRANSFORM_NAME } from '@/app/api/transform/_lib/project-context';
 import { generateTransformProject, runnerEnv } from '@/lib/transform/transform-codegen';
 import { runnerPlan, runnerRun, transformRunnerConfigGate } from '@/lib/transform/transform-runner-client';
 import {
@@ -36,6 +37,7 @@ import { runPipeline, synapseConfigGate } from '@/lib/azure/synapse-dev-client';
 import { denySynapseObject } from '@/lib/api/synapse-access';
 import { mayRunTaggedJob } from '@/app/api/items/databricks-job/_lib/job-scope';
 import { runJob, databricksConfigGate } from '@/lib/azure/databricks-client';
+import { refusalText } from '@/lib/api/refusal-text';
 import type { SessionPayload } from '@/lib/auth/session';
 import type { AssetMaterializerBinding } from '@/lib/azure/asset-registry-model';
 
@@ -50,12 +52,20 @@ export interface MaterializeResult {
   gated?: boolean;
   /** The env var / binding an operator must set to clear a gate. */
   missing?: string;
+  /** The HTTP status of a refusal, when the caller may not run the job. */
+  refused?: number;
   /** Human-readable outcome / engine log head. */
   detail: string;
 }
 
 function gate(engine: MaterializeResult['engine'], missing: string, detail: string): MaterializeResult {
   return { ok: false, engine, gated: true, missing, detail };
+}
+
+const notYours = (engine: MaterializeResult['engine'], detail: string): MaterializeResult => ({ ok: false, engine, refused: 403, detail });
+
+async function refusal(engine: MaterializeResult['engine'], denied: Response): Promise<MaterializeResult> {
+  return { ok: false, engine, refused: denied.status, detail: await refusalText(denied) };
 }
 
 /**
@@ -119,13 +129,23 @@ async function materializeTransform(
   const project = raw as TransformProject;
   const backend = resolveTransformBackend({ project });
   const environment = binding.environment || project.defaultEnvironment || 'dev';
+  if (!TRANSFORM_NAME.test(environment)) {
+    return gate(engine, 'materializer.environment', 'The name of an environment can have only letters, digits, "_" and "-".');
+  }
+  // As the transform routes: whoever materializes the asset may run the project on its target.
+  const admitted = await admitTransformProject(session, item, project, backend);
+  if (admitted.denied) {
+    return refusal(engine, admitted.denied);
+  }
   const call = {
-    files: generateTransformProject({ ...project, backend }),
+    files: generateTransformProject(admitted.project),
     backend,
     environment,
-    env: runnerEnv(project),
+    env: runnerEnv(admitted.project),
   };
 
+  const unprepared = opts.dryRun ? null : await admitted.prepare();
+  if (unprepared) return refusal(engine, unprepared);
   const res = opts.dryRun ? await runnerPlan(call) : await runnerRun(call);
   const log = String(res.log || res.error || '').slice(0, 2000);
   if (!res.ok) {
@@ -164,9 +184,8 @@ async function materializeSynapsePipeline(
   }
   // As the pipeline run route: an item the caller can edit owns the pipeline.
   if (await denySynapseObject(session, 'pipeline', binding.pipelineName)) {
-    return gate(
+    return notYours(
       'synapse-pipeline',
-      'materializer.pipelineName',
       `The bound pipeline "${binding.pipelineName}" does not belong to an item you can edit. Bind a pipeline of your own, or ask a tenant admin to bind this one to your pipeline item.`,
     );
   }
@@ -204,9 +223,8 @@ async function materializeDatabricksJob(
   }
   // As the job run route: the item named in the job's owner tag decides.
   if (!(await mayRunTaggedJob(session, binding.jobId))) {
-    return gate(
+    return notYours(
       'databricks-job',
-      'materializer.jobId',
       `Databricks job ${binding.jobId} does not belong to a job item you can edit. Bind the job of your own item (save that item once if its job has no owner tag yet), or ask a tenant admin to materialize this asset.`,
     );
   }
@@ -251,7 +269,7 @@ async function materializeActivationSync(
   const { executeActivationRun } = await import('@/lib/activation/run-service');
   const res = await executeActivationRun(session, binding.itemId, 'incremental');
   if (!res.ok && !res.run) {
-    return { ok: false, engine: 'activation-sync', gated: res.status === 503, missing: res.missing, detail: res.error || 'Activation sync failed to start.' };
+    return { ok: false, engine: 'activation-sync', gated: res.status === 503, missing: res.missing, ...(res.status === 403 ? { refused: 403 } : {}), detail: res.error || 'Activation sync failed to start.' };
   }
   const run = res.run!;
   return {

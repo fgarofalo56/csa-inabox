@@ -28,6 +28,7 @@ import {
 } from '@/lib/azure/fabric-client';
 import { apiError } from '@/lib/api/respond';
 import { consoleFabricTarget, denyFabricTarget } from '@/lib/auth/fabric-workspace-target';
+import { asLoom } from '@/lib/auth/own-account';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -59,7 +60,7 @@ export const GET = withSession<{ id: string }>(async (req, { session: s, params 
       if (notApproved) return notApproved;
       const fabricWs = target.id;
       if (fabricWs) {
-        const value = await getFabricSqlDatabase(fabricWs, id);
+        const value = await asLoom('a tenant admin approved this Fabric workspace', () => getFabricSqlDatabase(fabricWs, id));
         return NextResponse.json({ ok: true, backend: 'fabric', fabricWorkspaceId: fabricWs, sqlDatabase: value });
       }
       // Opted into Fabric but no workspace bound → fall through to Azure-native.
@@ -106,7 +107,7 @@ export const DELETE = withSession<{ id: string }>(async (req, { session: s, para
       if (notApproved) return notApproved;
       const fabricWs = target.id;
       if (fabricWs) {
-        await deleteFabricSqlDatabase(fabricWs, id);
+        await asLoom('a tenant admin approved this Fabric workspace', () => deleteFabricSqlDatabase(fabricWs, id));
         return NextResponse.json({ ok: true, backend: 'fabric' });
       }
       // Opted in but no workspace bound → fall through to the Azure infra-gate.

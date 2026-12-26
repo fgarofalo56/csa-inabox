@@ -34,6 +34,12 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
+/** What the calls send. Whose account they may use: `lib/api/__tests__/service-account-rules.test.ts`. */
+vi.mock('@/lib/auth/own-account', async (actual) => ({
+  ...(await actual<typeof import('@/lib/auth/own-account')>()),
+  ownAccountOnly: () => false, sharedModelProblem: () => null, sharedModelReadProblem: () => null,
+}));
+
 const SP_TOKEN = 'sp-token-from-credential';
 const USER_TOKEN = 'user-delegated-token';
 

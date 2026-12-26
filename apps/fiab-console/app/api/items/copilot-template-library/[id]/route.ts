@@ -18,6 +18,7 @@ import {
 } from '@/lib/azure/copilot-studio-client';
 import { copilotStudioErrorEnvelope } from '@/lib/azure/copilot-studio-error';
 import { withSession } from '@/lib/api/route-toolkit';
+import { createAgentFor, withAgent } from '@/lib/api/power-platform-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -64,20 +65,21 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     const container = await getContainer();
     const { resource: tmpl } = await container.item(params.id, TENANT_PK).read<any>();
     if (!tmpl) return NextResponse.json({ ok: false, error: 'template not found' }, { status: 404 });
-    const agent = await createAgent(String(body.envId), {
+    const envId = String(body.envId);
+    const agent = await createAgentFor(req, session, envId, () => createAgent(envId, {
       name: tmpl.name,
       description: tmpl.description,
       instructions: tmpl.instructions,
       modelDeployment: tmpl.suggestedModel,
-    });
+    }));
     const knowledgeResults: any[] = [];
     for (const k of tmpl.knowledge || []) {
       try {
-        const ks = await addKnowledgeSource(String(body.envId), agent.id, {
+        const ks = await withAgent(session, envId, agent.id, 'write', () => addKnowledgeSource(envId, agent.id, {
           type: k.type as KnowledgeSourceType,
           name: k.name,
           uri: k.uri,
-        });
+        }));
         knowledgeResults.push({ ok: true, knowledge: ks });
       } catch (e: any) {
         knowledgeResults.push({ ok: false, error: e?.message || String(e), name: k.name });
@@ -86,12 +88,12 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     const topicResults: any[] = [];
     for (const t of tmpl.topics || []) {
       try {
-        const topic = await upsertTopic(String(body.envId), {
+        const topic = await withAgent(session, envId, agent.id, 'write', () => upsertTopic(envId, {
           agentId: agent.id,
           name: t.name,
           triggerPhrases: t.triggerPhrases || [],
           flowYaml: t.flowYaml || '',
-        });
+        }));
         topicResults.push({ ok: true, topic });
       } catch (e: any) {
         topicResults.push({ ok: false, error: e?.message || String(e), name: t.name });

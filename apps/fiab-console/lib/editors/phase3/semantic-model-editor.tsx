@@ -1,6 +1,7 @@
 'use client';
 
 import { clientFetch } from '@/lib/client-fetch';
+import { refusalText } from '@/lib/util/admin-refusal';
 /**
  * SemanticModelEditor — extracted from phase3-editors.tsx (byte-for-byte move).
  *
@@ -489,6 +490,10 @@ function SemanticModelEditorInner({ item, id }: { item: FabricItemType; id: stri
       if (r.status === 501 && j.gate) { setSecGate(j.gate); setSecRoles([]); return; }
       if (!j.ok) { setSecErr(j.error || `HTTP ${r.status}`); setSecRoles([]); return; }
       setSecRoles(Array.isArray(j.roles) ? j.roles : []);
+      const refused = (j.refusedFilters || []) as Array<{ role: string; table: string; error: string }>;
+      if (refused.length) {
+        setSecErr(`Row security already applied to these tables stays as it is until the filter is changed. ${refused.map((f) => `Role "${f.role}" table "${f.table}": ${f.error}`).join(' ')}`);
+      }
     } catch (e: any) { setSecErr(e?.message || String(e)); setSecRoles([]); }
     finally { setSecBusy(false); }
   }, []);
@@ -511,8 +516,9 @@ function SemanticModelEditorInner({ item, id }: { item: FabricItemType; id: stri
         body: JSON.stringify({ roles: secRoles }),
       });
       const j = await r.json();
-      if (!j.ok) { setSecSaveMsg({ ok: false, text: j.error || j.gate?.detail || `HTTP ${r.status}` }); return; }
-      setSecSaveMsg({ ok: true, text: `Saved ${j.roleCount} role(s) to the model via XMLA TMSL.` });
+      if (!j.ok) { setSecSaveMsg({ ok: false, text: j.gate?.detail || `${j.persisted ? 'The roles are saved on the model but not applied to its tables. ' : ''}${refusalText(j, r.status)}` }); return; }
+      if (j.deployOk === false) { setSecSaveMsg({ ok: false, text: `The roles are saved on the model, but not all of them could be applied. ${(j.steps || []).find((s: string) => s.startsWith('FAILED')) || ''}` }); return; }
+      setSecSaveMsg({ ok: true, text: `Saved ${j.roleCount} role(s) to the model.` });
     } catch (e: any) { setSecSaveMsg({ ok: false, text: e?.message || String(e) }); }
     finally { setSecSaving(false); }
   }, [datasetId, loomWorkspaceId, secRoles]);
@@ -526,7 +532,7 @@ function SemanticModelEditorInner({ item, id }: { item: FabricItemType; id: stri
         body: JSON.stringify({ roleName: secSelectedRole, effectiveUserName: testRoleUpn.trim(), daxQuery: testQuery }),
       });
       const j = await r.json();
-      if (!j.ok) { setTestErr(j.error || j.gate?.detail || `HTTP ${r.status}`); return; }
+      if (!j.ok) { setTestErr(j.gate?.detail || refusalText(j, r.status)); return; }
       setTestResult({ rows: j.rows || [], rowCount: j.rowCount ?? (j.rows?.length || 0) });
     } catch (e: any) { setTestErr(e?.message || String(e)); }
     finally { setTestBusy(false); }
@@ -649,6 +655,7 @@ function SemanticModelEditorInner({ item, id }: { item: FabricItemType; id: stri
       if (!j.ok) { setDatasets([]); setListErr(j.error); return; }
       const list: DatasetLite[] = j.datasets || [];
       setDatasets(list);
+      if (j.pbiError) setListErr(j.pbiError);
       setDatasetId((prev) => prev || defaultDatasetId(list, id));
     } catch (e: any) {
       setDatasets([]); setListErr(e?.message || String(e));

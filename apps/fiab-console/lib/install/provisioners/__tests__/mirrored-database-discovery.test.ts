@@ -64,7 +64,8 @@ vi.mock('@/lib/azure/adf-client', () => ({
   getDefaultFactory: vi.fn(() => ({ subscriptionId: 's', resourceGroup: 'rg', factoryName: 'adf' })),
 }));
 vi.mock('@/lib/azure/adls-client', () => ({ resolveAbfssRoot: vi.fn(() => null) }));
-vi.mock('@/lib/azure/cloud-endpoints', () => ({
+vi.mock('@/lib/azure/cloud-endpoints', async (orig) => ({
+  ...(await orig<object>()),
   getSqlSuffix: vi.fn(() => 'database.windows.net'),
   synapseSqlSuffix: vi.fn(() => 'sql.azuresynapse.net'),
   armBase: vi.fn(() => 'https://management.azure.com'),

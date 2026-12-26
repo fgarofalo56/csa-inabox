@@ -39,9 +39,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { tenantSettingsContainer } from '@/lib/azure/cosmos-client';
 import {
   databricksConfigGate,
-  listWarehouses,
   executeStatement,
 } from '@/lib/azure/databricks-client';
+import { usableWarehouseId } from '@/lib/api/databricks-access';
 import { withSession } from '@/lib/api/route-toolkit';
 import { quoteIdent } from '@/lib/sql/quoting';
 import { hostHasSuffix } from '@/lib/util/host-match';
@@ -235,16 +235,6 @@ function parseFabricToggles(v: any): FabricToggles | undefined {
   };
 }
 
-async function pickWarehouse(usePreferredId: boolean) {
-  const whs = await listWarehouses();
-  const preferred = process.env.LOOM_DATABRICKS_SQL_WAREHOUSE_ID;
-  return (
-    (usePreferredId && preferred && whs.find((w) => w.id === preferred)) ||
-    whs.find((w) => w.state === 'RUNNING') ||
-    whs[0]
-  );
-}
-
 export const GET = withSession(async (req: NextRequest, { session }) => {
   const lakehouseId = (req.nextUrl.searchParams.get('lakehouseId') || '').trim();
   if (!lakehouseId) return badRequest(ITEM_REQUIRED, REOPEN_REMEDIATION);
@@ -381,12 +371,12 @@ export const PUT = withSession(async (req: NextRequest, { session }) => {
           const sql = `ALTER TABLE ${deltaTableRef(abfss)} CLUSTER BY (${cols})`;
           clusteringSql = sql;
 
-          const wh = await pickWarehouse(true);
+          const wh = await usableWarehouseId(session);
           if (!wh) {
             clusteringGate =
               'No Databricks SQL Warehouse exists in the workspace. Create one (Databricks navigator → SQL Warehouses) to run ALTER TABLE … CLUSTER BY.';
           } else {
-            await executeStatement(wh.id, sql);
+            await executeStatement(wh, sql);
             clusteringApplied = true;
           }
         } catch (e: any) {
@@ -433,12 +423,12 @@ export const PUT = withSession(async (req: NextRequest, { session }) => {
           `generated the first time the UniForm enable runs.`;
       } else {
         try {
-          const wh = await pickWarehouse(true);
+          const wh = await usableWarehouseId(session);
           if (!wh) {
             icebergGate =
               'No Databricks SQL Warehouse exists in the workspace. Create one (Databricks navigator → SQL Warehouses) to run the UniForm ALTER TABLE that generates Iceberg metadata.';
           } else {
-            await executeStatement(wh.id, sql);
+            await executeStatement(wh, sql);
             icebergApplied = true;
           }
         } catch (e: any) {
@@ -456,9 +446,9 @@ export const PUT = withSession(async (req: NextRequest, { session }) => {
       const gate = databricksConfigGate();
       if (!gate) {
         try {
-          const wh = await pickWarehouse(false);
+          const wh = await usableWarehouseId(session);
           if (wh) {
-            await executeStatement(wh.id, sql);
+            await executeStatement(wh, sql);
           }
         } catch (e: any) {
           icebergError = e?.message || String(e);

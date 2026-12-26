@@ -32,7 +32,9 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession, type SessionPayload } from '@/lib/auth/session';
+import type { SessionPayload } from '@/lib/auth/session';
+import { withSession } from '@/lib/api/route-toolkit';
+import { ownAccount } from '@/lib/auth/own-account';
 import { authorizeItemWorkspace } from '@/lib/auth/workspace-guard';
 import { refreshDataset, listRefreshHistory, PowerBiError } from '@/lib/azure/powerbi-client';
 import {
@@ -43,6 +45,7 @@ import {
   type AasRefreshRequest,
 } from '@/lib/azure/aas-server-client';
 import { usingAasAsync } from '../../_lib/bi-backend';
+import { denyAnalysisServices } from '@/app/api/items/_lib/power-bi-item-access';
 import { logSafe } from '@/lib/util/log-safe';
 
 export const runtime = 'nodejs';
@@ -57,6 +60,7 @@ async function denyUnlessAuthorized(session: SessionPayload, id: string, opts?: 
     itemId: id,
     itemType: 'semantic-model',
     notFound: 'semantic model not found',
+    powerBiId: true,
     ...(opts?.allowReadRoles ? { allowReadRoles: true } : {}),
   });
 }
@@ -65,10 +69,8 @@ function receipt(label: string, body: unknown): void {
   try { console.info(`[${logSafe(label)}] receipt: ${JSON.stringify(body).slice(0, 300)}`); } catch { /* noop */ }
 }
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const id = (await ctx.params).id;
+export const POST = withSession<{ id: string }>(ownAccount(async (req: NextRequest, { session, params }) => {
+  const id = params.id;
   // WRITE surface → no `allowReadRoles`.
   const denied = await denyUnlessAuthorized(session, id);
   if (denied) return denied;
@@ -93,6 +95,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       { status: 503 },
     );
   }
+  const refused = denyAnalysisServices(session);
+  if (refused) return refused;
   const dbName = req.nextUrl.searchParams.get('dbName') || id;
   let body: AasRefreshRequest = {};
   try { body = (await req.json()) as AasRefreshRequest; } catch { /* empty body → automatic refresh */ }
@@ -105,12 +109,10 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     const status = e instanceof AasError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status });
   }
-}
+}));
 
-export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const id = (await ctx.params).id;
+export const GET = withSession<{ id: string }>(ownAccount(async (req: NextRequest, { session, params }) => {
+  const id = params.id;
   // READ surface → any workspace role may view refresh history.
   const denied = await denyUnlessAuthorized(session, id, { allowReadRoles: true });
   if (denied) return denied;
@@ -132,6 +134,8 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
   if (gate) {
     return NextResponse.json({ ok: false, error: `Azure Analysis Services not configured: ${gate.missing}`, gate }, { status: 503 });
   }
+  const refused = denyAnalysisServices(session);
+  if (refused) return refused;
   const dbName = req.nextUrl.searchParams.get('dbName') || id;
   try {
     const refreshes = await aasGetRefreshes(dbName);
@@ -142,4 +146,4 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     const status = e instanceof AasError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status });
   }
-}
+}));

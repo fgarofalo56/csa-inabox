@@ -30,6 +30,8 @@
  *                  DomainsBackendGateError if backend=fabric
  */
 
+import { asLoom } from '@/lib/auth/own-account';
+import { fabricToken } from '@/lib/auth/service-token';
 import { fetchWithTimeout } from '@/lib/azure/fetch-with-timeout';
 import { governanceDomainsContainer } from './cosmos-client';
 import {
@@ -39,12 +41,6 @@ import {
   type UnifiedMirrorResult,
 } from './unified-domain-mapper';
 import { validateDomainMove, rootAncestorId } from './domain-hierarchy';
-import {
-  ChainedTokenCredential,
-  DefaultAzureCredential,
-  ManagedIdentityCredential,
-} from '@azure/identity';
-import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
 
 // ---------------------------------------------------------------------------
 // Shared types
@@ -378,18 +374,8 @@ export const cosmosDomainStore: DomainStore = {
 const FABRIC_BASE = process.env.LOOM_FABRIC_BASE || 'https://api.fabric.microsoft.com/v1';
 const FABRIC_SCOPE = 'https://api.fabric.microsoft.com/.default';
 
-function fabricCredential() {
-  const clientId = process.env.LOOM_UAMI_CLIENT_ID || process.env.AZURE_CLIENT_ID;
-  const chain: (ManagedIdentityCredential | DefaultAzureCredential)[] = [];
-  if (clientId) chain.push(new ManagedIdentityCredential({ clientId }));
-  chain.push(new DefaultAzureCredential());
-  return new ChainedTokenCredential(new AcaManagedIdentityCredential(), ...chain);
-}
-
 async function fabricAdminFetch(path: string, opts: RequestInit = {}): Promise<Response> {
-  const cred = fabricCredential();
-  const token = await cred.getToken(FABRIC_SCOPE);
-  if (!token?.token) throw new Error('Failed to acquire Fabric Admin token');
+  const token = await fabricToken(FABRIC_SCOPE);
   // Fabric Admin v1 Domains endpoint. `preview=false` is required — without it
   // the API returns 400. (MS Learn: "Domains - Create Domain".)
   const base = FABRIC_BASE.replace(/\/+$/, '');
@@ -397,7 +383,7 @@ async function fabricAdminFetch(path: string, opts: RequestInit = {}): Promise<R
   return fetchWithTimeout(url, {
     ...opts,
     headers: {
-      Authorization: `Bearer ${token.token}`,
+      Authorization: `Bearer ${token}`,
       'Content-Type': 'application/json',
       ...(opts.headers as Record<string, string> | undefined),
     },
@@ -414,7 +400,7 @@ interface FabricDomain {
 export const fabricAdminDomainStore: DomainStore = {
   async listDomains(tenantId) {
     // GET /v1/admin/domains?preview=false
-    const res = await fabricAdminFetch('/domains', { method: 'GET' });
+    const res = await asLoom('everyone in Loom may see the names of its domains', () => fabricAdminFetch('/domains', { method: 'GET' }));
     if (!res.ok) throw new Error(`Fabric Admin listDomains failed: ${res.status}`);
     const j: { domains?: FabricDomain[] } = await res.json();
     return (j.domains || []).map(

@@ -94,6 +94,7 @@ const semanticModelProvisioner = vi.fn(async () => {
 });
 
 vi.mock('@/lib/install/provisioning-engine', () => ({
+  runProvisioner: (p: (i: unknown) => unknown, input: unknown) => p(input),
   PROVISIONERS: { 'semantic-model': (...a: unknown[]) => semanticModelProvisioner(...(a as [])) },
   resolveTarget: vi.fn(() => ({ mode: 'shared' })),
 }));
@@ -107,8 +108,8 @@ vi.mock('@/lib/install/pipeline-variables', () => ({
   collectStageVariableValues: vi.fn(() => ({ values: {}, secretNames: new Set() })),
   rebindContent: vi.fn((c: unknown) => ({ content: c, substitutions: [], skippedSecrets: [], unresolved: [] })),
 }));
+vi.mock('../stage-rules', () => ({ stageRulesForRun: vi.fn(async () => []) }));
 vi.mock('../pipeline-store', () => ({
-  loadStageRules: vi.fn(async () => []),
   stageWorkspaceId: vi.fn(() => SRC_WS),
 }));
 
