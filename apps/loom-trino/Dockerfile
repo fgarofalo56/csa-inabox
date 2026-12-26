@@ -85,6 +85,14 @@ RUN chmod 0755 /opt/loom-sc2/sc2-httpclient5.sh \
     && /opt/loom-sc2/sc2-httpclient5.sh \
     && rm -rf /opt/loom-sc2
 
+# ── SC3 supply-chain gate — kafka-clients (CVE-2026-111108 / -111115, CRITICAL) ─
+# Three plugin copies of 4.3.1, replaced with 4.3.2. Justification, digests and
+# assertions live in scripts/sc3-kafka.sh.
+COPY scripts/sc3-kafka.sh /opt/loom-sc3/sc3-kafka.sh
+RUN chmod 0755 /opt/loom-sc3/sc3-kafka.sh \
+    && /opt/loom-sc3/sc3-kafka.sh \
+    && rm -rf /opt/loom-sc3
+
 USER trino:trino
 
 EXPOSE 8080
