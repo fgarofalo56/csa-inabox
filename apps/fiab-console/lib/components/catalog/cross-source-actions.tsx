@@ -1,6 +1,8 @@
 'use client';
 
 import { clientFetch } from '@/lib/client-fetch';
+import { refusalText } from '@/lib/util/admin-refusal';
+import { AdlsPathPicker, parseAdlsLocation } from '@/lib/components/storage/adls-path-picker';
 /**
  * CrossSourceActions — buttons that fan an asset out to the other two
  * catalog stores. Surfaced on the asset detail page.
@@ -135,8 +137,7 @@ export function CrossSourceActions({ source, id, host, workspaceId, detail }: Pr
   const [termName, setTermName] = useState('');
   const [termDesc, setTermDesc] = useState('');
   const [shortcutName, setShortcutName] = useState('');
-  const [shortcutLocation, setShortcutLocation] = useState('https://.dfs.core.windows.net');
-  const [shortcutSubpath, setShortcutSubpath] = useState('/container/path');
+  const [shortcutTarget, setShortcutTarget] = useState('');
 
   async function registerInPurview() {
     setBusy(true); setResult(null);
@@ -160,7 +161,7 @@ export function CrossSourceActions({ source, id, host, workspaceId, detail }: Pr
           raw: j,
         });
       } else {
-        setResult({ ok: false, message: j.error || 'Register failed', raw: j });
+        setResult({ ok: false, message: refusalText(j, r.status), raw: j });
       }
     } catch (e: any) {
       setResult({ ok: false, message: e?.message || String(e) });
@@ -191,7 +192,7 @@ export function CrossSourceActions({ source, id, host, workspaceId, detail }: Pr
           raw: j,
         });
       } else {
-        setResult({ ok: false, message: j.error || 'Glossary failed', raw: j });
+        setResult({ ok: false, message: refusalText(j, r.status), raw: j });
       }
     } catch (e: any) {
       setResult({ ok: false, message: e?.message || String(e) });
@@ -200,6 +201,8 @@ export function CrossSourceActions({ source, id, host, workspaceId, detail }: Pr
 
   async function promoteShortcut() {
     if (!shortcutName.trim()) { setResult({ ok: false, message: 'Shortcut name required' }); return; }
+    const target = parseAdlsLocation(shortcutTarget);
+    if (!target) { setResult({ ok: false, message: 'Choose the ADLS Gen2 folder the shortcut points to' }); return; }
     if (!workspaceId) { setResult({ ok: false, message: 'workspaceId required (open from OneLake source)' }); return; }
     setBusy(true); setResult(null);
     try {
@@ -207,7 +210,7 @@ export function CrossSourceActions({ source, id, host, workspaceId, detail }: Pr
         workspaceId, itemId: id, name: shortcutName,
         path: 'Files',
         target: {
-          adlsGen2: { location: shortcutLocation, subpath: shortcutSubpath },
+          adlsGen2: { location: `https://${target.host}`, subpath: `/${target.container}/${target.path}` },
         },
         registerInPurview: true,
         domain: domain || undefined,
@@ -224,7 +227,7 @@ export function CrossSourceActions({ source, id, host, workspaceId, detail }: Pr
           raw: j,
         });
       } else {
-        setResult({ ok: false, message: j.error || 'Shortcut failed', raw: j });
+        setResult({ ok: false, message: refusalText(j, r.status), raw: j });
       }
     } catch (e: any) {
       setResult({ ok: false, message: e?.message || String(e) });
@@ -291,12 +294,7 @@ export function CrossSourceActions({ source, id, host, workspaceId, detail }: Pr
             <Field label="Shortcut name" required>
               <Input className={s.control} value={shortcutName} onChange={(_, d) => setShortcutName(d.value)} placeholder="bronze-customers" />
             </Field>
-            <Field label="ADLS Gen2 location">
-              <Input className={s.control} value={shortcutLocation} onChange={(_, d) => setShortcutLocation(d.value)} />
-            </Field>
-            <Field label="ADLS subpath">
-              <Input className={s.control} value={shortcutSubpath} onChange={(_, d) => setShortcutSubpath(d.value)} />
-            </Field>
+            <AdlsPathPicker label="ADLS Gen2 folder" mode="folder" value={shortcutTarget} onChange={(loc) => setShortcutTarget(loc?.uri ?? '')} />
             <div className={s.buttonRow}>
               <Button appearance="primary" onClick={promoteShortcut} disabled={busy} data-testid="action-shortcut">
                 {busy ? <Spinner size="tiny" /> : 'Create shortcut'}

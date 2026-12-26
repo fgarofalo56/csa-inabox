@@ -3082,7 +3082,7 @@ const SENSITIVITY_PROBES = [
     name: 'SINGLE-ITEM route — PUT loses its owner check while GET/DELETE keep theirs',
     file: 'apps/fiab-console/app/api/items/dashboard/[id]/route.ts',
     edits: [
-      ["  const denied = await denyUnlessAuthorized(session, id, req.nextUrl.searchParams.get('workspaceId'));\n"
+      ["  const denied = await denyOverlay(session, id, req.nextUrl.searchParams.get('workspaceId') || '', 'write');\n"
         + "  if (denied) return denied;\n"
         + "  const body = await req.json().catch(() => null);",
         "  const body = await req.json().catch(() => null);"],
@@ -3108,6 +3108,8 @@ const SENSITIVITY_PROBES = [
         "await loadAnyContentUnscoped(id, 'activator', tenantId)"],
       ["await loomActivator(id, session.claims.oid, workspaceId)",
         "await loomActivator(id, callerTenant(req), workspaceId)"],
+      ["await authorizeItemWorkspace(session, { workspaceId, itemId: id, itemType: 'activator', allowReadRoles: true, notFound: 'activator not found' })",
+        'await allowAnyItemUnscoped(id)'],
     ],
     expect: 'GET',
   },

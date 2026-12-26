@@ -2,8 +2,9 @@
  * Microsoft Fabric REST client — for the v2.4 Fabric-native editor family
  * (Notebook, Data Pipeline, Dataflow Gen2, Mirrored Database).
  *
- * Auth: Console UAMI (LOOM_UAMI_CLIENT_ID) via ManagedIdentityCredential,
- * chained with DefaultAzureCredential for local dev.
+ * Auth: the signed-in user's own Fabric account. The Console UAMI
+ * (LOOM_UAMI_CLIENT_ID) is used for a tenant admin and inside `asLoom`
+ * (`lib/auth/own-account`).
  *
  * Scope:    https://api.fabric.microsoft.com/.default
  * Base URL: https://api.fabric.microsoft.com/v1
@@ -28,6 +29,7 @@
  * No mocks. No stubs. All calls hit api.fabric.microsoft.com.
  */
 
+import { fabricToken } from '@/lib/auth/service-token';
 import { ChainedTokenCredential, DefaultAzureCredential, ManagedIdentityCredential } from '@azure/identity';
 import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
 import { armBase, armScope } from './cloud-endpoints';
@@ -90,11 +92,9 @@ export function fabricCapacityBackendEnabled(): boolean {
 export const FABRIC_CAPACITY_OPT_IN_NOTE =
   'Fabric / Power BI capacities are an opt-in backend. Loom workspaces run on Azure-native compute (ADLS Gen2 + Delta, Synapse, Azure Data Explorer) by default — no capacity binding is required. To enumerate real capacities, set LOOM_CAPACITY_BACKEND=fabric and grant the Console UAMI Capacity access.';
 
-async function getToken(): Promise<string> {
-  const t = await credential.getToken(FABRIC_SCOPE);
-  if (!t?.token) throw new FabricError('Failed to acquire AAD token for Fabric', 401, undefined, undefined, fabricHint(401));
-  return t.token;
-}
+const getToken = (): Promise<string> => fabricToken(FABRIC_SCOPE, {
+  error: (message, status, body) => new FabricError(message, status, body, undefined, status === 401 ? fabricHint(401) : undefined),
+});
 
 interface CallOpts {
   method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';

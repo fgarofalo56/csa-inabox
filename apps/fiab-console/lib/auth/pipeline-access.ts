@@ -51,18 +51,31 @@ export async function pipelineRunAccess(
   return { allowed: requireTenantAdmin(session) === null };
 }
 
+/** `unknown`: Microsoft Graph did not answer. Callers refuse then, and say so. */
+export type StoredRole = 'held' | 'not-held' | 'unknown';
+
+/** Whether the stored user is a tenant admin now. */
+export const storedTenantAdminRole = async (oid: string, tid: string): Promise<StoredRole> => (await storedUser(oid, tid)).admin;
+
 /**
  * A session for a user who is not signed in to this request, from the stored oid
  * and tenant. Group-based tenant admins are confirmed with Graph; when Graph
  * cannot answer, the user is not an admin.
  */
-export async function storedUserSession(oid: string, tid: string): Promise<SessionPayload> {
+export const storedUserSession = async (oid: string, tid: string): Promise<SessionPayload> => (await storedUser(oid, tid)).session;
+
+async function storedUser(oid: string, tid: string): Promise<{ session: SessionPayload; admin: StoredRole }> {
   const as = (groups?: string[]) => ({ claims: { oid, tid, ...(groups ? { groups } : {}) }, exp: 0 }) as unknown as SessionPayload;
-  if (requireTenantAdmin(as()) === null) return as();
+  if (requireTenantAdmin(as()) === null) return { session: as(), admin: 'held' };
+  let admin: StoredRole = 'not-held';
   const groups = tenantAdminGroupIds();
   if (groups.length) {
-    const { userIsTransitiveGroupMember } = await import('@/lib/azure/workspace-roles-client');
-    for (const g of groups) if (await userIsTransitiveGroupMember(oid, g)) return as([g]);
+    const { userTransitiveGroupMembership } = await import('@/lib/azure/workspace-roles-client');
+    for (const g of groups) {
+      const answer = await userTransitiveGroupMembership(oid, g);
+      if (answer === 'member') return { session: as([g]), admin: 'held' };
+      if (answer === 'unknown') admin = 'unknown';
+    }
   }
-  return as();
+  return { session: as(), admin };
 }

@@ -12,12 +12,13 @@
  * config gate; real 401/403 remediation hint passthrough.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import {
   listEnvironments, createEnvironment, updateEnvironment, deleteEnvironment,
   powerPlatformConfigGate, PowerPlatformError,
   type CreateEnvironmentSpec,
 } from '@/lib/azure/powerplatform-client';
+import { withSession } from '@/lib/api/route-toolkit';
+import { environmentLookup, ownAccount } from '@/lib/auth/own-account';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -41,19 +42,15 @@ function err(e: any) {
   );
 }
 
-export async function GET() {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (_req, { session }) => {
   const g = gate(); if (g) return g;
   try {
-    const environments = await listEnvironments();
+    const environments = await environmentLookup(listEnvironments);
     return NextResponse.json({ ok: true, environments });
   } catch (e: any) { return err(e); }
-}
+});
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession(ownAccount(async (req: NextRequest, { session }) => {
   const g = gate(); if (g) return g;
   const body = await req.json().catch(() => null);
   const displayName: string | undefined = body?.displayName;
@@ -74,11 +71,9 @@ export async function POST(req: NextRequest) {
     const operation = await createEnvironment(spec);
     return NextResponse.json({ ok: true, operation }, { status: 202 });
   } catch (e: any) { return err(e); }
-}
+}));
 
-export async function PATCH(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const PATCH = withSession(ownAccount(async (req: NextRequest, { session }) => {
   const g = gate(); if (g) return g;
   const body = await req.json().catch(() => null);
   const id: string | undefined = body?.id;
@@ -94,11 +89,9 @@ export async function PATCH(req: NextRequest) {
     });
     return NextResponse.json({ ok: true, operation });
   } catch (e: any) { return err(e); }
-}
+}));
 
-export async function DELETE(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const DELETE = withSession(ownAccount(async (req: NextRequest) => {
   const g = gate(); if (g) return g;
   const id = req.nextUrl.searchParams.get('id');
   if (!id) return NextResponse.json({ ok: false, error: 'id query param is required' }, { status: 400 });
@@ -106,4 +99,4 @@ export async function DELETE(req: NextRequest) {
     const operation = await deleteEnvironment(id);
     return NextResponse.json({ ok: true, operation }, { status: 202 });
   } catch (e: any) { return err(e); }
-}
+}));

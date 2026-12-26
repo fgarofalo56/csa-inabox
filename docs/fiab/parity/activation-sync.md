@@ -54,9 +54,11 @@ Zero ❌.
 
 Source: someone who can open the lakehouse that holds the table saves the sync or binds its trigger (a tenant admin can use any path on the deployment's accounts). Loom records that person with the source, destination, field mapping and key column they saved. Changing any of those needs the editor's own access to the source, and records that editor. A run whose configuration has no record does not start, and says to open the sync and save it.
 
-Each run then checks access again: for the person who presses Run, or for the recorded person when a data change starts it. The column picker checks the person who uses it. Every data file that the table's Delta log or checkpoint names must be inside the table's folder, or the read fails. The recorded person needs a role on the lakehouse or its workspace; a tenant-admin role or an item share held only through a group does not count there.
+Each run then checks access again: for the person who presses Run, or for the recorded person when a data change starts it. The column picker checks the person who uses it. Every data file that the table's Delta log or checkpoint names must be inside the table's folder, or the read fails. The recorded person needs a role on the lakehouse or its workspace; a tenant-admin role or an item share held only through a group does not count there. Binding the trigger keeps the record when its person can still read the source, and otherwise records the person who binds it.
 
 Destination: Loom requests a token for a confirmed resource only.
+
+Dataverse: a person who presses Run writes with their own account. A run that a data change starts has nobody signed in, so it writes with Loom's application user, and only when a tenant admin was the last to save the sync's source, destination and mapping. A tenant-admin role held through a group counts here: Microsoft Graph confirms it at each run. Without that, the run stops and its history says to ask a tenant admin to open and save the sync, or that Microsoft Graph did not answer.
 
 | Destination | Confirmed by |
 |---|---|

@@ -1,7 +1,7 @@
 /**
  * Which Loom item created an object on a service the deployment shares: event
  * hubs, queues, topics, published APIs, Stream Analytics jobs, streaming SQL
- * objects, alerts, model serving endpoints and the objects of the Synapse and Databricks workspaces.
+ * objects, alerts, model serving endpoints and the objects of the Synapse, Databricks and Fabric workspaces.
  *
  * The record is server-owned item state: one `<kind>:<name>` entry for each
  * object the item created. An item uses the objects it created. A hub or
@@ -21,6 +21,7 @@ export type ObjectKind =
   | 'synapse-notebook' | 'synapse-runtime' | 'synapse-sqlscript' | 'synapse-kqlscript' | 'synapse-sparkjob'
   | 'asa' | 'alert' | 'dbx-alert' | 'aml-endpoint' | 'dbx-endpoint'
   | 'aml-job' | 'aml-model' | 'aml-data' | 'aml-env' | 'foundry-agent' | 'prompt-flow' | 'stream'
+  | 'pp-agent' | 'pp-table' | 'fabric-object'
   | 'dbx-job' | 'dbx-pipeline' | 'dbx-path' | 'dbx-experiment' | 'dbx-model' | 'dbx-schema' | 'dbx-table' | 'dbx-volume';
 
 /** Names that differ only in case are different objects for these kinds. */
@@ -73,6 +74,19 @@ export async function itemsRecordingAny(refs: readonly string[]): Promise<Worksp
       query: `SELECT c.id, c.workspaceId, c.itemType, {"${CREATED_OBJECTS_KEY}": c.state.${CREATED_OBJECTS_KEY}} AS state FROM c `
         + `WHERE EXISTS(SELECT VALUE r FROM r IN c.state.${CREATED_OBJECTS_KEY} WHERE ARRAY_CONTAINS(@refs, r))`,
       parameters: [{ name: '@refs', value: [...refs] }],
+    })
+    .fetchAll();
+  return resources;
+}
+
+/** The items that record creating something whose reference starts with `prefix`. */
+export async function itemsRecordingUnder(prefix: string): Promise<WorkspaceItem[]> {
+  const items = await itemsContainer();
+  const { resources } = await items.items
+    .query<WorkspaceItem>({
+      query: `SELECT c.id, c.workspaceId, c.itemType, {"${CREATED_OBJECTS_KEY}": c.state.${CREATED_OBJECTS_KEY}} AS state FROM c `
+        + `WHERE EXISTS(SELECT VALUE r FROM r IN c.state.${CREATED_OBJECTS_KEY} WHERE STARTSWITH(r, @prefix))`,
+      parameters: [{ name: '@prefix', value: prefix }],
     })
     .fetchAll();
   return resources;

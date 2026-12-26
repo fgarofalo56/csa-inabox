@@ -42,9 +42,12 @@ import {
 } from '@fluentui/react-icons';
 import { DbtModelGraph } from '@/lib/components/dbt/dbt-model-graph';
 import { MonacoTextarea } from '@/lib/components/editor/monaco-textarea';
+import { itemSchema } from '@/lib/dbt/item-schema';
+import { refusalText } from '@/lib/util/admin-refusal';
 import { emptyProjectGraph, type DbtProjectGraph } from '@/lib/dbt/dbt-project-model';
 import type { GeneratedFile } from '@/lib/dbt/dbt-codegen';
 import { useSharedEditorStyles } from './shared-styles';
+import { LakeUriList } from './spark-job-definition-editor';
 import { TeachingBanner } from '@/lib/components/shared/teaching-toast';
 import { useRegisterRibbonCommands } from '@/lib/components/shared/ribbon-commands';
 import { loomDocUrl } from '@/lib/learn/content';
@@ -396,10 +399,9 @@ export function EnvironmentEditor({ item, id }: { item: FabricItemType; id: stri
             <>
               <div className={styles.sectionHeader}>
                 <BoxRegular className={styles.sectionIcon} />
-                <Subtitle2>Custom JAR URIs (one per line)</Subtitle2>
+                <Subtitle2>Custom JARs</Subtitle2>
               </div>
-              <Textarea value={jarsText} onChange={(_, d) => { setJarsText(d.value); setDirty(true); }} rows={6}
-                placeholder={'abfss://libs@<account>.dfs.core.windows.net/myudf.jar'} />
+              <LakeUriList label="JAR files in the lake" value={jarsText} onChange={(v) => { setJarsText(v); setDirty(true); }} />
             </>
           )}
           {tab === 'apply' && (
@@ -560,7 +562,7 @@ export function DbtJobEditor({ item, id }: { item: FabricItemType; id: string })
     setCommandsText((s.commands || []).join('\n'));
     setClusterId(s.clusterId || '');
     setDatabricksJobId(s.databricksJobId ?? null);
-    setProject(s.project && Array.isArray(s.project.models) ? s.project : emptyProjectGraph(cosmosItem?.displayName || 'loom_dbt_project'));
+    setProject(s.project && Array.isArray(s.project.models) ? s.project : emptyProjectGraph(cosmosItem?.displayName || 'loom_dbt_project', itemSchema(id)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cosmosItem]);
 
@@ -599,7 +601,7 @@ export function DbtJobEditor({ item, id }: { item: FabricItemType; id: string })
     setBusy(true); setGenErr(null); setGenFiles(null);
     try {
       // Persist first so the BFF generates from the same graph the user sees.
-      await saveItem('dbt-job', id, buildState());
+      if (dirty) await saveItem('dbt-job', id, buildState());
       setDirty(false);
       const r = await clientFetch(`/api/items/dbt-job/${encodeURIComponent(id)}/generate`);
       const j = await r.json();
@@ -625,7 +627,8 @@ export function DbtJobEditor({ item, id }: { item: FabricItemType; id: string })
   const run = async () => {
     setBusy(true); setErr(null); setLastRun(null); setRunLog(null);
     try {
-      await saveItem('dbt-job', id, buildState());
+      // Saving makes this person the last one who saved the project, so only save a change.
+      if (dirty) await saveItem('dbt-job', id, buildState());
       setDirty(false);
       const r = await clientFetch(`/api/items/dbt-job/${encodeURIComponent(id)}/run`, {
         method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
@@ -633,7 +636,7 @@ export function DbtJobEditor({ item, id }: { item: FabricItemType; id: string })
       const j = await r.json();
       if (!j.ok) {
         // Honest infra gate (e.g. Synapse runner not deployed) surfaces hint.
-        throw new Error(j.hint ? `${j.error} — ${j.hint}` : (j.error || 'run failed'));
+        throw new Error(j.hint ? `${j.error} — ${j.hint}` : refusalText(j, r.status));
       }
       if (typeof j.run_id === 'number') setLastRun(j.run_id);
       if (j.log) setRunLog(j.log); // synapse/fabric runner returns a dbt log
@@ -658,7 +661,8 @@ export function DbtJobEditor({ item, id }: { item: FabricItemType; id: string })
 
   const hasProject = (project.models || []).length > 0;
   const isDatabricksTarget = project.target?.adapter === 'databricks';
-  const canSaveDbt = !busy && dirty;
+  // Also without a change: a project that someone else wrote can need a save by a person who may run it.
+  const canSaveDbt = !busy;
   // Run is enabled when: a visual project exists (Databricks needs a cluster;
   // Synapse/Fabric run via the runner) OR the legacy BYO-repo path is set.
   const canRunDbt = !busy && (
@@ -669,7 +673,7 @@ export function DbtJobEditor({ item, id }: { item: FabricItemType; id: string })
   const ribbon: RibbonTab[] = useMemo(() => [
     { id: 'home', label: 'Home', groups: [
       { label: 'Edit', actions: [
-        { label: dirty ? 'Save' : 'Saved', onClick: canSaveDbt ? save : undefined, disabled: !canSaveDbt },
+        { label: 'Save', onClick: canSaveDbt ? save : undefined, disabled: !canSaveDbt },
       ]},
       { label: 'Project', actions: [
         { label: 'Generate files', onClick: canGenerate ? generate : undefined, disabled: !canGenerate },

@@ -30,6 +30,7 @@ import {
   isLoomContentId, cosmosIdFromLoomId, loadContentBackedItem, reportPagesFromContent,
 } from '../../../_lib/pbi-content-fallback';
 import { withSession } from '@/lib/api/route-toolkit';
+import { ownAccount } from '@/lib/auth/own-account';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -52,7 +53,7 @@ async function loomPages(
   return reportPagesFromContent(item) ?? [];
 }
 
-export const GET = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+export const GET = withSession<{ id: string }>(ownAccount(async (req: NextRequest, { session, params }) => {
   const workspaceId = req.nextUrl.searchParams.get('workspaceId');
   const id = params.id;
 
@@ -79,4 +80,4 @@ export const GET = withSession<{ id: string }>(async (req: NextRequest, { sessio
     const status = e instanceof PowerBiError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status });
   }
-});
+}));

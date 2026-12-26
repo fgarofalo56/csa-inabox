@@ -22,9 +22,10 @@
  *   }
  *
  * DELETE /api/catalog/shortcut?workspaceId=...&itemId=...&path=...&name=...
+ *
+ * Access: GET needs a session; POST and DELETE need a tenant admin.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import { purviewPortalAssetLink } from '@/lib/azure/purview-endpoints';
 import {
   createOneLakeShortcut, listOneLakeShortcuts, deleteOneLakeShortcut,
@@ -33,13 +34,13 @@ import {
 import {
   registerAtlasEntity, PurviewNotConfiguredError, PurviewError,
 } from '@/lib/azure/purview-client';
+import { withSession, withTenantAdmin } from '@/lib/api/route-toolkit';
+import { SHORTCUT_ADMIN_ONLY } from '@/lib/api/catalog-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET(req: NextRequest) {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (req: NextRequest, { session: s }) => {
   const workspaceId = req.nextUrl.searchParams.get('workspaceId') || '';
   const itemId = req.nextUrl.searchParams.get('itemId') || '';
   if (!workspaceId || !itemId) {
@@ -52,11 +53,9 @@ export async function GET(req: NextRequest) {
     const status = e instanceof FabricError ? e.status : 500;
     return NextResponse.json({ ok: false, error: e?.message || String(e), hint: (e as any)?.hint }, { status: status || 500 });
   }
-}
+});
 
-export async function POST(req: NextRequest) {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withTenantAdmin(async (req: NextRequest, { session: s }) => {
   let body: any = {};
   try { body = await req.json(); } catch { /* allow empty */ }
   const { workspaceId, itemId, name, target } = body;
@@ -114,11 +113,9 @@ export async function POST(req: NextRequest) {
       hint: (e as any)?.hint,
     }, { status: status || 500 });
   }
-}
+}, SHORTCUT_ADMIN_ONLY);
 
-export async function DELETE(req: NextRequest) {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const DELETE = withTenantAdmin(async (req: NextRequest) => {
   const workspaceId = req.nextUrl.searchParams.get('workspaceId') || '';
   const itemId = req.nextUrl.searchParams.get('itemId') || '';
   const path = req.nextUrl.searchParams.get('path') || '';
@@ -133,4 +130,4 @@ export async function DELETE(req: NextRequest) {
     const status = e instanceof FabricError ? e.status : 500;
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: status || 500 });
   }
-}
+}, SHORTCUT_ADMIN_ONLY);

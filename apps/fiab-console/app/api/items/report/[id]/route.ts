@@ -26,6 +26,7 @@ import { loadModelItem } from '@/lib/azure/model-binding';
 import { resolveBiBackendMode } from '@/lib/admin/platform-settings';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import { withSession } from '@/lib/api/route-toolkit';
+import { ownAccount } from '@/lib/auth/own-account';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -81,7 +82,7 @@ async function loomNativeDetail(cosmosItemId: string, tenantId: string, workspac
   });
 }
 
-export const GET = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+export const GET = withSession<{ id: string }>(ownAccount(async (req: NextRequest, { session, params }) => {
   const workspaceId = req.nextUrl.searchParams.get('workspaceId') || '_loom';
   const id = params.id;
 
@@ -138,4 +139,4 @@ export const GET = withSession<{ id: string }>(async (req: NextRequest, { sessio
     ...aasBindingOf(item),
     pages,
   });
-});
+}));

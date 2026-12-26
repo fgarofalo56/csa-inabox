@@ -10,6 +10,12 @@
  */
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest';
 
+/** What the calls send. Whose account they may use: `lib/api/__tests__/service-account-rules.test.ts`. */
+vi.mock('@/lib/auth/own-account', async (actual) => ({
+  ...(await actual<typeof import('@/lib/auth/own-account')>()),
+  ownAccountOnly: () => false, sharedModelProblem: () => null, sharedModelReadProblem: () => null,
+}));
+
 // Cold-transform budget. The kql-db provisioner (and the engine that imports it)
 // transitively pull in `@/lib/azure/kusto-client` → `@azure/cosmos`, a very large
 // SDK whose first vitest transform takes ~30-50s on a cold cache. That one-time
@@ -56,11 +62,14 @@ vi.mock('@azure/identity', async () => {
   };
 });
 
-// No item records an object, so a free name is new. The name lookup is real.
+// No item records an object, so a free name is new. The name lookup is real. The
+// receipt of an earlier install names the notebook that the item updates.
 vi.mock('@/lib/azure/created-objects', async (orig) => ({
   ...(await orig<object>()),
-  loadOwner: async (id: string, workspaceId: string) => ({ id, workspaceId }),
+  loadOwner: async (id: string, workspaceId: string) => ({ id, workspaceId, state: { provisioning: { resourceId: '00000000-0000-4000-8000-0000000000e2' } } }),
   recordCreatedObject: async () => undefined,
+  forgetObject: async () => undefined,
+  itemsRecording: async () => [],
 }));
 
 beforeEach(() => {

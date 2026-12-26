@@ -18,19 +18,13 @@
  * Errors are wrapped in ActivatorError with status + body.
  */
 
+import { powerBiToken } from '@/lib/auth/service-token';
 import { fetchWithTimeout } from '@/lib/azure/fetch-with-timeout';
 import { fabricPathProblem } from '@/lib/azure/fabric-path';
-import { ChainedTokenCredential, DefaultAzureCredential, ManagedIdentityCredential } from '@azure/identity';
-import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
 
 const FABRIC_BASE = process.env.LOOM_FABRIC_BASE || 'https://api.fabric.microsoft.com/v1';
 // Fabric Activator authenticates via the Power BI scope.
 const ACTIVATOR_SCOPE = 'https://analysis.windows.net/powerbi/api/.default';
-
-const uamiClientId = process.env.LOOM_UAMI_CLIENT_ID || process.env.AZURE_CLIENT_ID;
-const credential = uamiClientId
-  ? new ChainedTokenCredential(new AcaManagedIdentityCredential(), new ManagedIdentityCredential({ clientId: uamiClientId }), new DefaultAzureCredential())
-  : new DefaultAzureCredential();
 
 export class ActivatorError extends Error {
   status: number;
@@ -45,25 +39,9 @@ export class ActivatorError extends Error {
   }
 }
 
-async function getToken(): Promise<string> {
-  // USER-PASSTHROUGH (default): call Fabric Activator (a Power BI-family tie-in on
-  // the powerbi/api audience) as the signed-in user's own identity — matching how
-  // Power BI auth works in Synapse — via the shared OBO service. Only a
-  // background/non-request context (no session → no_user_token) falls through to
-  // the console service principal. consent_required / exchange_failed surface the
-  // honest gate. Single-flip kill switch: LOOM_POWERBI_USER_PASSTHROUGH=false.
-  const obo = await import('@/lib/auth/obo');
-  if (obo.userPassthroughEnabled()) {
-    const res = await obo.getUserPbiToken(ACTIVATOR_SCOPE);
-    if (res.ok) return res.token;
-    if (res.error !== 'no_user_token') {
-      throw new ActivatorError(obo.oboRemediation(res.error), res.error === 'consent_required' ? 403 : 401);
-    }
-  }
-  const t = await credential.getToken(ACTIVATOR_SCOPE);
-  if (!t?.token) throw new ActivatorError('Failed to acquire AAD token for Fabric Activator', 401);
-  return t.token;
-}
+/** The person's own account, or Loom's where `lib/auth/own-account` allows it. */
+const getToken = (): Promise<string> =>
+  powerBiToken(ACTIVATOR_SCOPE, { error: (message, status, body) => new ActivatorError(message, status, body) });
 
 interface CallOpts {
   method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';

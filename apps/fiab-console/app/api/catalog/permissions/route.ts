@@ -48,7 +48,7 @@ import {
   listWorkspaceUsers, addWorkspaceRoleAssignment, removeWorkspaceRoleAssignment,
   OneLakeError,
 } from '@/lib/azure/onelake-catalog-client';
-import { withSession, withTenantAdmin } from '@/lib/api/route-toolkit';
+import { withTenantAdmin } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -69,7 +69,7 @@ const FABRIC_ROLE: Record<LoomRole, 'Viewer' | 'Contributor' | 'Member' | 'Admin
   Owner: 'Admin',
 };
 
-export const GET = withSession(async (req: NextRequest, { session: s }) => {
+export const GET = withTenantAdmin(async (req: NextRequest) => {
   const source = req.nextUrl.searchParams.get('source');
   try {
     if (source === 'unity-catalog') {
@@ -96,6 +96,9 @@ export const GET = withSession(async (req: NextRequest, { session: s }) => {
     const status = e instanceof UnityCatalogError || e instanceof OneLakeError ? e.status : 500;
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: status || 500 });
   }
+}, {
+  reason: 'Loom reads these permissions with its own rights on every catalog and workspace, so only a tenant admin can see them here.',
+  remediation: 'Ask a tenant admin who has access.',
 });
 
 const GRANTS_ADMIN_ONLY = {

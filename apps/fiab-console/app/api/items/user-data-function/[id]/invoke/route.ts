@@ -28,8 +28,8 @@
  *      exact Azure-native env var to set (LOOM_UDF_FUNCTION_BASE) — an Azure
  *      requirement, NOT a Fabric one. The full Test panel still renders.
  */
+import { fabricToken } from '@/lib/auth/service-token';
 import { NextRequest, NextResponse } from 'next/server';
-import { uamiArmCredential } from '@/lib/azure/arm-credential';
 import { getKeyVaultSecretValue, vaultUrl } from '@/lib/azure/kv-secrets-client';
 import { resolveUdfEndpoint, resolveFabricUdfEndpoint } from '@/lib/azure/udf-endpoint-policy';
 import {
@@ -190,8 +190,8 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
 
   // ── 2) Fabric backend: OPT-IN ONLY (never on the default path) ────────────
   if (process.env.LOOM_UDF_BACKEND === 'fabric') {
-    // Same rule as the Azure-native path: this branch mints a UAMI Fabric-scoped
-    // bearer token, so the host is config and the per-item path is rebuilt under it.
+    // Same rule as the Azure-native path: this branch sends a Fabric token
+    // (`lib/auth/service-token`), so the host is config and the per-item path is rebuilt under it.
     const fabric = resolveFabricUdfEndpoint(st.fabricEndpoint, st.fabricWorkspaceId, st.fabricItemId);
     if (fabric && 'gate' in fabric) {
       return NextResponse.json(
@@ -202,15 +202,14 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     const base: string | undefined = fabric?.base;
     if (base) {
       try {
-        const t = await uamiArmCredential().getToken(FABRIC_SCOPE);
-        if (!t?.token) throw new Error('Failed to acquire Fabric token');
+        const token = await fabricToken(FABRIC_SCOPE);
         const url = `${base.replace(/\/+$/, '')}/functions/${encodeURIComponent(functionName)}/invoke`;
         const res = await fetch(url, {
           method: 'POST',
-          headers: { authorization: `Bearer ${t.token}`, 'content-type': 'application/json' },
+          headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
           body: JSON.stringify(parameters),
         });
-        const text = redactSecrets(await res.text(), t.token);
+        const text = redactSecrets(await res.text(), token);
         return NextResponse.json({
           ok: res.ok, backend: 'fabric', status: res.status,
           ...(res.ok ? { body: text } : udfFailureBody(text, parameters, functionName)),

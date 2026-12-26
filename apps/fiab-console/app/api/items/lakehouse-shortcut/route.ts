@@ -28,7 +28,7 @@
  * Key Vault is configured, create returns 503 naming LOOM_SHORTCUT_KEYVAULT.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { getSession, type SessionPayload } from '@/lib/auth/session';
 import { authorizeItemWorkspace, authorizeWorkspace } from '@/lib/auth/workspace-guard';
 import { itemsContainer } from '@/lib/azure/cosmos-client';
 import { getAccountName, hasConfiguredContainers } from '@/lib/azure/adls-client';
@@ -50,6 +50,8 @@ import {
 import type { ShortcutCredentialRef } from '@/lib/azure/lakehouse-shortcuts';
 import { executeQuery, serverlessTarget } from '@/lib/azure/synapse-sql-client';
 import { trimSlashes } from '@/lib/util/trim';
+import { NoUsableWarehouseError } from '@/lib/api/databricks-access';
+import { shortcutKept } from '@/app/api/lakehouse/_lib/shortcut-drop';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -158,6 +160,7 @@ const MAX_SHORTCUT_DISPLAY_NAME = 119;
  * Returns a TablesRegistration on success or an EngineGate (honest, Fix-it-able).
  */
 async function registerTablesObject(opts: {
+  session: SessionPayload;
   id: string;
   displayName: string;
   sourceType: SourceType;
@@ -165,7 +168,7 @@ async function registerTablesObject(opts: {
   secretRef?: string;
   format?: TableFormat;
 }): Promise<TablesRegistration | EngineGate> {
-  const { id, displayName, sourceType, resolved, secretRef, format } = opts;
+  const { session, id, displayName, sourceType, resolved, secretRef, format } = opts;
   // Namespace the engine object by the shortcut id so two shortcuts of the same
   // display name (across workspaces) never collide in the shared `shortcuts`
   // schema / `loom` UC catalog, and never leak across tenants.
@@ -192,7 +195,7 @@ async function registerTablesObject(opts: {
     if (isGate(bind)) return bind;
     const m = bind.readUri.match(/^(?:s3a?|gs):\/\/[^/]+\/?(.*)$/i);
     return createTablesShortcut({
-      lakehouseId: lakehouseNs, name: engName, abfssUri: bind.readUri, format,
+      session, lakehouseId: lakehouseNs, name: engName, abfssUri: bind.readUri, format,
       external: { objectUri: bind.readUri, ucExternalLocation: bind.ucExternalLocation, synapseDataSource: bind.synapse?.dataSource, objectKey: m ? m[1] : '' },
     });
   }
@@ -210,7 +213,7 @@ async function registerTablesObject(opts: {
   if (!abfss) {
     return { gated: true, code: 'no_abfss_target', hint: 'A Tables shortcut needs an ADLS Gen2 (abfss) target the query engine can read in place.' };
   }
-  return createTablesShortcut({ lakehouseId: lakehouseNs, name: engName, abfssUri: abfss, format });
+  return createTablesShortcut({ session, lakehouseId: lakehouseNs, name: engName, abfssUri: abfss, format });
 }
 
 function err(error: string, status: number, extra?: Record<string, unknown>) {
@@ -562,7 +565,7 @@ export async function POST(req: NextRequest) {
         engineDetail = tablesGate.hint;
       } else {
         try {
-          const reg = await registerTablesObject({ id, displayName, sourceType, resolved: r, secretRef, format });
+          const reg = await registerTablesObject({ session: s, id, displayName, sourceType, resolved: r, secretRef, format });
           if (isGate(reg)) { tablesGate = reg; engineStatus = 'pending'; engineDetail = reg.hint; }
           else { engine = reg.engine as 'synapse' | 'databricks'; engineObject = reg.engineObject; engineStatus = 'active'; }
         } catch (e: any) {
@@ -676,9 +679,11 @@ export async function DELETE(req: NextRequest) {
       if (st.engine && st.engine !== 'none' && st.engineObject) {
         if (isSafeEngineObject(st.engineObject, st.engine, id)) {
           try {
-            await dropShortcutObject({ engine: st.engine, engineObject: st.engineObject, scope: { itemId: id } });
+            await dropShortcutObject({ session: s, engine: st.engine, engineObject: st.engineObject, scope: { itemId: id } });
             engineObjectDropped = true;
-          } catch {
+          } catch (e) {
+            // The caller may use no SQL warehouse: the pointer stays, so the table is not left without one.
+            if (e instanceof NoUsableWarehouseError) return shortcutKept(e);
             // Already-dropped/missing/transient must not block the pointer
             // delete — but it is not a success either, so say so.
             engineObjectDropped = false;

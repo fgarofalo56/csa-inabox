@@ -30,8 +30,8 @@
  * read/write, real XMLA Alter when configured. No mocks, no return [].
  */
 
+import { sharedModelProblem } from '@/lib/auth/own-account';
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import {
   readModelState, writeModelState,
   type LoomModelState, type StoredMeasure,
@@ -44,6 +44,7 @@ import {
   buildRenameMeasureTmsl, buildSetMeasureDescriptionTmsl,
 } from '@/lib/azure/aas-client';
 import { aoaiChat } from '@/lib/azure/aoai-chat-client';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -184,9 +185,11 @@ function applyOpsToModel(model: LoomModelState, ops: StructureOp[]): { next: Loo
 async function mirrorToXmla(
   model: LoomModelState,
   ops: StructureOp[],
-): Promise<{ attempted: boolean; backend?: string; results: Array<{ op: string; ok: boolean; error?: string }> }> {
+): Promise<{ attempted: boolean; backend?: string; skipped?: string; results: Array<{ op: string; ok: boolean; error?: string }> }> {
   const cfg = aasXmlaConfig();
   if (!cfg) return { attempted: false, results: [] };
+  const skipped = sharedModelProblem();
+  if (skipped) return { attempted: false, skipped, results: [] };
   const db = cfg.database;
   const results: Array<{ op: string; ok: boolean; error?: string }> = [];
   const findExpr = (name: string) => model.measures.find((m) => m.name === name)?.expression || '';
@@ -214,10 +217,8 @@ async function mirrorToXmla(
 
 // ── Handlers ────────────────────────────────────────────────────────────────
 
-export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { id } = await ctx.params;
+export const GET = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+  const { id } = params;
   const action = req.nextUrl.searchParams.get('action') || 'checkpoints';
 
   if (action === 'checkpoints') {
@@ -233,12 +234,10 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
   }
 
   return NextResponse.json({ ok: false, error: `unknown action "${action}"` }, { status: 400 });
-}
+});
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { id } = await ctx.params;
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+  const { id } = params;
   const tenantId = session.claims.oid;
   const body = await req.json().catch(() => ({} as any));
   const action = String(body?.action || '').trim();
@@ -319,6 +318,7 @@ ${schemaContext(model)}`;
       xmla,
       note: xmla.attempted
         ? `Edits persisted Loom-native AND mirrored to the live ${xmla.backend} XMLA model.`
+        : xmla.skipped ? `Edits saved in Loom. The live model was not changed. ${xmla.skipped}`
         : 'Edits persisted to the Loom-native model. No XMLA endpoint is configured, so they will be emitted into the model.bim at provision time (set LOOM_AAS_SERVER_URL to also write a live Azure Analysis Services model — no Microsoft Fabric / Power BI required).',
     });
   }
@@ -346,4 +346,4 @@ ${schemaContext(model)}`;
   }
 
   return NextResponse.json({ ok: false, error: `unknown action "${action}"` }, { status: 400 });
-}
+});

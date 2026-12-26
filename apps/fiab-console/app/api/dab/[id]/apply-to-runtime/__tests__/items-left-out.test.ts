@@ -6,7 +6,7 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 
-const h = vi.hoisted(() => ({ tid: 't' as string | undefined, owners: {} as Record<string, string>, update: vi.fn() }));
+const h = vi.hoisted(() => ({ tid: 't' as string | undefined, owners: {} as Record<string, string>, tids: {} as Record<string, string | null>, gone: [] as string[], update: vi.fn() }));
 vi.mock('@/lib/auth/session', async (orig) => ({
   ...(await orig<object>()), getSession: () => ({ claims: { oid: 'admin', tid: h.tid, upn: 'a@t.com' }, exp: 9e9 }),
 }));
@@ -14,7 +14,7 @@ vi.mock('@/app/api/dab/_lib/dab-runtime', () => ({
   dabRuntimeGate: () => null, dabRuntimeTarget: () => ({ baseUrl: 'https://dab.happy.eastus.azurecontainerapps.io' }),
 }));
 vi.mock('@/lib/azure/container-apps-arm-client', async (orig) => ({ ...(await orig<object>()), updateContainerAppEnv: h.update }));
-const workspace = (id: string) => ({ id, tenantId: h.owners[id], tid: 't', name: id });
+const workspace = (id: string) => ({ id, tenantId: h.owners[id], tid: id in h.tids ? h.tids[id] ?? undefined : 't', name: `${id} space` });
 const entity = (name: string) => ({ name, source: { object: `dbo.${name}`, type: 'table' }, rest: { enabled: true }, graphql: { enabled: true }, permissions: [{ role: 'anonymous', actions: [{ action: 'read' }] }] });
 /** No workspace role: a tenant admin opens the workspace as an admin. */
 vi.mock('@/lib/azure/workspace-roles-client', async (orig) => ({ ...(await orig<object>()), resolveEffectiveRole: async () => null }));
@@ -30,7 +30,7 @@ vi.mock('@/lib/azure/cosmos-client', async (orig) => ({
   ...(await orig<object>()),
   workspacesContainer: async () => ({
     item: (id: string, pk: string) => ({ read: async () => ({ resource: h.owners[id] === pk ? workspace(id) : undefined }) }),
-    items: { query: (q: any) => ({ fetchAll: async () => ({ resources: Object.keys(h.owners).filter((id) => q.parameters.some((p: any) => p.value === id)).map(workspace) }) }) },
+    items: { query: (q: any) => ({ fetchAll: async () => ({ resources: Object.keys(h.owners).filter((id) => !h.gone.includes(id) && q.parameters.some((p: any) => [p.value].flat().includes(id))).map(workspace) }) }) },
   }),
   itemsContainer: async () => ({
     items: { query: () => ({ fetchAll: async () => ({
@@ -50,6 +50,8 @@ describe('applying Data API items to the runtime', () => {
     vi.stubEnv('LOOM_TENANT_ADMIN_OID', 'admin');
     vi.stubEnv('LOOM_MULTIUSER_ACL', '');
     h.tid = 't';
+    h.tids = {};
+    h.gone = [];
     h.owners = { mine: 'admin', theirs: 'someone' };
     h.update.mockReset().mockResolvedValue({ provisioningState: 'Updating' });
   });
@@ -69,6 +71,16 @@ describe('applying Data API items to the runtime', () => {
     const r = await apply();
     expect({ status: r.status, code: r.body.code, calls: h.update.mock.calls.length }).toEqual({ status: 409, code: 'items_unavailable', calls: 0 });
     expect(r.body.error).toContain(`${left} of 2 `);
+  });
+  // Breaking input: name an item of an organization other than the caller's, or drop a list entry.
+  it('names what was left out', async () => {
+    vi.stubEnv('LOOM_MULTIUSER_ACL', 'off');
+    h.owners = { mine: 'admin', theirs: 'someone', foreign: 'x', old: 'y', lost: 'z' };
+    h.tids = { foreign: 'other-org', old: null };
+    h.gone = ['lost'];
+    const { body } = await apply();
+    expect(body.error).toContain('Left out: "theirs" (item i-theirs) in workspace "theirs space"; item i-old in workspace old; item i-lost in workspace lost, which no longer exists; 1 of another organization. ');
+    expect(body.error).not.toContain('foreign');
   });
   it('no item at all is an empty configuration', async () => {
     h.owners = {};

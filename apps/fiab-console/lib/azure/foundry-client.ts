@@ -575,33 +575,31 @@ export async function getJob(name: string): Promise<FoundryJob | null> {
 // ---------------- Datastores ----------------
 
 export interface FoundryDatastore {
-  id: string;
-  name: string;
-  datastoreType?: string;
-  isDefault?: boolean;
+  id: string; name: string;
+  datastoreType?: string; isDefault?: boolean;
   description?: string;
   tags?: Record<string, string>;
   accountName?: string;
   containerName?: string;
+  /** The container of an ADLS Gen2 datastore. */
+  filesystem?: string;
 }
 
 function shapeDatastore(raw: any): FoundryDatastore {
-  const p = raw?.properties || {};
-  return {
-    id: raw?.id,
-    name: raw?.name,
-    datastoreType: p.datastoreType,
-    isDefault: p.isDefault,
-    description: p.description,
-    tags: p.tags,
-    accountName: p.accountName,
-    containerName: p.containerName,
-  };
+  const { datastoreType, isDefault, description, tags, accountName, containerName, filesystem } = raw?.properties || {};
+  return { id: raw?.id, name: raw?.name, datastoreType, isDefault, description, tags, accountName, containerName, filesystem };
 }
 
 export async function listDatastores(): Promise<FoundryDatastore[]> {
   const rows = await pagedList('/datastores');
   return rows.map(shapeDatastore);
+}
+
+/** One datastore of a workspace, by default the hub; null when there is none of that name. */
+export async function getDatastore(name: string, workspaceName?: string): Promise<FoundryDatastore | null> {
+  const res = await armFetch(`${workspaceArmBase(workspaceName)}/datastores/${encodeURIComponent(name)}`, { apiVersion: ML_API });
+  const j = await readJson<any>(res);
+  return j ? shapeDatastore(j) : null;
 }
 
 // =====================================================================
@@ -1635,7 +1633,8 @@ export interface RunTraceSummary {
   errorCount: number;
 }
 
-export async function queryTracesByRunId(runId: string, hoursOpt = 24 * 7): Promise<RunTraceSummary[]> {
+/** The traces of a run, or with `traceId` only that one, so an empty answer means it is not of this run. */
+export async function queryTracesByRunId(runId: string, hoursOpt = 24 * 7, traceId?: string): Promise<RunTraceSummary[]> {
   const safeId = String(runId || '').replace(/[^A-Za-z0-9_\-.]/g, '');
   if (!safeId) throw new FoundryError(400, null, 'A valid MLflow run_id is required.');
   const ws = await getWorkspaceInfo();
@@ -1650,6 +1649,7 @@ export async function queryTracesByRunId(runId: string, hoursOpt = 24 * 7): Prom
   const query =
     `union (dependencies | extend _k='dependency'), (requests | extend _k='request'), (customEvents | extend _k='event') ` +
     `| where timestamp > ago(${hours}h) ` +
+    (traceId ? `| where operation_Id == "${traceId.replace(/[^A-Za-z0-9_\-.]/g, '')}" ` : '') +
     `| extend _rid = coalesce(tostring(customDimensions['mlflow.run_id']), tostring(customDimensions['mlflow.trace.run_id']), tostring(customDimensions['run_id'])) ` +
     `| where _rid == "${safeId}" ` +
     `| summarize spanCount=count(), startTime=min(timestamp), endTime=max(timestamp), errorCount=countif(success == false), name=take_any(name) by operation_Id ` +

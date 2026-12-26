@@ -29,6 +29,19 @@ Databricks (default) or Synapse / opt-in Fabric. No Microsoft Fabric dependency.
 | 11 | Target adapter selection (Databricks/Synapse/Fabric) | `profiles.yml` `type:` |
 | 12 | BYO existing dbt repo from Git | dbt Cloud repo connection |
 
+## Who can run a project
+
+A run uses the project, cluster and commands saved on the item. It needs edit
+access to the item and the Scale role, because the SQL of a project runs with the
+identity of the Console. The sources and the target follow the
+[role table](domain-rbac-tiers.md). The addresses of Databricks and Synapse come
+from the deployment; on Databricks a project can name a SQL warehouse, and the
+job runs on an all-purpose cluster.
+
+The commands are `deps`, `seed`, `run`, `build`, `test`, `snapshot`, `compile`,
+`parse` and `docs generate`, with `--select`, `--exclude`, `--models`, `--target`,
+`--threads`, `--full-refresh`, `--fail-fast` and `--no-fail-fast`.
+
 ## Loom coverage
 
 | # | Capability | Status | Where in Loom |

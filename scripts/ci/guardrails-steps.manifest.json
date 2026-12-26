@@ -63,6 +63,10 @@
     },
     {
       "shard": "guardrails-static",
+      "key": "service-tokens (Fabric, Power BI, OneLake, Power Platform and Analysis Services tokens come from one module) #33fc108be3e1a20a"
+    },
+    {
+      "shard": "guardrails-static",
       "key": "shortcut-secret-resolver (only the resolver imports getKeyVaultSecret / getShortcutSecretValue, and does not re-export them) #a28643f791d91fac"
     },
     {

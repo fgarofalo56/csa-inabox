@@ -122,7 +122,7 @@ describe('DELETE /api/items/[type]/[id]/shortcuts/[name]', () => {
     const res = await DELETE({} as any, params({ name: encodeURIComponent('lh1:tables::a') }));
     const j = await res.json();
     expect(j.ok).toBe(true);
-    expect(dropShortcutObject).toHaveBeenCalledWith({ engine: 'synapse', engineObject: 'shortcuts.a' });
+    expect(dropShortcutObject).toHaveBeenCalledWith({ session: expect.anything(), engine: 'synapse', engineObject: 'shortcuts.a' });
     expect(deleteShortcut).toHaveBeenCalledWith('lh1', 'lh1:tables::a');
   });
 });

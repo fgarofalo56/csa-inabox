@@ -163,7 +163,7 @@ describe('POST /api/lakehouse/shortcuts/test — write-back key per target type'
     // Breaks if the credential file is written for the item id instead of the row's key.
     expect((refreshDeltaSharingCredential as any).mock.calls[0][0]).toBe(LEGACY);
     expect((refreshDeltaSharingCredential as any).mock.calls[0][1]).toBe('ds');
-    expect(testEngineObject).toHaveBeenCalledWith('databricks', 'loom.sh.orders');
+    expect(testEngineObject).toHaveBeenCalledWith('databricks', 'loom.sh.orders', expect.anything());
     // route.ts:120 -- the active write-back.
     wroteUnderLegacy(DS.id, 'active');
   });
@@ -196,7 +196,7 @@ describe('POST /api/lakehouse/shortcuts/test — write-back key per target type'
     legacyRow(S3);
     const { res } = await run(S3.id);
     expect(res.status).toBe(200);
-    expect(testEngineObject).toHaveBeenCalledWith('synapse', 'loom_sc.s3_orders');
+    expect(testEngineObject).toHaveBeenCalledWith('synapse', 'loom_sc.s3_orders', expect.anything());
     wroteUnderLegacy(S3.id, 'active');
   });
 

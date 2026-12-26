@@ -133,10 +133,9 @@ test('MUTATION — breaking the classifier fails a control (the controls have te
  * Runs against a patched COPY in a temp dir — the real file is never touched,
  * so a SIGKILL mid-test cannot leave the checkout mutated.
  */
-test('FALSIFICATION — four breaks of the analyzer, each must turn a control red', async () => {
+test('FALSIFICATION — breaks of the analyzer, each must turn a control red', async () => {
   const analyzerPath = path.join(REPO_ROOT, 'scripts/ci/_route-auth-scope.mjs');
-  // NORMALISED TO LF BEFORE PATCHING. Three of the four mutants below match a
-  // single-line needle and are indifferent; the structural-wrapper one spans two
+  // NORMALISED TO LF BEFORE PATCHING. Some of the mutants below span two
   // lines, and a `\n` needle cannot match a file checked out CRLF. On Windows
   // that mutation silently failed to apply, so this control was RED for every
   // Windows contributor and green on Linux CI — a control whose verdict depended
@@ -168,6 +167,18 @@ test('FALSIFICATION — four breaks of the analyzer, each must turn a control re
           '  for (const verb of HTTP_METHODS) {\n    const span = mod.decls.get(verb);',
           '  for (const verb of []) {\n    const span = mod.decls.get(verb);',
         ),
+    },
+    {
+      id: 'an answer with something behind the call counts as the resolver answer',
+      patch: (s) => s.replace('if (end < 0 || !/^\\s*;/.test(body.slice(end + 1))) continue;', ''),
+    },
+    {
+      id: 'a helper that can return before its check counts as one that refuses',
+      patch: (s) => s.replace('!/\\breturn\\b/.test(body.slice(0, throwsAt)) && ', ''),
+    },
+    {
+      id: 'a check that is not awaited counts',
+      patch: (s) => s.replace('*=\\s*await\\s+(\\w+)\\s*\\(/g)) {\n    const [text', '*=\\s*(?:await\\s+)?(\\w+)\\s*\\(/g)) {\n    const [text'),
     },
     {
       id: 'unknowns stop being reported (fall back to the reassuring answer)',

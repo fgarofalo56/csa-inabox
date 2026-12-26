@@ -404,7 +404,12 @@ describe('the opt-in Fabric branch obeys the same rule', () => {  it('refuses an
     delete process.env.LOOM_UDF_FUNCTION_BASE;
     loadOwnedItemMock.mockResolvedValue({ state: { fabricWorkspaceId: 'ws1', fabricItemId: 'it1' } });
 
+    // Without a Fabric token of their own, only a tenant admin gets Loom's.
+    expect((await POST(req({ functionName: 'f' }), ctx)).status).toBeGreaterThanOrEqual(400);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    vi.stubEnv('LOOM_TENANT_ADMIN_OID', 'o1');
     const res = await POST(req({ functionName: 'f' }), ctx);
+    vi.unstubAllEnvs();
     expect(res.status).toBe(200);
     expect(sentUrl()).toBe('https://fabric-udf.example.com/ws1/it1/functions/f/invoke');
     expect(sentHeaders().authorization).toBe('Bearer FABRIC-UAMI-TOKEN');

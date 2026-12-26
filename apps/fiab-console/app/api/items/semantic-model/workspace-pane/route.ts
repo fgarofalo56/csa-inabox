@@ -34,8 +34,10 @@
  * real Azure / Cosmos read — no mocks, no `return []` placeholders, and Deploy
  * calls a real XMLA / Fabric REST write (honest gate when neither is configured).
  */
+import { sharedModelReadProblem } from '@/lib/auth/own-account';
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withSession } from '@/lib/api/route-toolkit';
+import { requireTenantAdmin } from '@/lib/auth/feature-gate';
 import {
   listDatabases, aasServerConfigGate, envAasServerName, envAasServerRegion, AasError,
   type AasDatabaseLite,
@@ -90,9 +92,7 @@ async function loomModelsFor(tenantId: string): Promise<LoomModelLite[]> {
   });
 }
 
-export async function GET() {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (_req: NextRequest, { session }) => {
   const tenantId = session.claims.oid;
 
   // Loom-native models are always available (the no-Fabric default), regardless
@@ -131,7 +131,7 @@ export async function GET() {
   }
 
   try {
-    const aasDatabases = await listDatabases();
+    const aasDatabases = (await listDatabases()).filter((d) => !sharedModelReadProblem(d.name));
     const out = {
       ok: true as const,
       serverName: envAasServerName(),
@@ -157,7 +157,7 @@ export async function GET() {
       gate: { kind: 'error', missing: 'AAS_LIST_FAILED', detail: e?.message || String(e), status },
     });
   }
-}
+});
 
 interface DeployBody {
   action?: string;
@@ -183,9 +183,7 @@ function toTmslRelationship(r: any, i: number): TmslRelationship | null {
   };
 }
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession(async (req: NextRequest, { session }) => {
   const tenantId = session.claims.oid;
   const body = (await req.json().catch(() => ({}))) as DeployBody;
 
@@ -197,6 +195,15 @@ export async function POST(req: NextRequest) {
   const modelId = (body.modelId || '').trim();
   const database = (body.database || '').trim();
   if (!modelId) return NextResponse.json({ ok: false, error: 'modelId is required' }, { status: 400 });
+
+  // The deploy writes with Loom's identity to the database or workspace that the caller names.
+  if (aasConfig().available || fabricWriteEnabled()) {
+    const denied = requireTenantAdmin(session, {
+      reason: 'Deploying a model replaces a database on the shared Analysis Services server or in a Fabric workspace with Loom\'s own rights, so only a tenant admin can do it here.',
+      remediation: 'Ask a tenant admin to deploy the model.',
+    });
+    if (denied) return denied;
+  }
 
   // Build the TMSL from the Loom-native item's stored structure (the no-Fabric
   // default source of truth). This is the same model.bim the provisioner emits.
@@ -257,4 +264,4 @@ export async function POST(req: NextRequest) {
       + 'Analysis Services (Azure-native default), or LOOM_SEMANTIC_MODEL_BACKEND=fabric to opt into Fabric. '
       + 'The model structure is stored with this item and emitted as TMSL at provision time.',
   });
-}
+});

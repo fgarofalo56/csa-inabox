@@ -89,6 +89,9 @@ export const POST = withSession(async (req, { session }) => {
       invalidateAssetRegistry();
     }
 
+    if (!result.ok && result.refused) {
+      return apiError(result.detail, result.refused, { code: 'materialize_refused', engine: result.engine });
+    }
     if (!result.ok && result.gated) {
       return apiError(result.detail, 503, {
         code: 'materializer_not_configured',

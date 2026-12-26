@@ -5,12 +5,15 @@
  *   { action: 'archive' }  → runs/set-tag  + runs/delete  (mark + soft-delete)
  *   { action: 'clone' }    → runs/create + log-batch (copy params/tags)
  *
+ * A clone copies the parameters and tags, so it needs read access to the item that
+ * recorded the run, and the others edit access; or the Scale role.
+ *
  * Honest gate: 200 { ok:true, configured:false, hint } when MLflow tracking
  * isn't configured. Backs the ML Experiment editor's run row actions.
  */
 import { NextResponse } from 'next/server';
 import { withSession } from '@/lib/api/route-toolkit';
-import { denyMlObject, mlWorkItem, recordMlObject } from '@/lib/api/ml-object-access';
+import { denyMlObject, denyMlRead, mlWorkItem, recordMlObject } from '@/lib/api/ml-object-access';
 import {
   deleteRun, restoreRun, setRunTag, cloneRun,
   MlflowNotConfiguredError, MlflowError,
@@ -38,6 +41,8 @@ export const POST = withSession<{ runId: string }>(async (req, { session, params
     if (action === 'clone') {
       const work = await mlWorkItem(req, session);
       if ('denied' in work) return work.denied;
+      const denied = await denyMlRead(session, 'aml-job', runId);
+      if (denied) return denied;
       const run = await cloneRun(runId);
       await recordMlObject(work.item, 'aml-job', run.runId);
       return NextResponse.json({ ok: true, run, message: `Cloned to run ${run.runId}.` });

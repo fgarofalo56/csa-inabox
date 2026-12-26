@@ -22,11 +22,13 @@
  * import on that path.
  */
 
-import type { PolicyBackend, PolicyCodeSet } from './dsl';
+import { statementFilterProblem, type PolicyBackend, type PolicyCodeSet } from './dsl';
 import { compileAll, type CompileOptions } from './compile';
 import type { CompiledArtifact, CompiledOp } from './compilers/types';
 import { SQL_BATCH_SEP } from './compilers/synapse';
 import { UC_STMT_SEP } from './compilers/unity-catalog';
+import { splitSchemaTable } from '@/lib/azure/rls-compiler';
+import { rowPolicyNames } from '@/lib/sql/security-names';
 import { toApiScopeEntries, type ApiScopeEntry } from './compilers/api-scope';
 
 // ── PURE: desired-vs-live diff ────────────────────────────────────────────────
@@ -40,12 +42,15 @@ export interface OpDiff {
  * Pure diff. `desired` = compiled ops for the policy; `liveKeys` = keys actually
  * present in the backend right now; `priorApplied` = ops we applied last time
  * (so a statement removed from the policy is revoked). A desired op missing from
- * `liveKeys` is (re-)applied — that is the drift self-heal.
+ * `liveKeys` is (re-)applied — that is the drift self-heal. So is one whose SQL
+ * is not the SQL that was applied last time.
  */
 export function diffOps(desired: CompiledOp[], liveKeys: Set<string>, priorApplied: CompiledOp[]): OpDiff {
   const desiredKeys = new Set(desired.map((o) => o.key));
-  const toApply = desired.filter((o) => !liveKeys.has(o.key));
-  const inSync = desired.filter((o) => liveKeys.has(o.key));
+  const applied = new Map(priorApplied.map((o) => [o.key, o.statement]));
+  const same = (o: CompiledOp) => liveKeys.has(o.key) && (applied.get(o.key) ?? o.statement) === o.statement;
+  const toApply = desired.filter((o) => !same(o));
+  const inSync = desired.filter(same);
   const toRevoke = priorApplied.filter((o) => !desiredKeys.has(o.key) && !!o.undo);
   return { toApply, toRevoke, inSync };
 }
@@ -97,6 +102,9 @@ interface ApiScopeRegistryDoc {
 const snapshotId = (tenantId: string) => `policy-code-state:${tenantId}`;
 const registryId = (tenantId: string) => `api-scope-registry:${tenantId}`;
 
+/** The stored set cannot be applied; the route answers 422 with the message. */
+export class PolicySetRefusedError extends Error {}
+
 export interface ReconcileOptions {
   apply: boolean;
   tenantId: string;
@@ -110,6 +118,13 @@ export async function reconcilePolicyCode(
 ): Promise<PolicyReconcileReceipt> {
   const at = new Date().toISOString();
   const mode: PolicyReconcileReceipt['mode'] = opts.apply ? 'apply' : 'dry-run';
+
+  // A row filter that cannot be compiled stops the whole run: leaving its rule out
+  // would revoke a policy that is in place, or grant without the filter.
+  for (const s of set.statements) {
+    const problem = statementFilterProblem(s);
+    if (problem) throw new PolicySetRefusedError(`Statement "${s.id}": ${problem} Nothing was changed; the rules already in place stay.`);
+  }
 
   // Backend-resolution options for the one-pass compile, from the SHARED
   // reader every compile call site now uses — never a hand-copied literal.
@@ -235,12 +250,14 @@ async function reconcileBackend(
 
   // Apply the delta with real backend calls.
   const run = backendRunner(artifact.backend);
+  const failed = new Set<string>();
   for (const op of diff.toApply) {
     try {
       await run.apply(op, opts);
       base.applied++;
     } catch (e: any) {
       base.errors++;
+      failed.add(op.key);
       base.detail.push(`apply ${op.key} failed: ${String(e?.message || e).slice(0, 160)}`);
     }
   }
@@ -254,7 +271,9 @@ async function reconcileBackend(
     }
   }
   base.status = base.errors ? 'partial' : base.applied || base.revoked ? 'applied' : 'converged';
-  return { receipt: base, nowApplied: artifact.ops };
+  // What failed keeps its earlier SQL on record, so the next run tries it again.
+  const earlier = new Map(priorOps.map((o) => [o.key, o]));
+  return { receipt: base, nowApplied: artifact.ops.map((o) => (failed.has(o.key) && earlier.get(o.key)) || o) };
 }
 
 // ── api-scope registry (whole-doc replace) ────────────────────────────────────
@@ -515,7 +534,6 @@ async function readLiveKeys(artifact: CompiledArtifact, priorOps: CompiledOp[], 
         for (const op of rlsOps) {
           const m = /^synapse:rls:(.+):(.+)$/.exec(op.key);
           if (!m) continue;
-          // policy name = pol_pc_<safe(stmt)>_<safe(table)>; recompute from op.
           const name = synapseRlsPolicyName(op);
           if (name && liveNames.has(name)) keys.add(op.key);
         }
@@ -536,10 +554,8 @@ function synapseRlsPolicyName(op: CompiledOp): string | null {
   // key: synapse:rls:<schema.table>:<stmtId>
   const m = /^synapse:rls:([^:]+):(.+)$/.exec(op.key);
   if (!m) return null;
-  const table = m[1].split('.').pop() || m[1];
-  const stmt = m[2];
-  const safe = (s: string) => (String(s || '').replace(/[^A-Za-z0-9_]/g, '_').slice(0, 80)) || 'x';
-  return `pol_pc_${safe(stmt)}_${safe(table)}`;
+  const { schema, table } = splitSchemaTable(m[1]);
+  return rowPolicyNames('pc', schema, table, [m[2]]).polName;
 }
 
 // ── Backend apply/revoke runners (real calls, lazy Azure imports) ─────────────

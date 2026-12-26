@@ -10,6 +10,7 @@
 
 import { NextResponse } from 'next/server';
 import { withWorkspaceOwner } from '@/lib/api/route-toolkit';
+import { withTable } from '@/lib/api/power-platform-access';
 import { duckdbQueryJson, isDuckDbConfigured, buildLakeScanSql } from '@/lib/azure/duckdb-client';
 import { admitStorageRead } from '@/app/api/lakehouse/_lib/storage-read';
 import { getTableSchema, dataverseConfigGate } from '@/lib/azure/powerplatform-client';
@@ -53,7 +54,7 @@ export const GET = withWorkspaceOwner('activation-sync', { allowReadRoles: true 
       out.targetMissing = gate.missing;
     } else {
       try {
-        const attrs = await getTableSchema(envId, logicalName);
+        const attrs = await withTable(session, envId, logicalName, () => getTableSchema(envId, logicalName));
         out.targetFields = attrs
           .filter((a) => a.AttributeType && a.AttributeType !== 'Virtual')
           .map((a) => ({

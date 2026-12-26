@@ -29,6 +29,12 @@ describe('reconcile diffOps (pure) — drift self-heal', () => {
     expect(d.toRevoke.map((o) => o.key).sort()).toEqual(['k:b', 'k:c']);
   });
 
+  it('applies an op again when its SQL is not the SQL of the last run', () => {
+    // Breaking input: a comparison by key only.
+    const d = diffOps([a, b], new Set(['k:a', 'k:b']), [{ ...a, statement: 'OLD' }, b]);
+    expect({ apply: d.toApply, same: d.inSync, revoke: d.toRevoke }).toEqual({ apply: [a], same: [b], revoke: [] });
+  });
+
   it('a fully-converged set has no delta', () => {
     const d = diffOps([a, b], new Set(['k:a', 'k:b']), [a, b]);
     expect(d.toApply).toHaveLength(0);

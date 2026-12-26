@@ -258,16 +258,19 @@ export async function loadModelContext(id: string, workspaceId: string | null, t
       notice: 'Select a Power BI workspace to load live tables, or use a Loom-native semantic model (no Power BI required).' };
   }
   try {
+    const problems = new Set<string>();
+    const orElse = <T,>(empty: T) => (e: any): T => { problems.add(e?.message || String(e)); return empty; };
     const [dataset, tables, rels] = await Promise.all([
-      getDataset(workspaceId, id).catch(() => null),
-      listDatasetTables(workspaceId, id).catch(() => [] as PbiTable[]),
-      listDatasetRelationships(workspaceId, id).catch(() => [] as PbiRelationship[]),
+      getDataset(workspaceId, id).catch(orElse(null)),
+      listDatasetTables(workspaceId, id).catch(orElse([] as PbiTable[])),
+      listDatasetRelationships(workspaceId, id).catch(orElse([] as PbiRelationship[])),
     ]);
     return {
       modelName: dataset?.name || id,
       tables: pbiTablesToModel(tables),
       baseRels: pbiRelToCanvas(rels),
       liveDataset: true,
+      ...(problems.size ? { notice: `Loom could not read all of this model from Power BI: ${[...problems].join(' ')}` } : {}),
     };
   } catch (e: any) {
     const msg = e instanceof PowerBiError ? `Power BI ${e.status}: ${e.message}` : (e?.message || String(e));

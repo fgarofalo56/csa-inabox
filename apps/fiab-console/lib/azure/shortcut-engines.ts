@@ -22,7 +22,6 @@ import { listPaths, containerExistsOn } from './adls-client';
 import { getDfsSuffix } from './cloud-endpoints';
 import { serverlessTarget, executeQuery } from './synapse-sql-client';
 import {
-  listWarehouses,
   executeStatement,
   databricksConfigGate,
   writeUcVolumesFile,
@@ -33,6 +32,8 @@ import { keyVaultConfigGate } from './shortcut-credentials';
 // `shortcut-credential` purpose policy and the ownership check before any vault
 // call (`scripts/ci/check-shortcut-secret-resolver.mjs` enforces the import).
 import { resolveShortcutSecret, type ShortcutSecretOwner } from './shortcut-secret-resolver';
+import { NoUsableWarehouseError, usableWarehouseId } from '@/lib/api/databricks-access';
+import type { SessionPayload } from '@/lib/auth/session';
 import { networkFailureReason } from './shortcut-error-hygiene';
 // The UC storage-credential + external-location calls come from the AUDITED
 // facade, NOT from shortcut-credentials directly: that module's private
@@ -561,12 +562,22 @@ const FORMAT_SQL: Record<string, string> = {
   json: 'JSON',
 };
 
+/** The SQL warehouse that `session` may run on, null when there is none, or a gate when none is open to them. */
+const warehouseOrGate = (session: SessionPayload): Promise<string | null | EngineGate> =>
+  usableWarehouseId(session).catch((e) => {
+    if (e instanceof NoUsableWarehouseError) return { gated: true, code: e.code, hint: e.message };
+    throw e;
+  });
+const isEngineGate = (w: string | null | EngineGate): w is EngineGate => !!w && typeof w === 'object';
+
 /**
  * Register a Tables shortcut as a real external table on the chosen engine.
  * Returns { engine, engineObject } on success, or an EngineGate when no Tables
  * engine is configured. Throws the raw engine error on a real SQL/DDL failure.
  */
 export async function createTablesShortcut(args: {
+  /** Who creates it: the DDL runs on a SQL warehouse they may use. */
+  session: SessionPayload;
   lakehouseId: string;
   name: string;
   abfssUri: string;
@@ -647,6 +658,17 @@ export async function createTablesShortcut(args: {
     }
     const ds = args.external.deltaSharing;
     const lhId = args.external.lakehouseId || args.lakehouseId;
+    const wh = await warehouseOrGate(args.session);
+    if (isEngineGate(wh)) return wh;
+    if (!wh) {
+      return {
+        gated: true,
+        code: 'no_warehouse',
+        hint:
+          'Databricks is configured but the workspace has no SQL Warehouse to run the Delta Sharing ' +
+          'table DDL. Create a SQL Warehouse (Compute → SQL Warehouses) and retry.',
+      };
+    }
     const credPath = deltaSharingCredPath(lhId, args.name);
     try {
       await writeUcVolumesFile(credPath, JSON.stringify(ds.profile));
@@ -663,24 +685,13 @@ export async function createTablesShortcut(args: {
       };
     }
     const obj = ucObject(lhId, args.name);
-    const warehouses = await listWarehouses();
-    const wh = warehouses.find((w) => w.state === 'RUNNING') || warehouses[0];
-    if (!wh) {
-      return {
-        gated: true,
-        code: 'no_warehouse',
-        hint:
-          'Databricks is configured but the workspace has no SQL Warehouse to run the Delta Sharing ' +
-          'table DDL. Create a SQL Warehouse (Compute → SQL Warehouses) and retry.',
-      };
-    }
     const [cat, sch, tbl] = obj.split('.');
     // Databricks SQL literal: backslash-escaped (Spark SQL rule), not doubled.
     const loc = escapeSparkSqlLiteral(`${credPath}#${ds.share}.${ds.schema}.${ds.table}`);
     const ddl =
       `CREATE SCHEMA IF NOT EXISTS ${cat}.${sch};\n` +
       `CREATE TABLE IF NOT EXISTS ${cat}.${sch}.${tbl} USING deltaSharing LOCATION '${loc}';`;
-    await executeStatement(wh.id, ddl);
+    await executeStatement(wh, ddl);
     return { engine: 'databricks', engineObject: obj };
   }
 
@@ -785,8 +796,8 @@ export async function createTablesShortcut(args: {
 
   // Databricks Unity Catalog — needs a running SQL Warehouse to run the DDL.
   const obj = ucObject(args.lakehouseId, args.name);
-  const warehouses = await listWarehouses();
-  const wh = warehouses.find((w) => w.state === 'RUNNING') || warehouses[0];
+  const wh = await warehouseOrGate(args.session);
+  if (isEngineGate(wh)) return wh;
   if (!wh) {
     return {
       gated: true,
@@ -805,7 +816,7 @@ export async function createTablesShortcut(args: {
     `CREATE SCHEMA IF NOT EXISTS ${cat}.${sch};\n` +
     `CREATE TABLE IF NOT EXISTS ${cat}.${sch}.${tbl} ` +
     `USING ${fmt} LOCATION '${location}';`;
-  await executeStatement(wh.id, ddl);
+  await executeStatement(wh, ddl);
   return { engine, engineObject: obj };
 }
 
@@ -820,6 +831,8 @@ export async function createTablesShortcut(args: {
  * across four routes, and a sixth added later inherits the guard for free.
  */
 export async function dropShortcutObject(args: {
+  /** Who drops it: the DDL runs on a SQL warehouse they may use. */
+  session: SessionPayload;
   engine?: ShortcutEngine;
   engineObject?: string;
   /**
@@ -845,9 +858,8 @@ export async function dropShortcutObject(args: {
     return;
   }
   if (args.engine === 'databricks') {
-    const warehouses = await listWarehouses();
-    const wh = warehouses.find((w) => w.state === 'RUNNING') || warehouses[0];
-    if (wh) await executeStatement(wh.id, `DROP TABLE IF EXISTS ${args.engineObject};`);
+    const wh = await usableWarehouseId(args.session);
+    if (wh) await executeStatement(wh, `DROP TABLE IF EXISTS ${args.engineObject};`);
   }
 }
 
@@ -864,6 +876,7 @@ export async function dropShortcutObject(args: {
 export async function testEngineObject(
   engine: ShortcutEngine,
   engineObject: string,
+  session: SessionPayload,
   scope?: EngineObjectScope,
 ): Promise<void> {
   assertMintedEngineObject(engineObject, engine, scope);
@@ -872,10 +885,9 @@ export async function testEngineObject(
     return;
   }
   if (engine === 'databricks') {
-    const warehouses = await listWarehouses();
-    const wh = warehouses.find((w) => w.state === 'RUNNING') || warehouses[0];
+    const wh = await usableWarehouseId(session);
     if (!wh) throw Object.assign(new Error('No SQL Warehouse available to test the engine object'), { code: 'no_warehouse' });
-    await executeStatement(wh.id, `SELECT * FROM ${engineObject} LIMIT 1;`);
+    await executeStatement(wh, `SELECT * FROM ${engineObject} LIMIT 1;`);
     return;
   }
   throw Object.assign(new Error(`Cannot test engine object on engine '${engine}'`), { code: 'no_engine' });

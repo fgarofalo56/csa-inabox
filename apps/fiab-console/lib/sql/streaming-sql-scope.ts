@@ -107,7 +107,7 @@ const FUNCTIONS = new Set((
   + 'repeat replace reverse right rpad rtrim sha1 sha224 sha256 sha384 sha512 split_part starts_with strpos substr substring to_char '
   + 'to_hex to_number translate trim upper '
   // Dates and times.
-  + 'date_part date_trunc extract make_date make_time make_timestamp now proctime to_date to_timestamp '
+  + 'date_bin date_part date_trunc extract make_date make_time make_timestamp now proctime to_date to_timestamp '
   // JSON and arrays.
   + 'array_append array_cat array_contains array_distinct array_join array_length array_max array_min array_position array_prepend '
   + 'array_remove array_sort array_sum array_to_string cardinality generate_series json_array_length json_build_array json_build_object '
@@ -126,7 +126,7 @@ function checkCall(tokens: Token[], i: number): void {
 
 /** Functions in the place of a table. The first argument of a window function is a table. */
 const WINDOW_FUNCTIONS = new Set(['tumble', 'hop']);
-const TABLE_FUNCTIONS = new Set(['generate_series', 'unnest']);
+const TABLE_FUNCTIONS = new Set(['generate_series', 'jsonb_array_elements', 'unnest']);
 /** `f(a FROM b)`: here FROM names a value. */
 const FROM_ARGUMENT = new Set(['extract', 'trim', 'substring', 'overlay']);
 /** Reserved words after which a comma no longer separates tables. */

@@ -19,6 +19,9 @@ import {
 import { wrapDaxWithFilters, type ReportFilterInput } from '@/lib/azure/wells-to-sql';
 import { type ResolvedReportModel } from '@/lib/azure/report-model-resolver';
 import { type UserExecutionContext } from './loom-native';
+import { daxIsWritten } from '@/lib/azure/aas-dax';
+import { denyOwnDax } from '@/lib/api/own-dax';
+import type { SessionPayload } from '@/lib/auth/session';
 
 /**
  * Run the Azure Analysis Services XMLA path.
@@ -28,14 +31,22 @@ import { type UserExecutionContext } from './loom-native';
  * user-pool-registry), the DAX query runs under the USER's own Azure identity —
  * XMLA accepts an AAD user bearer token; the user must have at least Read on the
  * AAS tabular model. Absent (the default) ⇒ the service identity, unchanged.
+ *
+ * DAX that the request brings, and not only fields, needs the Scale role with
+ * the service identity (`lib/api/own-dax.ts`).
  */
 export async function executeAasQueryPath(
+  session: SessionPayload,
   resolved: Extract<ResolvedReportModel, { backend: 'aas' }>,
   rawQuery: string,
   visual: (DaxVisual & Record<string, unknown>) | undefined,
   filters: ReportFilterInput[] | undefined,
   user?: UserExecutionContext,
 ): Promise<NextResponse> {
+  if (!user && (rawQuery || daxIsWritten(visual))) {
+    const refused = await denyOwnDax(session);
+    if (refused) return refused;
+  }
   let daxQuery = rawQuery;
   if (!daxQuery && visual) {
     daxQuery = buildDaxFromVisual(visual) ?? '';

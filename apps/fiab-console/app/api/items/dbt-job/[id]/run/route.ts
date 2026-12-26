@@ -14,27 +14,44 @@
  *   C. Legacy BYO-repo (state.repoUrl, no state.project) — the original
  *      git_source dbt_task path, preserved for back-compat.
  *
+ * Runs what is saved on the item. A project is SQL its author wrote and runs as
+ * the Console's identity, so the caller needs edit access to the item and the
+ * Scale role, as does the person who last saved it; the target follows
+ * `admitDbtWork`, and hosts come from the deployment. A repository brings its own
+ * profile, so path C needs a tenant admin. The commands are checked against `dbt-commands.ts`.
+ *
  * Persists the resolved Databricks job id back into state.databricksJobId so
  * subsequent Databricks runs reuse the same job container.
  */
 
 import { isEstatePausedError } from '@/lib/estate/estate-wake-guard';
-import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { NextResponse } from 'next/server';
+import { admitDbtWork, dbtSources } from '@/lib/api/dbt-access';
+import { denyProjectSaver } from '@/lib/api/project-saver';
+import { requireTenantAdmin } from '@/lib/auth/feature-gate';
+import { withWorkspaceOwner } from '@/lib/api/route-toolkit';
 import {
   createJob, runJob, updateJob, type JobSpec,
 } from '@/lib/azure/databricks-client';
 import {
   ownDbtJobId, pushProjectToDatabricks, runDbtOnDatabricks, runDbtOnRunner, dbtRunnerConfigGate,
 } from '@/lib/dbt/dbt-runner';
+import { dbtCommandProblem } from '@/lib/dbt/dbt-commands';
 import { generateProject, defaultDbtCommands, findDanglingRefs } from '@/lib/dbt/dbt-codegen';
 import { type DbtProjectGraph, validateDbtProjectGraph } from '@/lib/dbt/dbt-project-model';
-import { jerr, loadOwnedItem, updateOwnedItem } from '../../../_lib/item-crud';
+import { updateItemState } from '@/lib/azure/item-state-update';
+import { jerr } from '../../../_lib/item-crud';
+import { resolveAuthorizedClusterId } from '../../../databricks-notebook/_lib/notebook-exec-scope';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const ITEM_TYPE = 'dbt-job';
+
+const REPO_ADMIN_ONLY = {
+  reason: 'A project in a Git repository brings its own connection profile, so Loom cannot check where it runs. Only a tenant admin can run one.',
+  remediation: 'Build the project in the visual builder, or ask a tenant admin to run it.',
+};
 
 interface DbtState {
   // Visual builder graph (new model).
@@ -56,8 +73,7 @@ function legacyCommands(spec: DbtState): string[] {
   return ['dbt deps', `dbt run --target ${spec.target || 'prod'}${sel}`];
 }
 
-function buildLegacyJobSpec(itemId: string, spec: DbtState): JobSpec {
-  if (!spec.clusterId) throw new Error('spec.clusterId is required (existing Databricks cluster)');
+function buildLegacyJobSpec(itemId: string, spec: DbtState, clusterId: string, commands: string[]): JobSpec {
   return {
     name: `loom-dbt-${itemId}`,
     git_source: {
@@ -68,23 +84,26 @@ function buildLegacyJobSpec(itemId: string, spec: DbtState): JobSpec {
     tasks: [
       {
         task_key: 'dbt',
-        existing_cluster_id: spec.clusterId,
-        dbt_task: { commands: legacyCommands(spec), source: 'GIT' },
+        existing_cluster_id: clusterId,
+        dbt_task: { commands, source: 'GIT' },
       },
     ],
     max_concurrent_runs: 1,
   };
 }
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return jerr('unauthenticated', 401);
-  const override = await req.json().catch(() => ({}));
+/** Databricks runs the project as the service identity that owns the job, on an all-purpose cluster. */
+async function runCluster(spec: DbtState): Promise<{ id: string } | { refused: NextResponse }> {
+  if (!spec.clusterId) return { refused: jerr('Select a Databricks cluster to run the project against.', 400) };
+  const cluster = await resolveAuthorizedClusterId(spec.clusterId);
+  return cluster.ok ? { id: cluster.clusterId } : { refused: jerr(cluster.error, cluster.status) };
+}
+
+export const POST = withWorkspaceOwner(ITEM_TYPE, async (_req, { session, item }) => {
   try {
-    const { id } = await ctx.params;
-    const item = await loadOwnedItem(id, ITEM_TYPE, session.claims.oid);
-    if (!item) return jerr('not found', 404);
-    const spec: DbtState = { ...((item.state as any) || {}), ...override };
+    const id = item.id;
+    // What runs is what is saved on the item.
+    const spec = (item.state ?? {}) as DbtState;
 
     // ── A/B: visual-builder project present ───────────────────────────────
     // Validate the graph BEFORE codegen. A malformed graph (missing sources[], a
@@ -113,38 +132,38 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
           400,
         );
       }
-      const files = generateProject(spec.project);
       const commands = (spec.commands && spec.commands.length)
         ? spec.commands
         : defaultDbtCommands(spec.models);
+      const problem = commands.map(dbtCommandProblem).find(Boolean);
+      if (problem) return jerr(problem, 400);
       const adapter = spec.project.target.adapter;
+      const read = dbtSources(spec.project.sources);
+      if (read.problem !== undefined) return jerr(read.problem, 400);
+      const { sources } = read;
+      const at = await admitDbtWork(session, item, {
+        engine: adapter,
+        projectName: spec.project.projectName,
+        profileName: spec.project.profileName,
+        target: spec.project.target,
+        sources,
+        models: spec.project.models.map((m) => m.name),
+      });
+      if (at.denied) return at.denied;
+      const files = generateProject({ ...spec.project, sources, target: { adapter, ...at.target } });
 
       if (adapter === 'databricks') {
-        if (!spec.clusterId) {
-          return jerr('Select a Databricks cluster to run the project against.', 400);
-        }
-        // Bake the real workspace host into the generated profiles.yml so it is a
-        // static literal on the pushed project (the dbt task authenticates with
-        // the Databricks-injected DBT_ACCESS_TOKEN; only host/http_path are
-        // baked). Default the host from the console's LOOM_DATABRICKS_HOSTNAME
-        // when the builder left it blank.
-        const hostFqdn = (spec.project.target.databricksHost
-          || process.env.LOOM_DATABRICKS_HOSTNAME || '')
-          .replace(/^https?:\/\//, '').replace(/\/$/, '');
-        const dbxProject: DbtProjectGraph = {
-          ...spec.project,
-          target: { ...spec.project.target, databricksHost: hostFqdn || undefined },
-        };
-        const dbxFiles = generateProject(dbxProject);
-        const { projectDir, written } = await pushProjectToDatabricks(id, dbxFiles);
+        const cluster = await runCluster(spec);
+        if ('refused' in cluster) return cluster.refused;
+        const unprepared = await at.prepare();
+        if (unprepared) return unprepared;
+        const { projectDir, written } = await pushProjectToDatabricks(id, files);
         const { jobId, runId } = await runDbtOnDatabricks({
-          itemId: id, projectDir, clusterId: spec.clusterId, commands,
+          itemId: id, projectDir, clusterId: cluster.id, commands,
           existingJobId: spec.databricksJobId,
         });
         if (jobId !== spec.databricksJobId) {
-          await updateOwnedItem(id, ITEM_TYPE, session.claims.oid, {
-            state: { ...spec, databricksJobId: jobId },
-          });
+          await updateItemState(item, (state) => ({ ...state, databricksJobId: jobId }));
         }
         return NextResponse.json({
           ok: true, backend: 'databricks', databricksJobId: jobId, run_id: runId,
@@ -166,10 +185,10 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       const result = await runDbtOnRunner({
         files, commands, adapter,
         env: {
-          DBT_SYNAPSE_SERVER: spec.project.target.synapseServer || '',
-          DBT_SYNAPSE_DATABASE: spec.project.target.database || '',
-          DBT_FABRIC_ENDPOINT: spec.project.target.fabricEndpoint || '',
-          DBT_FABRIC_DATABASE: spec.project.target.database || '',
+          DBT_SYNAPSE_SERVER: at.target.synapseServer || '',
+          DBT_SYNAPSE_DATABASE: at.target.database || '',
+          DBT_FABRIC_ENDPOINT: at.target.fabricEndpoint || '',
+          DBT_FABRIC_DATABASE: at.target.database || '',
         },
       });
       return NextResponse.json({
@@ -182,13 +201,26 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     if (!spec.repoUrl) {
       return jerr('Build a model graph in the visual builder, or set a git repo URL for the BYO-repo path.', 400);
     }
-    const jobSpec = buildLegacyJobSpec(id, spec);
+    const commands = legacyCommands(spec);
+    const problem = commands.map(dbtCommandProblem).find(Boolean);
+    if (problem) return jerr(problem, 400);
+    const denied = requireTenantAdmin(session, REPO_ADMIN_ONLY);
+    if (denied) return denied;
+    const unconfirmed = await denyProjectSaver(session, item, async (saver) => {
+      const notAdmin = requireTenantAdmin(saver, REPO_ADMIN_ONLY);
+      return notAdmin;
+    });
+    if (unconfirmed) return unconfirmed;
+    const cluster = await runCluster(spec);
+    if ('refused' in cluster) return cluster.refused;
+    const jobSpec = buildLegacyJobSpec(id, spec, cluster.id, commands);
     let jobId = await ownDbtJobId(id, spec.databricksJobId);
     if (jobId) {
       await updateJob(jobId, jobSpec);
     } else {
       jobId = (await createJob(jobSpec)).job_id;
-      await updateOwnedItem(id, ITEM_TYPE, session.claims.oid, { state: { ...spec, databricksJobId: jobId } });
+      const created = jobId;
+      await updateItemState(item, (state) => ({ ...state, databricksJobId: created }));
     }
     const run = await runJob(jobId);
     return NextResponse.json({ ok: true, backend: 'databricks', databricksJobId: jobId, ...run });
@@ -196,4 +228,4 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     if (isEstatePausedError(e)) return jerr(e.message, 409);
     return jerr(e?.message || String(e), 502);
   }
-}
+});

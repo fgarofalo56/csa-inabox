@@ -170,7 +170,7 @@ describe('DELETE — drops the engine object, never the source bytes', () => {
     // The scope is part of the call shape, not decoration: the route passes the
     // item id so the drop is attributable to THIS shortcut. Asserting it here is
     // what keeps a future caller from dropping an engine object it cannot name.
-    expect(dropShortcutObject).toHaveBeenCalledWith({ engine: 'synapse', engineObject: 'loom_lakehouse.shortcuts.sc_x', scope: { itemId: id } });
+    expect(dropShortcutObject).toHaveBeenCalledWith({ session: expect.anything(), engine: 'synapse', engineObject: 'loom_lakehouse.shortcuts.sc_x', scope: { itemId: id } });
     expect(store.has(id)).toBe(false);
   });
 });

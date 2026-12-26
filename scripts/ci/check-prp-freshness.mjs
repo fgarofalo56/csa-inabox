@@ -165,7 +165,8 @@ export const FACTS = [
     id: 'route-toolkit-gap',
     where: 'PRP.md ground-truth #4 / ws-ratchets.md §0',
     statement: 'hand-rolled session routes not on the route-toolkit',
-    stated: 766, // re-baselined 2026-12-23 (was 859): the Databricks, Stream Analytics and business event routes moved to the toolkit.
+    stated: 680, // re-baselined 2026-12-25 (was 766): the machine learning, Power Platform, Fabric and feature table routes moved to the toolkit.
+                  // Earlier: re-baselined 2026-12-23 (was 859): the Databricks, Stream Analytics and business event routes moved to the toolkit.
                   // Earlier: re-baselined 2026-12-23 (was 966): the messaging, gateway and Synapse routes moved to the toolkit.
                   // Earlier: re-baselined 2026-12-12 (was 1076): ratchet shrank as routes moved to the toolkit, #5614.
                   // Earlier: re-baselined 2026-08-30 (was 1197 at the loom-apex Phase-E

@@ -9,8 +9,8 @@
  * /api/powerbi/workspaces).
  */
 
+import { refusedOwnAccount } from '@/lib/auth/own-account';
 import { NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import {
   listFabricCapacities,
   FabricError,
@@ -18,15 +18,12 @@ import {
   fabricCapacityBackendEnabled,
   FABRIC_CAPACITY_OPT_IN_NOTE,
 } from '@/lib/azure/fabric-client';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET() {
-  const session = getSession();
-  if (!session) {
-    return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  }
+export const GET = withSession(async () => {
   // Azure-native DEFAULT (no-fabric-dependency.md): never call Fabric unless the
   // capacity backend is explicitly opted in. The workspace-create Capacity step
   // is optional, so an empty list keeps the Azure-native path silent.
@@ -43,9 +40,9 @@ export async function GET() {
         ok: false,
         error: e?.message || String(e),
         endpoint: e?.endpoint,
-        hint: fabricHint(status),
+        hint: refusedOwnAccount(e) ? undefined : fabricHint(status),
       },
       { status },
     );
   }
-}
+});

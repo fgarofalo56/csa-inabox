@@ -277,13 +277,9 @@ export function judgeStampReadBack(after: Pick<Warehouse, 'tags'> | null, itemId
  * Add `loom_item_id = itemId` to a warehouse the CALLER has already judged
  * untagged, then re-read it and report what is actually there.
  *
- * RESIDUAL, stated rather than implied away: the Databricks edit endpoint has no
- * compare-and-swap, so two linkers that both read the warehouse untagged can both
- * write. The read-back makes the LOSER of that race see the other owner and
- * report `linked_elsewhere`; it cannot stop a second writer that lands after the
- * first one's read-back. Both writers are tenant admins (adopt) or writers of
- * the item the receipt names (self-heal), so the window is between authorized
- * callers, not an escalation path.
+ * Databricks has no conditional edit, so two callers can both write. The read-back
+ * makes the first one see the other owner and report `linked_elsewhere`. Both are
+ * tenant admins, or editors of the item that the record names.
  */
 export async function stampWarehouseOwner(wh: Warehouse, itemId: string): Promise<StampOutcome> {
   const kept = (wh.tags?.custom_tags || []).filter((t) => !isOwnerTagKey(t?.key));

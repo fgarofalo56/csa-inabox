@@ -33,6 +33,8 @@
 
 import { armCountedFetch } from '@/lib/azure/arm-counted-fetch';
 import { fabricPathProblem } from '@/lib/azure/fabric-path';
+import { sharedModelProblem, sharedModelReadProblem } from '@/lib/auth/own-account';
+import { analysisServicesToken, fabricToken as serviceFabricToken, powerBiToken, type ModelUse } from '@/lib/auth/service-token';
 import { ChainedTokenCredential, DefaultAzureCredential, ManagedIdentityCredential } from '@azure/identity';
 import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
 import { buildModelBimTmsl, type TmslRelationship, AasError, aasDefaultDatabase } from './aas-tmsl';
@@ -73,6 +75,9 @@ const uamiClientId = process.env.LOOM_UAMI_CLIENT_ID || process.env.AZURE_CLIENT
 const credential = uamiClientId
   ? new ChainedTokenCredential(new AcaManagedIdentityCredential(), new ManagedIdentityCredential({ clientId: uamiClientId }), new DefaultAzureCredential())
   : new DefaultAzureCredential();
+
+/** Builds the errors of `lib/auth/service-token` for this client. */
+const tokenError = (message: string, status: number, body?: unknown) => new AasError(message, status, body);
 
 /** Azure Analysis Services (XMLA) write availability — azure-native, no Fabric. */
 export function aasConfig(): { available: boolean; endpoint?: string } {
@@ -126,11 +131,11 @@ export async function executeAasXmla(tmslJson: string, database: string): Promis
   if (!AAS_XMLA_ENDPOINT) {
     return { ok: false, error: 'LOOM_AAS_XMLA_ENDPOINT is not set — XMLA write is not configured.' };
   }
+  const problem = sharedModelProblem();
+  if (problem) return { ok: false, error: problem };
   let token: string;
   try {
-    const t = await credential.getToken(AAS_SCOPE);
-    if (!t?.token) return { ok: false, error: `Failed to acquire AAD token for ${AAS_SCOPE}.` };
-    token = t.token;
+    token = await analysisServicesToken(AAS_SCOPE, 'write');
   } catch (e: any) {
     return { ok: false, error: `Token acquisition failed: ${e?.message || String(e)}` };
   }
@@ -179,9 +184,7 @@ export async function updateFabricSemanticModelTmsl(
   if (problem) return { ok: false, error: problem };
   let token: string;
   try {
-    const t = await credential.getToken(FABRIC_SCOPE);
-    if (!t?.token) return { ok: false, error: `Failed to acquire AAD token for ${FABRIC_SCOPE}.` };
-    token = t.token;
+    token = await fabricToken();
   } catch (e: any) {
     return { ok: false, error: `Token acquisition failed: ${e?.message || String(e)}` };
   }
@@ -330,7 +333,7 @@ export async function updateFabricSemanticModelTmsl(
  *   - TMSL Partitions object: learn.microsoft.com/analysis-services/tmsl/partitions-object-tmsl
  */
 
-import { detectLoomCloud, aasScope, aasModelUrl, pbiRestScope, getPbiGovHost, armBase, armScope, isGovCloud, aasConnectionUri } from './cloud-endpoints';
+import { detectLoomCloud, aasScope, aasModelUrl, pbiRestScope, getPbiGovHost, armBase, armScope, isGovCloud, aasConnectionUri, requireAasHost } from './cloud-endpoints';
 import { sanitizeAasName, skuTier } from './aas-naming';
 
 // Re-export the pure naming helpers (defined in aas-naming.ts so they stay
@@ -500,10 +503,8 @@ function modelBase(): string {
   return `https://${host}/servers/${encodeURIComponent(server)}/models/${encodeURIComponent(model)}`;
 }
 
-async function authHeader(): Promise<string> {
-  const tok = await credential.getToken(AAS_SCOPE);
-  if (!tok?.token) throw new Error('Failed to acquire Azure Analysis Services token');
-  return `Bearer ${tok.token}`;
+async function authHeader(use: ModelUse): Promise<string> {
+  return `Bearer ${await analysisServicesToken(AAS_SCOPE, use, { error: tokenError })}`;
 }
 
 /** A single AAS refresh object to refresh (table, optionally a partition). */
@@ -538,6 +539,8 @@ export async function postAasRefresh(
   objects?: AasRefreshObject[],
   opts?: AasRefreshOptions,
 ): Promise<AasRefreshHandle> {
+  const problem = sharedModelProblem();
+  if (problem) throw new AasError(problem, 403);
   const body: Record<string, unknown> = {
     Type: opts?.type || 'full',
     CommitMode: opts?.commitMode || 'transactional',
@@ -549,7 +552,7 @@ export async function postAasRefresh(
   }
   const r = await armCountedFetch(`${modelBase()}/refreshes`, {
     method: 'POST',
-    headers: { authorization: await authHeader(), 'content-type': 'application/json' },
+    headers: { authorization: await authHeader('write'), 'content-type': 'application/json' },
     body: JSON.stringify(body),
   });
   if (!r.ok && r.status !== 202) {
@@ -579,7 +582,7 @@ export interface AasRefreshStatus {
 /** GET the status of a previously-queued refresh. */
 export async function getAasRefreshStatus(refreshId: string): Promise<AasRefreshStatus> {
   const r = await armCountedFetch(`${modelBase()}/refreshes/${encodeURIComponent(refreshId)}`, {
-    headers: { authorization: await authHeader() },
+    headers: { authorization: await authHeader('deployment model') },
   });
   if (!r.ok) {
     throw new Error(`getAasRefreshStatus failed ${r.status}: ${await r.text()}`);
@@ -738,18 +741,7 @@ export function buildCompositeTmsl(
   );
 }
 
-async function fabricToken(): Promise<string> {
-  const t = await credential.getToken(FABRIC_SCOPE);
-  if (!t?.token) throw new AasError('Failed to acquire AAD token for Fabric.', 401);
-  return t.token;
-}
-
-async function getAasToken(): Promise<string> {
-  const scope = aasScope();
-  const t = await credential.getToken(scope);
-  if (!t?.token) throw new AasError(`Failed to acquire AAD token for AAS (scope: ${scope})`, 401);
-  return t.token;
-}
+const fabricToken = (): Promise<string> => serviceFabricToken(FABRIC_SCOPE, { error: tokenError });
 
 /**
  * Apply a composite `model.bim` TMSL in-place via the Fabric updateDefinition
@@ -838,8 +830,9 @@ export async function executeAasQuery(
    */
   userToken?: string,
 ): Promise<AasQueryResult> {
-  const token = userToken || (await getAasToken());
   const url = `${aasModelUrl(region, serverName, database)}/query`;
+  const token = userToken
+    || (await analysisServicesToken(aasScope(), { database, server: `${region}/${serverName}` }, { error: tokenError }));
   const res = await armCountedFetch(url, {
     method: 'POST',
     headers: {
@@ -896,26 +889,8 @@ export const SHIM_DISABLED_HINT =
   'This shim achieves 5–30 s via AAS incremental refresh via Power BI Premium XMLA. ' +
   'Set LOOM_DIRECT_LAKE_SHIM_ENABLED=true to activate.';
 
-async function getShimToken(): Promise<string> {
-  // USER-PASSTHROUGH (default): the Direct Lake shim's Power BI Premium XMLA/REST
-  // calls run as the signed-in user's own Power BI identity (Synapse-style), via
-  // the shared OBO service. Background/non-request (no_user_token) → console SP.
-  // consent_required / exchange_failed → honest gate. Kill switch:
-  // LOOM_POWERBI_USER_PASSTHROUGH=false. (The Azure-native AAS server path uses
-  // the asazure audience and is unaffected — it stays on the service identity.)
-  const scope = pbiRestScope();
-  const obo = await import('@/lib/auth/obo');
-  if (obo.userPassthroughEnabled()) {
-    const res = await obo.getUserPbiToken(scope);
-    if (res.ok) return res.token;
-    if (res.error !== 'no_user_token') {
-      throw new AasError(obo.oboRemediation(res.error), res.error === 'consent_required' ? 403 : 401);
-    }
-  }
-  const t = await credential.getToken(scope);
-  if (!t?.token) throw new AasError(`Failed to acquire AAD token for ${scope}`, 401);
-  return t.token;
-}
+/** The Direct Lake shim calls Power BI, so it uses the person's own account (`lib/auth/service-token`). */
+const getShimToken = (): Promise<string> => powerBiToken(pbiRestScope(), { error: tokenError });
 
 interface CallOpts {
   method?: 'GET' | 'POST';
@@ -1107,13 +1082,6 @@ export function aasServerName(serverUri: string): string {
   return parts[parts.length - 1] || serverUri;
 }
 
-async function calcGroupXmlaToken(host: string): Promise<string> {
-  const scope = `https://${host}/.default`;
-  const t = await credential.getToken(scope);
-  if (!t?.token) throw new AasError(`Failed to acquire XMLA token for ${scope}`, 401);
-  return t.token;
-}
-
 /**
  * Build the SOAP/XMLA Execute envelope that runs a TMSL command against an AAS
  * database. The TMSL JSON goes in <Statement> (XML-escaped); the target
@@ -1149,9 +1117,11 @@ export async function executeTmsl(
   database: string,
   tmslJson: string,
 ): Promise<{ ok: true }> {
-  const host = aasXmlaHost(serverUri);
-  const serverName = aasServerName(serverUri);
-  const token = await calcGroupXmlaToken(host);
+  const problem = sharedModelProblem();
+  if (problem) throw new AasError(problem, 403);
+  const host = requireAasHost(aasXmlaHost(serverUri));
+  const serverName = encodeURIComponent(aasServerName(serverUri));
+  const token = await analysisServicesToken(`https://${host}/.default`, 'write', { error: tokenError });
   const url = `https://${host}/servers/${serverName}/`;
   const envelope = buildTmslExecuteEnvelope(tmslJson, database);
   const res = await armCountedFetch(url, {
@@ -1376,27 +1346,6 @@ export function xmlaScope(): string {
     : 'https://analysis.windows.net/powerbi/api/.default';
 }
 
-async function getAggXmlaToken(scope: string): Promise<string> {
-  // USER-PASSTHROUGH (default) for the Power BI XMLA audience (analysis.*/powerbi/api):
-  // aggregation/calc-object writes run as the signed-in user's Power BI identity
-  // (Synapse-style) via the shared OBO service. Only powerbi/api scopes pass
-  // through — a true AAS server (asazure) scope keeps the service identity. A
-  // background/non-request context (no_user_token) falls through to the SP.
-  if (/powerbi\/api/i.test(scope)) {
-    const obo = await import('@/lib/auth/obo');
-    if (obo.userPassthroughEnabled()) {
-      const res = await obo.getUserPbiToken(scope);
-      if (res.ok) return res.token;
-      if (res.error !== 'no_user_token') {
-        throw new AasError(obo.oboRemediation(res.error), res.error === 'consent_required' ? 403 : 401);
-      }
-    }
-  }
-  const t = await credential.getToken(scope);
-  if (!t?.token) throw new AasError(`Failed to acquire AAD token for ${scope}`, 401);
-  return t.token;
-}
-
 /** AS aggregation summarization types (SummarizationType: GroupBy|Sum|Count|Min|Max). */
 export type AggSummarization = 'GroupBy' | 'Sum' | 'Count' | 'Min' | 'Max';
 
@@ -1532,7 +1481,7 @@ export async function executeAggTmsl(catalog: string, tmslJson: string): Promise
   if (!endpoint) {
     throw new AasError('LOOM_POWERBI_XMLA_ENDPOINT is not configured', 503);
   }
-  const token = await getAggXmlaToken(xmlaScope());
+  const token = await powerBiToken(xmlaScope(), { error: tokenError });
   const envelope = buildSoapExecuteEnvelope(catalog, tmslJson);
   const res = await armCountedFetch(endpoint, {
     method: 'POST',
@@ -2226,14 +2175,12 @@ export function parseRowset(xml: string): Record<string, string>[] {
   return rows;
 }
 
-async function colGetToken(scope: string): Promise<string> {
-  const t = await credential.getToken(scope);
-  if (!t?.token) throw new AasError(`Failed to acquire AAD token for ${scope}`, 401);
-  return t.token;
-}
+/** The column editor works on a Power BI model with the person's own account, or on the deployment's Analysis Services model. */
+const colGetToken = (scope: string, use: ModelUse): Promise<string> => (/powerbi\/api/i.test(scope)
+  ? powerBiToken(scope, { error: tokenError }) : analysisServicesToken(scope, use, { error: tokenError }));
 
-async function postXmla(envelope: string, scope: string, xmlaUrl: string): Promise<string> {
-  const token = await colGetToken(scope);
+async function postXmla(envelope: string, scope: string, xmlaUrl: string, use: ModelUse): Promise<string> {
+  const token = await colGetToken(scope, use);
   let res: Response;
   try {
     res = await armCountedFetch(xmlaUrl, {
@@ -2265,10 +2212,12 @@ async function postXmla(envelope: string, scope: string, xmlaUrl: string): Promi
 export async function command(statement: object, database?: string): Promise<{ tmsl: string }> {
   const cfg = aasXmlaConfig();
   if (!cfg) throw new AasError('No XMLA backend configured (set LOOM_AAS_SERVER_URL or LOOM_POWERBI_XMLA_ENDPOINT)', 412);
+  const problem = sharedModelProblem();
+  if (problem) throw new AasError(problem, 403);
   const db = database || cfg.database;
   const tmsl = JSON.stringify(statement);
   const envelope = buildExecuteEnvelope(tmsl, db);
-  const xml = await postXmla(envelope, cfg.scope, cfg.xmlaUrl);
+  const xml = await postXmla(envelope, cfg.scope, cfg.xmlaUrl, 'write');
   parseExecuteResponse(xml);
   return { tmsl };
 }
@@ -2281,8 +2230,10 @@ export async function discover(
   const cfg = aasXmlaConfig();
   if (!cfg) throw new AasError('No XMLA backend configured (set LOOM_AAS_SERVER_URL or LOOM_POWERBI_XMLA_ENDPOINT)', 412);
   const db = database || cfg.database;
+  const problem = db === cfg.database ? null : sharedModelReadProblem(db);
+  if (problem) throw new AasError(problem, 403);
   const envelope = buildDiscoverEnvelope(requestType, restrictions, db);
-  const xml = await postXmla(envelope, cfg.scope, cfg.xmlaUrl);
+  const xml = await postXmla(envelope, cfg.scope, cfg.xmlaUrl, db === cfg.database ? 'deployment model' : { database: db });
   return parseRowset(xml);
 }
 
@@ -2458,12 +2409,6 @@ function dqModelBase(): string {
   return `${dqServerBase()}/models/${encodeURIComponent(process.env.LOOM_AAS_MODEL!)}`;
 }
 
-async function dqGetToken(): Promise<string> {
-  const t = await credential.getToken(aasScope());
-  if (!t?.token) throw new AasError('Failed to acquire AAD token for Azure Analysis Services', 401);
-  return t.token;
-}
-
 function dqEscapeXml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
@@ -2482,8 +2427,10 @@ export async function executeDqCommand(tmsl: object): Promise<void> {
     throw e;
   }
 
+  const problem = sharedModelProblem();
+  if (problem) throw new AasError(problem, 403);
   const model = process.env.LOOM_AAS_MODEL!;
-  const token = await dqGetToken();
+  const token = await analysisServicesToken(aasScope(), 'write', { error: tokenError });
   const stmt = JSON.stringify(tmsl);
 
   const soapBody = [
@@ -2767,12 +2714,11 @@ export async function executeDax(
 ): Promise<AasXmlaTabularResult> {
   const started = Date.now();
   const url = buildTileXmlaUrl(server);
-  const tok = await credential.getToken(aasScope());
-  if (!tok?.token) throw new AasError('Failed to acquire AAS token', 401);
+  const token = await analysisServicesToken(aasScope(), { database: model, server }, { error: tokenError });
   const res = await armCountedFetch(url, {
     method: 'POST',
     headers: {
-      authorization: `Bearer ${tok.token}`,
+      authorization: `Bearer ${token}`,
       'content-type': 'text/xml; charset=utf-8',
       soapaction: '"urn:schemas-microsoft-com:xml-analysis:Execute"',
     },

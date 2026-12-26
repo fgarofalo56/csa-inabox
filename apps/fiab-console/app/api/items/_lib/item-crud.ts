@@ -689,7 +689,8 @@ export async function listOwnedItems(
 export async function listOwnedItemsBounded(
   itemType: string,
   tenantId: string,
-  opts: { workspaceId?: string; session?: SessionPayload; limit?: number; budgetMs?: number } = {},
+  /** `leftOut` collects the items the caller cannot open; only for a caller that may know about them. */
+  opts: { workspaceId?: string; session?: SessionPayload; limit?: number; budgetMs?: number; leftOut?: WorkspaceItem[] } = {},
 ): Promise<{ items: WorkspaceItem[]; truncated: false | 'limit' | 'budget'; scanned: number }> {
   const items = await itemsContainer();
   const limit = Number.isFinite(opts.limit) && (opts.limit as number) > 0 ? Math.floor(opts.limit as number) : undefined;
@@ -747,6 +748,7 @@ export async function listOwnedItemsBounded(
       wsCache.set(it.workspaceId, visible);
     }
     if (visible) owned.push(it);
+    else opts.leftOut?.push(it);
   };
 
   if (limit === undefined && deadline === undefined) {

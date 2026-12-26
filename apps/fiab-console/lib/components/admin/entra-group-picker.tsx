@@ -60,7 +60,7 @@ export function EntraGroupPicker({
 }: {
   label: string;
   value: string;
-  onChange: (id: string) => void;
+  onChange: (id: string, displayName?: string) => void;
   disabled?: boolean;
   hint?: string;
 }) {
@@ -128,7 +128,7 @@ export function EntraGroupPicker({
               key={g.id}
               type="button"
               className={styles.row}
-              onClick={() => { onChange(g.id); setChosenName(g.displayName); setQ(''); setResults([]); }}
+              onClick={() => { onChange(g.id, g.displayName); setChosenName(g.displayName); setQ(''); setResults([]); }}
             >
               <span>{g.displayName}</span>
               {g.mail && <Caption1 className={styles.note}>{g.mail}</Caption1>}

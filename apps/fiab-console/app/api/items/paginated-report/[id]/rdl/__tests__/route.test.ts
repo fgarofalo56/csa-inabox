@@ -19,6 +19,9 @@ vi.mock('@/app/api/items/_lib/item-crud', () => ({
   updateOwnedItem: (...a: any[]) => updateOwnedItemMock(...a),
 }));
 
+const recordReportSave = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock('@/lib/api/project-saver', () => ({ recordReportSave }));
+
 import { GET, PUT } from '../route';
 
 const ctx = (id = 'pr-1') => ({ params: Promise.resolve({ id }) });
@@ -53,6 +56,8 @@ describe('paginated-report rdl route', () => {
     const patch = updateOwnedItemMock.mock.calls[0][3];
     expect(patch.state.rdlXml).toBe(RDL);
     expect(patch.state.keep).toBe(1); // sibling key preserved
+    // Breaking input: a save that leaves no record of who wrote the SQL.
+    expect(recordReportSave).toHaveBeenCalledTimes(1);
   });
 
   it('rejects empty rdl (400)', async () => {

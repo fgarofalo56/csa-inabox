@@ -155,3 +155,25 @@ describe('Data quality — a classified warehouse failure is the HonestGate (#47
     expect(screen.getByText('Check the private endpoint.')).toBeInTheDocument();
   });
 });
+
+describe('Data quality — a new monitor', () => {
+  beforeEach(() => { window.localStorage.clear(); vi.restoreAllMocks(); });
+  afterEach(() => { cleanup(); });
+
+  it('leaves the folder to the server when the field is empty, also after the table changed', async () => {
+    const { calls } = installFetchMock({
+      '/api/dq/rules': () => ({ ok: true, rules: [] }),
+      '/api/dq/monitors': () => ({ ok: true, fullName: 'c.s.t1', constraints: [], monitor: null, refreshes: [] }),
+    });
+    mount();
+    await openMonitorsAndLoad();
+    fireEvent.change(await screen.findByPlaceholderText('main.monitoring'), { target: { value: 'c.out' } });
+    fireEvent.change(screen.getByPlaceholderText('customers'), { target: { value: 't2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create snapshot monitor' }));
+    await waitFor(() => expect(calls.some((c) => c.init?.method === 'POST')).toBe(true));
+    const sent = JSON.parse(String(calls.find((c) => c.init?.method === 'POST')!.init!.body));
+    // Breaking input: send the folder of the table that was loaded before.
+    expect(sent).toMatchObject({ action: 'create-monitor', outputSchema: 'c.out', table: 't2' });
+    expect(sent).not.toHaveProperty('assetsDir');
+  });
+});

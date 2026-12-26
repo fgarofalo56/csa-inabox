@@ -21,20 +21,15 @@
  *
  * No mocks. No `return []`. All calls hit api.fabric.microsoft.com.
  */
+import { ownAccountOnly } from '@/lib/auth/own-account';
+import { fabricToken } from '@/lib/auth/service-token';
 import { fetchWithTimeout } from '@/lib/azure/fetch-with-timeout';
 import { fabricPathProblem } from '@/lib/azure/fabric-path';
-import { ChainedTokenCredential, DefaultAzureCredential, ManagedIdentityCredential } from '@azure/identity';
-import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
 
 const FABRIC_BASE = process.env.LOOM_FABRIC_BASE || 'https://api.fabric.microsoft.com/v1';
 const FABRIC_ADMIN_BASE =
   process.env.LOOM_FABRIC_ADMIN_BASE || 'https://api.fabric.microsoft.com/v1.0/myorg/admin';
 const FABRIC_SCOPE = 'https://api.fabric.microsoft.com/.default';
-
-const uamiClientId = process.env.LOOM_UAMI_CLIENT_ID || process.env.AZURE_CLIENT_ID;
-const credential = uamiClientId
-  ? new ChainedTokenCredential(new AcaManagedIdentityCredential(), new ManagedIdentityCredential({ clientId: uamiClientId }), new DefaultAzureCredential())
-  : new DefaultAzureCredential();
 
 // ============================================================
 // Errors
@@ -66,16 +61,22 @@ export class OneLakeLineageNotSupportedError extends OneLakeError {
 // ============================================================
 // Auth helper
 // ============================================================
-async function token(): Promise<string> {
-  const t = await credential.getToken(FABRIC_SCOPE);
-  if (!t?.token) throw new OneLakeError('Failed to acquire Fabric token', 401);
-  return t.token;
-}
+/** Why the Fabric admin API, which reads every workspace of the tenant, was not called. */
+export const FABRIC_LINEAGE_ADMIN = {
+  reason: 'Lineage and permissions of a Fabric workspace come from the Fabric admin API, so only a tenant admin can read them here.',
+  remediation: 'Ask a tenant admin.',
+};
+
+const token = (): Promise<string> =>
+  fabricToken(FABRIC_SCOPE, { error: (message, status, body) => new OneLakeError(message, status, body) });
 
 async function call<T = any>(base: string, path: string, init?: { method?: string; body?: unknown; query?: Record<string, string> }): Promise<T> {
   // The admin scan calls carry a scan id where the others carry a workspace id.
   const problem = /^\/workspaces\/(getInfo|scan(Status|Result)\/)/.test(path) ? null : fabricPathProblem(path);
   if (problem) throw new OneLakeError(problem, 400);
+  if (base === FABRIC_ADMIN_BASE && ownAccountOnly()) {
+    throw new OneLakeError(`${FABRIC_LINEAGE_ADMIN.reason} ${FABRIC_LINEAGE_ADMIN.remediation}`, 403);
+  }
   const tok = await token();
   let url = `${base}${path}`;
   if (init?.query) {

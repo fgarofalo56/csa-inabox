@@ -378,6 +378,7 @@ function ReportLikeEditor({
       const j = await r.json();
       if (!j.ok) { setReports([]); setErr(j.error); return; }
       setReports(j.reports || []);
+      if (j.pbiError) setErr(j.pbiError);
       setReportId((prev) => prev || (j.reports?.[0]?.id ?? ''));
     } catch (e: any) { setReports([]); setErr(e?.message || String(e)); }
   }, [listPath]);

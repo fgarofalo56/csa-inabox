@@ -374,6 +374,7 @@ const ALLOWLIST = new Set([
   'LOOM_FABRIC_UDF_HOST',           // opt-in Fabric UDF host
   'LOOM_ARG_URL',                   // derived ARM Resource Graph endpoint
   'LOOM_DIRECTLINE_TOKEN_URL',      // derived DirectLine endpoint
+  'LOOM_COPILOT_DIRECTLINE_AGENT',  // opt-in: the <envId>/<agentId> that LOOM_COPILOT_DIRECTLINE_SECRET belongs to
 
   // ---- Optional / opt-in service targets (unset unless that service is provisioned) ----
   'LOOM_AAS_DB',                    // Azure Analysis Services db (opt-in semantic layer)

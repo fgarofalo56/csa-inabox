@@ -60,6 +60,11 @@ import {
 } from '@/lib/semantic-model/modeling-objects';
 import { handleMeasurePut, handleColumnPatch } from '@/lib/semantic-model/xmla-writes';
 import { withSession } from '@/lib/api/route-toolkit';
+import { denyUnlessTenantAdmin } from '@/lib/api/scale-role';
+import { denyPowerBiItem } from '@/app/api/items/_lib/power-bi-item-access';
+import { getDataset } from '@/lib/azure/powerbi-client';
+import { getPbiWorkspaceMapping } from '@/lib/azure/powerbi-workspace-mapping';
+import type { SessionPayload } from '@/lib/auth/session';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -71,8 +76,32 @@ export const dynamic = 'force-dynamic';
  * the editor's error handling and the not-403 (no existence leak) shape are
  * unchanged.
  */
-const SM_ITEM_TYPE = 'semantic-model';
+const SM_ITEM_TYPE = 'semantic-model' as const;
 const SM_NOT_FOUND = 'semantic model not found';
+
+/**
+ * The model is a Loom item that the caller can open (read) or edit (write), or,
+ * with a Power BI workspace, a dataset that the caller's own account can open. An
+ * id that names neither is refused, whatever workspace the request names.
+ */
+async function denyModel(session: SessionPayload, id: string, workspaceId: string | null, mode: 'read' | 'write') {
+  return await authorizeItemWorkspace(session, {
+    workspaceId: null, itemId: id, itemType: SM_ITEM_TYPE, notFound: SM_NOT_FOUND,
+    powerBiId: !!workspaceId,
+    ...(mode === 'read' ? { allowReadRoles: true } : {}),
+  }) ?? await denyPowerBiItem(session, {
+    id, itemType: SM_ITEM_TYPE, label: 'semantic model',
+    // The editor names the Loom workspace; Power BI needs the one it is mapped to.
+    open: workspaceId ? async () => getDataset((await getPbiWorkspaceMapping(workspaceId, { callerTid: session.claims.tid }))?.pbiWorkspaceId || workspaceId, id) : undefined,
+  }, mode);
+}
+
+/** These writes go to the live model only, with Loom's identity, so nothing is left to save for others. */
+const denyLiveModel = (session: SessionPayload) => denyUnlessTenantAdmin(
+  session,
+  'This change goes straight to the live model on Analysis Services, which Loom writes with its own identity, so only a tenant admin can make it here.',
+  'Ask a tenant admin to make it, or save the measure or table in the model\'s Loom definition.',
+);
 
 export const GET = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
   const { id } = params;
@@ -89,10 +118,7 @@ export const GET = withSession<{ id: string }>(async (req: NextRequest, { sessio
   // The guard is UNSKIPPABLE: with no `?workspaceId=` it resolves the workspace
   // from the item itself. See authorizeItemWorkspace (#2941).
   {
-    const denied = await authorizeItemWorkspace(session, {
-      workspaceId, itemId: id, itemType: SM_ITEM_TYPE,
-      allowReadRoles: true, notFound: SM_NOT_FOUND,
-    });
+    const denied = await denyModel(session, id, workspaceId, 'read');
     if (denied) return denied;
   }
   const tenantId = session.claims.oid;
@@ -132,7 +158,7 @@ export const GET = withSession<{ id: string }>(async (req: NextRequest, { sessio
     whatIfParameters: modelState.state.whatIfParameters || [],
     calculatedTables: modelState.state.calculatedTables || [],
     dateTables: modelState.state.dateTables || [],
-    ...(mctx.notice ? { notice: mctx.notice } : {}),
+    ...(mctx.notice || calc.notice ? { notice: [mctx.notice, calc.notice].filter(Boolean).join(' ') } : {}),
     ...backendAvailability(mctx.liveDataset, workspaceId),
   });
 });
@@ -144,9 +170,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
   // not be able to author relationships/hierarchies/measures just because the
   // GET above admits them (#2941).
   {
-    const denied = await authorizeItemWorkspace(session, {
-      workspaceId, itemId: id, itemType: SM_ITEM_TYPE, notFound: SM_NOT_FOUND,
-    });
+    const denied = await denyModel(session, id, workspaceId, 'write');
     if (denied) return denied;
   }
   const tenantId = session.claims.oid;
@@ -225,9 +249,7 @@ export const PUT = withSession<{ id: string }>(async (req: NextRequest, { sessio
   const workspaceId = req.nextUrl.searchParams.get('workspaceId');
   // WRITE surface → write-scoped (no `allowReadRoles`), unskippable (#2941).
   {
-    const denied = await authorizeItemWorkspace(session, {
-      workspaceId, itemId: id, itemType: SM_ITEM_TYPE, notFound: SM_NOT_FOUND,
-    });
+    const denied = await denyModel(session, id, workspaceId, 'write');
     if (denied) return denied;
   }
   const tenantId = session.claims.oid;
@@ -238,7 +260,7 @@ export const PUT = withSession<{ id: string }>(async (req: NextRequest, { sessio
   // (no relId). Persist the single measure via TMSL createOrReplace through
   // the AAS XMLA endpoint, then evaluate so the response confirms it computes.
   if (typeof body?.measureName === 'string' && !body?.relId) {
-    return handleMeasurePut(body);
+    return denyLiveModel(session) ?? handleMeasurePut(body);
   }
 
   const relId = String(body?.relId || '').trim();
@@ -263,9 +285,7 @@ export const DELETE = withSession<{ id: string }>(async (req: NextRequest, { ses
   const workspaceId = req.nextUrl.searchParams.get('workspaceId');
   // WRITE surface → write-scoped (no `allowReadRoles`), unskippable (#2941).
   {
-    const denied = await authorizeItemWorkspace(session, {
-      workspaceId, itemId: id, itemType: SM_ITEM_TYPE, notFound: SM_NOT_FOUND,
-    });
+    const denied = await denyModel(session, id, workspaceId, 'write');
     if (denied) return denied;
   }
   const tenantId = session.claims.oid;
@@ -303,10 +323,8 @@ export const PATCH = withSession<{ id: string }>(async (req: NextRequest, { sess
   // could author exactly the model changes POST/PUT/DELETE deliberately refuse
   // them. WRITE surface → no `allowReadRoles`, matching PUT.
   {
-    const denied = await authorizeItemWorkspace(session, {
-      workspaceId, itemId: id, itemType: SM_ITEM_TYPE, notFound: SM_NOT_FOUND,
-    });
+    const denied = await denyModel(session, id, workspaceId, 'write');
     if (denied) return denied;
   }
-  return handleColumnPatch(req);
+  return denyLiveModel(session) ?? handleColumnPatch(req);
 });

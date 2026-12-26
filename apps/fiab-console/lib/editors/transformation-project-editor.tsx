@@ -34,6 +34,7 @@ import { useRuntimeFlag } from '@/lib/components/ui/use-runtime-flag';
 import { ItemEditorChrome } from '@/lib/editors/item-editor-chrome';
 import { NewItemCreateGate } from '@/lib/editors/new-item-gate';
 import type { RibbonTab } from '@/lib/components/ribbon';
+import { itemSchema } from '@/lib/dbt/item-schema';
 import { ModelBuilder } from '@/lib/components/transform/model-builder';
 import { ModelDagCanvas } from '@/lib/components/transform/model-dag-canvas';
 import { PlanApplyWizard } from '@/lib/components/transform/plan-apply-wizard';
@@ -132,28 +133,39 @@ export function TransformationProjectEditor({ item, id }: { item: FabricItemType
   useEffect(() => { if (tab === 'history') loadHistory(); }, [tab, loadHistory]);
 
   const save = useCallback(async (extra?: Record<string, unknown>) => {
-    if (!id || id === 'new') return;
+    if (!id || id === 'new') return null;
     setBusy(true); setSaveMsg('Saving…');
     try {
       const r = await clientFetch(`/api/items/transformation-project/${encodeURIComponent(id)}`, {
         method: 'PUT', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ state: { project, ...(extra || {}) } }),
+        body: JSON.stringify({ state: { project, lastManifest: artifacts.manifest, lastCatalog: artifacts.catalog, ...(extra || {}) } }),
       });
       const j = await r.json();
       if (!j.ok) throw new Error(j.error || 'save failed');
       setDirty(false);
       setSaveMsg(`Saved at ${new Date().toLocaleTimeString()}`);
+      return null;
     } catch (e) {
-      setLoadError(e instanceof Error ? e.message : String(e));
+      const problem = e instanceof Error ? e.message : String(e);
+      setLoadError(problem);
       setSaveMsg(null);
+      return problem;
     } finally { setBusy(false); }
-  }, [id, project]);
+  }, [id, project, artifacts]);
+
+  const saveBeforeRun = useCallback(async () => {
+    const problem = dirty ? await save() : null;
+    if (problem) throw new Error(`The project could not be saved, so it was not run: ${problem}`);
+  }, [dirty, save]);
 
   const onProjectChange = useCallback((next: TransformProject) => {
-    setProject(next);
+    const { target } = next;
+    // On Databricks an item builds into its own schema unless another name was entered.
+    const toDatabricks = target?.engine === 'databricks' && project.target?.engine !== 'databricks';
+    setProject(toDatabricks && (target.schema || 'analytics') === 'analytics' ? { ...next, target: { ...target, schema: itemSchema(id) } } : next);
     setDirty(true);
     setImpact(null); // an edited graph invalidates the previewed plan
-  }, []);
+  }, [id, project]);
 
   const files = useMemo(() => (projectHasContent(project) ? generateTransformProject(project) : []), [project]);
   const dag = useMemo(() => buildTransformDag(project, impact), [project, impact]);
@@ -180,7 +192,7 @@ export function TransformationProjectEditor({ item, id }: { item: FabricItemType
       groups: [
         {
           label: 'Edit',
-          actions: [{ label: dirty ? 'Save' : 'Saved', onClick: dirty && !busy ? () => save() : undefined, disabled: !dirty || busy }],
+          actions: [{ label: 'Save', onClick: busy ? undefined : () => save(), disabled: busy }],
         },
         {
           label: 'Plan',
@@ -275,6 +287,7 @@ export function TransformationProjectEditor({ item, id }: { item: FabricItemType
                 backend={project.backend}
                 previousManifest={artifacts.manifest}
                 previousCatalog={artifacts.catalog}
+                beforeRun={saveBeforeRun}
                 onPlanned={onPlanned}
                 onApplied={onApplied}
               />

@@ -40,12 +40,12 @@ export async function admitLakePath(
   session: SessionPayload, container: string, path: string, write = false,
 ): Promise<{ at: AdmittedStorageRead; denied?: undefined } | { denied: NextResponse }> {
   let at: AdmittedStorageRead | undefined;
-  const denied = await refusalOf(async () => { at = await admitStorageRead(`${container}/${path}`, session, { write }); });
+  const denied = await refusalOf(async () => { at = await admitStorageRead(path ? `${container}/${path}` : container, session, { write }); });
   return denied ? { denied } : { at: at! };
 }
 
-/** True when this Synapse SQL database belongs to one item and `session` can open it. */
-async function mayReadSynapseDatabase(session: SessionPayload, database: string): Promise<boolean> {
+/** True when this Synapse SQL database belongs to one item and `session` can open it, or edit it for a write. */
+async function mayUseSynapseDatabase(session: SessionPayload, database: string, mode: 'read' | 'write'): Promise<boolean> {
   const { resources } = await (await itemsContainer()).items
     .query<WorkspaceItem>({
       query: 'SELECT c.id, c.workspaceId, c.itemType, c.state FROM c WHERE ARRAY_CONTAINS(@types, c.itemType)',
@@ -53,19 +53,19 @@ async function mayReadSynapseDatabase(session: SessionPayload, database: string)
     })
     .fetchAll();
   const owners = resources.filter((i) => i.workspaceId && ownSynapseDatabase(i)?.toLowerCase() === database.toLowerCase());
-  return owners.length === 1 && canUseAnItem(session, owners, 'read');
+  return owners.length === 1 && canUseAnItem(session, owners, mode);
 }
 
-async function denySynapseDatabase(session: SessionPayload, opts: DqRunOptions): Promise<NextResponse | null> {
+async function denySynapseDatabase(session: SessionPayload, opts: DqRunOptions, mode: 'read' | 'write' = 'read'): Promise<NextResponse | null> {
   const database = opts.synapsePool === 'dedicated' ? (process.env.LOOM_SYNAPSE_DEDICATED_POOL || '').trim() : (opts.database || 'master').trim();
   // A catalog, or a schema with a dot, names another database of the same server.
   const other = (!!opts.catalog && opts.catalog !== database) || !!opts.schema?.includes('.');
-  if (!other && await mayReadSynapseDatabase(session, database)) return null;
+  if (!other && await mayUseSynapseDatabase(session, database, mode)) return null;
   return requireTenantAdmin(session, {
     reason: other
-      ? 'Only a tenant admin can run rules on another database than the one that was chosen.'
-      : `Loom has no record that the Synapse database "${database}" belongs to one item you can open, so only a tenant admin can run rules on it. The dedicated pool and the lakehouse database are shared by every workspace.`,
-    remediation: 'Run the rules on Databricks or on a KQL database you can open, or ask a tenant admin.',
+      ? 'Only a tenant admin can use another database here than the one that was chosen.'
+      : `Loom has no record that the Synapse database "${database}" belongs to one item you can ${mode === 'read' ? 'open' : 'edit'}, so only a tenant admin can use it here. The dedicated pool and the lakehouse database are shared by every workspace.`,
+    remediation: 'Use Databricks, or a database of your own item, or ask a tenant admin.',
   });
 }
 
@@ -81,6 +81,19 @@ export async function denyDqTarget(session: SessionPayload, opts: DqRunOptions, 
   // The run itself answers a missing or platform database, before it queries.
   if (!database || isTenantAdmin(session) || contextlessDatabaseRefusal(database)) return null;
   return refusalOf(() => admitCallerDatabase({ database }, session));
+}
+
+/** The Synapse database to run on, the dedicated pool when none is named, with the server of the deployment; or the refusal. */
+export async function admitSynapseTarget(
+  session: SessionPayload, asked: string | undefined, mode: 'read' | 'write',
+): Promise<{ target: { database?: string; synapseServer?: string }; denied?: undefined } | { denied: NextResponse }> {
+  const pool = (process.env.LOOM_SYNAPSE_DEDICATED_POOL || '').trim();
+  const database = asked || pool;
+  const dedicated = database === pool;
+  const denied = await denySynapseDatabase(session, { backend: 'synapse', database, synapsePool: dedicated ? 'dedicated' : 'serverless' }, mode);
+  if (denied) return { denied };
+  const at = process.env.LOOM_SYNAPSE_WORKSPACE && database ? (dedicated ? dedicatedTarget() : serverlessTarget(database)) : undefined;
+  return { target: { database: database || undefined, synapseServer: at?.server } };
 }
 
 /**
@@ -106,13 +119,8 @@ export async function admitCheckTarget(
     };
   }
   if (engine === 'synapse') {
-    const pool = (process.env.LOOM_SYNAPSE_DEDICATED_POOL || '').trim();
-    const database = asked.database || pool;
-    const dedicated = database === pool;
-    const denied = await denySynapseDatabase(session, { backend: 'synapse', database, synapsePool: dedicated ? 'dedicated' : 'serverless' });
-    if (denied) return { denied };
-    const at = process.env.LOOM_SYNAPSE_WORKSPACE && database ? (dedicated ? dedicatedTarget() : serverlessTarget(database)) : undefined;
-    return { target: { engine, schema, database: database || undefined, synapseServer: at?.server } };
+    const at = await admitSynapseTarget(session, asked.database, 'read');
+    return at.denied ? at : { target: { engine, schema, ...at.target } };
   }
   const denied = requireTenantAdmin(session, {
     reason: `Loom has no record of who owns the data that checks on ${engine === 'duckdb' ? 'DuckDB' : 'Fabric'} read, so only a tenant admin can run them.`,

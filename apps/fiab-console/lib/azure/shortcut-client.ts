@@ -32,6 +32,7 @@ import {
   testEngineObject,
   type EngineGate,
 } from './shortcut-engines';
+import type { SessionPayload } from '@/lib/auth/session';
 import { getMetadata, getAccountName, listPaths, type PathEntry } from './adls-client';
 import { getDfsSuffix } from './cloud-endpoints';
 import { createHash, createHmac, createSign } from 'crypto';
@@ -75,6 +76,8 @@ export interface CreateInternalArgs {
   targetUri: string;
   format?: LakehouseShortcut['format'];
   createdBy: string;
+  /** Who creates it. */
+  session: SessionPayload;
 }
 
 export type CreateInternalResult =
@@ -107,6 +110,7 @@ export async function createInternalShortcut(args: CreateInternalArgs): Promise<
   let engineObject: string | undefined;
   if (args.kind === 'tables') {
     const reg = await createTablesShortcut({
+      session: args.session,
       lakehouseId: args.lakehouseId,
       name: args.name,
       abfssUri,
@@ -168,7 +172,7 @@ export async function createInternalShortcut(args: CreateInternalArgs): Promise<
  *
  * Per no-vaporware.md: a real `getMetadata`/`listPaths` call — no mock.
  */
-export async function testInternalShortcut(lakehouseId: string, id: string): Promise<LakehouseShortcut | null> {
+export async function testInternalShortcut(session: SessionPayload, lakehouseId: string, id: string): Promise<LakehouseShortcut | null> {
   const sc = await getShortcut(lakehouseId, id);
   if (!sc) return null;
 
@@ -202,11 +206,13 @@ export async function testInternalShortcut(lakehouseId: string, id: string): Pro
 
     // Tables shortcut: prove the engine object backing it still reads.
     if (sc.kind === 'tables' && sc.engine && sc.engine !== 'none' && sc.engineObject) {
-      await testEngineObject(sc.engine, sc.engineObject);
+      await testEngineObject(sc.engine, sc.engineObject, session);
     }
 
     return updateShortcutStatus(lakehouseId, id, 'active', undefined);
   } catch (e: any) {
+    // Who tests it may not use a warehouse: that says nothing about the shortcut.
+    if (e?.code === 'no_usable_warehouse') throw e;
     const msg = sanitize(e);
     const denied = e?.statusCode === 403 || /\b403\b|forbidden|denied|not allowed/i.test(msg);
     const detail = denied

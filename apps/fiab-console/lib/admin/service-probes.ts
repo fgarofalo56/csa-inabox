@@ -497,7 +497,7 @@ const reportRenderProbe: ServiceProbe = {
       + '<Body><ReportItems><Tablix Name="T"><TablixBody><TablixColumns><TablixColumn><Width>2in</Width></TablixColumn></TablixColumns>'
       + '<TablixRows><TablixRow><Height>0.25in</Height><TablixCells><TablixCell><CellContents><Textbox Name="c"><Paragraphs><Paragraph><TextRuns><TextRun><Value>=Fields!loom_health.Value</Value></TextRun></TextRuns></Paragraph></Paragraphs></Textbox></CellContents></TablixCell></TablixCells></TablixRow></TablixRows>'
       + '</TablixBody><DataSetName>D</DataSetName></Tablix></ReportItems></Body><Width>4in</Width></Report>';
-    const r: any = await renderPaginatedReport({ rdlXml: rdl, source: 'import', run: true, reportName: 'loom-health' });
+    const r: any = await renderPaginatedReport({ rdlXml: rdl, source: 'import', run: true, reportName: 'loom-health', denySource: null });
     const section = r?.page?.sections?.[0];
     const rows = section?.rows?.length ?? section?.totalRows ?? 0;
     return { status: 'pass', detail: `RDL rendered end-to-end over Synapse serverless (datasetCount ${r?.datasetCount ?? '?'}, pageCount ${r?.pageCount ?? '?'}, ${rows} tablix row(s)).`, evidence: evidenceSlice(JSON.stringify(r?.page ?? r).slice(0, 400)) };

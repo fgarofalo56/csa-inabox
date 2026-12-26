@@ -51,6 +51,14 @@ Source UIs:
 | 21 | Production safety prompt before applying to `prod` | SQLMesh CLI prompt |
 | 22 | Plan/apply history + who applied what | dbt Cloud run history / Tobiko Cloud |
 
+## Who can plan and apply
+
+Plan, apply, run, diff and the list of environments use the project saved on the
+item, so the wizard saves your changes first. They need edit access to the item
+and the Scale role, because the SQL of a project runs with the identity of the
+Console. The sources and the target follow the [role table](domain-rbac-tiers.md),
+and the address of the engine comes from the deployment.
+
 ## Loom coverage
 
 Backends: `POST /api/transform/{plan,apply,run,diff,environments}` →

@@ -2,8 +2,9 @@
  * GET /api/items/dataverse-table?envId=<env> — list tables (EntityDefinitions)
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
-import { listTables, PowerPlatformError } from '@/lib/azure/powerplatform-client';
+import { visibleTables } from '@/lib/api/power-platform-access';
+import { getTable, listTables, PowerPlatformError } from '@/lib/azure/powerplatform-client';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -16,13 +17,11 @@ function err(e: any) {
   );
 }
 
-export async function GET(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (req: NextRequest, { session }) => {
   const envId = req.nextUrl.searchParams.get('envId');
   if (!envId) return NextResponse.json({ ok: false, error: 'envId query param required' }, { status: 400 });
   try {
-    const tables = await listTables(envId);
+    const tables = await visibleTables(session, envId, () => listTables(envId), (table) => getTable(envId, table));
     return NextResponse.json({ ok: true, envId, tables });
   } catch (e: any) { return err(e); }
-}
+});

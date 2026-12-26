@@ -454,7 +454,7 @@ function CopyIntoPanel({ id, s }: { id: string; s: ReturnType<typeof useStyles> 
     <Card className={s.card}>
       <div className={s.header}><CloudArrowUp20Regular /><Subtitle2>COPY INTO</Subtitle2></div>
       <Caption1>
-        Bulk-load files from ADLS Gen2 into a warehouse table. Pick a source folder, target table, and file
+        Bulk-load files from ADLS Gen2 into a warehouse table. Pick a folder of a lakehouse you can open, a target table, and a file
         format — Loom builds and runs a real <code>COPY INTO</code> using the pool&apos;s managed identity.
       </Caption1>
       <div className={s.row}>

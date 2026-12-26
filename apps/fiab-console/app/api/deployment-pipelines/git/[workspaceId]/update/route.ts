@@ -8,19 +8,20 @@
  *
  * Body: { workspaceHead?, remoteCommitHash?, allowOverrideItems?, conflictResolutionPolicy? }
  * Shape: { ok:true, data: { accepted, location? } }
+ *
+ * Access: tenant admin.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import { updateWorkspaceFromGit, FabricError, fabricHint } from '@/lib/azure/fabric-client';
 import { apiServerError } from '@/lib/api/respond';
+import { withTenantAdmin } from '@/lib/api/route-toolkit';
+import { FABRIC_ALM_ADMIN_ONLY } from '@/lib/api/fabric-alm-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ workspaceId: string }> }) {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { workspaceId } = await ctx.params;
+export const POST = withTenantAdmin<{ workspaceId: string }>(async (req: NextRequest, { params }) => {
+  const { workspaceId } = params;
   if (!workspaceId) return NextResponse.json({ ok: false, error: 'workspaceId required' }, { status: 400 });
 
   const body = await req.json().catch(() => ({}));
@@ -56,4 +57,4 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ workspaceI
     }
     return apiServerError(e);
   }
-}
+}, FABRIC_ALM_ADMIN_ONLY);

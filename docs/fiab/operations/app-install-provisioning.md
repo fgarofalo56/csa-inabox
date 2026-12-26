@@ -22,7 +22,7 @@ POST /api/apps/<appId>/install
   "workspaceId": "loom-ws-...",      // required
   "deploy": true,                    // default true
   "mode": "shared" | "dedicated",    // default "shared"
-  "targetOverrides": {               // optional, dedicated mode only
+  "targetOverrides": {               // optional, dedicated mode, tenant admin only
     "fabricWorkspaceId": "...",
     "kustoClusterUri": "...",
     "kustoDatabase": "...",
@@ -186,7 +186,8 @@ In dedicated mode, the wizard expects bicep modules to have been
 pre-deployed for this app (`platform/fiab/bicep/modules/admin-plane/`
 plus any app-specific deltas). The wizard then passes the new resource
 ids in `targetOverrides` so the same provisioners run against the
-fresh resources. The deployment-time wiring lives in
+fresh resources. Only a tenant admin can send `targetOverrides`; anyone else
+gets a 403 and installs into the resources of the deployment. The deployment-time wiring lives in
 `scripts/csa-loom/install-app-dedicated.sh` (preview).
 
 ## Retry semantics

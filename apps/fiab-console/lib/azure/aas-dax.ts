@@ -146,6 +146,25 @@ export function buildDaxFromWells(visual: DaxVisual): string | null {
   return `EVALUATE TOPN(1000, SUMMARIZECOLUMNS(${group.join(', ')}, ${valueParts.join(', ')}))`;
 }
 
+/** `Table`, `'Table'`, `[Measure]`, `Table[Column]` or `'Table'[Column]`. */
+const FIELD_REFERENCE = /^(?:(?:'(?:[^']|'')+'|[\p{L}_][\p{L}\p{N}_ ]*)?\[(?:[^\]]|\]\])+\]|'(?:[^']|'')+'|[\p{L}_][\p{L}\p{N}_ ]*)$/u;
+
+/** A field with this start is a whole query, which `buildDaxFromVisual` sends as it is. */
+const IS_QUERY = /^EVALUATE\b/i;
+
+/** True when `buildDaxFromVisual` would use text of the visual as DAX, beyond the name of a table, column or measure. */
+export function daxIsWritten(visual: DaxVisual | undefined): boolean {
+  if (!visual || buildDaxFromWells(visual)) return false;
+  const field = String(visual.field ?? '').trim();
+  return !!field && (IS_QUERY.test(field) || !FIELD_REFERENCE.test(field));
+}
+
+/** The first rows of a table. The same query as a visual with the table as its field. */
+export const daxTopRows = (table: string): string => `EVALUATE TOPN(100, ${daxTable(table)})`;
+
+/** True for the text of {@link daxTopRows}: it names a table and has no DAX of its own. */
+export const isDaxTopRows = (query: string): boolean => /^EVALUATE TOPN\(100, '(?:[^']|'')+'\)$/.test(query);
+
 /**
  * Synthesize a safe DAX EVALUATE expression for a visual. Prefers the rich
  * field-well model (designer); falls back to the single-`field` shape so the
@@ -165,7 +184,7 @@ export function buildDaxFromVisual(visual: DaxVisual): string | null {
 
   const field = (visual.field || '').trim();
   if (!field) return null;
-  if (/^EVALUATE\b/i.test(field)) return field;
+  if (IS_QUERY.test(field)) return field;
   // Measure or column reference: contains [ but not a function-call paren.
   if (field.includes('[') && !field.includes('(')) {
     if (visual.type === 'card') return `EVALUATE ROW("Value", ${field})`;

@@ -39,7 +39,8 @@
  * Access: write access to the item for both verbs, the shared warehouse or one the
  * caller can use, and for a change edit access to an item that created the table
  * (and the schema its function goes to). The lists show the tables, masks and
- * filters of tables the caller can read. A tenant admin sees and changes all.
+ * filters of tables the caller can read, and the schemas of a catalog that holds
+ * a table or schema they can read. A tenant admin sees and changes all.
  * Each function's name carries a hash of its table, so two tables never share one.
  */
 
@@ -240,7 +241,11 @@ export const GET = withSession<{ type: string; id: string }>(async (req: NextReq
         : Promise.resolve({ rows: [] }),
     ];
     const [masks, filters, schemas, tables, columns] = await Promise.all(reads);
-    const shown = await readableTables(session, [...masks.rows, ...filters.rows, ...tables.rows].map((r) => tableOf(catalog, r)));
+    // The last names stand for the schemas: a schema of the caller's makes its catalog one they can read.
+    const shown = await readableTables(session, [
+      ...[...masks.rows, ...filters.rows, ...tables.rows].map((r) => tableOf(catalog, r)),
+      ...schemas.rows.map((r) => `${catalog}.${r.schema_name}.`),
+    ]);
     const readable = (rows: Record<string, unknown>[]) => rows.filter((r) => shown.has(tableOf(catalog, r)));
 
     const warnings = [masks.error, filters.error, schemas.error, tables.error, columns.error].filter(Boolean) as string[];
@@ -253,7 +258,7 @@ export const GET = withSession<{ type: string; id: string }>(async (req: NextReq
       table: table || null,
       columnMasks: readable(masks.rows),
       rowFilters: readable(filters.rows),
-      schemas: schemas.rows,
+      schemas: shown.size ? schemas.rows : [],
       tables: readable(tables.rows),
       columns: columns.rows,
       ...(warnings.length ? { warnings } : {}),

@@ -34,8 +34,8 @@
  *       remediation if the model id can't be resolved this pass.
  *   - 401/403 from Fabric                      → UAMI not Contributor.
  */
-import { ChainedTokenCredential, DefaultAzureCredential, ManagedIdentityCredential } from '@azure/identity';
-import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
+import { createFabricObject, denyForeignObject, ownAccountGate } from '@/lib/install/fabric-object';
+import { fabricToken } from '@/lib/auth/service-token';
 import { FabricError, fabricHint } from '@/lib/azure/fabric-client';
 import type { Provisioner, ProvisionResult } from './types';
 import { resolveInfraResidual } from './types';
@@ -43,16 +43,9 @@ import { fetchWithTimeout } from '@/lib/azure/fetch-with-timeout';
 import { escapeSqlLiteral } from '@/lib/sql/quoting';
 
 const FABRIC_BASE = process.env.LOOM_FABRIC_BASE || 'https://api.fabric.microsoft.com/v1';
-const uamiClientId = process.env.LOOM_UAMI_CLIENT_ID;
-const credential = uamiClientId
-  ? new ChainedTokenCredential(new AcaManagedIdentityCredential(), new ManagedIdentityCredential({ clientId: uamiClientId }), new DefaultAzureCredential())
-  : new DefaultAzureCredential();
 
-async function token(): Promise<string> {
-  const t = await credential.getToken('https://api.fabric.microsoft.com/.default');
-  if (!t?.token) throw new FabricError('Failed to acquire AAD token', 401);
-  return t.token;
-}
+const token = (): Promise<string> =>
+  fabricToken(undefined, { error: (message, status, body) => new FabricError(message, status, body) });
 
 function b64(obj: unknown): string {
   return Buffer.from(typeof obj === 'string' ? obj : JSON.stringify(obj), 'utf-8').toString('base64');
@@ -290,6 +283,8 @@ export const reportProvisioner: Provisioner = async (input): Promise<ProvisionRe
   try {
     tok = await token();
   } catch (e: any) {
+    const personal = ownAccountGate(e, steps);
+    if (personal) return personal;
     return {
       status: 'remediation',
       gate: { reason: 'Could not acquire a Fabric token.', remediation: fabricHint(401) || 'Configure the Console UAMI.', link: `https://app.fabric.microsoft.com/groups/${ws}/settings` },
@@ -338,6 +333,8 @@ export const reportProvisioner: Provisioner = async (input): Promise<ProvisionRe
   const match = existing.find((r: any) => (r.displayName || '').toLowerCase() === input.displayName.toLowerCase());
 
   if (match?.id) {
+    const refused = await denyForeignObject(input, ws, 'report', match.id);
+    if (refused) return { ...refused, steps };
     const upd = await fetchWithTimeout(`${FABRIC_BASE}/workspaces/${encodeURIComponent(ws)}/reports/${encodeURIComponent(match.id)}/updateDefinition`, {
       method: 'POST',
       headers: { authorization: `Bearer ${tok}`, 'content-type': 'application/json' },
@@ -352,12 +349,13 @@ export const reportProvisioner: Provisioner = async (input): Promise<ProvisionRe
     return { status: 'exists', resourceId: match.id, secondaryIds: { fabricWorkspaceId: ws, semanticModelId: resolved.id }, steps };
   }
 
-  const createRes = await fetchWithTimeout(`${FABRIC_BASE}/workspaces/${encodeURIComponent(ws)}/reports`, {
+  const createRes = await createFabricObject(input, ws, 'report', () => fetchWithTimeout(`${FABRIC_BASE}/workspaces/${encodeURIComponent(ws)}/reports`, {
     method: 'POST',
     headers: { authorization: `Bearer ${tok}`, 'content-type': 'application/json' },
     body: JSON.stringify({ displayName: input.displayName, description: `Installed from ${input.appId}`, definition: { parts } }),
     cache: 'no-store',
-  });
+  }).then(async (res) => ({ res, body: await res.clone().json().catch(() => null) })),
+  (a) => ({ id: a.body?.id, refused: a.res.status >= 400 && a.res.status < 500 })).then((a) => a.res);
   if (createRes.status === 401 || createRes.status === 403) {
     return {
       status: 'remediation',

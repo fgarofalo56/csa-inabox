@@ -35,9 +35,20 @@ import {
 import { computeRollups } from '../rollup';
 import { loadScorecardConfig, mergeConfigOntoLiveGoals } from '../config-store';
 import { withSession } from '@/lib/api/route-toolkit';
+import { ownAccount } from '@/lib/auth/own-account';
+import type { SessionPayload } from '@/lib/auth/session';
+import { denyPowerBiItem } from '../../_lib/power-bi-item-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+
+/** Check-ins and goal records: people who can open (read) or edit (write) the scorecard. */
+function denyScorecard(session: SessionPayload, id: string, workspaceId: string, mode: 'read' | 'write') {
+  return denyPowerBiItem(session, {
+    id, itemType: 'scorecard', label: 'scorecard',
+    open: workspaceId ? () => getScorecard(workspaceId, id) : undefined,
+  }, mode);
+}
 
 const VALID_STATUS: ScorecardGoalStatus[] = ['notStarted', 'onTrack', 'atRisk', 'behindGoal', 'aheadOfGoal', 'completed'];
 function coerceStatus(v: unknown): ScorecardGoalStatus | undefined {
@@ -112,7 +123,7 @@ async function goalHistory(scorecardId: string, goalId: string) {
   return resources;
 }
 
-export const GET = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+export const GET = withSession<{ id: string }>(ownAccount(async (req: NextRequest, { session, params }) => {
   // Azure-native DEFAULT (rel-T03/B11): workspaceId is OPTIONAL — Cosmos-backed
   // (`loom:`) scorecards + check-in history need no Power BI workspace. Only
   // the live Power BI branch below requires one.
@@ -122,6 +133,8 @@ export const GET = withSession<{ id: string }>(async (req: NextRequest, { sessio
   // Check-in history for a single goal.
   const historyGoal = req.nextUrl.searchParams.get('history');
   if (historyGoal) {
+    const denied = await denyScorecard(session, id, workspaceId, 'read');
+    if (denied) return denied;
     try {
       const checkIns = await goalHistory(id, historyGoal);
       return NextResponse.json({ ok: true, goalId: historyGoal, checkIns });
@@ -169,9 +182,9 @@ export const GET = withSession<{ id: string }>(async (req: NextRequest, { sessio
     const status = e instanceof PowerBiError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status });
   }
-});
+}));
 
-export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+export const POST = withSession<{ id: string }>(ownAccount(async (req: NextRequest, { session, params }) => {
   // workspaceId is OPTIONAL (rel-T03/B11): the Cosmos check-in write below is
   // the source of truth and needs no Power BI workspace; the live Power BI
   // goal push only runs when a workspace is bound.
@@ -183,11 +196,37 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
   if (!goalId || !Number.isFinite(value)) {
     return NextResponse.json({ ok: false, error: 'goalId and numeric value required' }, { status: 400 });
   }
+  const denied = await denyScorecard(session, id, workspaceId, 'write');
+  if (denied) return denied;
   const status = coerceStatus(body?.status);
   const note = body?.noteText ? String(body.noteText) : undefined;
   const checkInDate = body?.goalValueDate ? String(body.goalValueDate) : undefined;
 
-  // Always record the check-in to Cosmos history (the source of truth for the
+  // A live Power BI scorecard takes the value first, with the caller's own
+  // account: when Power BI refuses the caller, nothing is recorded in Loom either.
+  let fabric: Record<string, unknown> = isLoomContentId(id)
+    ? { recorded: false, reason: 'scorecard_template_not_live' }
+    : { recorded: false, reason: 'no_powerbi_workspace_bound' };
+  if (workspaceId && !isLoomContentId(id)) {
+    try {
+      const result = await addScorecardGoalValue(workspaceId, id, goalId, {
+        value,
+        targetValue: typeof body?.targetValue === 'number' ? body.targetValue : undefined,
+        noteText: note,
+        goalValueDate: checkInDate,
+      });
+      fabric = { recorded: true, result };
+    } catch (e: any) {
+      const fabricStatus = e instanceof PowerBiError ? e.status : 502;
+      if (fabricStatus === 401 || fabricStatus === 403) {
+        return NextResponse.json({ ok: false, error: `Power BI did not accept this check-in from your account: ${e?.message || String(e)}` }, { status: fabricStatus });
+      }
+      // The scorecard REST API is a preview: the check-in still goes into Loom's history.
+      fabric = { recorded: false, error: e?.message || String(e), status: fabricStatus };
+    }
+  }
+
+  // Record the check-in to Cosmos history (the source of truth for the
   // editor's history view — works for live Fabric scorecards AND bundle
   // templates, with no Fabric dependency).
   const checkIn: ScorecardCheckIn = {
@@ -229,53 +268,16 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     } catch { /* status fold is best-effort; history write already succeeded */ }
   }
 
-  // Bundle-template scorecard (not yet a live Fabric scorecard): the Cosmos
-  // check-in is recorded above; there is no live Fabric goal to push to.
-  if (isLoomContentId(id)) {
-    return NextResponse.json({
-      ok: true,
-      checkIn,
-      fabric: { recorded: false, reason: 'scorecard_template_not_live' },
-    });
-  }
+  return NextResponse.json({ ok: true, checkIn, fabric });
+}));
 
-  // Default Azure-native deploy (no Power BI workspace bound): the Cosmos
-  // check-in above IS the record — nothing further to push.
-  if (!workspaceId) {
-    return NextResponse.json({
-      ok: true,
-      checkIn,
-      fabric: { recorded: false, reason: 'no_powerbi_workspace_bound' },
-    });
-  }
-
-  // Live Fabric scorecard — also push the value to the Fabric goal.
-  try {
-    const result = await addScorecardGoalValue(workspaceId, id, goalId, {
-      value,
-      targetValue: typeof body?.targetValue === 'number' ? body.targetValue : undefined,
-      noteText: note,
-      goalValueDate: checkInDate,
-    });
-    return NextResponse.json({ ok: true, checkIn, fabric: { recorded: true, result } });
-  } catch (e: any) {
-    // The Cosmos history write already succeeded — surface the Fabric error but
-    // keep ok:true so the editor records local history even when the Fabric
-    // scorecard REST (preview) is unavailable in this tenant.
-    const fabricStatus = e instanceof PowerBiError ? e.status : 502;
-    return NextResponse.json({
-      ok: true,
-      checkIn,
-      fabric: { recorded: false, error: e?.message || String(e), status: fabricStatus },
-    });
-  }
-});
-
-export const PUT = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+export const PUT = withSession<{ id: string }>(ownAccount(async (req: NextRequest, { session, params }) => {
   const body = await req.json().catch(() => ({}));
   const id = params.id;
   const goalId = String(body?.goalId || '');
   if (!goalId) return NextResponse.json({ ok: false, error: 'goalId required' }, { status: 400 });
+  const denied = await denyScorecard(session, id, req.nextUrl.searchParams.get('workspaceId') || '', 'write');
+  if (denied) return denied;
 
   // Validate an inbound connected-metric binding (all three fields required).
   let connectedMetric: ScorecardGoalRecord['connectedMetric'];
@@ -315,4 +317,4 @@ export const PUT = withSession<{ id: string }>(async (req: NextRequest, { sessio
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-});
+}));

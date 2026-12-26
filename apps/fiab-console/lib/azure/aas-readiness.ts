@@ -1,3 +1,5 @@
+import { asLoom } from '@/lib/auth/own-account';
+import { analysisServicesAccessToken } from '@/lib/auth/service-token';
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { loomServerCredential } from './aca-managed-identity';
@@ -28,9 +30,10 @@ export async function probeAasServer(serverUri: string, serverName: string): Pro
   let token;
   try {
     // AAS resource audience contains a literal '*', not a server placeholder.
-    token = await loomServerCredential.getToken(`https://*.${suffix}/.default`, {
-      abortSignal: AbortSignal.timeout(15_000),
-    });
+    token = await asLoom('health check of the server that this deployment runs, at the address Azure returned', () =>
+      analysisServicesAccessToken(`https://*.${suffix}/.default`, 'write', {
+        credential: loomServerCredential, abortSignal: AbortSignal.timeout(15_000),
+      }));
   } catch { return unknown('the console could not obtain an AAS access token.'); }
   if (!token || !token.token || token.expiresOnTimestamp <= Date.now() || token.token.length > 24_000) {
     return unknown('the console did not obtain a usable AAS access token.');

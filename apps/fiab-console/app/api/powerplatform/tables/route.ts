@@ -16,26 +16,26 @@
  * Real REST. No mocks.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import {
-  listTables, createTable, powerPlatformConfigGate, dataverseConfigGate, PowerPlatformError,
+  listTables, getTable, createTable, powerPlatformConfigGate, dataverseConfigGate, PowerPlatformError,
   type CreateTableSpec,
 } from '@/lib/azure/powerplatform-client';
+import { withSession } from '@/lib/api/route-toolkit';
+import { NameInUseError } from '@/lib/azure/created-objects';
+import { createTableFor, visibleTables } from '@/lib/api/power-platform-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 function err(e: any) {
-  const status = e instanceof PowerPlatformError ? e.status : 502;
+  const status = e instanceof PowerPlatformError || e instanceof NameInUseError ? e.status : 502;
   return NextResponse.json(
-    { ok: false, error: e?.message || String(e), hint: e?.hint, endpoint: e?.endpoint },
+    { ok: false, code: e?.code, error: e?.message || String(e), hint: e?.hint, endpoint: e?.endpoint },
     { status },
   );
 }
 
-export async function GET(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (req: NextRequest, { session }) => {
 
   const cp = powerPlatformConfigGate();
   if (cp) {
@@ -60,7 +60,7 @@ export async function GET(req: NextRequest) {
   const envId = req.nextUrl.searchParams.get('envId');
   if (!envId) return NextResponse.json({ ok: false, error: 'envId query param is required' }, { status: 400 });
   try {
-    const all = await listTables(envId);
+    const all = await visibleTables(session, envId, () => listTables(envId), (table) => getTable(envId, table));
     // Surface custom tables + a handful of key system tables (matches the
     // DataverseTableEditor filter) so the count is meaningful, not 1000+ rows.
     const tables = all.filter(
@@ -69,7 +69,7 @@ export async function GET(req: NextRequest) {
     );
     return NextResponse.json({ ok: true, tables, total: all.length });
   } catch (e: any) { return err(e); }
-}
+});
 
 /**
  * POST /api/powerplatform/tables?envId=<env>
@@ -83,9 +83,7 @@ export async function GET(req: NextRequest) {
 const OWNERSHIP = ['UserOwned', 'OrganizationOwned'] as const;
 const TABLE_TYPES = ['Standard', 'Elastic'] as const;
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession(async (req: NextRequest, { session }) => {
 
   const cp = powerPlatformConfigGate();
   if (cp) {
@@ -139,7 +137,11 @@ export async function POST(req: NextRequest) {
   };
 
   try {
-    const result = await createTable(envId, spec);
+    const exists = () => getTable(envId, spec.schemaName.toLowerCase()).then(() => true, (e: any) => {
+      if (e?.status === 404) return false;
+      throw e;
+    });
+    const result = await createTableFor(req, session, envId, spec.schemaName, exists, () => createTable(envId, spec));
     return NextResponse.json({ ok: true, envId, metadataId: result.metadataId, entityId: result.entityId });
   } catch (e: any) { return err(e); }
-}
+});

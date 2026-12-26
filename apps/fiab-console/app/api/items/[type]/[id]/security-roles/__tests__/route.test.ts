@@ -33,7 +33,10 @@ vi.mock('@/lib/auth/session', async () => {
 /** The flag the removed bypass consulted. TRUE for every test below — a spec
  *  that mocked it false could not tell the fixed route from the broken one. */
 const isTenantAdmin = vi.fn(() => true);
-vi.mock('@/lib/auth/feature-gate', () => ({ isTenantAdmin: (...a: any[]) => isTenantAdmin(...(a as [])) }));
+vi.mock('@/lib/auth/feature-gate', () => ({
+  isTenantAdmin: (...a: any[]) => isTenantAdmin(...(a as [])),
+  requireTenantAdmin: () => (isTenantAdmin() ? null : new Response(null, { status: 403 })),
+}));
 
 /** The canonical item-scoped authorizer (`lib/auth/workspace-guard`). */
 const authorizeItemWorkspace = vi.fn();
@@ -48,7 +51,7 @@ vi.mock('../../../../_lib/item-crud', () => ({
 }));
 
 vi.mock('@/lib/auth/pdp/enforce', () => ({ pdpCheck: async () => null }));
-vi.mock('@/lib/azure/cloud-endpoints', () => ({ isGovCloud: () => false }));
+vi.mock('@/lib/azure/cloud-endpoints', async (orig) => ({ ...(await orig<object>()), isGovCloud: () => false }));
 vi.mock('@/lib/azure/arm-credential', () => ({
   uamiArmCredential: () => ({ getToken: async () => ({ token: 't' }) }),
 }));

@@ -30,10 +30,12 @@ import {
 import { synthesizeColumnGraph, type ColumnGraphMember } from '@/lib/azure/unified-lineage';
 import type { CanvasLineageEdge } from '@/lib/components/catalog/lineage-canvas';
 import {
-  getWorkspaceLineage, OneLakeError, OneLakeLineageNotSupportedError,
+  FABRIC_LINEAGE_ADMIN, getWorkspaceLineage, OneLakeError, OneLakeLineageNotSupportedError,
 } from '@/lib/azure/onelake-catalog-client';
 import { annotateDeletedLoomNodes } from '@/lib/azure/lineage-gc';
 import { withSession } from '@/lib/api/route-toolkit';
+import { isFabricId } from '@/lib/azure/fabric-path';
+import { denyUnlessTenantAdmin } from '@/lib/api/scale-role';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -59,7 +61,7 @@ export interface LineageEdge {
   type?: string;
 }
 
-export const GET = withSession(async (req: NextRequest) => {
+export const GET = withSession(async (req: NextRequest, { session }) => {
   const source = req.nextUrl.searchParams.get('source');
   const id = req.nextUrl.searchParams.get('id') || '';
   let host = req.nextUrl.searchParams.get('host') || '';
@@ -128,7 +130,10 @@ export const GET = withSession(async (req: NextRequest) => {
       return NextResponse.json({ ok: true, source, nodes, edges, columnEdges });
     }
     if (source === 'onelake') {
+      const refused = denyUnlessTenantAdmin(session, FABRIC_LINEAGE_ADMIN.reason, FABRIC_LINEAGE_ADMIN.remediation);
+      if (refused) return refused;
       const ws = workspaceId || id;
+      if (!isFabricId(ws)) return NextResponse.json({ ok: false, error: 'The Fabric workspace id must be a GUID.' }, { status: 400 });
       const olEdges = await getWorkspaceLineage(ws);
       const seen = new Set<string>();
       const nodes: LineageNode[] = [];

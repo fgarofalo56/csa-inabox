@@ -54,6 +54,7 @@ export {
   allowedPermissions,
   roleDocId,
   isValidRlsPredicate,
+  bindIdentity,
   isValidColumnList,
 } from './onelake-security-rules';
 export type {

@@ -240,7 +240,7 @@ export async function resolveBindingInstances(
         const modelId = binding.source.sourceItemId || binding.source.ref;
         const dax = buildDax(binding.source.ref, top, binding.source.measure);
         try {
-          const res = await evalDax(modelId, dax, opts.tenantId, binding.source.database);
+          const res = await evalDax(modelId, dax, opts.tenantId, binding.source.database, true);
           const columns = res.columns;
           const rows = res.rows.map((r) => columns.map((c) => (r as Record<string, unknown>)[c] ?? null));
           return ok(binding, ot, { columns, rows }, dax, kind);

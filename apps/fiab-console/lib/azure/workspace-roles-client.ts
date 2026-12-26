@@ -29,6 +29,7 @@
  * No mocks. No stubs. All non-Cosmos calls hit ARM / Graph / (opt-in) Fabric.
  */
 
+import { fabricToken as serviceFabricToken } from '@/lib/auth/service-token';
 import { armCountedFetch } from '@/lib/azure/arm-counted-fetch';
 import { fabricPathProblem } from '@/lib/azure/fabric-path';
 import {
@@ -222,12 +223,8 @@ function fabricWorkspaceFor(boundWorkspaceId?: string | null): string | null {
   return id || null;
 }
 
-async function fabricToken(): Promise<string> {
-  const scope = process.env.LOOM_FABRIC_SCOPE || 'https://api.fabric.microsoft.com/.default';
-  const t = await credential.getToken(scope);
-  if (!t?.token) throw new Error('Failed to acquire Fabric token');
-  return t.token;
-}
+const fabricToken = (): Promise<string> =>
+  serviceFabricToken(process.env.LOOM_FABRIC_SCOPE || 'https://api.fabric.microsoft.com/.default');
 
 function fabricBase(): string {
   return process.env.LOOM_FABRIC_BASE || 'https://api.fabric.microsoft.com/v1';

@@ -91,6 +91,7 @@ import * as kusto from './kusto-client';
 import * as adls from './adls-client';
 import * as powerbi from './powerbi-client';
 import * as fabric from './fabric-client';
+import { asLoom } from '@/lib/auth/own-account';
 import * as activator from './activator-client';
 import { copilotSessionsContainer } from './cosmos-client';
 // KQL Copilot tools (schema + execute — richer grounding than the bare adx_*
@@ -2422,7 +2423,7 @@ export async function* orchestrate(opts: OrchestrateOptions): AsyncIterable<Orch
     try {
       // Real api.fabric.microsoft.com call — validates the bound workspace is
       // reachable and the Console UAMI has the required role.
-      const workspaces = await fabric.listFabricWorkspaces();
+      const workspaces = await asLoom('looks up the workspace that the deployment names', () => fabric.listFabricWorkspaces());
       const ws = workspaces.find((w) => w.id === fabricWsId || w.displayName === fabricWsId);
       const wsLabel = ws ? `${ws.displayName} (${ws.id})` : fabricWsId;
       await persistStep(sessionId, userOid, {

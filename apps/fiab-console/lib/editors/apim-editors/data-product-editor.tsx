@@ -30,6 +30,7 @@ import {
   DocumentBulletList20Regular,
 } from '@fluentui/react-icons';
 import { clientFetch } from '@/lib/client-fetch';
+import { refusalText } from '@/lib/util/admin-refusal';
 import { ItemEditorChrome } from '../item-editor-chrome';
 import { EmptyState } from '@/lib/components/empty-state';
 import { ManagePoliciesDialog } from '../components/manage-policies-dialog';
@@ -487,7 +488,7 @@ export function DataProductEditor({ item, id }: { item: FabricItemType; id: stri
       });
       const j = await r.json();
       if (r.status === 501) { setDsMsg({ intent: 'error', text: 'Purview not provisioned in this deployment — set LOOM_PURVIEW_ACCOUNT to register datasets.' }); return; }
-      if (!j.ok) { setDsMsg({ intent: 'error', text: j?.reason || j?.error || `HTTP ${r.status}` }); return; }
+      if (!j.ok) { setDsMsg({ intent: 'error', text: refusalText(j, r.status) }); return; }
       const ds: DataProductDataset = { name: dsName.trim(), typeName: dsType, qualifiedName: dsQName.trim(), classifications, guid: j.guid || j.primaryGuid };
       setState((prev) => ({ ...prev, datasets: [...(prev.datasets || []), ds] }));
       setDirty(true);
@@ -513,7 +514,7 @@ export function DataProductEditor({ item, id }: { item: FabricItemType; id: stri
       });
       const j = await r.json();
       if (r.status === 501) { setGlMsg({ intent: 'error', text: 'Purview not provisioned — set LOOM_PURVIEW_ACCOUNT to manage glossary terms.' }); return; }
-      if (!j.ok) { setGlMsg({ intent: 'error', text: j?.reason || j?.error || `HTTP ${r.status}` }); return; }
+      if (!j.ok) { setGlMsg({ intent: 'error', text: refusalText(j, r.status) }); return; }
       const link: DataProductGlossaryLink = { name: j.term?.name || glName.trim(), guid: j.term?.guid };
       setState((prev) => ({ ...prev, glossaryLinks: [...(prev.glossaryLinks || []), link] }));
       setDirty(true);

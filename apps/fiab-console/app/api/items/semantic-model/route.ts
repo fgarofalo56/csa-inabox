@@ -4,16 +4,14 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import { listDatasets, PowerBiError } from '@/lib/azure/powerbi-client';
 import { listContentBackedItems, semanticModelListEntry } from '../_lib/pbi-content-fallback';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (req: NextRequest, { session }) => {
   const workspaceId = req.nextUrl.searchParams.get('workspaceId');
   if (!workspaceId) return NextResponse.json({ ok: false, error: 'workspaceId required' }, { status: 400 });
   // Bundle-installed semantic models live in Cosmos with their tables/measures
@@ -30,9 +28,9 @@ export async function GET(req: NextRequest) {
     // Live PBI failed — still surface the bundle-backed templates so installed
     // apps render their content rather than just an error.
     if (loomEntries.length > 0) {
-      return NextResponse.json({ ok: true, workspaceId, datasets: loomEntries });
+      return NextResponse.json({ ok: true, workspaceId, datasets: loomEntries, pbiError: e?.message || String(e), pbiStatus: e instanceof PowerBiError ? e.status : 502 });
     }
     const status = e instanceof PowerBiError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status });
   }
-}
+});

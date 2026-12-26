@@ -100,8 +100,19 @@ describe('aas-client — buildAasXmlaUrl', () => {
   it('strips an asazure:// or https:// scheme prefix', () => {
     expect(buildAasXmlaUrl('asazure://westus2.asazure.windows.net/srv'))
       .toBe('https://westus2.asazure.windows.net/servers/srv');
+    process.env.AZURE_CLOUD = 'AzureUSGovernment';
     expect(buildAasXmlaUrl('https://eastus.asazure.usgovcloudapi.net/g'))
       .toBe('https://eastus.asazure.usgovcloudapi.net/servers/g');
+  });
+
+  // Breaks when a host is only compared by its end or its start, or a region may hold more than a name.
+  it.each([
+    'https://eastus.asazure.windows.net.evil.example/s', 'asazure://evil.example/s', 'https://evil.example#.asazure.windows.net/s',
+    'https://evil.example?.asazure.windows.net/s', 'https://u@evil.example:443/s', 'https://a.b.asazure.windows.net/s',
+    'https://evilasazure.windows.net/s', 'https://eastus.asazure.windows.net:8443/s', 'https://eastus.asazure.usgovcloudapi.net/s',
+  ])('refuses %s in the public cloud', (address) => {
+    process.env.AZURE_CLOUD = 'AzureCloud';
+    expect(() => buildAasXmlaUrl(address)).toThrow(AasError);
   });
 
   it('throws AasError when no server name is present', () => {

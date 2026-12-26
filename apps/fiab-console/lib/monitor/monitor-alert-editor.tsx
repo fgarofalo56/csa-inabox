@@ -22,6 +22,7 @@
  * Azure-native only — no Microsoft Fabric dependency (per no-fabric-dependency).
  */
 
+import { clientFetch } from '@/lib/client-fetch';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Dialog, DialogSurface, DialogTitle, DialogBody, DialogContent, DialogActions,
@@ -84,6 +85,8 @@ export interface MonitorAlertEditorProps {
 export function MonitorAlertEditor({ open, onOpenChange, rule, onSaved }: MonitorAlertEditorProps) {
   const s = useStyles();
   const isEdit = !!rule?.name;
+  // The list leaves the query out for someone who may not read it.
+  const queryHidden = isEdit && !rule?.query;
 
   const [tab, setTab] = useState<'query' | 'condition' | 'schedule' | 'destination'>('query');
   const [name, setName] = useState('');
@@ -105,7 +108,7 @@ export function MonitorAlertEditor({ open, onOpenChange, rule, onSaved }: Monito
   const loadActionGroups = useCallback(async () => {
     setAgNote(null);
     try {
-      const r = await fetch('/api/monitor/action-groups');
+      const r = await clientFetch('/api/monitor/action-groups');
       const j = await r.json();
       if (j.ok && Array.isArray(j.actionGroups)) {
         setActionGroups(j.actionGroups.map((a: { id: string; name: string }) => ({ id: a.id, name: a.name })));
@@ -128,7 +131,7 @@ export function MonitorAlertEditor({ open, onOpenChange, rule, onSaved }: Monito
     setReceipt(null);
     setName(rule?.name || '');
     setDescription(rule?.description || '');
-    setQuery(rule?.query || DEFAULT_KQL);
+    setQuery(rule?.name ? rule.query || '' : DEFAULT_KQL);
     setOperator(rule?.operator || 'GreaterThan');
     setThreshold(typeof rule?.threshold === 'number' ? rule.threshold : 0);
     setFrequency(rule?.evaluationFrequency || 'PT5M');
@@ -143,14 +146,14 @@ export function MonitorAlertEditor({ open, onOpenChange, rule, onSaved }: Monito
     [windowSize, frequency],
   );
 
-  const canSave = !!name.trim() && !!query.trim() && Number.isFinite(threshold) && !windowTooSmall;
+  const canSave = !queryHidden && !!name.trim() && !!query.trim() && Number.isFinite(threshold) && !windowTooSmall;
 
   const save = useCallback(async () => {
     setSaving(true);
     setSaveErr(null);
     setReceipt(null);
     try {
-      const r = await fetch('/api/monitor/alerts', {
+      const r = await clientFetch('/api/monitor/alerts', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
@@ -217,7 +220,15 @@ export function MonitorAlertEditor({ open, onOpenChange, rule, onSaved }: Monito
                 <Tab value="destination">Destination</Tab>
               </TabList>
 
-              {tab === 'query' && (
+              {tab === 'query' && queryHidden && (
+                <MessageBar intent="info">
+                  <MessageBarBody>
+                    <MessageBarTitle>You cannot see this query</MessageBarTitle>
+                    Ask someone who can edit the item that created this rule, or a tenant admin, to change it.
+                  </MessageBarBody>
+                </MessageBar>
+              )}
+              {tab === 'query' && !queryHidden && (
                 <>
                   <Caption1 className={s.hint}>
                     KQL evaluated against the Loom Log Analytics workspace. The rule fires when the
@@ -306,14 +317,14 @@ export function MonitorAlertEditor({ open, onOpenChange, rule, onSaved }: Monito
           </DialogContent>
           <DialogActions>
             <Button appearance="secondary" onClick={() => onOpenChange(false)}>Close</Button>
-            <Button
+            {!queryHidden && <Button
               appearance="primary"
               icon={saving ? <Spinner size="tiny" /> : <Alert20Regular />}
               disabled={!canSave || saving}
               onClick={() => void save()}
             >
               {saving ? (isEdit ? 'Saving…' : 'Creating…') : (isEdit ? 'Save changes' : 'Create alert rule')}
-            </Button>
+            </Button>}
           </DialogActions>
         </DialogBody>
       </DialogSurface>

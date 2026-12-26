@@ -3,6 +3,12 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+/** What the calls send. Whose account they may use: `lib/api/__tests__/service-account-rules.test.ts`. */
+vi.mock('@/lib/auth/own-account', async (actual) => ({
+  ...(await actual<typeof import('@/lib/auth/own-account')>()),
+  ownAccountOnly: () => false, sharedModelProblem: () => null, sharedModelReadProblem: () => null,
+}));
+
 const h = vi.hoisted(() => ({ tokens: 0, urls: [] as string[],
   rows: {
     items: { upsert: async (d: any) => ({ resource: d }), create: async (d: any) => ({ resource: d }), query: () => ({ fetchAll: async () => ({ resources: [] }) }) },

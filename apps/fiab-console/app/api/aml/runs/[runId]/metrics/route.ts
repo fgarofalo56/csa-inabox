@@ -14,11 +14,14 @@
  *   GET <mlflow-base>/api/2.0/mlflow/metrics/get-history
  * (see lib/azure/mlflow-client.ts).
  *
+ * Needs read access to the item that recorded the run, or the Scale role.
+ *
  * Honest gate: 200 with { ok: true, configured: false, missing, hint } when the
  * AML env / LOOM_MLFLOW_TRACKING_URI isn't set.
  */
 import { NextResponse } from 'next/server';
 import { withSession } from '@/lib/api/route-toolkit';
+import { denyMlRead } from '@/lib/api/ml-object-access';
 import {
   getRun,
   getMetricHistory,
@@ -29,10 +32,12 @@ import {
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export const GET = withSession<{ runId: string }>(async (req, { params }) => {
+export const GET = withSession<{ runId: string }>(async (req, { session, params }) => {
   const runId = decodeURIComponent(params.runId);
   const metricKey = new URL(req.url).searchParams.get('metricKey') || undefined;
 
+  const denied = await denyMlRead(session, 'aml-job', runId);
+  if (denied) return denied;
   try {
     if (metricKey) {
       const history = await getMetricHistory(runId, metricKey);

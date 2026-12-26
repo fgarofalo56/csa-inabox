@@ -23,6 +23,7 @@ vi.mock('@/lib/auth/session', () => ({ getSession: vi.fn() }));
 vi.mock('@/lib/auth/workspace-guard', () => ({
   authorizeItemWorkspace: vi.fn(async () => null),
 }));
+vi.mock('@/app/api/items/_lib/power-bi-item-access', () => ({ denyPowerBiItem: vi.fn(async () => null) }));
 vi.mock('@/lib/azure/powerbi-client', () => ({
   getDataset: vi.fn(async () => null),
   listDatasetTables: vi.fn(async () => []),
@@ -102,7 +103,8 @@ describe('#2941 every handler adopts authorizeItemWorkspace with the item identi
       expect(opts.itemId).toBe(ID);
       expect(opts.itemType).toBe('semantic-model');
       expect(opts.notFound).toBe('semantic model not found');
-      expect(opts.workspaceId).toBe('ws-1');
+      // The workspace of the request decides nothing: it only says that the id may be a Power BI one.
+      expect([opts.workspaceId, opts.powerBiId]).toEqual([null, true]);
     });
 
     it(`${name} still invokes the guard when ?workspaceId= is ABSENT (unskippable)`, async () => {

@@ -12,6 +12,7 @@ const importFile = vi.fn(async (_p?: string, _c?: string) => {});
 
 vi.mock('@/lib/azure/databricks-client', () => ({
   mkdirsWorkspace: (p: string) => mkdirs(p),
+  deleteWorkspaceObject: async () => {},
   importWorkspaceFile: (p: string, c: string) => importFile(p, c),
   createJob: vi.fn(),
   getJob: vi.fn(),

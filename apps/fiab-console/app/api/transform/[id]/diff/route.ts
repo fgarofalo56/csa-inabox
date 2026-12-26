@@ -17,15 +17,15 @@ import { apiError, apiOk, apiServerError } from '@/lib/api/respond';
 import { withBackendGate, withWorkspaceOwner, type OwnerContext } from '@/lib/api/route-toolkit';
 import { parseTableDiff } from '@/lib/transform/plan-impact';
 import { runnerDiff } from '@/lib/transform/transform-runner-client';
-import { isResponse, resolveTransformContext, TRANSFORM_ITEM_TYPE } from '../../_lib/project-context';
+import { isResponse, resolveTransformContext, TRANSFORM_ITEM_TYPE, TRANSFORM_NAME } from '../../_lib/project-context';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export const POST = withWorkspaceOwner(TRANSFORM_ITEM_TYPE,
-  withBackendGate<OwnerContext<{ id: string }>>('svc-transform-runner', async (req, { item }) => {
+  withBackendGate<OwnerContext<{ id: string }>>('svc-transform-runner', async (req, { session, item }) => {
     const body = await req.json().catch(() => ({}));
-    const ctx = resolveTransformContext(item, body);
+    const ctx = await resolveTransformContext(session, item, body);
     if (isResponse(ctx)) return ctx;
 
     const b = body as { model?: unknown; sourceEnvironment?: unknown; targetEnvironment?: unknown };
@@ -42,6 +42,9 @@ export const POST = withWorkspaceOwner(TRANSFORM_ITEM_TYPE,
       ? b.sourceEnvironment.trim() : ctx.environment;
     const targetEnv = typeof b.targetEnvironment === 'string' && b.targetEnvironment.trim()
       ? b.targetEnvironment.trim() : 'prod';
+    if (![model, source, targetEnv].every((n) => TRANSFORM_NAME.test(n))) {
+      return apiError('The name of a model or an environment can have only letters, digits, "_" and "-".', 400, { code: 'invalid_name' });
+    }
 
     try {
       const res = await runnerDiff({

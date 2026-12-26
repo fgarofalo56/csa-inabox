@@ -4,7 +4,7 @@
  * Build a transformation plan — the Terraform-style preview. **Writes nothing**
  * to the warehouse.
  *
- * body { environment?, project?, previousManifest?, previousCatalog? }
+ * body { environment?, previousManifest?, previousCatalog? }
  *   → { ok, impact: PlanImpact, engine, log }
  *
  * Backend selector (state.project.backend, DEFAULT 'dbt'):
@@ -32,7 +32,7 @@ export const dynamic = 'force-dynamic';
 export const POST = withWorkspaceOwner(TRANSFORM_ITEM_TYPE,
   withBackendGate<OwnerContext<{ id: string }>>('svc-transform-runner', async (req, { session, item }) => {
     const body = await req.json().catch(() => ({}));
-    const ctx = resolveTransformContext(item, body);
+    const ctx = await resolveTransformContext(session, item, body);
     if (isResponse(ctx)) return ctx;
     try {
       const res = await runnerPlan({

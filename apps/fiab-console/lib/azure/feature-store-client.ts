@@ -37,12 +37,18 @@
  *   Point-in-time lookups      https://learn.microsoft.com/azure/databricks/machine-learning/feature-store/time-series
  *   Online tables (Lakebase)   https://learn.microsoft.com/azure/databricks/machine-learning/feature-store/publish-features
  */
+import { createHash } from 'node:crypto';
 import { isOssUc } from '@/lib/azure/uc-backend';
 import {
   databricksConfigGate,
-  listWarehouses,
   executeStatement,
 } from '@/lib/azure/databricks-client';
+import { NoUsableWarehouseError, usableWarehouseId } from '@/lib/api/databricks-access';
+import { denyFeatureTable, featureTableNameProblem, featureTableRef, ONLINE_PREFIX } from '@/lib/api/feature-table-access';
+import { refusalText } from '@/lib/api/refusal-text';
+import { forgetObject, itemsRecording, recordCreatedObject, type OwnerItem } from '@/lib/azure/created-objects';
+import { withObjectClaim } from '@/lib/azure/object-claims';
+import type { SessionPayload } from '@/lib/auth/session';
 import {
   executePostgresQuery,
   executePostgresBatch,
@@ -73,7 +79,7 @@ export interface FeatureTableSpec {
   features: FeatureColumn[];
   /** Offline engine that owns this table. Defaults to the resolved backend. */
   offlineBackend?: FeatureStoreBackend;
-  /** Online (Postgres) serving table name — defaults to a sanitised fullName. */
+  /** Online (Postgres) serving table name, for display. Loom always derives it from `fullName` ({@link onlineTableOf}). */
   onlineTable?: string;
   description?: string;
 }
@@ -295,10 +301,20 @@ export function validateFeatureTableSpec(spec: Partial<FeatureTableSpec>): strin
   return null;
 }
 
-/** Default online-table name from an offline full name (last part, sanitised). */
-export function defaultOnlineTable(fullName: string): string {
-  const parts = assertFullName(fullName);
-  return `loom_online_${parts.join('_')}`.toLowerCase().replace(/[^a-z0-9_]/g, '_').slice(0, 120);
+/** The engine of the offline table. The saved spec can name one; anything else means the active one. */
+const backendOf = (spec: FeatureTableSpec): FeatureStoreBackend =>
+  (spec.offlineBackend === 'postgres' || spec.offlineBackend === 'databricks' ? spec.offlineBackend : resolveFeatureStoreBackend());
+
+/**
+ * The online serving table of a feature table. The hash keeps names apart that
+ * would read the same with "_" for ".", and the whole stays within the 63
+ * characters PostgreSQL keeps. Databricks names do not depend on case.
+ */
+export function onlineTableOf(spec: FeatureTableSpec): string {
+  const full = assertFullName(spec.fullName).join('.');
+  const key = backendOf(spec) === 'databricks' ? full.toLowerCase() : full;
+  const hash = createHash('sha256').update(key).digest('hex').slice(0, 16);
+  return `${ONLINE_PREFIX}${full.toLowerCase().replace(/\./g, '_').slice(0, 34)}_${hash}`;
 }
 
 // ── pure SQL builders ────────────────────────────────────────────────────────
@@ -381,7 +397,7 @@ export function buildPitJoinSql(spine: PitSpineSpec, feature: FeatureTableSpec, 
 export function buildOnlineTableDdl(spec: FeatureTableSpec): string {
   const v = validateFeatureTableSpec(spec);
   if (v) throw new FeatureStoreError(v);
-  const online = spec.onlineTable || defaultOnlineTable(spec.fullName);
+  const online = onlineTableOf(spec);
   const cols: string[] = [];
   for (const k of spec.primaryKeys) cols.push(`${quoteIdent(k, 'postgres')} text NOT NULL`);
   for (const f of spec.features) cols.push(`${quoteIdent(f.name, 'postgres')} ${pgTypeFor(f.dataType)}`);
@@ -422,7 +438,7 @@ export function buildLatestOfflineSql(spec: FeatureTableSpec, engine: FeatureSto
 export function buildOnlineLookupSql(spec: FeatureTableSpec, pkValues: Record<string, unknown>): { sql: string; params: unknown[] } {
   const v = validateFeatureTableSpec(spec);
   if (v) throw new FeatureStoreError(v);
-  const online = spec.onlineTable || defaultOnlineTable(spec.fullName);
+  const online = onlineTableOf(spec);
   const featCols = spec.features.map((f) => quoteIdent(f.name, 'postgres')).join(', ');
   const params: unknown[] = [];
   const where = spec.primaryKeys.map((k, i) => {
@@ -480,24 +496,25 @@ export interface OfflineQueryResult {
   backend: FeatureStoreBackend;
 }
 
-/** Resolve a usable Databricks SQL warehouse id (RUNNING preferred). */
-async function resolveWarehouseId(): Promise<string> {
-  const whs = await listWarehouses();
-  const wh = whs.find((w: any) => w.state === 'RUNNING') || whs[0];
-  if (!wh?.id) {
+/** The SQL warehouse that `session` may run on. */
+async function resolveWarehouseId(session: SessionPayload): Promise<string> {
+  const id = await usableWarehouseId(session).catch((e) => {
+    throw e instanceof NoUsableWarehouseError ? new FeatureStoreError(e.message, e.status) : e;
+  });
+  if (!id) {
     throw new FeatureStoreError(
       'Databricks is configured but the workspace has no SQL Warehouse to run the feature-store SQL. ' +
       'Create a SQL Warehouse (Compute → SQL Warehouses) and retry.',
       503,
     );
   }
-  return wh.id;
+  return id;
 }
 
-/** Run read/DDL SQL against the active OFFLINE engine and normalise the result. */
-export async function runOfflineSql(sql: string, backend = resolveFeatureStoreBackend()): Promise<OfflineQueryResult> {
+/** Run read/DDL SQL against the active OFFLINE engine, for `session`, and normalise the result. */
+export async function runOfflineSql(session: SessionPayload, sql: string, backend = resolveFeatureStoreBackend()): Promise<OfflineQueryResult> {
   if (backend === 'databricks') {
-    const whId = await resolveWarehouseId();
+    const whId = await resolveWarehouseId(session);
     const r = await executeStatement(whId, sql);
     return { columns: r.columns, rows: r.rows, rowCount: r.rowCount, executionMs: r.executionMs, backend };
   }
@@ -507,22 +524,63 @@ export async function runOfflineSql(sql: string, backend = resolveFeatureStoreBa
 
 // ── real ops ─────────────────────────────────────────────────────────────────
 
+/** Throws unless `session` may read (or change) the table from `item`. */
+async function admitTable(
+  session: SessionPayload, item: OwnerItem, backend: FeatureStoreBackend, fullName: string, mode: 'read' | 'write',
+): Promise<void> {
+  const name = assertFullName(fullName).join('.');
+  const problem = featureTableNameProblem(session, backend, name);
+  if (problem) throw new FeatureStoreError(problem);
+  const denied = await denyFeatureTable(session, item, backend, name, mode);
+  if (denied) throw new FeatureStoreError(await refusalText(denied), denied.status);
+}
+
+/** Run `work` while no other request creates or drops the table. */
+async function whileClaimed(ref: string, fullName: string, work: () => Promise<void>): Promise<void> {
+  if ((await withObjectClaim(ref, work)).busy) {
+    throw new FeatureStoreError(`Another request is creating or dropping "${fullName}" right now, so nothing was done. Try again shortly.`, 409);
+  }
+}
+
+/**
+ * Create the offline table and record it on `item`. For a table the caller may
+ * change this does nothing when it exists. Any other name must be new: the
+ * statement then fails when the table exists, and the refusal is reported.
+ */
+async function createOffline(session: SessionPayload, item: OwnerItem, spec: FeatureTableSpec, backend: FeatureStoreBackend): Promise<void> {
+  const name = assertFullName(spec.fullName).join('.');
+  const ref = featureTableRef(backend, name);
+  const ddl = buildFeatureTableDdl(spec, backend);
+  await whileClaimed(ref, name, async () => {
+    const refused = await admitTable(session, item, backend, name, 'write').then(() => null, (e) => {
+      if (e instanceof FeatureStoreError && e.status === 403) return e;
+      throw e;
+    });
+    try {
+      await runOfflineSql(session, refused ? ddl.replace('CREATE TABLE IF NOT EXISTS', 'CREATE TABLE') : ddl, backend);
+    } catch (e) {
+      throw refused && /already.?exists/i.test(String((e as Error)?.message ?? e)) ? refused : e;
+    }
+    if (refused || !(await itemsRecording(ref)).length) await recordCreatedObject(item, ref);
+  });
+}
+
 /**
  * Create (idempotently) the offline feature table AND the online serving table.
- * Real DDL on both engines. Returns the normalised spec (with resolved
- * onlineTable + offlineBackend).
+ * Real DDL on both engines. Records the offline table on `item` and returns the
+ * normalised spec (with resolved onlineTable + offlineBackend).
  */
-export async function createFeatureTable(spec: FeatureTableSpec): Promise<FeatureTableSpec> {
+export async function createFeatureTable(session: SessionPayload, item: OwnerItem, spec: FeatureTableSpec): Promise<FeatureTableSpec> {
   const v = validateFeatureTableSpec(spec);
   if (v) throw new FeatureStoreError(v);
-  const backend = spec.offlineBackend || resolveFeatureStoreBackend();
+  const backend = backendOf(spec);
   const resolved: FeatureTableSpec = {
     ...spec,
     offlineBackend: backend,
-    onlineTable: spec.onlineTable || defaultOnlineTable(spec.fullName),
+    onlineTable: onlineTableOf(spec),
   };
   // 1) offline table (Delta or Postgres).
-  await runOfflineSql(buildFeatureTableDdl(resolved, backend), backend);
+  await createOffline(session, item, resolved, backend);
   // 2) online serving table (always Postgres) — best-effort; surfaces gate if unset.
   const og = onlineStoreGate();
   if (!og) {
@@ -533,12 +591,15 @@ export async function createFeatureTable(spec: FeatureTableSpec): Promise<Featur
 
 /** Run a point-in-time join of a spine onto a feature table; returns real rows. */
 export async function runPitJoin(
+  session: SessionPayload,
+  item: OwnerItem,
   spine: PitSpineSpec,
   feature: FeatureTableSpec,
 ): Promise<OfflineQueryResult & { sql: string }> {
-  const backend = feature.offlineBackend || resolveFeatureStoreBackend();
+  const backend = backendOf(feature);
   const sql = buildPitJoinSql(spine, feature, backend);
-  const res = await runOfflineSql(sql, backend);
+  for (const name of [spine.fullName, feature.fullName]) await admitTable(session, item, backend, name, 'read');
+  const res = await runOfflineSql(session, sql, backend);
   return { ...res, sql };
 }
 
@@ -553,18 +614,19 @@ export interface PublishResult {
  * online (Postgres) serving table — real read (offline engine) + real upsert
  * (pg wire protocol, INSERT … ON CONFLICT). Idempotent.
  */
-export async function publishOnline(spec: FeatureTableSpec): Promise<PublishResult> {
+export async function publishOnline(session: SessionPayload, item: OwnerItem, spec: FeatureTableSpec): Promise<PublishResult> {
   const og = onlineStoreGate();
   if (og) throw new FeatureStoreError(og.hint, 503);
-  const backend = spec.offlineBackend || resolveFeatureStoreBackend();
-  const online = spec.onlineTable || defaultOnlineTable(spec.fullName);
+  const backend = backendOf(spec);
+  const online = onlineTableOf(spec);
   const started = Date.now();
+  await admitTable(session, item, backend, spec.fullName, 'write');
 
-  // 1) ensure the online table exists.
+  // 1) read the latest feature row per entity from the offline store.
+  const latest = await runOfflineSql(session, buildLatestOfflineSql(spec, backend), backend);
+
+  // 2) ensure the online table exists.
   await executePostgresBatch(onlineHost(), onlineDatabase(), [{ sql: buildOnlineTableDdl(spec) }], { platform: true });
-
-  // 2) read the latest feature row per entity from the offline store.
-  const latest = await runOfflineSql(buildLatestOfflineSql(spec, backend), backend);
   if (latest.rows.length === 0) return { published: 0, onlineTable: online, executionMs: Date.now() - started };
 
   // 3) upsert each row (extended protocol — values bound, never spliced).
@@ -603,15 +665,22 @@ export interface OnlineLookupResult {
 
 /** Look up the online feature values for a single entity (the read at inference). */
 export async function lookupOnlineFeatures(
+  session: SessionPayload,
+  item: OwnerItem,
   spec: FeatureTableSpec,
   pkValues: Record<string, unknown>,
 ): Promise<OnlineLookupResult> {
   const og = onlineStoreGate();
   if (og) throw new FeatureStoreError(og.hint, 503);
-  const online = spec.onlineTable || defaultOnlineTable(spec.fullName);
+  const online = onlineTableOf(spec);
   const { sql, params } = buildOnlineLookupSql(spec, pkValues);
+  await admitTable(session, item, backendOf(spec), spec.fullName, 'read');
   const started = Date.now();
-  const res = await executePostgresBatch(onlineHost(), onlineDatabase(), [{ sql, params }], { platform: true });
+  const res = await executePostgresBatch(onlineHost(), onlineDatabase(), [{ sql, params }], { platform: true }).catch((e) => {
+    // 42P01: the table does not exist.
+    if ((e as PostgresError)?.body !== '42P01') throw e;
+    throw new FeatureStoreError(`The online table ${online} does not exist yet. Publish the online table first.`, 409);
+  });
   const r0 = res[0];
   const cols = r0?.columns || [];
   const row = (r0?.rows || [])[0];
@@ -620,11 +689,20 @@ export async function lookupOnlineFeatures(
   return { found: !!row, features, onlineTable: online, executionMs: Date.now() - started };
 }
 
-/** Drop the offline + online tables for a feature table (best-effort cleanup). */
-export async function dropFeatureTable(spec: FeatureTableSpec): Promise<void> {
-  const backend = spec.offlineBackend || resolveFeatureStoreBackend();
-  const online = spec.onlineTable || defaultOnlineTable(spec.fullName);
-  try { await runOfflineSql(`DROP TABLE IF EXISTS ${quoteFull(spec.fullName, backend)}`, backend); } catch { /* best-effort */ }
+/** Drop the offline + online tables for a feature table. Best-effort, but a refused table or warehouse stops it. */
+export async function dropFeatureTable(session: SessionPayload, item: OwnerItem, spec: FeatureTableSpec): Promise<void> {
+  const backend = backendOf(spec);
+  const online = onlineTableOf(spec);
+  const ref = featureTableRef(backend, assertFullName(spec.fullName).join('.'));
+  await whileClaimed(ref, spec.fullName, async () => {
+    await admitTable(session, item, backend, spec.fullName, 'write');
+    try {
+      await runOfflineSql(session, `DROP TABLE IF EXISTS ${quoteFull(spec.fullName, backend)}`, backend);
+      await forgetObject(ref);
+    } catch (e) {
+      if (e instanceof FeatureStoreError && e.status === 403) throw e;
+    }
+  });
   if (!onlineStoreGate()) {
     try { await executePostgresBatch(onlineHost(), onlineDatabase(), [{ sql: `DROP TABLE IF EXISTS ${quoteIdent(online, 'postgres')}` }], { platform: true }); } catch { /* best-effort */ }
   }

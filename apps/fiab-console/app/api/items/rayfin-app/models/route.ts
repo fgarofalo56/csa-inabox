@@ -4,7 +4,8 @@
  * Lists the semantic models a Rayfin app can bind to (Fabric Apps Build 2026
  * #28 — "build a web app backed by a semantic model"). The Azure-native DEFAULT
  * backend is Azure Analysis Services: the bindable models are the tabular
- * databases on the env-pinned AAS server (real ARM list).
+ * databases on the env-pinned AAS server (real ARM list). Without admin rights the
+ * list holds only the model that the deployment names (lib/auth/own-account).
  *
  * Per no-fabric-dependency.md this requires NO Fabric / Power BI workspace. When
  * AAS is not configured it returns { ok:false, gate } with 503 so the builder
@@ -12,7 +13,7 @@
  * picker (no-vaporware.md).
  */
 import { NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { sharedModelReadProblem } from '@/lib/auth/own-account';
 import { AasError } from '@/lib/azure/aas-client';
 import {
   modelBindingGate,
@@ -20,13 +21,12 @@ import {
   envAasServerName,
   envAasServerRegion,
 } from '@/lib/azure/rayfin-model-binding';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET() {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async () => {
 
   const gate = modelBindingGate();
   if (gate) {
@@ -42,7 +42,7 @@ export async function GET() {
   }
 
   try {
-    const models = await listBindableModels();
+    const models = (await listBindableModels()).filter((m) => !sharedModelReadProblem(m.name));
     const out = {
       ok: true as const,
       backend: 'analysis-services' as const,
@@ -56,4 +56,4 @@ export async function GET() {
     const status = e instanceof AasError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status });
   }
-}
+});

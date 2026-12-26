@@ -28,6 +28,10 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import type { AccessRole } from '@/lib/auth/workspace-access';
 
 const getSession = vi.fn();
+// The table's folder is checked for the caller; that rule has its own tests in remaining-route-rules.
+const storageRead = vi.hoisted(() => ({ admitStorageRead: vi.fn(async (raw: string) => ({ url: raw })) }));
+vi.mock('@/app/api/lakehouse/_lib/storage-read', () => storageRead);
+
 vi.mock('@/lib/auth/session', async () => {
   const actual = await vi.importActual<any>('@/lib/auth/session');
   return { ...actual, getSession: () => getSession() };

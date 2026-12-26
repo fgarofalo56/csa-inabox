@@ -19,13 +19,18 @@
  * The endpoint creates the term if it does not yet exist (Atlas dedupes
  * on `name` within a glossary) and optionally applies it to a known
  * Purview entity guid in one round-trip.
+ *
+ * Access: GET needs a session. POST is for a tenant admin, or for someone who
+ * adds a term from a saved item they can edit; a term is then linked only to
+ * that item's own Purview entry.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import {
   createAtlasGlossaryTerm, applyGlossaryTerm, listGlossaryTerms,
   PurviewNotConfiguredError, PurviewError,
 } from '@/lib/azure/purview-client';
+import { withSession } from '@/lib/api/route-toolkit';
+import { denyTerm } from '@/lib/api/catalog-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -37,9 +42,7 @@ export const dynamic = 'force-dynamic';
  *   Real REST: GET {account}.purview.azure.com/datamap/api/atlas/v2/glossary/{guid}/terms
  *   https://learn.microsoft.com/purview/data-gov-api-atlas-2-2
  */
-export async function GET(req: NextRequest) {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (req: NextRequest, { session: s }) => {
   const glossaryGuid = req.nextUrl.searchParams.get('glossaryGuid') || undefined;
   try {
     const terms = await listGlossaryTerms(glossaryGuid);
@@ -51,26 +54,27 @@ export async function GET(req: NextRequest) {
     const status = e instanceof PurviewError ? e.status : 500;
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: status || 500 });
   }
-}
+});
 
-export async function POST(req: NextRequest) {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession(async (req: NextRequest, { session }) => {
   let body: any = {};
   try { body = await req.json(); } catch { /* allow empty */ }
   const term = body.term as { name?: string; longDescription?: string; glossaryGuid?: string } | undefined;
   if (!term?.name) {
     return NextResponse.json({ ok: false, error: 'term.name required' }, { status: 400 });
   }
+  const entityGuid = typeof body.applyTo?.entityGuid === 'string' ? body.applyTo.entityGuid : undefined;
   try {
+    const denied = await denyTerm(req, session, entityGuid);
+    if (denied) return denied;
     const created = await createAtlasGlossaryTerm({
       name: term.name,
       longDescription: term.longDescription,
       glossaryGuid: term.glossaryGuid,
     });
     let applied = false;
-    if (body.applyTo?.entityGuid) {
-      await applyGlossaryTerm(created.guid, body.applyTo.entityGuid);
+    if (entityGuid) {
+      await applyGlossaryTerm(created.guid, entityGuid);
       applied = true;
     }
     return NextResponse.json({ ok: true, term: created, applied });
@@ -81,4 +85,4 @@ export async function POST(req: NextRequest) {
     const status = e instanceof PurviewError ? e.status : 500;
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: status || 500 });
   }
-}
+});

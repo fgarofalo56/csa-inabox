@@ -19,7 +19,7 @@
  * Per no-vaporware.md — real Cosmos + real ADLS calls, no mock arrays.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withSession } from '@/lib/api/route-toolkit';
 import { loadOwnedItem } from '@/app/api/items/_lib/item-crud';
 import {
   listShortcuts,
@@ -37,10 +37,8 @@ function sanitize(e: any): string {
   return (e?.message || String(e)).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 500);
 }
 
-export async function GET(_req: NextRequest, props: { params: Promise<{ type: string; id: string }> }) {
-  const { type, id } = await props.params;
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession<{ type: string; id: string }>(async (_req: NextRequest, { session, params }) => {
+  const { type, id } = params;
 
   const item = await loadOwnedItem(id, type, session.claims.oid);
   if (!item) return NextResponse.json({ ok: false, error: 'not found' }, { status: 404 });
@@ -51,12 +49,10 @@ export async function GET(_req: NextRequest, props: { params: Promise<{ type: st
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: sanitize(e), code: e?.code }, { status: 502 });
   }
-}
+});
 
-export async function POST(req: NextRequest, props: { params: Promise<{ type: string; id: string }> }) {
-  const { type, id } = await props.params;
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession<{ type: string; id: string }>(async (req: NextRequest, { session, params }) => {
+  const { type, id } = params;
 
   const item = await loadOwnedItem(id, type, session.claims.oid);
   if (!item) return NextResponse.json({ ok: false, error: 'not found' }, { status: 404 });
@@ -113,6 +109,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ type: st
 
   try {
     const result = await createInternalShortcut({
+      session,
       lakehouseId: id,
       tenantId,
       name,
@@ -152,4 +149,4 @@ export async function POST(req: NextRequest, props: { params: Promise<{ type: st
       { status: denied ? 502 : missing ? 404 : 502 },
     );
   }
-}
+});

@@ -21,13 +21,13 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { databricksConfigGate, listWarehouses } from '@/lib/azure/databricks-client';
+import { databricksConfigGate } from '@/lib/azure/databricks-client';
 import { isGovCloud, cloudBoundaryLabel } from '@/lib/azure/cloud-endpoints';
 import { readUcObjectTags, applyUcTags, type UcTagPair } from '@/lib/azure/unity-catalog-client';
 import { UcBuildError } from '@/lib/sql/uc-security-builders';
 import { withSession } from '@/lib/api/route-toolkit';
-import { requireTenantAdmin } from '@/lib/auth/feature-gate';
-import { CATALOG_TAGS_ADMIN_ONLY, denyDatabricksObject } from '@/lib/api/databricks-access';
+import { isTenantAdmin, requireTenantAdmin } from '@/lib/auth/feature-gate';
+import { CATALOG_TAGS_ADMIN_ONLY, READABLE_TABLES_ONLY, denyDatabricksObject, denyTables, readableTableRows, usableWarehouse } from '@/lib/api/databricks-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -50,13 +50,7 @@ function resolveGate(): Gate | null {
   return null;
 }
 
-async function resolveWarehouseId(requested?: string): Promise<string> {
-  if (requested) return requested;
-  const warehouses = await listWarehouses();
-  const running = warehouses.find((w) => w.state === 'RUNNING') || warehouses[0];
-  if (!running) throw new Error('No SQL warehouse found. Create or start a SQL warehouse in the Databricks workspace.');
-  return running.id;
-}
+const NO_WAREHOUSE = 'No SQL warehouse found. Create or start a SQL warehouse in the Databricks workspace.';
 
 export const GET = withSession(async (req: NextRequest, { session }) => {
   const gate = resolveGate();
@@ -66,17 +60,28 @@ export const GET = withSession(async (req: NextRequest, { session }) => {
   const schema = req.nextUrl.searchParams.get('schema')?.trim() || undefined;
   const table = req.nextUrl.searchParams.get('table')?.trim() || undefined;
   if (!catalog) return NextResponse.json({ ok: false, error: 'catalog is required' }, { status: 400 });
+  if (schema && table) {
+    const denied = await denyTables(session, [`${catalog}.${schema}.${table}`], 'read');
+    if (denied) return denied;
+  }
 
   let warehouseId: string;
   try {
-    warehouseId = await resolveWarehouseId(req.nextUrl.searchParams.get('warehouseId')?.trim() || undefined);
+    const warehouse = await usableWarehouse(session, req.nextUrl.searchParams.get('warehouseId')?.trim() || undefined);
+    if (!warehouse) throw new Error(NO_WAREHOUSE);
+    if (warehouse.denied) return warehouse.denied;
+    warehouseId = warehouse.id;
   } catch (e: any) {
     return NextResponse.json({ ok: false, gated: true, error: e?.message || String(e) }, { status: 200 });
   }
 
   try {
-    const { tableTags, columnTags } = await readUcObjectTags(warehouseId, catalog, { schema, table });
-    return NextResponse.json({ ok: true, catalog, schema: schema || null, table: table || null, tableTags, columnTags });
+    const found = await readUcObjectTags(warehouseId, catalog, { schema, table });
+    const [tableTags, columnTags] = await Promise.all([found.tableTags, found.columnTags].map((rows) => readableTableRows(session, rows)));
+    return NextResponse.json({
+      ok: true, catalog, schema: schema || null, table: table || null, tableTags, columnTags,
+      ...(isTenantAdmin(session) || (schema && table) ? {} : { note: READABLE_TABLES_ONLY }),
+    });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: e?.status || 502 });
   }
@@ -114,7 +119,10 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
 
   let warehouseId: string;
   try {
-    warehouseId = await resolveWarehouseId(body?.warehouseId ? String(body.warehouseId).trim() : undefined);
+    const warehouse = await usableWarehouse(session, body?.warehouseId ? String(body.warehouseId).trim() : undefined);
+    if (!warehouse) throw new Error(NO_WAREHOUSE);
+    if (warehouse.denied) return warehouse.denied;
+    warehouseId = warehouse.id;
   } catch (e: any) {
     return NextResponse.json({ ok: false, gated: true, error: e?.message || String(e) }, { status: 200 });
   }

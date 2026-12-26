@@ -14,6 +14,7 @@ import { NextResponse } from 'next/server';
 import { itemsContainer } from '@/lib/azure/cosmos-client';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import { cosmosIdFromLoomId, loadContentBackedItem } from '@/app/api/items/_lib/pbi-content-fallback';
+import { sharedModelProblem } from '@/lib/auth/own-account';
 import {
   executeAasXmla, aasConfig, aasDefaultDatabase, buildPlanStatusMeasuresTmsl,
   type PlanMetricTask, type PlanApprovalStatus,
@@ -108,6 +109,14 @@ export async function handlePlanMetricsPost(
       steps,
       missing: 'LOOM_AAS_DATABASE',
       detail: 'LOOM_AAS_XMLA_ENDPOINT is set but LOOM_AAS_DATABASE (the model database name) is not. Plan metrics were saved to content; set LOOM_AAS_DATABASE to write them to the live model.',
+    });
+  }
+
+  const problem = sharedModelProblem();
+  if (problem) {
+    return NextResponse.json({
+      ok: false, xmlaUnavailable: true, backend: 'loom-native', steps,
+      detail: `Plan metrics were saved to the model content. The live model was not changed. ${problem}`,
     });
   }
 

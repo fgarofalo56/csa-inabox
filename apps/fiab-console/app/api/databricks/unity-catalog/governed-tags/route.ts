@@ -22,7 +22,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { databricksConfigGate, listWarehouses } from '@/lib/azure/databricks-client';
+import { databricksConfigGate } from '@/lib/azure/databricks-client';
 import { isGovCloud, cloudBoundaryLabel } from '@/lib/azure/cloud-endpoints';
 import {
   listUcGovernedTags, describeUcGovernedTag, mutateUcGovernedTag,
@@ -30,7 +30,7 @@ import {
 } from '@/lib/azure/unity-catalog-client';
 import { UcBuildError } from '@/lib/sql/uc-security-builders';
 import { withSession, withTenantAdmin } from '@/lib/api/route-toolkit';
-import { POLICIES_ADMIN_ONLY } from '@/lib/api/databricks-access';
+import { POLICIES_ADMIN_ONLY, usableWarehouse } from '@/lib/api/databricks-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -53,13 +53,7 @@ function resolveGate(): Gate | null {
   return null;
 }
 
-async function resolveWarehouseId(requested?: string): Promise<string> {
-  if (requested) return requested;
-  const warehouses = await listWarehouses();
-  const running = warehouses.find((w) => w.state === 'RUNNING') || warehouses[0];
-  if (!running) throw new Error('No SQL warehouse found. Create or start a SQL warehouse in the Databricks workspace.');
-  return running.id;
-}
+const NO_WAREHOUSE = 'No SQL warehouse found. Create or start a SQL warehouse in the Databricks workspace.';
 
 export const GET = withSession(async (req: NextRequest, { session }) => {
   const gate = resolveGate();
@@ -70,7 +64,10 @@ export const GET = withSession(async (req: NextRequest, { session }) => {
 
   let warehouseId: string;
   try {
-    warehouseId = await resolveWarehouseId(req.nextUrl.searchParams.get('warehouseId')?.trim() || undefined);
+    const warehouse = await usableWarehouse(session, req.nextUrl.searchParams.get('warehouseId')?.trim() || undefined);
+    if (!warehouse) throw new Error(NO_WAREHOUSE);
+    if (warehouse.denied) return warehouse.denied;
+    warehouseId = warehouse.id;
   } catch (e: any) {
     return NextResponse.json({ ok: false, gated: true, error: e?.message || String(e) }, { status: 200 });
   }
@@ -107,7 +104,10 @@ export const POST = withTenantAdmin(async (req: NextRequest, { session }) => {
 
   let warehouseId: string;
   try {
-    warehouseId = await resolveWarehouseId(body?.warehouseId ? String(body.warehouseId).trim() : undefined);
+    const warehouse = await usableWarehouse(session, body?.warehouseId ? String(body.warehouseId).trim() : undefined);
+    if (!warehouse) throw new Error(NO_WAREHOUSE);
+    if (warehouse.denied) return warehouse.denied;
+    warehouseId = warehouse.id;
   } catch (e: any) {
     return NextResponse.json({ ok: false, gated: true, error: e?.message || String(e) }, { status: 200 });
   }

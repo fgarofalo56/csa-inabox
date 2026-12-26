@@ -57,6 +57,7 @@ import {
   generateMaskedView,
 } from '@/lib/azure/synapse-permissions-client';
 import { validateWhereClause, RLS_WHERE_MAX } from '@/lib/azure/rls-predicate';
+import { rowPolicyNames } from '@/lib/sql/security-names';
 
 const target = { server: 'ws.sql.azuresynapse.net', database: 'pool', cacheKey: 'k' } as any;
 
@@ -99,22 +100,24 @@ describe('revokeTableSelect', () => {
   });
 });
 
+const ORDERS = rowPolicyNames('rls', 'dbo', 'Orders', []);
+
 describe('createRlsPolicy', () => {
   it('creates the LoomSecurity schema, inline TVF and SECURITY POLICY in separate batches', async () => {
     const res = await createRlsPolicy(target, { objectId: 100, filterColumnId: 2, subject: 'USER_NAME()' });
-    expect(res.policyName).toBe('LoomSecurity.pol_rls_Orders');
-    expect(res.functionName).toBe('LoomSecurity.fn_rls_Orders');
+    expect(res.policyName).toBe(`LoomSecurity.${ORDERS.polName}`);
+    expect(res.functionName).toBe(`LoomSecurity.${ORDERS.fnName}`);
 
     expect(sent.some((s) => /CREATE SCHEMA LoomSecurity/.test(s))).toBe(true);
     const fn = sent.find((s) => s.includes('CREATE FUNCTION'))!;
-    expect(fn).toContain('CREATE FUNCTION [LoomSecurity].[fn_rls_Orders](@cmp sysname)');
+    expect(fn).toContain(`CREATE FUNCTION [LoomSecurity].[${ORDERS.fnName}](@cmp sysname)`);
     expect(fn).toContain('WHERE @cmp = USER_NAME() OR IS_MEMBER(\'db_owner\') = 1;');
     // CREATE FUNCTION must be the only statement in its batch.
     expect(fn).not.toContain('CREATE SECURITY POLICY');
 
     const pol = sent.find((s) => s.includes('CREATE SECURITY POLICY'))!;
-    expect(pol).toContain('CREATE SECURITY POLICY [LoomSecurity].[pol_rls_Orders]');
-    expect(pol).toContain('ADD FILTER PREDICATE [LoomSecurity].[fn_rls_Orders]([SalesRep]) ON [dbo].[Orders]');
+    expect(pol).toContain(`CREATE SECURITY POLICY [LoomSecurity].[${ORDERS.polName}]`);
+    expect(pol).toContain(`ADD FILTER PREDICATE [LoomSecurity].[${ORDERS.fnName}]([SalesRep]) ON [dbo].[Orders]`);
     expect(pol).toContain('WITH (STATE = ON);');
   });
 
@@ -162,7 +165,7 @@ describe('createRlsPolicyWithPredicate', () => {
       filterColumnId: 3,
       whereClause: '@cmp = USER_NAME()',
     });
-    expect(res.policyName).toBe('LoomSecurity.pol_rls_Orders');
+    expect(res.policyName).toBe(`LoomSecurity.${ORDERS.polName}`);
     expect(res.predicate).toBe('@cmp = USER_NAME()');
 
     // A parse/bind probe runs BEFORE any DROP so an invalid predicate can't
@@ -174,11 +177,11 @@ describe('createRlsPolicyWithPredicate', () => {
     expect(probeIdx).toBeLessThan(dropIdx);
 
     const fn = sent.find((s) => s.includes('CREATE FUNCTION'))!;
-    expect(fn).toContain('CREATE FUNCTION [LoomSecurity].[fn_rls_Orders](@cmp sysname)');
+    expect(fn).toContain(`CREATE FUNCTION [LoomSecurity].[${ORDERS.fnName}](@cmp sysname)`);
     expect(fn).toContain("WHERE (@cmp = USER_NAME()) OR IS_MEMBER('db_owner') = 1;");
 
     const pol = sent.find((s) => s.includes('CREATE SECURITY POLICY'))!;
-    expect(pol).toContain('ADD FILTER PREDICATE [LoomSecurity].[fn_rls_Orders]([Region]) ON [dbo].[Orders]');
+    expect(pol).toContain(`ADD FILTER PREDICATE [LoomSecurity].[${ORDERS.fnName}]([Region]) ON [dbo].[Orders]`);
   });
 
   it('rejects an invalid predicate WITHOUT emitting any DDL', async () => {

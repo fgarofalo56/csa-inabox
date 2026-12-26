@@ -58,6 +58,7 @@ import {
   publishLoomReport,
   unpublishLoomReport,
 } from '@/lib/coe-library/loom-report-store';
+import { runProvisioner } from '@/lib/install/provisioning-engine';
 import { reportProvisioner } from '@/lib/install/provisioners/report';
 import { readReportDataSource } from '@/lib/azure/report-model-resolver';
 import { getPbiWorkspaceMapping, pickPbiWorkspaceId } from '@/lib/azure/powerbi-workspace-mapping';
@@ -156,7 +157,7 @@ async function publishToPowerBi(
   ws: string,
   content: ReportContent | null,
 ) {
-  const result = await reportProvisioner({
+  const result = await runProvisioner(reportProvisioner, {
     session,
     target: { mode: 'shared', fabricWorkspaceId: ws, semanticBackend: 'powerbi' },
     cosmosItemId: reportId,

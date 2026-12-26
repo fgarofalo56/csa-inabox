@@ -17,6 +17,7 @@
  *     https://learn.microsoft.com/analysis-services/azure-analysis-services/analysis-services-connect
  */
 
+import { aasSuffix, requireAasHost } from './cloud-endpoints';
 import { AasError } from './aas-client';
 
 export { AasError };
@@ -85,7 +86,8 @@ export function buildAasXmlaUrl(server: string): string {
       400,
     );
   }
-  const host = cleaned.slice(0, slash);
+  let host: string;
+  try { host = requireAasHost(cleaned.slice(0, slash)); } catch (e) { throw new AasError((e as Error).message, 400); }
   const serverName = cleaned.slice(slash + 1);
   return `https://${host}/servers/${encodeURIComponent(serverName)}`;
 }
@@ -182,8 +184,9 @@ export function parseRowset(xml: string): { columns: string[]; rows: unknown[][]
 // of the form `asazure://<region>.asazure.windows.net/<server>;Initial
 // Catalog=<db>` into the target the DAX executor (`executeDaxQuery` in
 // aas-client) consumes. Azure-native (Azure Analysis Services) — no Fabric.
-// Returns null when the connection string is not an asazure:// target so the
-// renderer falls through to its Synapse-serverless default.
+// Returns null when the connection string names no asazure:// address, so the
+// renderer uses its Synapse serverless default. An asazure:// address that is not
+// exactly one server of this cloud is an error.
 // ---------------------------------------------------------------------------
 export interface AasDaxTarget {
   region: string;
@@ -195,12 +198,17 @@ export function parseAasConnectionString(
   connectionString: string,
   fallbackDatabase = '',
 ): AasDaxTarget | null {
-  if (!connectionString || !/asazure:\/\//i.test(connectionString)) return null;
-  const m = connectionString.match(/asazure:\/\/([^.]+)\.[^/]+\/([^;/\s]+)/i);
-  if (!m) return null;
+  if (!connectionString || !/asazure:/i.test(connectionString)) return null;
+  const addresses = connectionString.match(/asazure:[^;"']*/gi) ?? [];
+  const m = addresses.length === 1 ? addresses[0].trim().match(/^asazure:\/\/([^/]+)\/([a-z0-9-]+)(?::rw)?\/?$/i) : null;
+  if (!m) {
+    throw new AasError(`The data source "${connectionString}" is not an Analysis Services address. It must be asazure://<region>.${aasSuffix()}/<server>.`, 400);
+  }
+  let host: string;
+  try { host = requireAasHost(m[1]); } catch (e) { throw new AasError((e as Error).message, 400); }
   const catalog = connectionString.match(/Initial Catalog\s*=\s*([^;]+)/i);
   return {
-    region: m[1],
+    region: host.split('.')[0],
     server: m[2],
     database: (catalog ? catalog[1].trim() : '') || fallbackDatabase,
   };

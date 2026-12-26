@@ -98,6 +98,8 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
 
   // Fabric opt-in.
   try {
+    const denied = await authorizeWorkspace(session, workspaceId);
+    if (denied) return denied;
     const activator = await createActivator(workspaceId, {
       displayName,
       description: body?.description ? String(body.description) : undefined,

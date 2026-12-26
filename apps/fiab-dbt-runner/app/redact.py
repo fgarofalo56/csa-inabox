@@ -22,9 +22,9 @@ def redact(text: str, env: dict[str, str] | None) -> str:
     """Blank out per-run env VALUES that appear verbatim in a dbt message.
 
     `RunRequest.env` is the per-run env the Console injects before invoking dbt —
-    in practice warehouse credentials and DSNs, which `_run_dbt` writes into
-    `os.environ` so `env_var()` resolves at parse time. dbt quotes the connection
-    it failed on, so `res.exception` can echo one straight back into the `log`
+    the address of the warehouse, which `_run_dbt` puts into the environment of
+    the dbt process so `env_var()` resolves at parse time. dbt quotes the connection
+    it failed on, so its output can echo one straight back into the `log`
     the Console renders.
 
     Redacting the VALUE, not the whole message, keeps `no-vaporware.md`'s

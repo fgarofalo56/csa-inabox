@@ -39,6 +39,7 @@ vi.mock('@/app/api/items/_lib/item-crud', () => ({
 // provisioning-engine — capture the content each provisioner receives.
 const semanticProvisioner = vi.fn(async (input: any) => ({ status: 'created', resourceId: input.cosmosItemId }));
 vi.mock('@/lib/install/provisioning-engine', () => ({
+  runProvisioner: (p: (i: unknown) => unknown, input: unknown) => p(input),
   PROVISIONERS: { 'semantic-model': semanticProvisioner },
   resolveTarget: vi.fn(() => ({ mode: 'shared', warehouseServer: 'base-wh' })),
 }));

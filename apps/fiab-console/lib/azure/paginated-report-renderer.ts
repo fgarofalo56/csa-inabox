@@ -46,11 +46,28 @@ export interface RdlRenderResult {
   datasetCount: number;
 }
 
+/** The kinds of source that Loom reads with its own identity. */
+export type RdlSourceKind = 'analysis-services' | 'sql';
+
+type PbiOpts = { backend: string; pbiWorkspaceId?: string; pbiDatasetId?: string };
+
+/** True for a dataset of the opt-in Power BI backend. */
+const readsPowerBi = (source: DataSourceDef | undefined, opts: PbiOpts): boolean =>
+  (opts.backend === 'powerbi' || opts.backend === 'fabric')
+  && (source?.extension === 'DataModel' || source?.extension === 'PBIDS') && !!opts.pbiWorkspaceId && !!opts.pbiDatasetId;
+
+/** What `executeOneDataset` reads with Loom's identity for this dataset, or null. */
+function ownSourceOf(def: DataSetDef, source: DataSourceDef | undefined, opts: PbiOpts): RdlSourceKind | null {
+  if (!def.commandText.trim()) return null;
+  if (parseAasConnectionString(source?.connectionString ?? '', def.dataSourceName)) return 'analysis-services';
+  return readsPowerBi(source, opts) ? null : 'sql';
+}
+
 async function executeOneDataset(
   def: DataSetDef,
   source: DataSourceDef | undefined,
   binds: SynapseQueryParam[],
-  opts: { backend: string; pbiWorkspaceId?: string; pbiDatasetId?: string },
+  opts: PbiOpts,
 ): Promise<DataSetResult> {
   const command = def.commandText;
   if (!command.trim()) return { columns: [], rows: [] };
@@ -64,8 +81,7 @@ async function executeOneDataset(
 
   // 2) Opt-in Power BI semantic model (DAX via executeQueries) — only when the
   //    Power BI backend is selected and a dataset id is bound.
-  const isDataModel = source?.extension === 'DataModel' || source?.extension === 'PBIDS';
-  if ((opts.backend === 'powerbi' || opts.backend === 'fabric') && isDataModel && opts.pbiWorkspaceId && opts.pbiDatasetId) {
+  if (readsPowerBi(source, opts) && opts.pbiWorkspaceId && opts.pbiDatasetId) {
     const r = await executeDatasetQueries(opts.pbiWorkspaceId, opts.pbiDatasetId, command);
     const rows = r?.results?.[0]?.tables?.[0]?.rows ?? [];
     const columns = rows.length ? Object.keys(rows[0]) : [];
@@ -95,6 +111,13 @@ export interface RenderOpts {
   pbiWorkspaceId?: string;
   pbiReportId?: string;
   pbiDatasetId?: string;
+  /** Asked for each source before any query runs; a refusal stops the render. Null: no caller (a health check). */
+  denySource: ((kind: RdlSourceKind) => Promise<Response | null>) | null;
+}
+
+/** A source of the report that the caller may not run; `response` is the answer of the route. */
+export class RdlSourceRefused extends Error {
+  constructor(readonly response: Response) { super('This report has a data source that you may not run.'); }
 }
 
 /**
@@ -139,12 +162,17 @@ export async function renderPaginatedReport(opts: RenderOpts): Promise<RdlRender
   const binds = resolveParamValues(params, opts.userParams ?? {});
   const dataSources = extractDataSources(report);
 
+  const pbi: PbiOpts = { backend, pbiWorkspaceId: opts.pbiWorkspaceId, pbiDatasetId: opts.pbiDatasetId };
+  const kinds = new Set(Array.from(dataSetDefs.values()).map((def) => ownSourceOf(def, dataSources.get(def.dataSourceName), pbi)));
+  for (const kind of kinds) {
+    const denied = kind && opts.denySource ? await opts.denySource(kind) : null;
+    if (denied) throw new RdlSourceRefused(denied);
+  }
+
   const results = new Map<string, DataSetResult>();
   await Promise.all(Array.from(dataSetDefs.entries()).map(async ([name, def]) => {
     const src = dataSources.get(def.dataSourceName);
-    results.set(name, await executeOneDataset(def, src, binds, {
-      backend, pbiWorkspaceId: opts.pbiWorkspaceId, pbiDatasetId: opts.pbiDatasetId,
-    }));
+    results.set(name, await executeOneDataset(def, src, binds, pbi));
   }));
 
   const sections = buildSections(report, results);

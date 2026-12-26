@@ -27,6 +27,7 @@ import {
 } from '@/lib/azure/fabric-client';
 import { apiError } from '@/lib/api/respond';
 import { consoleFabricTarget, denyFabricTarget } from '@/lib/auth/fabric-workspace-target';
+import { asLoom } from '@/lib/auth/own-account';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -57,7 +58,7 @@ export const GET = withSession(async (req, { session: s }) => {
       if (notApproved) return notApproved;
       const fabricWs = target.id;
       if (fabricWs) {
-        const value = await listFabricSqlDatabases(fabricWs);
+        const value = await asLoom('a tenant admin approved this Fabric workspace', () => listFabricSqlDatabases(fabricWs));
         return NextResponse.json({
           ok: true, workspaceId, backend: 'fabric', fabricWorkspaceId: fabricWs,
           sqlDatabases: value.map(v => ({
@@ -106,11 +107,11 @@ export const POST = withSession(async (req, { session: s }) => {
       if (notApproved) return notApproved;
       const fabricWs = target.id;
       if (fabricWs) {
-        const created = await createFabricSqlDatabase(fabricWs, {
+        const created = await asLoom('a tenant admin approved this Fabric workspace', () => createFabricSqlDatabase(fabricWs, {
           displayName,
           description: body?.description,
           definition: body?.definition,
-        });
+        }));
         return NextResponse.json({ ok: true, backend: 'fabric', sqlDatabase: created });
       }
       // Opted in but no workspace bound → fall through to the Azure infra-gate.

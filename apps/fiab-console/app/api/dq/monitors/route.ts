@@ -7,7 +7,7 @@
  * POST   { action, table, catalog?, schema?, ... }
  *          action=apply-constraint { ruleId }   → compile a DQ rule → ALTER TABLE constraint
  *          action=drop-constraint   { name }     → DROP CONSTRAINT
- *          action=create-monitor    { outputSchema, assetsDir, profileType, timestampCol?, granularities? }
+ *          action=create-monitor    { outputSchema, assetsDir?, profileType, timestampCol?, granularities? }
  *          action=refresh-monitor                → trigger a metric refresh
  * DELETE  ?table=... → delete the monitor
  *
@@ -124,10 +124,10 @@ export const POST = withSession(async (req: NextRequest, { session: s }) => {
       }
       case 'create-monitor': {
         const outputSchema = String(body?.outputSchema || '').trim();
-        const assetsDir = String(body?.assetsDir || '').trim();
+        const assetsDir = String(body?.assetsDir || '').trim() || monitorFolder(fullName);
         const profileType = (body?.profileType === 'time_series' ? 'time_series' : 'snapshot') as MonitorProfileType;
-        if (!outputSchema || !assetsDir) {
-          return NextResponse.json({ ok: false, error: 'outputSchema and assetsDir are required' }, { status: 400 });
+        if (!outputSchema) {
+          return NextResponse.json({ ok: false, error: 'outputSchema is required' }, { status: 400 });
         }
         // The monitor writes its result tables to the schema and its dashboard to the folder.
         const denied = await denyTables(s, [fullName], 'write')

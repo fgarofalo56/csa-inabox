@@ -10,27 +10,26 @@
  */
 
 import { NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import { listWorkspaces, PowerBiError } from '@/lib/azure/powerbi-client';
+import { refusedOwnAccount } from '@/lib/auth/own-account';
 import { userPassthroughEnabled, PBI_PASSTHROUGH_DELEGATED_SCOPES } from '@/lib/auth/obo';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET() {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async () => {
   try {
     const workspaces = await listWorkspaces();
     return NextResponse.json({ ok: true, workspaces });
   } catch (e: any) {
     const status = e instanceof PowerBiError ? e.status : 502;
     return NextResponse.json(
-      { ok: false, error: e?.message || String(e), endpoint: e?.endpoint, hint: powerBiHint(status) },
+      { ok: false, error: e?.message || String(e), endpoint: e?.endpoint, hint: refusedOwnAccount(e) ? undefined : powerBiHint(status) },
       { status },
     );
   }
-}
+});
 
 function powerBiHint(status: number): string | undefined {
   if (status !== 401 && status !== 403) return undefined;

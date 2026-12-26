@@ -255,6 +255,11 @@ export default function AdminPolicyCodePage() {
           <MessageBarBody><MessageBarTitle>Something went wrong</MessageBarTitle>{error}</MessageBarBody>
         </MessageBar>
       )}
+      {data?.validation && data.validation.errors.length > 0 && (
+        <MessageBar intent="warning" layout="multiline" style={{ marginBottom: tokens.spacingVerticalM }}>
+          <MessageBarBody><MessageBarTitle>This policy set cannot be applied</MessageBarTitle>{data.validation.errors.join(' ')} The rules already in place stay.</MessageBarBody>
+        </MessageBar>
+      )}
       {data?.validation && data.validation.warnings.length > 0 && (
         <MessageBar intent="warning" layout="multiline" style={{ marginBottom: tokens.spacingVerticalM }}>
           <MessageBarBody><MessageBarTitle>Compiler notes</MessageBarTitle>{data.validation.warnings.join(' • ')}</MessageBarBody>

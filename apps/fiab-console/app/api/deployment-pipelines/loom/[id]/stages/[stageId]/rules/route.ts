@@ -11,6 +11,7 @@
 import { NextRequest } from 'next/server';
 import { allowedKeysForKind, RULE_KINDS, type LoomDeployRule, type LoomRuleKind } from '@/lib/types/loom-pipeline';
 import { jok, jerr, loadPipeline, stageWorkspaceId, loadStageRules, saveStageRules, resolveCaller } from '../../../../_lib/pipeline-store';
+import { denyRuleValues } from '../../../../_lib/stage-rules';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -60,7 +61,10 @@ export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string;
     const pipeline = await loadPipeline(caller.tenantId, id);
     if (!pipeline) return jerr('pipeline not found', 404, 'not_found');
     if (!stageWorkspaceId(pipeline, stageId)) return jerr('stage not found in pipeline', 404, 'not_found');
-    const saved = await saveStageRules(id, stageId, rules, caller.actor);
+    // Clearing the rules needs no admin: the stage then uses the deployment's own targets.
+    const denied = rules.length > 0 ? denyRuleValues(caller.session) : null;
+    if (denied) return denied;
+    const saved = await saveStageRules(id, stageId, rules, caller.session.claims.oid);
     return jok({ rules: saved });
   } catch (e) {
     return jerr((e as Error).message || 'Failed to save rules');

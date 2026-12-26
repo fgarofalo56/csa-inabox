@@ -84,6 +84,8 @@ import { listDataSourceItems, mapLegacyDatabaseToItem, resolveDataSourceItem } f
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import { escapeSqlLiteral } from '@/lib/sql/quoting';
 import { withSession } from '@/lib/api/route-toolkit';
+import { ownAccount } from '@/lib/auth/own-account';
+import { denyUnlessTenantAdmin } from '@/lib/api/scale-role';
 import { denyItemSqlTarget } from '@/lib/api/sql-refusal';
 import type { SessionPayload } from '@/lib/auth/session';
 
@@ -400,7 +402,7 @@ function fabricBackend(workspaceId: string): { ws: string } | null {
   return ws ? { ws } : null;
 }
 
-export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+export const POST = withSession<{ id: string }>(ownAccount(async (req: NextRequest, { session, params }) => {
   const workspaceId = req.nextUrl.searchParams.get('workspaceId');
   if (!workspaceId) return NextResponse.json({ ok: false, error: 'workspaceId required' }, { status: 400 });
   // #2947 — was owner-only `assertOwner` ("did you CREATE this workspace"),
@@ -479,6 +481,14 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
 
   let applied = false;
   const fabric = fabricBackend(workspaceId);
+  if (fabric) {
+    const refused = denyUnlessTenantAdmin(
+      session,
+      'Loom writes a model to Fabric with its own identity, so only a tenant admin can apply this composite model.',
+      'Ask a tenant admin to apply the model.',
+    );
+    if (refused) return refused;
+  }
   try {
     if (fabric) {
       const modelId = process.env.LOOM_FABRIC_SEMANTIC_MODEL_ID || id;
@@ -510,4 +520,4 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
   }
 
   return NextResponse.json({ ok: true, tmsl, applied, probe, steps });
-});
+}));

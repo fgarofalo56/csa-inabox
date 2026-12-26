@@ -7,9 +7,10 @@ Databricks Jobs do.
 
 Request flow:
   1. The Console (lib/dbt/dbt-runner.ts) POSTs { files, commands, adapter, env }.
-  2. We materialize the files into a temp project dir, point DBT_PROFILES_DIR at
-     it (the generated profiles.yml uses authentication=CLI / managed identity),
-     inject the per-run env, and run each command via dbt-core in-process.
+  2. We check the commands (app/invoke.py), materialize the files into a temp
+     project dir with the generated profiles.yml (authentication=CLI / managed
+     identity), and run each command in a dbt process of its own, whose
+     environment holds only this request's values.
   3. We parse target/run_results.json for per-node status and return the log.
 
 Auth to the pool is the runner's managed identity (AZURE_CLIENT_ID set by
@@ -17,6 +18,7 @@ bicep) via the ODBC "ActiveDirectoryMsi"/CLI path — no secrets are handled her
 and none are written into the project (the generated profiles.yml never embeds
 credentials).
 """
+
 from __future__ import annotations
 
 import json
@@ -28,6 +30,7 @@ from typing import Any
 from fastapi import FastAPI
 from pydantic import BaseModel
 
+from .invoke import CONTAINER_SECRETS, child_env, command_problem, env_problem, run_dbt
 from .redact import redact  # dependency-free; see redact.py
 
 app = FastAPI(title="loom-dbt-runner", version="1.0.0")
@@ -59,7 +62,7 @@ def _write_project(root: Path, files: list[GeneratedFile]) -> None:
         # project-relative paths, but defend the filesystem regardless.
         rel = f.path.lstrip("/")
         target = (root / rel).resolve()
-        if not str(target).startswith(str(root.resolve())):
+        if not target.is_relative_to(root.resolve()):
             raise ValueError(f"illegal file path: {f.path}")
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(f.content, encoding="utf-8")
@@ -76,53 +79,36 @@ def _parse_run_results(project_dir: Path) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for r in data.get("results", []):
         node = r.get("unique_id", "").split(".")[-1] or r.get("unique_id", "")
-        out.append({
-            "name": node,
-            "status": r.get("status", "unknown"),
-            "message": r.get("message"),
-        })
+        out.append(
+            {
+                "name": node,
+                "status": r.get("status", "unknown"),
+                "message": r.get("message"),
+            }
+        )
     return out
 
 
 def _run_dbt(command: str, project_dir: Path, env: dict[str, str]) -> tuple[int, str]:
-    """Invoke dbt-core for a single command line via the programmatic runner.
-
-    Using dbtRunner (the supported in-process entrypoint) avoids spawning a new
-    interpreter and keeps the log in-band.
-    """
-    from dbt.cli.main import dbtRunner  # imported lazily so /health works w/o dbt
-
-    args = command.split()
-    if args and args[0] == "dbt":
-        args = args[1:]
-    # Pin project + profiles to the materialized dir.
-    args += ["--project-dir", str(project_dir), "--profiles-dir", str(project_dir)]
-
-    # dbt reads env_var() at parse time; ensure overrides are present.
-    for k, v in env.items():
-        if v:
-            os.environ[k] = v
-
-    runner = dbtRunner()
-    res = runner.invoke(args)
-    code = 0 if getattr(res, "success", False) else 1
-    # dbt streams to stdout/logs; surface a concise status line per command.
-    summary = f"$ dbt {' '.join(args)}\n -> {'OK' if code == 0 else 'FAILED'}"
-    if getattr(res, "exception", None):
-        # dbt quotes the connection it failed on, and `env` (just written into
-        # os.environ so env_var() resolves) is warehouse credentials + DSNs.
-        # Without this the caller's own secret comes straight back in `log`.
-        # CodeQL did NOT flag this line - it flagged the path-validation
-        # ValueError below, which carries no credential.
-        summary += f"\n{redact(str(res.exception), env)}"
-    return code, summary
+    """Run one command in a process of its own, with only the values of this request."""
+    code, out = run_dbt(command, project_dir, child_env(os.environ, env))
+    # dbt quotes the connection it failed on, so the values it was given are blanked.
+    secrets = {k: os.environ.get(k, "") for k in CONTAINER_SECRETS}
+    return code, redact(out, {**env, **secrets})
 
 
 @app.post("/run")
 def run(req: RunRequest) -> dict[str, Any]:
     if req.adapter not in ALLOWED_ADAPTERS:
-        return {"ok": False, "exitCode": 2,
-                "log": f"adapter '{req.adapter}' not supported by this runtime (synapse|fabric)"}
+        return {
+            "ok": False,
+            "exitCode": 2,
+            "log": f"adapter '{req.adapter}' not supported by this runtime (synapse|fabric)",
+        }
+    commands = req.commands or ["dbt deps", "dbt build"]
+    problem = env_problem(req.env) or next((p for p in map(command_problem, commands) if p), None)
+    if problem:
+        return {"ok": False, "exitCode": 2, "log": problem}
     logs: list[str] = []
     exit_code = 0
     with tempfile.TemporaryDirectory(prefix="loom-dbt-") as tmp:
@@ -132,7 +118,6 @@ def run(req: RunRequest) -> dict[str, Any]:
         except ValueError as e:
             return {"ok": False, "exitCode": 2, "log": str(e)}
 
-        commands = req.commands or ["dbt deps", "dbt build"]
         for cmd in commands:
             code, out = _run_dbt(cmd, project_dir, req.env)
             logs.append(out)

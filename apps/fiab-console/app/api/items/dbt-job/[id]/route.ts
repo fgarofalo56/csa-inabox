@@ -13,6 +13,7 @@ import {
   deleteOwnedItem, jerr, loadOwnedItem, updateOwnedItem,
 } from '../../_lib/item-crud';
 import { apiServerError } from '@/lib/api/respond';
+import { recordProjectSave } from '@/lib/api/project-saver';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -32,8 +33,10 @@ export const GET = withSession(async (_req, { session, params }) => {
 export const PUT = withSession(async (req, { session, params }) => {
   const body = await req.json().catch(() => ({}));
   try {
+    const before = await loadOwnedItem(params.id, ITEM_TYPE, session.claims.oid);
     const updated = await updateOwnedItem(params.id, ITEM_TYPE, session.claims.oid, body);
     if (!updated) return jerr('not found', 404);
+    if (body?.state) await recordProjectSave(session, updated, before);
     return NextResponse.json({ ok: true, item: updated });
   } catch (e: any) {
     return apiServerError(e);

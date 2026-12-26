@@ -786,11 +786,16 @@ export function throwsRefusal(graph, resolvers, file, name) {
   const span = mod?.decls.get(name);
   if (!span) return false;
   const body = mod.code.slice(span.start, span.end);
-  for (const [, bound, callee] of body.matchAll(/\bconst\s+(\w+)\s*=\s*await\s+(\w+)\s*\(/g)) {
+  for (const call of body.matchAll(/\bconst\s+(\w+)\s*=\s*await\s+(\w+)\s*\(/g)) {
+    const [text, bound, callee] = call;
+    // The answer is the resolver's own: nothing such as .catch() stands behind the call.
+    const end = matchBracket(body, call.index + text.length - 1);
+    if (end < 0 || !/^\s*;/.test(body.slice(end + 1))) continue;
     const r = graph.resolveLocal(file, callee);
     if (!r?.file || !resolvers.has(keyOf(r.file, r.name)) || !returnsRefusal(graph, r.file, r.name)) continue;
-    const throws = new RegExp(`\\bif\\s*\\(\\s*!${bound}\\s*\\)\\s*\\{?\\s*throw\\b`).test(body);
-    if (throws && new RegExp(`\\breturn\\s+${bound}(?:\\.item)?\\s*;`).test(body)) return true;
+    // No way out of the function before the refusal.
+    const throwsAt = body.search(new RegExp(`\\bif\\s*\\(\\s*!${bound}\\s*\\)\\s*\\{?\\s*throw\\b`));
+    if (throwsAt > end && !/\breturn\b/.test(body.slice(0, throwsAt)) && new RegExp(`\\breturn\\s+${bound}(?:\\.item)?\\s*;`).test(body)) return true;
   }
   return false;
 }
@@ -1395,8 +1400,14 @@ export const CONTROLS = [
     },
     expect: { owner: false, session: true, unknown: false },
   },
-  ...[["if (!item) throw new Error('not found');", true], ['console.log(item);', false]].map(([use, owner]) => ({
-    name: `a helper around a helper that ${owner ? 'THROWS its refusal is an authorization' : 'only LOGS the answer is not one'}`,
+  ...[
+    ['THROWS its refusal is an authorization', true],
+    ['only LOGS the answer is not one', false, { use: 'console.log(item);' }],
+    ['does not AWAIT the answer is not one', false, { wait: '' }],
+    ['turns a failed check into an answer is not one', false, { after: '.catch(() => ({ id }))' }],
+    ['RETURNS before the check is not one', false, { before: 'if (cache.has(id)) return cache.get(id);' }],
+  ].map(([what, owner, { use = "if (!item) throw new Error('not found');", wait = 'await ', after = '', before = '' } = {}]) => ({
+    name: `a helper around a helper that ${what}`,
     files: {
       [CONTROL_ROUTE]: L(
         "import { getSession } from '@/lib/auth/session';",
@@ -1410,7 +1421,8 @@ export const CONTROLS = [
       [`${CONSOLE_ROOT}/lib/azure/binding.ts`]: L(
         "import { loadOwnedItem } from '@/app/api/items/_lib/item-crud';",
         'export async function openItem(id, oid) {',
-        "  const item = await loadOwnedItem(id, 'x', oid, {});",
+        `  ${before}`,
+        `  const item = ${wait}loadOwnedItem(id, 'x', oid, {})${after};`,
         `  ${use}`,
         '  return item;',
         '}',

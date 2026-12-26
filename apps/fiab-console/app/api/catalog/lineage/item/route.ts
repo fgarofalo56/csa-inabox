@@ -18,7 +18,8 @@ import { isFabricId } from '@/lib/azure/fabric-path';
 import { withSession } from '@/lib/api/route-toolkit';
 import { getLineageSubgraph, PurviewNotConfiguredError, PurviewError } from '@/lib/azure/purview-client';
 import { getTableLineage, UnityCatalogNotConfiguredError, UnityCatalogError } from '@/lib/azure/unity-catalog-client';
-import { getWorkspaceLineage, OneLakeError, OneLakeLineageNotSupportedError } from '@/lib/azure/onelake-catalog-client';
+import { denyUnlessTenantAdmin } from '@/lib/api/scale-role';
+import { FABRIC_LINEAGE_ADMIN, getWorkspaceLineage, OneLakeError, OneLakeLineageNotSupportedError } from '@/lib/azure/onelake-catalog-client';
 import { getFabricItem } from '@/lib/azure/fabric-client';
 import { getUnifiedLineage } from '@/lib/azure/unified-lineage';
 import { annotateDeletedLoomNodes } from '@/lib/azure/lineage-gc';
@@ -81,6 +82,8 @@ export const GET = withSession(async (req: NextRequest, { session: s }) => {
       return NextResponse.json({ ok: true, source, nodes, edges, focusId: id });
     }
     if (source === 'onelake') {
+      const refused = denyUnlessTenantAdmin(s, FABRIC_LINEAGE_ADMIN.reason, FABRIC_LINEAGE_ADMIN.remediation);
+      if (refused) return refused;
       if (!workspaceId) return NextResponse.json({ ok: false, error: 'workspaceId required' }, { status: 400 });
       if (!isFabricId(workspaceId) || !isFabricId(id)) {
         return NextResponse.json({ ok: false, error: 'The Fabric workspace id and item id must be GUIDs.' }, { status: 400 });

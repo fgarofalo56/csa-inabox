@@ -47,7 +47,8 @@ registration (Slack / Facebook).
 **After (honest-gate):** `publishToChannel()` returns a `501` with a precise
 per-channel remediation (`channelEnablementGate`) naming exactly what to
 configure on the Azure Bot resource (`Microsoft.BotService/botServices`,
-Direct Line site secret → `LOOM_COPILOT_DIRECTLINE_SECRET`, Slack app
+Direct Line site secret → `LOOM_COPILOT_DIRECTLINE_SECRET` with
+`LOOM_COPILOT_DIRECTLINE_AGENT`, Slack app
 creds/signing secret, Facebook Page token/App secret/verify token). No Dataverse
 insert is attempted for gated channels. The combined Teams + Microsoft 365
 Copilot channel (`msteams`) used by the data-agent publish orchestration still

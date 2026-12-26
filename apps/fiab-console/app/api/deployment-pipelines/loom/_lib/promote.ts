@@ -25,7 +25,7 @@
  */
 import crypto from 'node:crypto';
 import { listAllOwnedItems, createOwnedItem, updateOwnedItem, carryServerDerivedScope } from '@/app/api/items/_lib/item-crud';
-import { PROVISIONERS, resolveTarget } from '@/lib/install/provisioning-engine';
+import { PROVISIONERS, resolveTarget, runProvisioner } from '@/lib/install/provisioning-engine';
 import { applyStageRules } from '@/lib/install/pipeline-deploy';
 import { computePipelineDiff, pairKey } from '@/lib/install/pipeline-compare';
 import {
@@ -37,7 +37,8 @@ import type { VarDef } from '@/lib/variables/resolve';
 import type { LoomPipeline, LoomPipelineStage, LoomPipelineHistoryRecord } from '@/lib/types/loom-pipeline';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import type { SessionPayload } from '@/lib/auth/session';
-import { loadStageRules, stageWorkspaceId } from './pipeline-store';
+import { stageWorkspaceId } from './pipeline-store';
+import { stageRulesForRun } from './stage-rules';
 
 const VARIABLE_LIBRARY_TYPE = 'variable-library';
 
@@ -121,7 +122,7 @@ export async function runPromotion(input: PromotionInput): Promise<PromotionResu
   const [sourceItemsAll, targetItemsBefore, rules] = await Promise.all([
     listAllOwnedItems(tenantId, srcWs),
     listAllOwnedItems(tenantId, tgtWs),
-    loadStageRules(pipeline.id, targetStageId),
+    stageRulesForRun(pipeline.id, targetStageId, s),
   ]);
 
   // The receipt diff is the source-vs-target comparison that motivated the deploy.
@@ -243,7 +244,7 @@ export async function runPromotion(input: PromotionInput): Promise<PromotionResu
     const provisioner = PROVISIONERS[src.itemType];
     if (provisioner) {
       try {
-        result = await provisioner({
+        result = await runProvisioner(provisioner, {
           session: s,
           target: patched,
           cosmosItemId: targetItemId,

@@ -8,7 +8,7 @@
  *   • dbt — dbt has no view-swap apply, so applying IS `dbt deps` + `dbt build`
  *     over the project (stated plainly in the response `note`, never disguised).
  *
- * body { environment?, project?, confirmProd? }
+ * body { environment?, confirmProd? }
  *   → { ok, engine, impact, applied, log }
  *
  * Applying to a PROD environment requires `confirmProd: true` — the wizard's
@@ -30,7 +30,7 @@ export const dynamic = 'force-dynamic';
 export const POST = withWorkspaceOwner(TRANSFORM_ITEM_TYPE,
   withBackendGate<OwnerContext<{ id: string }>>('svc-transform-runner', async (req, { session, item }) => {
     const body = await req.json().catch(() => ({}));
-    const ctx = resolveTransformContext(item, body);
+    const ctx = await resolveTransformContext(session, item, body);
     if (isResponse(ctx)) return ctx;
 
     const target = (ctx.project.environments || []).find((e) => e.name === ctx.environment);
@@ -44,6 +44,8 @@ export const POST = withWorkspaceOwner(TRANSFORM_ITEM_TYPE,
     }
 
     try {
+      const unprepared = await ctx.prepare();
+      if (unprepared) return unprepared;
       const res = await runnerApply({
         files: ctx.files,
         backend: ctx.backend,

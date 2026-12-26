@@ -41,6 +41,7 @@
  * returned record, quiescing any rule that would notify nobody and refusing to
  * report `created`. See ./_activator-receivers.ts.
  */
+import { createFabricObject, denyForeignObject, ownAccountGate } from '@/lib/install/fabric-object';
 import { listActivators, createActivator, addRule, ActivatorError, listRules } from '@/lib/azure/activator-client';
 import { MonitorNotConfiguredError, MonitorError } from '@/lib/azure/monitor-client';
 import {
@@ -463,15 +464,20 @@ async function provisionFabricReflex(input: any, steps: string[], ws: string): P
     const existing = await listActivators(ws);
     const match = existing.find((a) => (a.displayName || '').toLowerCase() === input.displayName.toLowerCase());
     if (match?.id) {
+      const refused = await denyForeignObject(input, ws, 'activator', match.id);
+      if (refused) return { ...refused, steps };
       reflexId = match.id;
       isExisting = true;
       steps.push(`Found existing reflex ${match.id}; reusing.`);
     } else {
-      const created = await createActivator(ws, { displayName: input.displayName, description: `Installed from ${input.appId}` });
+      const created = await createFabricObject(input, ws, 'activator',
+        () => createActivator(ws, { displayName: input.displayName, description: `Installed from ${input.appId}` }), (a) => ({ id: a?.id }));
       reflexId = created.id;
       steps.push(`Created reflex ${created.id}.`);
     }
   } catch (e: any) {
+    const personal = ownAccountGate(e, steps);
+    if (personal) return personal;
     if (e instanceof ActivatorError && (e.status === 401 || e.status === 403)) {
       return {
         status: 'remediation',

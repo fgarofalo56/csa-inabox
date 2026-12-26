@@ -1,6 +1,8 @@
 'use client';
 
 import { clientFetch } from '@/lib/client-fetch';
+import { refusalText } from '@/lib/util/admin-refusal';
+import { changeError } from '@/lib/util/change-request';
 /**
  * Copilot Studio editors — v3.
  *
@@ -280,11 +282,11 @@ function EnvironmentPicker({
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let cancelled = false;
-    fetch('/api/items/copilot-studio-agent?envs=1')
+    clientFetch('/api/items/copilot-studio-agent?envs=1')
       .then((r) => r.json())
       .then((j) => {
         if (cancelled) return;
-        if (!j.ok) { setError(j.error || 'failed to load environments'); return; }
+        if (!j.ok) { setError(refusalText(j)); return; }
         setEnvs(j.environments || []);
         if (!value && (j.environments || []).length > 0) {
           const first = (j.environments as Environment[]).find((e) => e.hasDataverse) || j.environments[0];
@@ -323,11 +325,11 @@ function AgentPicker({
     if (!envId) { setAgents(null); return; }
     let cancelled = false;
     setAgents(null); setError(null);
-    fetch(`/api/items/copilot-studio-agent?envId=${encodeURIComponent(envId)}`)
+    clientFetch(`/api/items/copilot-studio-agent?envId=${encodeURIComponent(envId)}`)
       .then((r) => r.json())
       .then((j) => {
         if (cancelled) return;
-        if (!j.ok) { setError(j.error || 'failed to load agents'); return; }
+        if (!j.ok) { setError(refusalText(j)); return; }
         setAgents(j.agents || []);
       })
       .catch((e) => { if (!cancelled) setError(e?.message || String(e)); });
@@ -386,9 +388,9 @@ export function CopilotStudioAgentEditor({ item, id }: { item: FabricItemType; i
     if (!envId) return;
     setError(null);
     try {
-      const r = await fetch(`/api/items/copilot-studio-agent?envId=${encodeURIComponent(envId)}`);
+      const r = await clientFetch(`/api/items/copilot-studio-agent?envId=${encodeURIComponent(envId)}`);
       const j = await r.json();
-      if (!j.ok) { setError(j.error || 'failed to load agents'); return; }
+      if (!j.ok) { setError(refusalText(j, r.status)); return; }
       setAgents(j.agents || []);
     } catch (e: any) { setError(e?.message || String(e)); }
   }, [envId]);
@@ -429,7 +431,7 @@ export function CopilotStudioAgentEditor({ item, id }: { item: FabricItemType; i
         body: JSON.stringify({ envId, ...form }),
       });
       const j = await r.json();
-      if (!j.ok) { setError(j.error || 'save failed'); return; }
+      if (!j.ok) { setError(refusalText(j, r.status)); return; }
       setSuccess(isNew ? `Saved at ${new Date().toLocaleTimeString()}` : `Saved at ${new Date().toLocaleTimeString()}`);
       setDirty(false);
       await refreshAgents();
@@ -454,13 +456,13 @@ export function CopilotStudioAgentEditor({ item, id }: { item: FabricItemType; i
     if (!envId || !selectedId) return;
     setBusy(true); setError(null); setSuccess(null);
     try {
-      const r = await fetch(`/api/items/copilot-studio-agent/${encodeURIComponent(selectedId)}/publish`, {
+      const r = await clientFetch(`/api/items/copilot-studio-agent/${encodeURIComponent(selectedId)}/publish`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ envId }),
       });
       const j = await r.json();
-      if (!j.ok) { setError(j.error || 'publish failed'); return; }
+      if (!j.ok) { setError(refusalText(j, r.status)); return; }
       setSuccess('Published');
       await refreshAgents();
     } catch (e: any) { setError(e?.message || String(e)); }
@@ -472,9 +474,9 @@ export function CopilotStudioAgentEditor({ item, id }: { item: FabricItemType; i
     if (!window.confirm('Delete this agent?')) return;
     setBusy(true); setError(null); setSuccess(null);
     try {
-      const r = await fetch(`/api/items/copilot-studio-agent/${encodeURIComponent(selectedId)}?envId=${encodeURIComponent(envId)}`, { method: 'DELETE' });
+      const r = await clientFetch(`/api/items/copilot-studio-agent/${encodeURIComponent(selectedId)}?envId=${encodeURIComponent(envId)}`, { method: 'DELETE' });
       const j = await r.json();
-      if (!j.ok) { setError(j.error || 'delete failed'); return; }
+      if (!j.ok) { setError(refusalText(j, r.status)); return; }
       setSuccess('Deleted');
       setSelectedId('');
       setForm({ name: '', description: '', instructions: '', modelDeployment: 'gpt-4o' });
@@ -620,7 +622,7 @@ export function CopilotStudioAgentEditor({ item, id }: { item: FabricItemType; i
           {tab === 'topics' && <InlineTopics envId={envId} agentId={selectedId} />}
           {tab === 'actions' && <InlineActions envId={envId} agentId={selectedId} />}
           {tab === 'channels' && <InlineChannels envId={envId} agentId={selectedId} />}
-          {tab === 'test' && <TestChatPanel agentId={selectedId} />}
+          {tab === 'test' && <TestChatPanel envId={envId} agentId={selectedId} />}
           {tab === 'analytics' && <AnalyticsPanel envId={envId} agentId={selectedId} />}
         </div>
       }
@@ -660,9 +662,9 @@ function KnowledgePanel({ envId, agentId }: { envId: string; agentId: string }) 
     if (!envId || !agentId) { setItems(null); return; }
     setError(null);
     try {
-      const r = await fetch(`/api/items/copilot-studio-knowledge?envId=${encodeURIComponent(envId)}&agentId=${encodeURIComponent(agentId)}`);
+      const r = await clientFetch(`/api/items/copilot-studio-knowledge?envId=${encodeURIComponent(envId)}&agentId=${encodeURIComponent(agentId)}`);
       const j = await r.json();
-      if (!j.ok) { setError(j.error || 'failed'); return; }
+      if (!j.ok) { setError(refusalText(j, r.status)); return; }
       setItems(j.knowledge || []);
     } catch (e: any) { setError(e?.message || String(e)); }
   }, [envId, agentId]);
@@ -672,12 +674,12 @@ function KnowledgePanel({ envId, agentId }: { envId: string; agentId: string }) 
     if (!envId || !agentId) return;
     setBusy(true); setError(null);
     try {
-      const r = await fetch('/api/items/copilot-studio-knowledge', {
+      const r = await clientFetch('/api/items/copilot-studio-knowledge', {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ envId, agentId, ...form }),
       });
       const j = await r.json();
-      if (!j.ok) { setError(j.error || 'add failed'); return; }
+      if (!j.ok) { setError(refusalText(j, r.status)); return; }
       setForm({ type: 'url', name: '', uri: '' });
       await refresh();
     } catch (e: any) { setError(e?.message || String(e)); }
@@ -687,11 +689,10 @@ function KnowledgePanel({ envId, agentId }: { envId: string; agentId: string }) 
   const remove = useCallback(async (id: string) => {
     if (!envId) return;
     setBusy(true);
-    try {
-      await fetch(`/api/items/copilot-studio-knowledge/${encodeURIComponent(id)}?envId=${encodeURIComponent(envId)}`, { method: 'DELETE' });
-      await refresh();
-    } finally { setBusy(false); }
-  }, [envId, refresh]);
+    const failed = await changeError(`/api/items/copilot-studio-knowledge/${encodeURIComponent(id)}?envId=${encodeURIComponent(envId)}&agentId=${encodeURIComponent(agentId)}`, 'DELETE');
+    if (failed) setError(failed); else await refresh();
+    setBusy(false);
+  }, [envId, agentId, refresh]);
 
   if (!agentId) return (
     <EmptyState
@@ -832,9 +833,9 @@ function TopicsPanel({ envId, agentId }: { envId: string; agentId: string }) {
     if (!envId || !agentId) { setTopics(null); return; }
     setError(null);
     try {
-      const r = await fetch(`/api/items/copilot-studio-topic?envId=${encodeURIComponent(envId)}&agentId=${encodeURIComponent(agentId)}`);
+      const r = await clientFetch(`/api/items/copilot-studio-topic?envId=${encodeURIComponent(envId)}&agentId=${encodeURIComponent(agentId)}`);
       const j = await r.json();
-      if (!j.ok) { setError(j.error || 'failed'); return; }
+      if (!j.ok) { setError(refusalText(j, r.status)); return; }
       setTopics(j.topics || []);
     } catch (e: any) { setError(e?.message || String(e)); }
   }, [envId, agentId]);
@@ -871,7 +872,7 @@ function TopicsPanel({ envId, agentId }: { envId: string; agentId: string }) {
         body: JSON.stringify({ envId, agentId, name: form.name, triggerPhrases, flowYaml: form.flowYaml }),
       });
       const j = await r.json();
-      if (!j.ok) { setError(j.error || 'save failed'); setSaveMsg(null); return; }
+      if (!j.ok) { setError(refusalText(j, r.status)); setSaveMsg(null); return; }
       setDirty(false);
       setSaveMsg(`Saved at ${new Date().toLocaleTimeString()}`);
       await refresh();
@@ -895,12 +896,11 @@ function TopicsPanel({ envId, agentId }: { envId: string; agentId: string }) {
   const remove = useCallback(async (tid: string) => {
     if (!envId) return;
     setBusy(true);
-    try {
-      await fetch(`/api/items/copilot-studio-topic/${encodeURIComponent(tid)}?envId=${encodeURIComponent(envId)}`, { method: 'DELETE' });
-      if (selectedId === tid) setSelectedId('');
-      await refresh();
-    } finally { setBusy(false); }
-  }, [envId, selectedId, refresh]);
+    const failed = await changeError(`/api/items/copilot-studio-topic/${encodeURIComponent(tid)}?envId=${encodeURIComponent(envId)}&agentId=${encodeURIComponent(agentId)}`, 'DELETE');
+    if (!failed && selectedId === tid) setSelectedId('');
+    if (failed) setError(failed); else await refresh();
+    setBusy(false);
+  }, [envId, agentId, selectedId, refresh]);
 
   if (!agentId) return (
     <EmptyState
@@ -1060,9 +1060,9 @@ function ActionsPanel({ envId, agentId }: { envId: string; agentId: string }) {
     if (!envId || !agentId) { setItems(null); return; }
     setError(null);
     try {
-      const r = await fetch(`/api/items/copilot-studio-action?envId=${encodeURIComponent(envId)}&agentId=${encodeURIComponent(agentId)}`);
+      const r = await clientFetch(`/api/items/copilot-studio-action?envId=${encodeURIComponent(envId)}&agentId=${encodeURIComponent(agentId)}`);
       const j = await r.json();
-      if (!j.ok) { setError(j.error || 'failed'); return; }
+      if (!j.ok) { setError(refusalText(j, r.status)); return; }
       setItems(j.actions || []);
     } catch (e: any) { setError(e?.message || String(e)); }
   }, [envId, agentId]);
@@ -1138,7 +1138,7 @@ function ActionsPanel({ envId, agentId }: { envId: string; agentId: string }) {
     if (!envId || !agentId || !form.name || !refOk) return;
     setBusy(true); setError(null);
     try {
-      const r = await fetch('/api/items/copilot-studio-action', {
+      const r = await clientFetch('/api/items/copilot-studio-action', {
         method: 'POST', headers: { 'content-type': 'application/json' },
         // Submit the structured parameter mapping with the bind. The action
         // route + client persist it into msdyn_parameterconfiguration (or
@@ -1146,7 +1146,7 @@ function ActionsPanel({ envId, agentId }: { envId: string; agentId: string }) {
         body: JSON.stringify({ envId, agentId, ...form, parameters: params }),
       });
       const j = await r.json();
-      if (!j.ok) { setError(j.error || 'bind failed'); return; }
+      if (!j.ok) { setError(refusalText(j, r.status)); return; }
       setForm({ name: '', type: 'power-automate-flow', connectorId: '', flowId: '' });
       setParams([]);
       await refresh();
@@ -1157,11 +1157,10 @@ function ActionsPanel({ envId, agentId }: { envId: string; agentId: string }) {
   const remove = useCallback(async (aid: string) => {
     if (!envId) return;
     setBusy(true);
-    try {
-      await fetch(`/api/items/copilot-studio-action/${encodeURIComponent(aid)}?envId=${encodeURIComponent(envId)}`, { method: 'DELETE' });
-      await refresh();
-    } finally { setBusy(false); }
-  }, [envId, refresh]);
+    const failed = await changeError(`/api/items/copilot-studio-action/${encodeURIComponent(aid)}?envId=${encodeURIComponent(envId)}&agentId=${encodeURIComponent(agentId)}`, 'DELETE');
+    if (failed) setError(failed); else await refresh();
+    setBusy(false);
+  }, [envId, agentId, refresh]);
 
   if (!agentId) return (
     <EmptyState
@@ -1472,9 +1471,9 @@ function ChannelsPanel({ envId, agentId, refreshSignal }: { envId: string; agent
     if (!envId || !agentId) { setItems(null); return; }
     setError(null);
     try {
-      const r = await fetch(`/api/items/copilot-studio-channel?envId=${encodeURIComponent(envId)}&agentId=${encodeURIComponent(agentId)}`);
+      const r = await clientFetch(`/api/items/copilot-studio-channel?envId=${encodeURIComponent(envId)}&agentId=${encodeURIComponent(agentId)}`);
       const j = await r.json();
-      if (!j.ok) { setError(j.error || 'failed'); return; }
+      if (!j.ok) { setError(refusalText(j, r.status)); return; }
       setItems(j.channels || []);
     } catch (e: any) { setError(e?.message || String(e)); }
   }, [envId, agentId]);
@@ -1490,7 +1489,7 @@ function ChannelsPanel({ envId, agentId, refreshSignal }: { envId: string; agent
     const raw = configText[channelType];
     if (raw) { try { config = JSON.parse(raw); } catch { setError(`Invalid JSON for ${channelType} config`); setBusy(null); return; } }
     try {
-      const r = await fetch(`/api/items/copilot-studio-channel/${encodeURIComponent(agentId)}/publish`, {
+      const r = await clientFetch(`/api/items/copilot-studio-channel/${encodeURIComponent(agentId)}/publish`, {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ envId, channelType, config }),
       });
@@ -1502,7 +1501,7 @@ function ChannelsPanel({ envId, agentId, refreshSignal }: { envId: string; agent
         if (j.status === 501) {
           setGates((g) => ({ ...g, [channelType]: j.error || 'This channel requires additional configuration.' }));
         } else {
-          setError(j.error || 'publish failed');
+          setError(refusalText(j, r.status));
         }
         return;
       }
@@ -1606,7 +1605,7 @@ export function CopilotChannelEditor({ item, id }: { item: FabricItemType; id: s
 
 interface ChatMessage { from: 'user' | 'bot'; text: string }
 
-function TestChatPanel({ agentId }: { agentId: string }) {
+function TestChatPanel({ envId, agentId }: { envId: string; agentId: string }) {
   const s = useStyles();
   const [token, setToken] = useState<string | null>(null);
   const [conversationId, setConversationId] = useState<string | null>(null);
@@ -1620,12 +1619,12 @@ function TestChatPanel({ agentId }: { agentId: string }) {
   const DL = 'https://directline.botframework.com/v3/directline';
 
   const connect = useCallback(async () => {
-    if (!agentId) return;
+    if (!envId || !agentId) return;
     setConnecting(true); setError(null); setHint(null); setMessages([]); setWatermark(null);
     try {
-      const r = await fetch(`/api/items/copilot-studio-agent/${encodeURIComponent(agentId)}/directline-token`, { method: 'POST' });
+      const r = await clientFetch(`/api/items/copilot-studio-agent/${encodeURIComponent(agentId)}/directline-token?envId=${encodeURIComponent(envId)}`, { method: 'POST' });
       const j = await r.json();
-      if (!j.ok) { setError(j.error || 'token request failed'); if (j.status === 424) setHint('Configure the Direct Line secret env var, then reconnect.'); return; }
+      if (!j.ok) { setError(refusalText(j, r.status)); if (j.status === 424) setHint('Configure the Direct Line secret env var, then reconnect.'); return; }
       setToken(j.token);
       // Start a Direct Line conversation directly from the browser using the token.
       const cr = await fetch(`${DL}/conversations`, { method: 'POST', headers: { authorization: `Bearer ${j.token}` } });
@@ -1639,7 +1638,7 @@ function TestChatPanel({ agentId }: { agentId: string }) {
       }).catch(() => {});
     } catch (e: any) { setError(e?.message || String(e)); }
     finally { setConnecting(false); }
-  }, [agentId]);
+  }, [envId, agentId]);
 
   const poll = useCallback(async () => {
     if (!token || !conversationId) return;
@@ -1759,9 +1758,9 @@ function AnalyticsPanel({
     if (!envId || !agentId) { setData(null); return; }
     setLoading(true); setError(null);
     try {
-      const r = await fetch(`/api/items/copilot-studio-analytics/${encodeURIComponent(agentId)}?envId=${encodeURIComponent(envId)}&days=${days}`);
+      const r = await clientFetch(`/api/items/copilot-studio-analytics/${encodeURIComponent(agentId)}?envId=${encodeURIComponent(envId)}&days=${days}`);
       const j = await r.json();
-      if (!j.ok) { setError(j.error || 'failed'); setData(null); return; }
+      if (!j.ok) { setError(refusalText(j, r.status)); setData(null); return; }
       setData(j.analytics);
     } catch (e: any) { setError(e?.message || String(e)); }
     finally { setLoading(false); }
@@ -1890,9 +1889,9 @@ export function CopilotTemplateLibraryEditor({ item, id }: { item: FabricItemTyp
   const refresh = useCallback(async () => {
     setError(null);
     try {
-      const r = await fetch('/api/items/copilot-template-library');
+      const r = await clientFetch('/api/items/copilot-template-library');
       const j = await r.json();
-      if (!j.ok) { setError(j.error || 'failed'); return; }
+      if (!j.ok) { setError(refusalText(j, r.status)); return; }
       setTemplates(j.templates || []);
     } catch (e: any) { setError(e?.message || String(e)); }
   }, []);
@@ -1902,12 +1901,12 @@ export function CopilotTemplateLibraryEditor({ item, id }: { item: FabricItemTyp
     if (!envId) { setError('Select an environment first.'); return; }
     setBusy(tid); setError(null); setResult(null);
     try {
-      const r = await fetch(`/api/items/copilot-template-library/${encodeURIComponent(tid)}`, {
+      const r = await clientFetch(`/api/items/copilot-template-library/${encodeURIComponent(tid)}`, {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ envId }),
       });
       const j = await r.json();
-      if (!j.ok) { setError(j.error || 'create failed'); return; }
+      if (!j.ok) { setError(refusalText(j, r.status)); return; }
       setResult({ ok: true, msg: `Created agent "${j.agent?.name || tname}" with ${(j.knowledge || []).length} knowledge source(s) and ${(j.topics || []).length} topic(s).` });
     } catch (e: any) { setError(e?.message || String(e)); }
     finally { setBusy(null); }

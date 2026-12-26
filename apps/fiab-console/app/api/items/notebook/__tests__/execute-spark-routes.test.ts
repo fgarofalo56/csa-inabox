@@ -17,6 +17,7 @@ const readMock = vi.fn();
 vi.mock('@/lib/azure/cosmos-client', () => ({
   itemsContainer: vi.fn(async () => ({
     item: () => ({ read: readMock, replace: replaceMock }),
+    items: { query: () => ({ fetchAll: async () => ({ resources: [] }) }) },
   })),
   // #1602 gates the route with assertOwner(workspaceId, tenantId); return an
   // owned workspace (tenantId === the session oid 'u1') so the guard passes.

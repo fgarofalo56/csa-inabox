@@ -121,9 +121,9 @@ function classifyError(err: unknown): OboErrorCode {
  * admin-consented delegated permissions for that resource — true passthrough;
  * per-workspace RBAC is then enforced by Power BI.
  *
- * Returns a typed result (never throws). `no_user_token` is the SIGNAL for the
- * Power BI client to fall back to the console service principal on background /
- * non-request code paths; `consent_required` / `exchange_failed` are surfaced as
+ * Returns a typed result (never throws). After `no_user_token` the Power BI client
+ * continues with Loom's identity only where `lib/auth/own-account` allows it;
+ * `consent_required` / `exchange_failed` are surfaced as
  * honest MessageBar gates (the user IS present but a delegated token can't be
  * minted — we do NOT silently downgrade to the SP, which would defeat
  * passthrough and leak the SP's broader rights).

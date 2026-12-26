@@ -36,7 +36,8 @@ Zero ❌.
 - Publish → `publishAgent` (`msdyn_PublishCopilot`)
 - Test chat → `POST .../[id]/directline-token` → `getDirectLineToken` (Bot Framework Direct Line token-generate);
   the browser then drives `directline.botframework.com/v3/directline` (start conversation, post activity, poll).
-  Requires `LOOM_COPILOT_DIRECTLINE_SECRET[_<agentId>]`; absent → honest 424 MessageBar with the exact env var.
+  Requires `LOOM_COPILOT_DIRECTLINE_SECRET_<ENVID>_<AGENTID>`, or `LOOM_COPILOT_DIRECTLINE_SECRET` with
+  `LOOM_COPILOT_DIRECTLINE_AGENT=<envId>/<agentId>` (a secret is used only for the agent it is set for); absent → honest 424 MessageBar with the exact env var.
 
 ## Per-cloud notes
 

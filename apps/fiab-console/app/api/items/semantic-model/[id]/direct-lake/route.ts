@@ -128,7 +128,11 @@ import {
   buildDeltaOpenRowsetSql,
   goldDeltaBulkUrl,
 } from '@/lib/azure/synapse-sql-client';
-import { listRefreshHistory, executeDatasetQueries } from '@/lib/azure/powerbi-client';
+import { getDataset, listRefreshHistory, executeDatasetQueries } from '@/lib/azure/powerbi-client';
+import { asCaller } from '@/lib/auth/own-account';
+import { refusalOf } from '@/lib/api/dq-access';
+import { admitStorageRead } from '@/app/api/lakehouse/_lib/storage-read';
+import { denyPowerBiItem } from '@/app/api/items/_lib/power-bi-item-access';
 import {
   listShimRefreshHistory,
   shimEnabled,
@@ -203,8 +207,17 @@ async function denyUnlessAuthorized(session: SessionPayload, id: string, opts?: 
     itemId: id,
     itemType: 'semantic-model',
     notFound: 'semantic model not found',
+    powerBiId: true,
     ...(opts?.allowReadRoles ? { allowReadRoles: true } : {}),
   });
+}
+
+/** What Loom keeps for this model: people who can open its item, or the dataset with their own account. */
+function denyModel(session: SessionPayload, id: string, workspaceId: string, mode: 'read' | 'write') {
+  return denyPowerBiItem(session, {
+    id, itemType: 'semantic-model', label: 'semantic model',
+    open: workspaceId ? () => getDataset(workspaceId, id) : undefined,
+  }, mode);
 }
 
 export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
@@ -235,13 +248,10 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   //
   //   1. `allowReadRoles` would be a Viewer→Contributor escalation. Dropped here:
   //      the raw-SQL branch is write-scoped (Owner/Admin/Member).
-  //   2. `authorizeItemWorkspace` FAILS OPEN by design when `[id]` names no
-  //      `semantic-model` item anywhere (workspace-guard.ts:139-143 returns null
-  //      = allow, so a raw Power BI dataset GUID on the opt-in path still works —
-  //      that permissiveness is deliberate and load-bearing for embed/refresh).
-  //      Here it meant ANY authenticated caller could invent an id and submit
-  //      T-SQL with no authorization at all. `loadOwnedItem` closes it because it
-  //      returns null for BOTH "no such item" and "not yours".
+  //   2. `authorizeItemWorkspace` with `powerBiId` passes an id that names no
+  //      `semantic-model` item, because it may be a dataset in Power BI. T-SQL
+  //      needs an item: `loadOwnedItem` returns null for BOTH "no such item" and
+  //      "not yours".
   //
   // The raw-GUID justification that carries the rest of this family does not
   // reach this branch: it never uses `id` for the query, and a Power BI dataset
@@ -307,14 +317,14 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   // ── Table path: try warm cache, then fall back to Serverless. ───────────────
   const ttl = cacheTtlSeconds();
   // Only probe Power BI when a workspace is actually bound (opt-in warm path).
-  const lastAt = workspaceId ? await lastCompletedRefreshAt(workspaceId, id) : null;
+  const lastAt = workspaceId ? await asCaller(session, () => lastCompletedRefreshAt(workspaceId, id)) : null;
   const warm = !!workspaceId && isCacheWarm(lastAt, ttl);
 
   if (warm) {
     // Warm path: DAX EVALUATE TOPN via the Power BI executeQueries REST API.
     try {
       const dax = `EVALUATE TOPN(${maxRows}, '${escapeSqlLiteral(table)}')`;
-      const pbiResult = await executeDatasetQueries(workspaceId, id, dax);
+      const pbiResult = await asCaller(session, () => executeDatasetQueries(workspaceId, id, dax));
       const pbiRows = pbiResult.results?.[0]?.tables?.[0]?.rows ?? [];
       const columns = pbiRows.length > 0 ? Object.keys(pbiRows[0]) : [];
       return NextResponse.json({
@@ -342,6 +352,9 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message, code: 'gold_url_not_configured' }, { status: 503 });
   }
+  // Synapse reads the table with Loom's identity: the caller must be able to open the lakehouse it is in.
+  const unreadable = await refusalOf(async () => { deltaUrl = (await admitStorageRead(deltaUrl, session)).url; });
+  if (unreadable) return unreadable;
 
   const openrowsetSql = buildDeltaOpenRowsetSql(deltaUrl, maxRows);
 
@@ -446,11 +459,14 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
   try {
     const config = await getShimConfig(id);
     const workspaceId = req.nextUrl.searchParams.get('workspaceId') || config?.workspaceId || '';
+    // The dataset is opened where the saved wiring says it is, not where the request says.
+    const refused = await denyModel(session, id, config ? config.powerBIWorkspaceId || config.workspaceId : workspaceId, 'read');
+    if (refused) return refused;
 
     let runs: Awaited<ReturnType<typeof listShimRefreshHistory>> = [];
     if (workspaceId) {
       try {
-        runs = await listShimRefreshHistory({ workspaceId, datasetId: id }, 10);
+        runs = await asCaller(session, () => listShimRefreshHistory({ workspaceId, datasetId: id }, 10));
       } catch (e) {
         // History is best-effort — a model that's never refreshed / a PBI authz
         // gap shouldn't blank the whole panel. Surface as a soft note.
@@ -518,6 +534,22 @@ export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string 
     );
   }
 
+  // The shim refreshes the dataset with Loom's identity whenever the Delta source
+  // changes, so the caller must be able to open both of them.
+  const datasetId = (body.datasetId || id).trim();
+  const datasetWorkspace = (body.powerBIWorkspaceId || workspaceId).trim();
+  const refused = await denyModel(session, id, datasetWorkspace, 'write')
+    ?? await refusalOf(async () => { await admitStorageRead(toAbfss(ref), session); });
+  if (refused) return refused;
+  try {
+    await asCaller(session, () => getDataset(datasetWorkspace, datasetId));
+  } catch (e: any) {
+    return NextResponse.json(
+      { ok: false, error: `Loom could not open the dataset ${datasetId} in Power BI with your own account: ${e?.message || String(e)}` },
+      { status: Number(e?.status) >= 400 ? e.status : 502 },
+    );
+  }
+
   // Normalise the SLA + per-table policies. The tables map is keyed by
   // "schema.table" (the shim's lookup key); a bare table name defaults to the
   // "dbo" schema so a single-name input still matches.
@@ -546,8 +578,8 @@ export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string 
   const config: DirectLakeShimConfig = {
     id,
     workspaceId,
-    powerBIWorkspaceId: (body.powerBIWorkspaceId || workspaceId).trim(),
-    datasetId: (body.datasetId || id).trim(),
+    powerBIWorkspaceId: datasetWorkspace,
+    datasetId,
     xmlaEndpoint: xmlaEndpointFromWorkspace(workspaceId),
     deltaSourcePath: toAbfss(ref),
     freshnessSlaSeconds: sla,

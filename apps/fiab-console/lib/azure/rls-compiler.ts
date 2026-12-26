@@ -7,18 +7,22 @@
  * Extracted verbatim from `app/api/items/semantic-model/[id]/roles/route.ts` so the
  * compiler + its input/output contract (`MetaPerm`, `Security*Permission`,
  * `SecurityRoleDef`, `RlsEngine`, `CompiledStep`, `CompiledRlsArtifact`) can be
- * unit-tested and reused. Behaviour is byte-for-byte identical to the previous
- * inlined version; `sqlBracket`/`sqlString` come from the same
- * synapse-permissions-client source, so the emitted DDL is unchanged.
+ * unit-tested and reused. `sqlBracket`/`sqlString` come from
+ * synapse-permissions-client; each role and table gets a function and policy of
+ * its own (`lib/sql/security-names`).
  */
 
 import { sqlBracket, sqlString } from '@/lib/azure/synapse-permissions-client';
 import { escapeSparkSqlLiteral } from '@/lib/sql/quoting';
+import { translateDax } from '@/lib/sql/row-filter';
+import { dropRowPolicy, ownObjectName, readablePart, rowPolicyNames } from '@/lib/sql/security-names';
 
 // Re-export the identifier/literal escapers so callers that reuse the Synapse
 // SECURITY-POLICY / TVF DDL shape (e.g. the OneLake RLS/CLS reconciler) import a
 // single source of truth and emit byte-identical DDL to the semantic-model path.
 export { sqlBracket, sqlString };
+// The translator has no Azure imports, so the editors can use it too.
+export { RowFilterError, rowFilterProblem, translateDax, type PredDialect } from '@/lib/sql/row-filter';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Shared role contract (SOURCE OF TRUTH for the compiler). Persisted Azure-native
@@ -71,119 +75,35 @@ export function splitSchemaTable(t: string): { schema: string; table: string } {
 }
 
 export function bq(ident: string): string {
-  return '`' + String(ident).replace(/`/g, '') + '`';
+  return '`' + String(ident).replace(/`/g, '``') + '`';
 }
 export function sparkString(s: string): string {
   return `'${escapeSparkSqlLiteral(String(s))}'`;
 }
 
-export interface PredDialect {
-  identityExpr: string;
-  column: (rawCol: string) => string;
-  str: (inner: string) => string;
-  and: string;
-  or: string;
-  not: string;
-  ne: string;
-  trueLit: string;
-  falseLit: string;
-}
-
 /**
- * Translate a DAX boolean filter into the dialect's predicate text. Supports the
- * documented subset: [Column] / 'Table'[Column], "literal", numbers,
- * USERPRINCIPALNAME()/USERNAME() → identity, =, ==, <>, !=, <, >, <=, >=, AND/&&,
- * OR/||, NOT, IN, parentheses and DAX `{ … }` set braces. Unsupported constructs
- * are dropped/approximated and reported in `warnings` (honest).
+ * DAX → T-SQL predicate referencing @<col> params (for the inline TVF body).
+ * `params` has the parameter of each column, in the order of `columns`. Names that
+ * become the same parameter, such as [a b] and [a-b], get a number.
  */
-export function translateDax(dax: string, d: PredDialect): { sql: string; columns: string[]; warnings: string[] } {
-  const warnings: string[] = [];
-  const columns: string[] = [];
-  const addCol = (c: string) => {
-    if (c && !columns.includes(c)) columns.push(c);
+export function daxFilterToTSql(
+  dax: string, identityExpr = DEFAULT_IDENTITY_TSQL,
+): { sql: string; columns: string[]; params: string[]; warnings: string[] } {
+  const params = new Map<string, string>();
+  const taken = new Set<string>();
+  const param = (column: string): string => {
+    const known = params.get(column.toLowerCase());
+    if (known) return known;
+    const base = `@${safeIdent(column)}`;
+    let name = base;
+    for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${base}_${n}`;
+    taken.add(name.toLowerCase());
+    params.set(column.toLowerCase(), name);
+    return name;
   };
-  let out = '';
-  const s = String(dax || '');
-  // Ordered alternation, sticky: ws | func() | column | string | number | multiOp | singleOp | word | other
-  const re =
-    /(\s+)|([A-Za-z_][A-Za-z0-9_]*\s*\(\s*\))|((?:'(?:[^']|'')*'|[A-Za-z_][A-Za-z0-9_]*)?\[[^\]]*\])|("(?:[^"\\]|\\.)*")|(\d+(?:\.\d+)?)|(<=|>=|<>|!=|==|&&|\|\|)|([(){}<>=,])|([A-Za-z_][A-Za-z0-9_]*)|(.)/gy;
-  let m: RegExpExecArray | null;
-  let guard = 0;
-  while ((m = re.exec(s)) !== null) {
-    if (guard++ > 5000) {
-      warnings.push('filter expression too long; truncated');
-      break;
-    }
-    if (m[1] !== undefined) {
-      out += ' ';
-    } else if (m[2] !== undefined) {
-      // zero-arg function call
-      const name = m[2].slice(0, m[2].indexOf('(')).trim().toUpperCase();
-      if (name === 'USERPRINCIPALNAME' || name === 'USERNAME' || name === 'USEROBJECTID' || name === 'CUSTOMDATA') {
-        out += d.identityExpr;
-      } else if (name === 'TRUE') {
-        out += d.trueLit;
-      } else if (name === 'FALSE') {
-        out += d.falseLit;
-      } else {
-        warnings.push(`unsupported function ${name}() — treated as FALSE`);
-        out += d.falseLit;
-      }
-    } else if (m[3] !== undefined) {
-      // column reference (optionally table-qualified) — take the last [..]
-      const tok = m[3];
-      const open = tok.lastIndexOf('[');
-      const close = tok.lastIndexOf(']');
-      const col = open >= 0 && close > open ? tok.slice(open + 1, close).trim() : '';
-      if (!col) {
-        warnings.push('empty column reference dropped');
-        out += d.falseLit;
-      } else {
-        addCol(col);
-        out += d.column(col);
-      }
-    } else if (m[4] !== undefined) {
-      const inner = m[4].slice(1, -1).replace(/\\(.)/g, '$1');
-      out += d.str(inner);
-    } else if (m[5] !== undefined) {
-      out += m[5];
-    } else if (m[6] !== undefined) {
-      const op = m[6];
-      if (op === '&&') out += d.and;
-      else if (op === '||') out += d.or;
-      else if (op === '<>' || op === '!=') out += d.ne;
-      else if (op === '==') out += '=';
-      else out += op;
-    } else if (m[7] !== undefined) {
-      const c = m[7];
-      if (c === '{') out += '(';
-      else if (c === '}') out += ')';
-      else out += c;
-    } else if (m[8] !== undefined) {
-      const w = m[8].toUpperCase();
-      if (w === 'AND') out += d.and;
-      else if (w === 'OR') out += d.or;
-      else if (w === 'NOT') out += d.not;
-      else if (w === 'IN') out += ' IN ';
-      else if (w === 'TRUE') out += d.trueLit;
-      else if (w === 'FALSE') out += d.falseLit;
-      else {
-        warnings.push(`unsupported token "${m[8]}" passed through`);
-        out += m[8];
-      }
-    } else if (m[9] !== undefined) {
-      // stray character — drop it
-      warnings.push(`unexpected character "${m[9]}" dropped`);
-    }
-  }
-  return { sql: out.replace(/\s+/g, ' ').trim() || d.falseLit, columns, warnings };
-}
-
-/** DAX → T-SQL predicate referencing @<col> params (for the inline TVF body). */
-export function daxFilterToTSql(dax: string, identityExpr = DEFAULT_IDENTITY_TSQL): { sql: string; columns: string[]; warnings: string[] } {
-  return translateDax(dax, {
+  const translated = translateDax(dax, {
     identityExpr,
-    column: (c) => `@${safeIdent(c)}`,
+    column: param,
     str: (inner) => sqlString(inner),
     and: ' AND ',
     or: ' OR ',
@@ -192,6 +112,7 @@ export function daxFilterToTSql(dax: string, identityExpr = DEFAULT_IDENTITY_TSQ
     trueLit: '(1=1)',
     falseLit: '(1=0)',
   });
+  return { ...translated, params: translated.columns.map(param) };
 }
 
 /** DAX → T-SQL predicate referencing `t.[col]` with a literal test identity (test receipt). */
@@ -209,10 +130,13 @@ export function daxFilterToTSqlInline(dax: string, testUpn: string): { sql: stri
   });
 }
 
-/** DAX → Databricks predicate referencing bare `col` (for the row-filter body). */
-export function daxFilterToDatabricksSql(dax: string): { sql: string; columns: string[]; warnings: string[] } {
+/**
+ * DAX → Databricks predicate referencing bare `col` (for the row-filter body).
+ * With `testUpn`, that name stands for the current user (test receipt).
+ */
+export function daxFilterToDatabricksSql(dax: string, testUpn?: string): { sql: string; columns: string[]; warnings: string[] } {
   return translateDax(dax, {
-    identityExpr: 'current_user()',
+    identityExpr: testUpn === undefined ? 'current_user()' : sparkString(testUpn),
     column: (c) => bq(c),
     str: (inner) => sparkString(inner),
     and: ' AND ',
@@ -267,20 +191,13 @@ export function compileSynapse(roles: SecurityRoleDef[], identityExpr: string): 
         if (tr.columns.length === 0) {
           warnings.push(`role "${role.name}" / "${table}": filter references no columns; RLS skipped.`);
         } else {
-          const fnName = `fn_rls_${rsafe}_${tsafe}`;
-          const polName = `pol_rls_${rsafe}_${tsafe}`;
+          const names = rowPolicyNames('rls', schema, table, [role.name]);
+          const { fnName, polName } = names;
           const fnFq = `${sqlBracket(RLS_SCHEMA)}.${sqlBracket(fnName)}`;
           const polFq = `${sqlBracket(RLS_SCHEMA)}.${sqlBracket(polName)}`;
-          const params = tr.columns.map((c) => `@${safeIdent(c)} NVARCHAR(4000)`).join(', ');
+          const params = tr.params.map((p) => `${p} NVARCHAR(4000)`).join(', ');
           const bind = tr.columns.map((c) => sqlBracket(c)).join(', ');
-          steps.push({
-            kind: 'drop',
-            sql: `IF EXISTS (SELECT 1 FROM sys.security_policies WHERE name = N'${polName}') DROP SECURITY POLICY ${polFq};`,
-          });
-          steps.push({
-            kind: 'drop',
-            sql: `IF OBJECT_ID('${RLS_SCHEMA}.${fnName}') IS NOT NULL DROP FUNCTION ${fnFq};`,
-          });
+          for (const sql of dropRowPolicy(names, `pol_rls_${rsafe}_${tsafe}`, schema, table)) steps.push({ kind: 'drop', sql });
           steps.push({
             kind: 'function',
             sql:
@@ -337,10 +254,8 @@ export function compileDatabricks(roles: SecurityRoleDef[], catalog: string, sch
   const home = `${bq(catalog)}.${bq(schema)}`;
   let maskFnEmitted = false;
   for (const role of roles) {
-    const rsafe = safeIdent(role.name);
     for (const tp of role.tablePermissions || []) {
       const { table } = splitSchemaTable(tp.table);
-      const tsafe = safeIdent(table);
       const tableFq = `${home}.${bq(table)}`;
 
       // ── RLS — ROW FILTER ────────────────────────────────────────────────────
@@ -350,7 +265,7 @@ export function compileDatabricks(roles: SecurityRoleDef[], catalog: string, sch
         if (tr.columns.length === 0) {
           warnings.push(`role "${role.name}" / "${table}": filter references no columns; ROW FILTER skipped.`);
         } else {
-          const fnName = `rls_${rsafe}_${tsafe}`;
+          const fnName = ownObjectName('rls', readablePart(role.name, table), [catalog, schema, table, role.name]);
           const fnFq = `${home}.${bq(fnName)}`;
           const sig = tr.columns.map((c) => `${bq(c)} STRING`).join(', ');
           const onCols = tr.columns.map((c) => bq(c)).join(', ');

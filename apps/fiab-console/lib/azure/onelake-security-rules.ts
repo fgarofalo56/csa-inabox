@@ -5,6 +5,8 @@
  * `onelake-security-client.ts` re-exports everything here.
  */
 
+import { quotePart } from '@/lib/sql/row-filter';
+
 export type OneLakeSecurityItemType = 'lakehouse' | 'mirrored-database' | 'mirrored-catalog';
 export type OneLakePermission = 'Read' | 'ReadWrite';
 export type SecurityRoleMemberType = 'User' | 'Group' | 'ServicePrincipal';
@@ -50,11 +52,56 @@ const RLS_FORBIDDEN =
 // operators, parens/brackets, and the SESSION_CONTEXT/USER identity functions.
 const RLS_ALLOWED_CHARS = /^[A-Za-z0-9_\s'".,()[\]=<>!+\-*/%@:]+$/;
 
+// Words a predicate may use in front of a parenthesis: functions, types and operators.
+const RLS_BEFORE_PAREN: ReadonlySet<string> = new Set([
+  'AND', 'OR', 'NOT', 'IN', 'LIKE', 'BETWEEN', 'IS',
+  'SESSION_CONTEXT', 'USER_NAME', 'SUSER_NAME', 'SUSER_SNAME', 'CURRENT_USER', 'ORIGINAL_LOGIN', 'IS_MEMBER', 'IS_ROLEMEMBER',
+  'CAST', 'CONVERT', 'TRY_CAST', 'TRY_CONVERT', 'COALESCE', 'ISNULL', 'NULLIF', 'LOWER', 'UPPER', 'LTRIM', 'RTRIM', 'TRIM',
+  'LEN', 'SUBSTRING', 'LEFT', 'RIGHT', 'REPLACE', 'CHARINDEX', 'CONCAT', 'ABS', 'ROUND', 'YEAR', 'MONTH', 'DAY',
+  'DATEADD', 'DATEDIFF', 'GETDATE', 'GETUTCDATE',
+  'NVARCHAR', 'VARCHAR', 'NCHAR', 'CHAR', 'DECIMAL', 'NUMERIC', 'FLOAT', 'DATETIME2',
+]);
+// Words of a query, which a predicate has no use for: it compares columns, texts and numbers.
+const RLS_QUERY_WORDS: ReadonlySet<string> = new Set([
+  'SELECT', 'FROM', 'WHERE', 'EXISTS', 'UNION', 'INTERSECT', 'EXCEPT', 'JOIN', 'APPLY', 'HAVING', 'GROUP', 'ORDER', 'WITH',
+  'INTO', 'VALUES', 'TABLE', 'ALL', 'ANY', 'SOME', 'DECLARE', 'SET', 'USE', 'GO', 'FOR', 'OPENJSON', 'OPENXML',
+]);
+// text | "name" | [name] | @param | word | space, number, operator | anything else
+const RLS_PART = /('(?:[^']|'')*')|("[^"]*")|(\[[^[\]]+\])|(@[A-Za-z_]\w*)|([A-Za-z_]\w*)|([\s\d.,()=<>!+\-*/%:])|([\s\S])/y;
+
+/** The first part of the predicate that Loom does not accept, or null. */
+function refusedPredicatePart(p: string): string | null {
+  const re = new RegExp(RLS_PART.source, 'y');
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(p)) !== null) {
+    const beforeParen = /^\s*\(/.test(p.slice(re.lastIndex));
+    if (m[7] !== undefined) return m[7];
+    if ((m[2] ?? m[3] ?? m[4]) !== undefined && beforeParen) return m[0];
+    if (m[5] !== undefined) {
+      const word = m[5].toUpperCase();
+      if (RLS_QUERY_WORDS.has(word) || (beforeParen && !RLS_BEFORE_PAREN.has(word))) return m[5];
+    }
+  }
+  return null;
+}
+
+/**
+ * Put `literal` (a quoted SQL text) in the place of the functions that return the
+ * current user. Texts and quoted names in the predicate stay as they are.
+ */
+export function bindIdentity(predicate: string, literal: string): string {
+  return predicate.replace(
+    /N?'(?:[^']|'')*'|"[^"]*"|\[[^\]]*\]|\b(?:ORIGINAL_LOGIN|SUSER_SNAME|SUSER_NAME|USER_NAME)\s*\(\s*\)|\bCURRENT_USER\b/gi,
+    (part) => (/^(?:N?'|"|\[)/i.test(part) ? part : literal),
+  );
+}
+
 /**
  * Validate a row-level-security predicate as a SAFE SQL WHERE subset
  * (defense-in-depth — the reconciler still parameterizes the identity value
  * where it can). Rejects statement terminators, SQL comments, backslashes,
- * DDL/DML/exec keywords, disallowed characters, and unbalanced parens/quotes.
+ * DDL/DML/exec keywords, disallowed characters, unbalanced parens/quotes, and
+ * every query word or function that is not on the lists above (named in `error`).
  */
 export function isValidRlsPredicate(predicate: string): { ok: boolean; error?: string } {
   const p = String(predicate || '').trim();
@@ -72,6 +119,10 @@ export function isValidRlsPredicate(predicate: string): { ok: boolean; error?: s
   }
   if (depth !== 0) return { ok: false, error: 'unbalanced parentheses' };
   if ((p.match(/'/g) || []).length % 2 !== 0) return { ok: false, error: 'unbalanced single quotes' };
+  const refused = refusedPredicatePart(p);
+  if (refused) {
+    return { ok: false, error: `the predicate contains ${quotePart(refused)}, which a row rule cannot use. Compare columns with texts, numbers or USER_NAME()` };
+  }
   return { ok: true };
 }
 

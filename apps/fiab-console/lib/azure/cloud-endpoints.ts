@@ -537,7 +537,6 @@ export function getSearchSuffix(): string {
   return isGovCloud() ? 'search.azure.us' : 'search.windows.net';
 }
 
-
 /**
  * Azure SQL / Synapse TDS AAD token audience host (no scheme, no `.default`).
  * This is the generic SQL token resource — Synapse adds its own FQDN suffix
@@ -933,7 +932,6 @@ export function getAasSuffix(): string {
   return aasSuffix();
 }
 
-
 /**
  * Normalise an AAS connection-string or HTTP URL into a canonical HTTPS server
  * base URL (no trailing slash). Accepts the three forms operators paste in:
@@ -1269,12 +1267,26 @@ export function parseAasServer(
 }
 
 /**
+ * `<region>.<suffix>` of this deployment's cloud, in lower case. A token of Loom
+ * goes to an Analysis Services host only after this check.
+ */
+export function requireAasHost(host: string): string {
+  const suffix = aasSuffix().toLowerCase();
+  const h = host.trim().toLowerCase();
+  if (h.endsWith(`.${suffix}`) && /^[a-z0-9-]+$/.test(h.slice(0, -suffix.length - 1))) return h;
+  throw Object.assign(
+    new Error(`"${host}" is not an Analysis Services address of this cloud. It must be asazure://<region>.${suffix}/<server>.`),
+    { status: 400 },
+  );
+}
+
+/**
  * Build the AAS data-plane REST base URL for a given server + model, e.g.
  * https://eastus2.asazure.windows.net/servers/my-server/models/AdventureWorks
  * (no trailing slash).
  */
 export function aasModelUrl(region: string, serverName: string, modelName: string): string {
-  return `https://${region}.${aasSuffix()}/servers/${encodeURIComponent(serverName)}/models/${encodeURIComponent(modelName)}`;
+  return `https://${requireAasHost(`${region}.${aasSuffix()}`)}/servers/${encodeURIComponent(serverName)}/models/${encodeURIComponent(modelName)}`;
 }
 
 // ---------------------------------------------------------------------------

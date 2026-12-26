@@ -32,9 +32,9 @@ export const dynamic = 'force-dynamic';
 export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
   const { id } = params;
 
-  let spec;
+  let spec, item;
   try {
-    ({ spec } = await resolveFeatureTableItem(id, session.claims.oid));
+    ({ spec, item } = await resolveFeatureTableItem(id, session.claims.oid));
   } catch (e) {
     const { status, body } = featureTableItemErrorResponse(e);
     return apiError(body.error, status, { code: body.code });
@@ -60,7 +60,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
   // 1) online feature lookup at inference.
   let lookup;
   try {
-    lookup = await lookupOnlineFeatures(spec, entityKeys);
+    lookup = await lookupOnlineFeatures(session, item, spec, entityKeys);
   } catch (e: any) {
     if (e instanceof FeatureStoreError) return apiHonestError(e, e.status);
     return apiServerError(e, 'Feature lookup failed.', 'feature_lookup_failed');

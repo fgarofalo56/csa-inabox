@@ -22,7 +22,7 @@
  */
 
 import {
-  mkdirsWorkspace, importWorkspaceFile, createJob, getJob, updateJob, runJob, getNotebook,
+  mkdirsWorkspace, importWorkspaceFile, deleteWorkspaceObject, createJob, getJob, updateJob, runJob, getNotebook,
   type JobSpec,
 } from '@/lib/azure/databricks-client';
 import { DefaultAzureCredential, ManagedIdentityCredential, ChainedTokenCredential } from '@azure/identity';
@@ -49,6 +49,10 @@ export async function pushProjectToDatabricks(
   files: GeneratedFile[],
 ): Promise<{ projectDir: string; written: string[] }> {
   const root = dbtWorkspaceDir(itemId);
+  // dbt builds every file under models/, so the models of an earlier version go first.
+  await deleteWorkspaceObject(`${root}/models`, true).catch((e) => {
+    if ((e as { status?: number })?.status !== 404) throw e;
+  });
   // mkdirs the root + every nested directory referenced by a file path.
   const dirs = new Set<string>([root]);
   for (const f of files) {

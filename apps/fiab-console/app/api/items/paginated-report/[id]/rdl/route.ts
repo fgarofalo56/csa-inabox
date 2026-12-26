@@ -4,10 +4,10 @@
  *
  * Persists a raw RDL definition onto the item's `state.rdlXml` — the EXACT slot
  * `/api/items/paginated-report/[id]/render` reads as its Azure-native default
- * source (`storedRdl = item.state.rdlXml`). Until now an imported .rdl could be
- * rendered transiently (POST /render { rdl }) but there was NO way to PERSIST it,
- * so a freshly-created paginated-report item always re-gated with "No RDL
- * definition available" on reload. This route makes an imported RDL survive.
+ * source (`storedRdl = item.state.rdlXml`). POST /render { rdl } renders a
+ * definition without saving it. PUT also records who saved it: the SQL of a
+ * stored definition runs only when that person has the Scale role
+ * (`lib/api/paginated-report-access`).
  *
  * (The structured `RdlReportDefinition` designer model has its own store via
  * /definition; this route owns the raw-RDL import/render seam specifically.)
@@ -21,9 +21,10 @@
  * mocks, no-vaporware).
  */
 import { NextRequest } from 'next/server';
-import { getSession } from '@/lib/auth/session';
-import { apiOk, apiError, apiUnauthorized, apiNotFound, apiServerError } from '@/lib/api/respond';
+import { apiOk, apiError, apiNotFound, apiServerError } from '@/lib/api/respond';
+import { recordReportSave } from '@/lib/api/project-saver';
 import { loadOwnedItem, updateOwnedItem } from '../../../_lib/item-crud';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -38,11 +39,9 @@ function looksLikeRdl(xml: string): boolean {
   return /<Report[\s>]/.test(head);
 }
 
-export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return apiUnauthorized();
+export const GET = withSession<{ id: string }>(async (_req: NextRequest, { session, params }) => {
   try {
-    const { id } = await ctx.params;
+    const { id } = params;
     const item = await loadOwnedItem(id, ITEM_TYPE, session.claims.oid);
     if (!item) return apiNotFound('paginated report not found or not owned by you');
     const rdl = typeof (item.state as any)?.rdlXml === 'string' ? (item.state as any).rdlXml as string : '';
@@ -50,13 +49,11 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
   } catch (e) {
     return apiServerError(e);
   }
-}
+});
 
-export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return apiUnauthorized();
+export const PUT = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
   try {
-    const { id } = await ctx.params;
+    const { id } = params;
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
     const rdl = typeof body.rdl === 'string' ? body.rdl.trim() : '';
     if (!rdl) return apiError('rdl is required (a non-empty RDL XML string).', 400);
@@ -71,9 +68,11 @@ export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string 
     const nextState = { ...(item.state as Record<string, unknown> | undefined), rdlXml: rdl };
     const saved = await updateOwnedItem(id, ITEM_TYPE, session.claims.oid, { state: nextState });
     if (!saved) return apiNotFound('paginated report not found or not owned by you');
+    // Loom runs the SQL of the definition for everyone who can open the report, by the rights of this person.
+    await recordReportSave(session, saved, item);
 
     return apiOk({ bytes: Buffer.byteLength(rdl, 'utf-8') });
   } catch (e) {
     return apiServerError(e);
   }
-}
+});

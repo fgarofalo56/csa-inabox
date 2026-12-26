@@ -7,10 +7,11 @@
  * REST. No mocks.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { asLoom } from '@/lib/auth/own-account';
 import {
   listConnectors, powerPlatformConfigGate, PowerPlatformError,
 } from '@/lib/azure/powerplatform-client';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -34,14 +35,12 @@ function err(e: any) {
   );
 }
 
-export async function GET(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (req: NextRequest) => {
   const g = gate(); if (g) return g;
   const envId = req.nextUrl.searchParams.get('envId');
   if (!envId) return NextResponse.json({ ok: false, error: 'envId query param is required' }, { status: 400 });
   try {
-    const connectors = await listConnectors(envId);
+    const connectors = await asLoom('the connector catalog is the same for everyone', () => listConnectors(envId));
     return NextResponse.json({ ok: true, connectors });
   } catch (e: any) { return err(e); }
-}
+});

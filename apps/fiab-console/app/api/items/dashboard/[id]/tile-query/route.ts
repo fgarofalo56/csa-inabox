@@ -54,6 +54,7 @@ export const dynamic = 'force-dynamic';
 import { NextRequest, NextResponse } from 'next/server';
 import { tenantScopeId } from '@/lib/auth/session';
 import { withSession } from '@/lib/api/route-toolkit';
+import { ownAccount } from '@/lib/auth/own-account';
 import { authorizeItemWorkspace } from '@/lib/auth/workspace-guard';
 import { enforceRateLimit } from '@/lib/azure/rate-limiter';
 import { recordQueryRun } from '@/lib/finops/query-run';
@@ -67,6 +68,8 @@ import { executeDax, AasError, aasConfigGate, resolveAasTarget } from '@/lib/azu
 import { NoAoaiDeploymentError } from '@/lib/azure/copilot-orchestrator';
 import { aoaiChat } from '@/lib/azure/aoai-chat-client';
 import { isGovCloud } from '@/lib/azure/cloud-endpoints';
+import { denyOwnDax, denyTileDax } from '@/lib/api/own-dax';
+import { readDashboardOverlay } from '@/lib/azure/dashboard-overlay-store';
 import { scopeRequestedDatabase, refuseOtherDatabaseKql } from '../../../_lib/adx-item-db';
 import { guardAdxItemRequest } from '../../../_lib/adx-item-scope';
 
@@ -105,7 +108,9 @@ function shapePbiResult(resp: Awaited<ReturnType<typeof executeDatasetQueries>>)
   return { columns, rows };
 }
 
-export const POST = withSession(async (req: NextRequest, { session, params }) => {
+const onAnalysisServices = (): boolean => (process.env.LOOM_SEMANTIC_BACKEND || '').toLowerCase() === 'analysis-services';
+
+export const POST = withSession<{ id: string }>(ownAccount(async (req: NextRequest, { session, params }) => {
   const limited = await enforceRateLimit(session, 'query');
   if (limited) return limited;
   const dashboardId = params.id;
@@ -116,6 +121,9 @@ export const POST = withSession(async (req: NextRequest, { session, params }) =>
     itemType: 'dashboard',
     allowReadRoles: true,
     notFound: 'dashboard not found',
+    // Power BI runs the DAX with the caller's own account; Analysis Services and
+    // Azure Data Explorer run it with Loom's, for a dashboard item.
+    powerBiId: !onAnalysisServices(),
   });
   if (denied) return denied;
 
@@ -133,6 +141,13 @@ export const POST = withSession(async (req: NextRequest, { session, params }) =>
   // ---- DAX (Q&A or pinned-measure) ----
   if (kind === 'dax') {
     let generatedQuery: string | undefined;
+    if (onAnalysisServices()) {
+      // The caller also decides what the assistant writes, so that counts as their own DAX.
+      const refused = nlPrompt
+        ? await denyOwnDax(session)
+        : query ? await denyTileDax(session, query, await readDashboardOverlay(dashboardId)) : null;
+      if (refused) return refused;
+    }
     if (nlPrompt) {
       try {
         generatedQuery = await generateDax(nlPrompt, String(body?.datasetSchema || ''));
@@ -156,8 +171,7 @@ export const POST = withSession(async (req: NextRequest, { session, params }) =>
     }
     if (!query) return NextResponse.json({ ok: false, error: 'query (or nlPrompt) is required for dax tiles' }, { status: 400 });
 
-    const semanticBackend = (process.env.LOOM_SEMANTIC_BACKEND || '').toLowerCase();
-    if (semanticBackend === 'analysis-services') {
+    if (onAnalysisServices()) {
       // Azure-native DAX path (no Power BI workspace required).
       const gate = aasConfigGate();
       if (gate) {
@@ -253,4 +267,4 @@ export const POST = withSession(async (req: NextRequest, { session, params }) =>
     const status = e instanceof KustoError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status });
   }
-});
+}));

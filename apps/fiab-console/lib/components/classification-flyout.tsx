@@ -1,6 +1,7 @@
 'use client';
 
 import { clientFetch } from '@/lib/client-fetch';
+import { refusalText } from '@/lib/util/admin-refusal';
 /**
  * ClassificationPane — item-level data-classification flyout, one-for-one with
  * the Microsoft Purview "Classifications" picker on a Data Map asset (Learn:
@@ -264,7 +265,7 @@ export function ClassificationPane({ type, id }: Props) {
         });
         const j = await res.json().catch(() => ({}));
         if (!res.ok || !j?.ok) {
-          setGlossaryMsg({ intent: 'error', text: j?.error || `Failed to apply "${t.name}" (${res.status})` });
+          setGlossaryMsg({ intent: 'error', text: `"${t.name}" was not applied: ${refusalText(j, res.status)}` });
           return;
         }
         if (j.applied) applied += 1;

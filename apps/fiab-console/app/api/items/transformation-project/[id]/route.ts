@@ -13,6 +13,7 @@ import { NextRequest } from 'next/server';
 import { apiNotFound, apiOk, apiServerError } from '@/lib/api/respond';
 import { withSession, withWorkspaceOwner } from '@/lib/api/route-toolkit';
 import { deleteOwnedItem, loadOwnedItem, updateOwnedItem } from '../../_lib/item-crud';
+import { recordProjectSave } from '@/lib/api/project-saver';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -25,8 +26,10 @@ export const GET = withWorkspaceOwner(ITEM_TYPE, { allowReadRoles: true }, async
 export const PUT = withSession(async (req: NextRequest, { session, params }) => {
   const body = await req.json().catch(() => ({}));
   try {
+    const before = await loadOwnedItem(params.id, ITEM_TYPE, session.claims.oid);
     const updated = await updateOwnedItem(params.id, ITEM_TYPE, session.claims.oid, body);
     if (!updated) return apiNotFound();
+    if (body?.state) await recordProjectSave(session, updated, before);
     return apiOk({ item: updated });
   } catch (e) {
     return apiServerError(e);

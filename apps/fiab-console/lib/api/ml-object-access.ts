@@ -15,11 +15,9 @@ import { requireTenantAdmin } from '@/lib/auth/feature-gate';
 import { pageItemAccess } from '@/lib/api/page-item-access';
 import { createForItem, denyUnlessOwnOrScale, mayUseRecordedObject } from '@/lib/api/recorded-object-access';
 import { apiError } from '@/lib/api/respond';
-import { refusalOf } from '@/lib/api/dq-access';
 import { NameInUseError, objectRef, recordCreatedObject, type OwnerItem } from '@/lib/azure/created-objects';
-import { endpointHost, storageAccountOf } from '@/lib/azure/endpoint-host-policy';
 import { hubName } from '@/lib/azure/foundry-client';
-import { admitSasUrl, admitStorageRead } from '@/app/api/lakehouse/_lib/storage-read';
+import { getRun } from '@/lib/azure/mlflow-client';
 
 /** Each kind with its name in messages. */
 const KINDS = {
@@ -48,36 +46,30 @@ export const mlRef = (kind: MlKind, name: string, workspace?: string): string =>
 export const denyMlObject = (session: SessionPayload, kind: MlKind, name: string, workspace?: string): Promise<NextResponse | null> =>
   denyUnlessOwnOrScale(session, mlRef(kind, name, workspace), KINDS[kind], name);
 
+/**
+ * True for a run that a job of an item `session` can open started. AutoML and
+ * sweep jobs start runs named after them (`<job>_<n>`), which no item records.
+ * The run itself must name that job as its parent.
+ */
+async function isRunOfReadableJob(session: SessionPayload, runId: string): Promise<boolean> {
+  for (let end = runId.lastIndexOf('_'); end > 0; end = runId.lastIndexOf('_', end - 1)) {
+    const job = runId.slice(0, end);
+    if (!(await mayUseRecordedObject(session, mlRef('aml-job', job), 'read'))) continue;
+    const run = await getRun(runId).catch(() => null);
+    return run?.tags.some((t) => t.key === 'mlflow.parentRunId' && t.value === job) ?? false;
+  }
+  return false;
+}
+
 /** A refusal, or null when `session` may read what the object holds, or run it without changing it. */
 export async function denyMlRead(session: SessionPayload, kind: MlKind, name: string, workspace?: string): Promise<NextResponse | null> {
   if (await mayUseRecordedObject(session, mlRef(kind, name, workspace), 'read')) return null;
+  if (kind === 'aml-job' && await isRunOfReadableJob(session, name)) return null;
   if (!(await denyIfNoDlzAccess(session, 'scaling'))) return null;
   return requireTenantAdmin(session, {
     reason: `Loom has no record that an item you can open created the ${KINDS[kind]} "${name}", so only a tenant admin or someone with the Scale role can open or run it here.`,
     remediation: `Ask for access to the item that created the ${KINDS[kind]}, or ask a tenant admin.`,
   });
-}
-
-/**
- * The address to register or train on. A path on Azure Storage must be in a
- * lakehouse `session` can open, and comes back as it was checked. A reference
- * into the ML workspace, a web address and a SAS address are used as they are.
- */
-export async function admitDataUri(session: SessionPayload, raw: string): Promise<{ uri: string; denied?: undefined } | { denied: NextResponse }> {
-  const text = raw.trim();
-  if (/^azureml:/i.test(text)) return { uri: text };
-  let uri = text;
-  const denied = await refusalOf(async () => {
-    if (/^https:/i.test(text)) {
-      const host = endpointHost(text);
-      if (host && !storageAccountOf(host)) return;
-      const sas = admitSasUrl(text);
-      if (sas) { uri = sas; return; }
-    }
-    const at = await admitStorageRead(text, session);
-    uri = /^https:/i.test(text) ? at.url : at.abfss;
-  });
-  return denied ? { denied } : { uri };
 }
 
 /** The open item that new work belongs to; null for someone with the Scale role who works outside one. */

@@ -23,6 +23,8 @@
  * run air-gapped.
  */
 
+import { environmentLookup } from '@/lib/auth/own-account';
+import { dataverseToken } from '@/lib/auth/service-token';
 import { dataverseSuffixes } from '@/lib/azure/cloud-endpoints';
 import { requireServiceHost } from '@/lib/azure/endpoint-host-policy';
 import { ClientSecretCredential, type TokenCredential } from '@azure/identity';
@@ -100,7 +102,7 @@ export interface DataverseSinkDeps {
 }
 
 async function defaultInstanceUrl(environmentId: string): Promise<string> {
-  const env = await getEnvironment(environmentId);
+  const env = await environmentLookup(() => getEnvironment(environmentId));
   const url = env.instanceUrl?.replace(/\/$/, '');
   if (!url) {
     throw new DataverseSinkError(
@@ -122,9 +124,7 @@ async function defaultToken(scope: string): Promise<string> {
       'The Dataverse Application User SP (LOOM_DATAVERSE_CLIENT_ID/_SECRET/_TENANT_ID, or the MSAL Web App SP fallback) must be registered as an Application User with a write role on the target environment.',
     );
   }
-  const t = await cred.getToken(scope);
-  if (!t?.token) throw new DataverseSinkError('Failed to acquire a Dataverse token.', 401);
-  return t.token;
+  return dataverseToken(scope, { credential: cred, error: (message, status) => new DataverseSinkError(message, status) });
 }
 
 /**

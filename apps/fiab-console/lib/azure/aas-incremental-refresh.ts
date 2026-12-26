@@ -45,28 +45,14 @@
  *   Incremental refresh + real-time data via XMLA:
  *                  https://learn.microsoft.com/power-bi/connect-data/incremental-refresh-xmla
  */
+import { analysisServicesToken, type ModelUse } from '@/lib/auth/service-token';
 import { fetchWithTimeout } from '@/lib/azure/fetch-with-timeout';
-import {
-  ChainedTokenCredential,
-  DefaultAzureCredential,
-  ManagedIdentityCredential,
-} from '@azure/identity';
-import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
 import { aasXmlaScope } from './cloud-endpoints';
 import { AasError } from './aas-client';
 
 // Re-export AasError so the route / tests can `instanceof`-check against a
 // single shared error class regardless of which AAS surface raised it.
 export { AasError } from './aas-client';
-
-const uamiClientId = process.env.LOOM_UAMI_CLIENT_ID || process.env.AZURE_CLIENT_ID;
-const credential = uamiClientId
-  ? new ChainedTokenCredential(
-      new AcaManagedIdentityCredential(),
-      new ManagedIdentityCredential({ clientId: uamiClientId }),
-      new DefaultAzureCredential(),
-    )
-  : new DefaultAzureCredential();
 
 /** Resolves the XMLA base URL (no trailing slash). Throws if unset. */
 function xmlaBase(): string {
@@ -97,11 +83,8 @@ export function aasConfigGate(): { missing: string } | null {
   return null;
 }
 
-async function token(): Promise<string> {
-  const t = await credential.getToken(aasXmlaScope());
-  if (!t?.token) throw new AasError('Failed to acquire AAS token', 401);
-  return t.token;
-}
+/** The model is the one of this deployment, so only what the call does matters. */
+const token = (use: ModelUse): Promise<string> => analysisServicesToken(aasXmlaScope(), use, { error: (message, status, body) => new AasError(message, status, body) });
 
 // ============================================================
 // XMLA SOAP helpers
@@ -151,8 +134,8 @@ function soapDiscover(
   );
 }
 
-async function xmlaPost(soap: string): Promise<string> {
-  const tok = await token();
+async function xmlaPost(soap: string, use: ModelUse): Promise<string> {
+  const tok = await token(use);
   const url = `${xmlaBase()}/xmla`;
   const res = await fetchWithTimeout(url, {
     method: 'POST',
@@ -214,7 +197,7 @@ export interface AasPartition {
  * AasError on SOAP fault or HTTP error.
  */
 export async function tmslExecute(tmslJson: object): Promise<string> {
-  return xmlaPost(soapExecute(tmslJson, catalog()));
+  return xmlaPost(soapExecute(tmslJson, catalog()), 'write');
 }
 
 /**
@@ -281,7 +264,7 @@ export async function applyRefreshPolicy(
 export async function listPartitions(tableName?: string): Promise<AasPartition[]> {
   const db = catalog();
   const soap = soapDiscover('TMSCHEMA_PARTITIONS', db, { DatabaseName: db });
-  const xml = await xmlaPost(soap);
+  const xml = await xmlaPost(soap, 'deployment model');
   const rows = [...xml.matchAll(/<row>([\s\S]*?)<\/row>/g)].map((m) => m[1]);
   const out: AasPartition[] = [];
   for (const row of rows) {
@@ -325,7 +308,7 @@ export async function asyncRefresh(body: {
   effectiveDate?: string;
   objects?: Array<{ table: string; partition?: string }>;
 }): Promise<{ requestId: string; location: string }> {
-  const tok = await token();
+  const tok = await token('write');
   const url = `${xmlaBase()}/refreshes`;
   const res = await fetchWithTimeout(url, {
     method: 'POST',
@@ -352,7 +335,7 @@ export async function listAasRefreshHistory(): Promise<
     currentRefreshType?: string;
   }>
 > {
-  const tok = await token();
+  const tok = await token('deployment model');
   const url = `${xmlaBase()}/refreshes`;
   const res = await fetchWithTimeout(url, {
     headers: { authorization: `Bearer ${tok}`, accept: 'application/json' },

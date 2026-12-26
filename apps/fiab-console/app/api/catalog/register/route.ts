@@ -28,7 +28,9 @@
  *   3. Upsert via `registerAtlasEntity` — Atlas dedupes on qualifiedName.
  *   4. Return the assigned guid + a deep-link to the Purview catalog UI.
  *
- * Auth: session cookie required. Backend uses the Console UAMI tokens.
+ * Access: a tenant admin may register anything. Otherwise the caller can edit
+ * what is registered: a Loom item, a Unity Catalog table an item created, or
+ * the database the open item is connected to. Fabric items: tenant admin.
  *
  * Errors:
  *   - 400 if input missing
@@ -37,7 +39,6 @@
  *   - upstream status otherwise
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import { purviewPortalAssetLink } from '@/lib/azure/purview-endpoints';
 import {
   registerAtlasEntity, PurviewNotConfiguredError, PurviewError,
@@ -45,11 +46,18 @@ import {
 import {
   getTable, UnityCatalogError, UnityCatalogNotConfiguredError,
 } from '@/lib/azure/unity-catalog-client';
-import { assertAllowedUcHost } from '@/lib/azure/uc-host-allowlist';
+import { assertAllowedUcHost, bareHostname } from '@/lib/azure/uc-host-allowlist';
 import { getFabricItem, FabricError } from '@/lib/azure/fabric-client';
 // Loom-native item resolve (DEFAULT path, no-fabric). Same helper the federated
 // catalog SEARCH uses to list the caller's OWN Cosmos-backed Loom items.
 import { listAllOwnedItems } from '../../items/_lib/item-crud';
+import { withSession } from '@/lib/api/route-toolkit';
+import { requireTenantAdmin } from '@/lib/auth/feature-gate';
+import { resolveItemAccessByOid } from '@/lib/auth/item-access';
+import { denyDatabaseEntry, FABRIC_ENTRY_ADMIN_ONLY, OTHER_WORKSPACE_ADMIN_ONLY } from '@/lib/api/catalog-access';
+import { denyTables } from '@/lib/api/databricks-access';
+import { apiError } from '@/lib/api/respond';
+import { admitStorageRead } from '../../lakehouse/_lib/storage-read';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -77,9 +85,7 @@ function extractMutatedGuid(mutated: unknown): string | undefined {
   return undefined;
 }
 
-export async function POST(req: NextRequest) {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession(async (req: NextRequest, { session: s }) => {
 
   let body: any = {};
   try { body = await req.json(); } catch { /* allow empty */ }
@@ -102,6 +108,13 @@ export async function POST(req: NextRequest) {
       if (!host || !fullName) {
         return NextResponse.json({ ok: false, error: 'host and fullName required' }, { status: 400 });
       }
+      if (bareHostname(host) === bareHostname(process.env.LOOM_DATABRICKS_HOSTNAME)) {
+        const denied = await denyTables(s, [fullName], 'write');
+        if (denied) return denied;
+      } else {
+        const denied = requireTenantAdmin(s, OTHER_WORKSPACE_ADMIN_ONLY);
+        if (denied) return denied;
+      }
       const table = await getTable(host, fullName);
       if (!table) {
         return NextResponse.json({ ok: false, error: `Unity Catalog table not found: ${fullName}` }, { status: 404 });
@@ -121,6 +134,8 @@ export async function POST(req: NextRequest) {
         // REAL Fabric workspace via the Fabric REST API. Per
         // no-fabric-dependency.md, api.fabric.microsoft.com is reached ONLY on
         // this explicitly-opted-in path — never on the default below.
+        const denied = requireTenantAdmin(s, FABRIC_ENTRY_ADMIN_ONLY);
+        if (denied) return denied;
         const item = await getFabricItem(workspaceId, itemId);
         if (!item) {
           return NextResponse.json({ ok: false, error: 'OneLake item not found' }, { status: 404 });
@@ -141,35 +156,45 @@ export async function POST(req: NextRequest) {
         if (!item) {
           return NextResponse.json({ ok: false, error: 'Loom item not found' }, { status: 404 });
         }
+        // The caller may see this item; registering it is a change to it.
         // Purview Atlas only accepts REGISTERED entity types — custom loom_*
         // types do not exist in the Data Map, so Atlas rejects them with
         // "Type ENTITY with name loom_lakehouse does not exist" (caught live).
         // Use the built-in core supertype `DataSet`, which exists in every
         // Atlas/Purview and accepts any qualifiedName; the real Loom kind is
         // carried in the comment + displayName for catalog context.
+        if (!(await resolveItemAccessByOid(s, item.id, item.itemType))?.canWrite) {
+          return apiError('You can open this item but not edit it. Registering it in Purview needs edit rights.', 403);
+        }
         const loomKind = item.itemType || 'item';
         typeName = 'DataSet';
         // Azure-native Atlas-dedup key: prefer the item's real ADLS/abfss path
-        // when its state carries one; else a stable Loom identity URI. NEVER an
-        // onelake.dfs.fabric host on the default path.
+        // when its state carries one that is in a lakehouse the caller can edit;
+        // else a stable Loom identity URI. NEVER an onelake.dfs.fabric host on
+        // the default path.
         const st = (item.state || {}) as Record<string, unknown>;
         const path = [st.abfssPath, st.adlsPath, st.lakehousePath, st.storagePath]
           .find((v) => typeof v === 'string' && v) as string | undefined;
-        qualifiedName = path || `loom://workspaces/${workspaceId}/items/${itemId}`;
+        const stored = path ? await admitStorageRead(path, s, { write: true }).then((at) => at.abfss, () => '') : '';
+        qualifiedName = stored || `loom://workspaces/${workspaceId}/items/${itemId}`;
         displayName = displayName || item.displayName;
         comment = comment || item.description || `Loom ${loomKind}`;
       }
     } else if (source === 'azure-database') {
       // Register an Azure database (Azure SQL DB / MI / PostgreSQL flexible
       // server) as an Atlas entity in Purview using its FQDN + database name
-      // as the qualifiedName. No source pre-fetch is needed — the caller
-      // already selected a live server/database from the ARM inventory.
+      // as the qualifiedName.
       const family = body.family as 'azure-sql' | 'managed-instance' | 'postgres' | undefined;
-      const fqdn = body.fqdn as string;
-      const database = body.database as string;
+      const fqdn = typeof body.fqdn === 'string' ? body.fqdn.trim() : '';
+      const database = typeof body.database === 'string' && body.database ? body.database : undefined;
       if (!family || !fqdn) {
         return NextResponse.json({ ok: false, error: 'family and fqdn required for azure-database source' }, { status: 400 });
       }
+      if (!/^[a-z0-9.-]+$/i.test(fqdn)) {
+        return NextResponse.json({ ok: false, error: 'fqdn must be a server host name' }, { status: 400 });
+      }
+      const denied = await denyDatabaseEntry(req, s, family === 'postgres', fqdn, database);
+      if (denied) return denied;
       typeName = family === 'postgres' ? 'azure_postgresql_server' : 'azure_sql_db';
       qualifiedName = database
         ? `mssql://${fqdn}/${encodeURIComponent(database)}`
@@ -234,4 +259,4 @@ export async function POST(req: NextRequest) {
       : 500;
     return NextResponse.json({ ok: false, error: e?.message || String(e), endpoint: e?.endpoint, body: e?.body }, { status: status || 500 });
   }
-}
+});

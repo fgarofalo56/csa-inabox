@@ -15,7 +15,11 @@
  * Azure-native default — no Fabric dependency.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { admitDataUri, mlWorkItem, recordMlObject } from '@/lib/api/ml-object-access';
+import { admitDataUri } from '@/lib/api/ml-data-uri';
+import { mlWorkItem, recordMlObject } from '@/lib/api/ml-object-access';
+import { listDatastores } from '@/lib/azure/aml-client';
+import { getDataAsset } from '@/lib/azure/foundry-client';
+import { resolveAmlTarget } from '@/lib/azure/resolve-aml-target';
 import {
   submitAutoMlJob,
   automlConfigGate,
@@ -68,7 +72,16 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
     return NextResponse.json({ ok: false, error: 'forecastingSettings.timeColumnName is required for forecasting' }, { status: 400 });
   }
 
-  const training = await admitDataUri(session, String(body.trainingDataUri));
+  let training;
+  try {
+    training = await admitDataUri(session, String(body.trainingDataUri), {
+      name: resolveAmlTarget().workspace,
+      store: async (store) => (await listDatastores()).find((d) => d.name === store) ?? null,
+      asset: (name) => getDataAsset(name, resolveAmlTarget().workspace),
+    });
+  } catch (e: any) {
+    return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
+  }
   if (training.denied) return training.denied;
 
   const input: SubmitAutoMlInput = {

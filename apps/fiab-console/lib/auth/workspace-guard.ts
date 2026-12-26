@@ -43,9 +43,10 @@
  *      (`resource.tenantId === session.claims.oid`) decides before the resolver
  *      runs. Sound because the read is partition-scoped to the caller, and pinned
  *      by position so that stays true.
- *   6. `authorizeItemWorkspace` below — `if (!workspaceId) return null` is an
- *      ALLOW the resolver never sees. Sound only because the id names no item
- *      anywhere in the estate; likewise pinned by position.
+ *   6. `authorizeItemWorkspace` below — `if (!workspaceId && opts.powerBiId)
+ *      return null` is an ALLOW the resolver never sees. Sound only because the id
+ *      names no item anywhere in the estate and the route asks Power BI with the
+ *      caller's own account; likewise pinned by position.
  *
  * 5 and 6 are pre-delegation ALLOWs inside this module and are held by
  * PROLOGUE_PINS; 4 is held by POST_DELEGATION_PINS; 2 and 3 are outside the
@@ -179,8 +180,9 @@ async function workspaceIdOfItem(itemId: string, itemType: string): Promise<stri
  *  2. SKIPPABLE AUTHORIZATION — the `workspaceId &&` prefix made the check
  *     optional AT THE CALLER'S DISCRETION: drop the query param and no
  *     authorization ran at all. Same class as the #2723 broken-access-control
- *     fix. Here the workspace is instead resolved FROM THE ITEM when the param
- *     is absent, so authorization cannot be skipped by omitting a parameter.
+ *     fix. Here the workspace is instead resolved FROM THE ITEM, so
+ *     authorization cannot be skipped by omitting the parameter, nor moved to
+ *     another workspace by changing it.
  *
  * READ vs WRITE. Pass `{ allowReadRoles: true }` from a strictly read-only GET
  * so any workspace role admits the caller. Mutating handlers must NOT pass it —
@@ -191,11 +193,11 @@ async function workspaceIdOfItem(itemId: string, itemType: string): Promise<stri
  * neither leaks the existence of resources the caller can't see nor changes the
  * error string the editor already handles.
  *
- * The one path that proceeds unauthorized is `id` naming NO item of that type
- * anywhere in the estate: there is then no other tenant's resource to authorize,
- * and every remaining read/write in those handlers is partition-scoped to the
- * caller's own oid. That case is unreachable for any id that names a real item —
- * the lookup is a cross-partition query, not an owner-scoped one, so an item
+ * An `id` that names no item of that type is refused with the same 404. The one
+ * path that proceeds is such an id on a route that passes `powerBiId`: the id may
+ * then be an object in Power BI, and Power BI decides with the caller's own
+ * account. That case is unreachable for any id that names a real item — the
+ * lookup is a cross-partition query, not an owner-scoped one, so an item
  * belonging to a DIFFERENT tenant is still found and still refused.
  *
  * THAT `return null` IS THE ONLY ALLOW THIS FUNCTION IS PERMITTED TO DECIDE, and
@@ -229,7 +231,7 @@ async function workspaceIdOfItem(itemId: string, itemType: string): Promise<stri
 export async function authorizeItemWorkspace(
   session: SessionPayload,
   opts: {
-    /** The caller-supplied workspace id (query param / body field), if any. */
+    /** The caller-supplied workspace id (query param / body field), if any. Used only when the id names no item. */
     workspaceId?: string | null;
     /** Route `[id]` — used to resolve the workspace when the param is absent. */
     itemId: string;
@@ -239,13 +241,20 @@ export async function authorizeItemWorkspace(
     allowReadRoles?: boolean;
     /** The route's existing not-found wording (e.g. 'semantic model not found'). */
     notFound: string;
+    /**
+     * The route's `[id]` may also be the id of an object in Power BI. An id that
+     * names no Loom item then passes, and Power BI decides with the caller's own
+     * account. Only for handlers inside `ownAccount` (lib/auth/own-account), or
+     * with a check of their own right after this one.
+     */
+    powerBiId?: boolean;
   },
 ): Promise<NextResponse | null> {
-  let workspaceId = (opts.workspaceId || '').trim();
-  if (!workspaceId) {
-    workspaceId = (await workspaceIdOfItem(opts.itemId, opts.itemType)) || '';
-    if (!workspaceId) return null; // no such item — nothing of another tenant's to gate
-  }
+  // The workspace that the item is in decides; the request's value counts only
+  // for an id that names no item.
+  const workspaceId = (await workspaceIdOfItem(opts.itemId, opts.itemType)) || (opts.workspaceId || '').trim();
+  if (!workspaceId && opts.powerBiId) return null;
+  if (!workspaceId) return NextResponse.json({ ok: false, error: opts.notFound }, { status: 404 });
   // #3825 — keep the ROUTE's own 404 wording for an ORDINARY refusal (that is
   // what the editors already handle), but never flatten a tenancy REFUSAL into
   // it: "semantic model not found" would be a false statement about a workspace

@@ -275,7 +275,7 @@ test('every access request is sent as the non-admin with random names; no gap is
   const declared = ACCESS_UNMEASURED.length + 1 + lookups.length + PG_UNMEASURED.length
     + RESOURCE_UNMEASURED.length + SHARED_UNMEASURED.length;
   assert.equal(result.rows.filter((r) => r.declared).length, declared);
-  assert.equal(declared, 409);
+  assert.equal(declared, 575);
   assert.ok(summaryTable(result).includes(`${declared} unmeasured (${declared} of them declared gaps)`));
   assert.equal(accessPath({ route: 'ai-search/indexes', query: { service: 'PROBE' } }, 'n1'), '/api/ai-search/indexes?service=n1');
 });
@@ -454,8 +454,8 @@ test('the resource lists are the handlers of the named routes', () => {
   assert.deepEqual(under.map(access).sort(), [...RESOURCE_REQUESTS, ...RESOURCE_UNMEASURED].map(access).sort());
   assert.equal(RESOURCE_ROUTES.length, 101);
   assert.equal(new Set(RESOURCE_ROUTES).size, 101);
-  assert.equal(RESOURCE_REQUESTS.length, 155);
-  assert.equal(RESOURCE_UNMEASURED.length, 28);
+  assert.equal(RESOURCE_REQUESTS.length, 156);
+  assert.equal(RESOURCE_UNMEASURED.length, 27);
   for (const g of RESOURCE_UNMEASURED) assert.ok(g.reason, access(g));
 });
 
@@ -527,16 +527,16 @@ test('the shared-service lists are the handlers of the named routes', () => {
   const under = listAccessHandlers().filter((h) => SHARED_ROUTES.includes(h.route));
   // Red when a route is dropped from the list, or a handler has no request and no gap.
   assert.deepEqual(under.map(access).sort(), [...SHARED_REQUESTS, ...SHARED_UNMEASURED].map(access).sort());
-  assert.equal(SHARED_ROUTES.length, 170);
-  assert.equal(new Set(SHARED_ROUTES).size, 170);
-  assert.equal(SHARED_REQUESTS.length, 142);
-  assert.equal(SHARED_UNMEASURED.length, 170);
+  assert.equal(SHARED_ROUTES.length, 287);
+  assert.equal(new Set(SHARED_ROUTES).size, 287);
+  assert.equal(SHARED_REQUESTS.length, 191);
+  assert.equal(SHARED_UNMEASURED.length, 305);
   for (const g of SHARED_UNMEASURED) assert.ok(g.reason, access(g));
 });
 
 test('every route that imports a shared-service access rule is listed', () => {
   const rule = new RegExp("from '@/lib/(api/(apim-access|messaging-entity-access|synapse-access|marketplace-access|deployment-scope"
-    + "|page-item-access|recorded-object-access|serving-endpoint-access|compute-instance-access|stream-analytics-access|apim-call-access|ml-object-access|dq-access|streaming-sql-access)|scheduler/schedule-access|azure/created-objects)'");
+    + "|page-item-access|recorded-object-access|serving-endpoint-access|compute-instance-access|stream-analytics-access|apim-call-access|ml-object-access|dq-access|streaming-sql-access|catalog-access|fabric-alm-access|power-platform-access)|scheduler/schedule-access|azure/created-objects|auth/own-account)'");
   const importers = readdirSync(API, { recursive: true, withFileTypes: true })
     .filter((e) => e.isFile() && e.name === 'route.ts')
     .filter((e) => rule.test(readFileSync(join(e.parentPath, e.name), 'utf8')))

@@ -15,6 +15,7 @@
 import { isGovCloud } from './cloud-endpoints';
 import { foldDaxToSql, type FoldModel } from './dax/fold';
 import type { WorkspaceItem } from '@/lib/types/workspace';
+import { bracket } from '@/lib/sql/quoting';
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -200,7 +201,7 @@ export function translateDaxToSqlLegacy(dax: string): string | null {
   if (row) {
     const [, label, agg, table, col] = row;
     const sqlAgg = agg.toUpperCase() === 'AVERAGE' ? 'AVG' : agg.toUpperCase();
-    return `SELECT ${sqlAgg}([${col.trim()}]) AS [${label}] FROM [${table.trim()}]`;
+    return `SELECT ${sqlAgg}([${col.trim()}]) AS ${bracket(label)} FROM [${table.trim()}]`;
   }
 
   return null;

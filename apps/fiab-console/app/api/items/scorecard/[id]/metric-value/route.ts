@@ -21,6 +21,9 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { withSession } from '@/lib/api/route-toolkit';
+import { ownAccount } from '@/lib/auth/own-account';
+import { denyPowerBiItem } from '../../../_lib/power-bi-item-access';
+import { getScorecard } from '@/lib/azure/powerbi-client';
 import { scorecardGoalsContainer, type ScorecardGoalRecord } from '@/lib/azure/cosmos-client';
 import { evaluateDaxScalar, AasError } from '@/lib/azure/aas-client';
 import { executeQuery, serverlessTarget } from '@/lib/azure/synapse-sql-client';
@@ -61,10 +64,17 @@ async function evaluateLoomNativeScalar(sqlQuery: string, database: string | und
   return n;
 }
 
-export const GET = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+export const GET = withSession<{ id: string }>(ownAccount(async (req: NextRequest, { session, params }) => {
   const { id } = params;
   const goalId = req.nextUrl.searchParams.get('goalId');
   if (!goalId) return NextResponse.json({ ok: false, error: 'goalId required' }, { status: 400 });
+
+  const workspaceId = req.nextUrl.searchParams.get('workspaceId') || '';
+  const denied = await denyPowerBiItem(session, {
+    id, itemType: 'scorecard', label: 'scorecard',
+    open: workspaceId ? () => getScorecard(workspaceId, id) : undefined,
+  }, 'read');
+  if (denied) return denied;
 
   // Load the goal's connected-metric binding.
   const recId = `${id}:${goalId}`;
@@ -132,4 +142,4 @@ export const GET = withSession<{ id: string }>(async (req: NextRequest, { sessio
     }
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
-});
+}));

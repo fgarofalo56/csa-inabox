@@ -12,12 +12,20 @@
  * for that user, and a scheduled or data-change run for the recorded person,
  * whose access is read again each time.
  *
+ * Rows go to Dataverse with Loom's application user only when a tenant admin
+ * saved the configuration ({@link savedByTenantAdmin}). Otherwise the person who
+ * presses Run writes with their own account, and a run with nobody signed in stops.
+ *
  * The record holds no group list. Workspace roles held through a group are
- * looked up in Microsoft Entra ID at run time; a tenant-admin role or an item
- * share held only through a group does not count for these runs.
+ * looked up in Microsoft Entra ID at run time. For reading the source, a
+ * tenant-admin role or an item share held only through a group does not count.
+ * For Dataverse, a tenant-admin role held through a group counts: Microsoft
+ * Graph confirms it at each run.
  */
 import { createHash } from 'node:crypto';
 import { admitStorageRead } from '@/app/api/lakehouse/_lib/storage-read';
+import { requireTenantAdmin } from '@/lib/auth/feature-gate';
+import { storedTenantAdminRole, type StoredRole } from '@/lib/auth/pipeline-access';
 import type { SessionPayload } from '@/lib/auth/session';
 import { EndpointRefusedError } from '@/lib/azure/endpoint-host-policy';
 import { updateItemState } from '@/lib/azure/item-state-update';
@@ -88,6 +96,10 @@ const covers = (rec: SourceAuthorization | null, item: { id: string }, state: un
 /** The path as `admitStorageRead` returns it: no empty segments. */
 const trimmed = (path: string): string => path.split('/').filter(Boolean).join('/');
 
+/** A tenant admin takes over the record of someone else: only theirs lets a scheduled run write to Dataverse. */
+const takesOver = (session: SessionPayload, item: Item): boolean =>
+  readRecord(item)?.oid !== session.claims.oid && requireTenantAdmin(session) === null;
+
 /**
  * For a save: the record to store, or undefined when there is nothing new to
  * record. Any change to what the record covers needs the caller's own access to
@@ -96,13 +108,37 @@ const trimmed = (path: string): string => path.split('/').filter(Boolean).join('
 export async function authorizeSave(
   session: SessionPayload, item: Item, state: unknown,
 ): Promise<SourceAuthorization | undefined> {
-  if (covers(readRecord(item), item, state)) return undefined;
+  if (covers(readRecord(item), item, state) && !takesOver(session, item)) return undefined;
   try {
     return await authorizeActivation(session, item, state);
   } catch (e) {
     if (e instanceof EndpointRefusedError && configHash(item.state) === configHash(state)) return undefined;
     throw e;
   }
+}
+
+/**
+ * For binding the trigger: the record to store, or undefined when the present one
+ * covers the configuration and its person can still read the source. Without such
+ * a record the caller needs to read the source.
+ */
+export async function authorizeBinding(session: SessionPayload, item: Item): Promise<SourceAuthorization | undefined> {
+  const { source } = coerceSpec(item.state);
+  if (source && !takesOver(session, item) && covers(readRecord(item), item, item.state)) {
+    try {
+      await admitActivationSource(item, source, null);
+      return undefined;
+    } catch (e) {
+      if (!(e instanceof EndpointRefusedError) || e.status !== 403) throw e;
+    }
+  }
+  return authorizeActivation(session, item, item.state);
+}
+
+/** Whether a tenant admin saved this source, destination and mapping. Their decision then covers every run of it. */
+export async function savedByTenantAdmin(item: Item): Promise<StoredRole> {
+  const rec = readRecord(item);
+  return covers(rec, item, item.state) ? storedTenantAdminRole(rec.oid, rec.tid ?? '') : 'not-held';
 }
 
 /** Store the record on the item as it is now. */

@@ -33,10 +33,9 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import { loadOwnedItem, createOwnedItem } from '../../items/_lib/item-crud';
 import { itemsContainer, pbiDashboardOverlaysContainer } from '@/lib/azure/cosmos-client';
-import { apiError, apiOk, apiUnauthorized } from '@/lib/api/respond';
+import { apiError, apiOk } from '@/lib/api/respond';
 import {
   resolvePbiSource,
   isPbiSourceGate,
@@ -47,6 +46,8 @@ import { readOnlySelect } from '@/lib/thread/sql-guard';
 import { inferPushColumnsFromResult, coerceRow, bracket } from '@/lib/thread/sql-to-pushdataset';
 import { isSqlLoginFailure, sqlLoginGateBody } from '@/lib/azure/sql-login-gate';
 import { recordThreadEdge } from '@/lib/thread/thread-edges';
+import { recordTileAuthors } from '@/lib/api/own-dax';
+import { daxTopRows } from '@/lib/azure/aas-dax';
 import {
   createPushDataset, postPushRows, cloneReport, addDashboard, bindToGateway,
   listGateways, listReports, getPbiEmbedHostname, PowerBiError,
@@ -69,6 +70,7 @@ import { sanitizeOverlay } from '@/lib/azure/dashboard-overlay';
 import type { SemanticModelContent, ReportContent } from '@/lib/apps/content-bundles/types';
 import type { ReportDataSource } from '@/lib/editors/report/report-data-source';
 import type { WorkspaceItem } from '@/lib/types/workspace';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -212,9 +214,7 @@ async function mintSemanticModel(
   return { modelId: model.item.id, tableName: read.tableName };
 }
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return apiUnauthorized();
+export const POST = withSession(async (req: NextRequest, { session }) => {
   const oid = session.claims.oid;
 
   const body = await req.json().catch(() => ({} as any));
@@ -398,7 +398,7 @@ export async function POST(req: NextRequest) {
       modelId = minted.modelId;
       tile = {
         id: crypto.randomUUID(), kind: 'dax', title: `${minted.tableName} — top rows`,
-        query: `EVALUATE TOPN(100, '${minted.tableName}')`, datasetId: modelId, viz: 'table', w: 6, h: 3,
+        query: daxTopRows(minted.tableName), datasetId: modelId, viz: 'table', w: 6, h: 3,
       };
     } else {
       return apiError(
@@ -414,6 +414,7 @@ export async function POST(req: NextRequest) {
         { loomTiles: [tile], layout: { [String(tile.id)]: { col: 0, row: 0, w: tile.w, h: tile.h } } },
         session.claims.upn || oid,
       );
+      recordTileAuthors(session, overlay, null);
       const container = await pbiDashboardOverlaysContainer();
       await container.items.upsert(overlay);
     } catch (e: any) {
@@ -435,7 +436,7 @@ export async function POST(req: NextRequest) {
   }
 
   return apiError('unsupported target type', 400);
-}
+});
 
 // ═══════════════════════════════════════════════════════════════════════════
 // W5 — REAL Power BI Service destination (opt-in, D1/D3).

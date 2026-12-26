@@ -3,8 +3,9 @@
  *   Trains the model via the Dataverse bound action msdyn_AIModelTrain.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import { trainAiBuilderModel, PowerPlatformError } from '@/lib/azure/powerplatform-client';
+import { withSession } from '@/lib/api/route-toolkit';
+import { ownAccount } from '@/lib/auth/own-account';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -17,13 +18,11 @@ function err(e: any) {
   );
 }
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession<{ id: string }>(ownAccount(async (req: NextRequest, { params }) => {
   const envId = req.nextUrl.searchParams.get('envId') || (await req.json().catch(() => ({})))?.envId;
   if (!envId) return NextResponse.json({ ok: false, error: 'envId is required' }, { status: 400 });
   try {
-    const r = await trainAiBuilderModel(String(envId), (await ctx.params).id);
+    const r = await trainAiBuilderModel(String(envId), params.id);
     return NextResponse.json(r);
   } catch (e: any) { return err(e); }
-}
+}));

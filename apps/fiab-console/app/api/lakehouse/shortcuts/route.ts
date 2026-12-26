@@ -37,7 +37,6 @@ import {
   parseAbfss as parseTargetAbfss,
   resolveAndTestAdls,
   createTablesShortcut,
-  dropShortcutObject,
   dropExternalBinding,
   dropDeltaSharingCredential,
   externalSourceGate,
@@ -58,6 +57,7 @@ import { redactErrorText } from '@/lib/azure/shortcut-error-hygiene';
 import { withSession } from '@/lib/api/route-toolkit';
 import { authorizeItem } from '../_lib/refusal-envelope';
 import { findShortcutRow, listShortcutsForItem } from '../_lib/shortcut-rows';
+import { dropBeforeRow } from '../_lib/shortcut-drop';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -435,7 +435,7 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
   let engineObject: string | undefined;
   if (kind === 'tables') {
     try {
-      const reg = await createTablesShortcut({ lakehouseId, name, abfssUri, format, external: externalForTable });
+      const reg = await createTablesShortcut({ session, lakehouseId, name, abfssUri, format, external: externalForTable });
       if (isGate(reg)) {
         // Persist as pending so the row exists with an honest status, then 503.
         const pending = await createShortcut({
@@ -495,9 +495,8 @@ export const DELETE = withSession(async (req: NextRequest, { session }) => {
     const existing = found?.row ?? null;
     if (existing) {
       // Drop the engine object (external table) — NEVER the underlying bytes.
-      await dropShortcutObject({ engine: existing.engine, engineObject: existing.engineObject }).catch(() => {
-        /* best-effort: a missing/already-dropped object must not block row delete */
-      });
+      const kept = await dropBeforeRow({ session, engine: existing.engine, engineObject: existing.engineObject });
+      if (kept) return kept;
       // For S3/GCS shortcuts we created a UC external location + storage
       // credential — drop them too (deterministic names). Best-effort; never
       // deletes source bytes.

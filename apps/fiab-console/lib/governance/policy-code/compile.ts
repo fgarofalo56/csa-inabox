@@ -6,7 +6,7 @@
  */
 
 import type { PolicyBackend, PolicyCodeSet } from './dsl';
-import { validatePolicyCodeSet, type PolicyValidation } from './dsl';
+import { statementFilterProblem, validatePolicyCodeSet, type PolicyValidation } from './dsl';
 import type { CompiledArtifact } from './compilers/types';
 import { compileSynapse } from './compilers/synapse';
 import { compileUnityCatalog, type UcCompileOptions } from './compilers/unity-catalog';
@@ -26,9 +26,14 @@ export interface CompileResult {
   warnings: string[];
 }
 
-/** Compile the set for every backend in one pass. */
-export function compileAll(set: PolicyCodeSet, opts: CompileOptions = {}): CompileResult {
-  const validation = validatePolicyCodeSet(set);
+/**
+ * Compile the set for every backend in one pass. A statement whose row filter is
+ * refused is left out as a whole, so no grant appears without its filter; its
+ * reason is in `validation.errors`, and the reconcile then changes nothing.
+ */
+export function compileAll(authored: PolicyCodeSet, opts: CompileOptions = {}): CompileResult {
+  const validation = validatePolicyCodeSet(authored);
+  const set = { ...authored, statements: authored.statements.filter((s) => !statementFilterProblem(s)) };
   const artifacts: CompiledArtifact[] = [
     compileSynapse(set),
     compileUnityCatalog(set, opts),

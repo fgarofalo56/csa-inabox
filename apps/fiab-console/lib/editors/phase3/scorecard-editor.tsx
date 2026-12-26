@@ -276,6 +276,7 @@ export function ScorecardEditor({ item, id }: { item: FabricItemType; id: string
       const j = await r.json();
       if (!j.ok) { setScorecards([]); setErr(j.error); return; }
       setScorecards(j.scorecards || []);
+      if (j.pbiError) setErr(j.pbiError);
       setScorecardId((prev) => prev || (j.scorecards?.[0]?.id ?? ''));
     } catch (e: any) { setScorecards([]); setErr(e?.message || String(e)); }
   }, []);
@@ -337,6 +338,7 @@ export function ScorecardEditor({ item, id }: { item: FabricItemType; id: string
       const r = await clientFetch(`/api/items/semantic-model?workspaceId=${encodeURIComponent(workspaceId)}`);
       const j = await r.json();
       if (j.ok) setBindDatasets(j.datasets || []);
+      if (j.pbiError || !j.ok) setBindErr(j.pbiError || j.error);
     } catch { /* dataset list is best-effort; the binder still works by saving */ }
   }, [goals, workspaceId]);
 

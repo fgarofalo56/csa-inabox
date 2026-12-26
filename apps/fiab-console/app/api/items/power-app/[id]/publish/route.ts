@@ -6,17 +6,16 @@
  * persisted item binding (state.envId/appId). Unbound → 412 { code:'unbound' }.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import { publishPowerApp, PowerPlatformError } from '@/lib/azure/powerplatform-client';
 import { resolvePowerAppBinding, powerAppBindingErrorResponse } from '@/lib/azure/power-app-binding';
+import { withSession } from '@/lib/api/route-toolkit';
+import { ownAccount } from '@/lib/auth/own-account';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { id } = await ctx.params;
+export const POST = withSession<{ id: string }>(ownAccount(async (req: NextRequest, { session, params }) => {
+  const { id } = params;
 
   const qEnvId = req.nextUrl.searchParams.get('envId') || undefined;
   const qAppId = req.nextUrl.searchParams.get('appId') || undefined;
@@ -45,4 +44,4 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       { status },
     );
   }
-}
+}));

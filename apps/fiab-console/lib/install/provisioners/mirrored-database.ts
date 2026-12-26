@@ -22,6 +22,7 @@
  *   https://learn.microsoft.com/azure/data-factory/connector-azure-sql-database
  *   https://learn.microsoft.com/azure/data-factory/connector-azure-data-lake-storage
  */
+import { createFabricObject, denyForeignObject, ownAccountGate } from '@/lib/install/fabric-object';
 import {
   adfConfigGate,
   upsertLinkedService,
@@ -673,9 +674,13 @@ async function provisionFabricMirror(input: any, steps: string[], ws: string): P
     let mirrorId = match?.id;
     let baseStatus: ProvisionResult['status'] = 'exists';
     if (mirrorId) {
+      const refused = await denyForeignObject(input, ws, 'mirrored database', mirrorId);
+      if (refused) return { ...refused, steps };
       steps.push(`Found existing mirrored database ${mirrorId}; reusing.`);
     } else {
-      const created = await createMirroredDatabase(ws, { displayName: input.displayName, description: `Installed from ${input.appId}`, definition });
+      const created = await createFabricObject(input, ws, 'mirrored database',
+        () => createMirroredDatabase(ws, { displayName: input.displayName, description: `Installed from ${input.appId}`, definition }),
+        (a) => ({ id: (a as { id?: string } | null)?.id }));
       mirrorId = (created as any)?.id;
       if (!mirrorId) {
         const after = await listMirroredDatabases(ws);
@@ -702,6 +707,8 @@ async function provisionFabricMirror(input: any, steps: string[], ws: string): P
     if (mirroringStatus) secondaryIds.mirroringStatus = mirroringStatus;
     return { status: baseStatus, resourceId: mirrorId, secondaryIds, steps };
   } catch (e: any) {
+    const personal = ownAccountGate(e, steps);
+    if (personal) return personal;
     if (e instanceof FabricError && (e.status === 401 || e.status === 403)) {
       return {
         status: 'remediation',

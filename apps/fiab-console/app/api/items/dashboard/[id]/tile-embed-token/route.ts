@@ -42,11 +42,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import { authorizeItemWorkspace } from '@/lib/auth/workspace-guard';
 import { generateTileEmbedToken, PowerBiError } from '@/lib/azure/powerbi-client';
 import { withSession } from '@/lib/api/route-toolkit';
+import { ownAccount } from '@/lib/auth/own-account';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+export const POST = withSession<{ id: string }>(ownAccount(async (req: NextRequest, { session, params }) => {
   const dashboardId = params.id;
   // A 'View' tile token is a READ surface, so any workspace role admits the
   // caller — but only a caller with SOME role on the owning workspace.
@@ -56,6 +57,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     itemType: 'dashboard',
     allowReadRoles: true,
     notFound: 'dashboard not found',
+    powerBiId: true,
   });
   if (denied) return denied;
   const body = await req.json().catch(() => ({}));
@@ -71,4 +73,4 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     const status = e instanceof PowerBiError ? e.status : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status });
   }
-});
+}));

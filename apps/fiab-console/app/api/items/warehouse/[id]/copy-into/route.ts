@@ -14,12 +14,18 @@
  * `COPY INTO` data-ingestion statement.
  *   https://learn.microsoft.com/sql/t-sql/statements/copy-into-transact-sql?view=azure-sqldw-latest
  *
- * Access: write access to the warehouse item to load, read access to list the
- * folders of the source.
+ * Access: the picker needs read access to the warehouse item, the load write
+ * access. The source is a folder or file in the storage of a lakehouse the
+ * caller can open; a tenant admin may name any path in a known container.
+ * Above such a folder the picker lists only what leads to one.
  */
 
 import { trimSlashes } from '@/lib/util/trim';
-import { NextRequest } from 'next/server';
+import { NextRequest, type NextResponse } from 'next/server';
+import { admitLakePath } from '@/lib/api/dq-access';
+import { requireTenantAdmin } from '@/lib/auth/feature-gate';
+import type { SessionPayload } from '@/lib/auth/session';
+import { lakehouseFoldersUnder } from '@/app/api/lakehouse/_lib/storage-read';
 import { apiOk, apiError, apiServerError } from '@/lib/api/respond';
 import { dedicatedTarget, executeQuery } from '@/lib/azure/synapse-sql-client';
 import { getPoolState } from '@/lib/azure/synapse-pool-arm';
@@ -51,6 +57,21 @@ function terminator(v: unknown, fallback: string): string {
   return escapeSqlLiteral(s);
 }
 
+/** The checked path in the container, or the refusal. An empty path is the whole container. */
+async function admitSource(
+  session: SessionPayload, container: string, path: string,
+): Promise<{ path: string; denied?: undefined } | { denied: NextResponse }> {
+  if (path) {
+    const source = await admitLakePath(session, container, path);
+    return source.denied ? { denied: source.denied } : { path: source.at.path };
+  }
+  const denied = requireTenantAdmin(session, {
+    reason: 'Only a tenant admin can load from a whole container.',
+    remediation: 'Choose a folder or file of a lakehouse you can open.',
+  });
+  return denied ? { denied } : { path };
+}
+
 export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
   const { id } = await ctx.params;
   const guard = await guardSynapseItemRequest({
@@ -60,6 +81,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     allowReadRoles: true,
   });
   if (guard.res) return guard.res;
+  const { session } = guard.ctx;
 
   const container = req.nextUrl.searchParams.get('container') || '';
   if (!container) {
@@ -68,8 +90,14 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
   if (!isKnownContainer(container)) return apiError(`unknown container: ${container}`, 404);
   const prefix = trimSlashes(req.nextUrl.searchParams.get('prefix') || '');
   if (prefix.includes('..')) return apiError('invalid prefix', 400);
+  const source = await admitSource(session, container, prefix);
   try {
-    const entries = await listPaths(container, prefix, 200);
+    if (source.denied) {
+      const folders = source.denied.status === 403 ? await lakehouseFoldersUnder(session, container, prefix) : [];
+      if (!folders.length && (prefix || source.denied.status !== 403)) return source.denied;
+      return apiOk({ container, prefix, entries: folders.map((name) => ({ name, isDirectory: true, size: 0 })) });
+    }
+    const entries = await listPaths(container, source.path, 200);
     return apiOk({
       container,
       prefix,
@@ -110,6 +138,9 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   if (!FILE_TYPES.has(fileType)) return apiError(`fileType must be one of ${[...FILE_TYPES].join(', ')}`, 400);
   if (!ENCODINGS.has(encoding)) return apiError('encoding must be UTF8 or UTF16', 400);
 
+  const source = await admitSource(session, container, sourcePath);
+  if (source.denied) return source.denied;
+
   const state = await getPoolState().catch(() => null);
   if (state && state.state !== 'Online') {
     return apiError(`Warehouse compute is ${state.state}. Resume the Synapse Dedicated SQL pool, then run COPY INTO.`, 409, { code: 'pool_offline', state: state.state });
@@ -120,7 +151,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   catch (e) { return apiServerError(e, 'Could not resolve storage account', 'setup_failed'); }
 
   // https storage URL from validated parts; single-quoted literal (quote-doubled).
-  const url = toHttps({ account, container, path: sourcePath });
+  const url = toHttps({ account, container, path: source.path });
   const target = `${bracket(tgtSchema)}.${bracket(tgtTable)}`;
 
   // CSV-only options (FIELDTERMINATOR/ROWTERMINATOR/FIRSTROW/ENCODING) — Parquet

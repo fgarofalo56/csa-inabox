@@ -68,7 +68,7 @@ describe('EH-P1-OBO per-user data-plane path — real wiring', () => {
     // The user context reaches EVERY real executor (2nd half: connection + AAS too).
     expect(src).toMatch(/executeLoomNativeQueryPath\(item, resolved, body\.visual, filters, compileOpts, userExec\)/);
     expect(src).toMatch(/executeConnectionQueryPath\(item, resolved, body\.visual, filters, userExec\)/);
-    expect(src).toMatch(/executeAasQueryPath\(resolved, rawQuery, body\.visual, filters, userExec\)/);
+    expect(src).toMatch(/executeAasQueryPath\(session, resolved, rawQuery, body\.visual, filters, userExec\)/);
   });
 
   it('loom-native executor runs the user path via executeQueryAsUser, bypassing shared cache/accel', () => {
@@ -89,7 +89,7 @@ describe('EH-P1-OBO per-user data-plane path — real wiring', () => {
     expect(src).toMatch(/executeAasQuery\(/);
     const client = read('lib/azure/aas-client.ts');
     // executeAasQuery honors the user token over the service credential.
-    expect(client).toMatch(/userToken \|\| \(await getAasToken\(\)\)/);
+    expect(client).toMatch(/userToken\s*\|\| \(await analysisServicesToken\(/);
   });
 
   it('connection executor runs entra-mi Synapse as the user and honest-gates the rest', () => {

@@ -15,10 +15,11 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { databricksConfigGate, listWarehouses } from '@/lib/azure/databricks-client';
+import { databricksConfigGate } from '@/lib/azure/databricks-client';
 import { isGovCloud, cloudBoundaryLabel } from '@/lib/azure/cloud-endpoints';
 import { readDataClassification } from '@/lib/azure/unity-catalog-client';
 import { withSession } from '@/lib/api/route-toolkit';
+import { readLimit, readablePage, usableWarehouse } from '@/lib/api/databricks-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -42,13 +43,7 @@ function resolveGate(): Gate | null {
   return null;
 }
 
-async function resolveWarehouseId(requested?: string): Promise<string> {
-  if (requested) return requested;
-  const warehouses = await listWarehouses();
-  const running = warehouses.find((w) => w.state === 'RUNNING') || warehouses[0];
-  if (!running) throw new Error('No SQL warehouse found. Create or start a SQL warehouse in the Databricks workspace.');
-  return running.id;
-}
+const NO_WAREHOUSE = 'No SQL warehouse found. Create or start a SQL warehouse in the Databricks workspace.';
 
 const numOr = (v: string | null): number | undefined => {
   if (v == null || v.trim() === '') return undefined;
@@ -56,27 +51,31 @@ const numOr = (v: string | null): number | undefined => {
   return Number.isFinite(n) ? n : undefined;
 };
 
-export const GET = withSession(async (req: NextRequest) => {
+export const GET = withSession(async (req: NextRequest, { session }) => {
   const gate = resolveGate();
   if (gate) return NextResponse.json({ ok: false, gated: true, error: gate.error }, { status: 200 });
 
   const sp = req.nextUrl.searchParams;
   let warehouseId: string;
   try {
-    warehouseId = await resolveWarehouseId(sp.get('warehouseId')?.trim() || undefined);
+    const warehouse = await usableWarehouse(session, sp.get('warehouseId')?.trim() || undefined);
+    if (!warehouse) throw new Error(NO_WAREHOUSE);
+    if (warehouse.denied) return warehouse.denied;
+    warehouseId = warehouse.id;
   } catch (e: any) {
     return NextResponse.json({ ok: false, gated: true, error: e?.message || String(e) }, { status: 200 });
   }
 
   try {
+    const limit = numOr(sp.get('limit'));
     const result = await readDataClassification(warehouseId, {
       catalog: sp.get('catalog')?.trim() || undefined,
       schema: sp.get('schema')?.trim() || undefined,
       table: sp.get('table')?.trim() || undefined,
       confidence: sp.get('confidence')?.trim() || undefined,
-      limit: numOr(sp.get('limit')),
+      limit: readLimit(session, limit),
     });
-    return NextResponse.json({ ok: true, ...result });
+    return NextResponse.json({ ok: true, ...result, ...(await readablePage(session, result.rows, limit)) });
   } catch (e: any) {
     if (e?.status === 403) return NextResponse.json({ ok: false, gated: true, error: e?.message || String(e) }, { status: 200 });
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: e?.status || 502 });

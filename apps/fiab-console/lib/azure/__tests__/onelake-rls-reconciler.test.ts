@@ -60,7 +60,7 @@ describe('onelake-rls-reconciler / buildSynapseRlsSteps', () => {
     expect(policy!.sql).toContain('ON [dbo].[Sales]');
     expect(policy!.sql).toContain('WITH (STATE = ON)');
     // binds the extracted column
-    expect(policy!.sql).toMatch(/fn_rls_Analysts_Sales\]\(\[Region\]\)/);
+    expect(policy!.sql).toMatch(/fn_rls_Analysts_Sales_[0-9a-f]{20}\]\(\[Region\]\)/);
   });
 
   it('emits a schemabinding TVF whose WHERE contains the predicate + db_owner bypass', () => {

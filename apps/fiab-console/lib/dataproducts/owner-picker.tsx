@@ -49,7 +49,11 @@ export interface OwnerPeoplePickerProps {
   /** Field required marker + hint text. */
   required?: boolean;
   hint?: string;
+  /** Take a pasted object id as it is, for a caller who cannot search the directory. */
+  acceptId?: boolean;
 }
+
+const OBJECT_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 /**
  * Reusable owners picker. Debounced (300 ms) Graph search, add/remove chips,
@@ -61,6 +65,7 @@ export function OwnerPeoplePicker({
   label = 'Owners',
   required,
   hint = 'Search your directory (Microsoft Graph) and add owners.',
+  acceptId = false,
 }: OwnerPeoplePickerProps) {
   const s = useStyles();
   const [query, setQuery] = useState('');
@@ -69,10 +74,20 @@ export function OwnerPeoplePicker({
   const [error, setError] = useState<string | undefined>();
   const debounce = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const add = useCallback((p: PrincipalResult) => {
+    onChange(
+      owners.some((o) => o.id === p.id)
+        ? owners
+        : [...owners, { id: p.id, upn: p.upn || p.mail || '', displayName: p.displayName || p.upn || p.id }],
+    );
+    setQuery(''); setResults([]);
+  }, [owners, onChange]);
+
   const runSearch = useCallback((q: string) => {
     setQuery(q);
     if (debounce.current) clearTimeout(debounce.current);
     if (!q.trim()) { setResults([]); setError(undefined); return; }
+    if (acceptId && OBJECT_ID.test(q.trim())) { add({ id: q.trim() }); setError(undefined); return; }
     debounce.current = setTimeout(async () => {
       setSearching(true); setError(undefined);
       try {
@@ -84,16 +99,7 @@ export function OwnerPeoplePicker({
         setResults([]); setError(e?.message || String(e));
       } finally { setSearching(false); }
     }, 300);
-  }, []);
-
-  const add = useCallback((p: PrincipalResult) => {
-    onChange(
-      owners.some((o) => o.id === p.id)
-        ? owners
-        : [...owners, { id: p.id, upn: p.upn || p.mail || '', displayName: p.displayName || p.upn || p.id }],
-    );
-    setQuery(''); setResults([]);
-  }, [owners, onChange]);
+  }, [acceptId, add]);
 
   const remove = useCallback((id: string) => onChange(owners.filter((o) => o.id !== id)), [owners, onChange]);
 
