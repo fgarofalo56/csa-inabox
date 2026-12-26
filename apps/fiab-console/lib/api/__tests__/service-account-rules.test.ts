@@ -527,7 +527,7 @@ describe('Power BI uses the caller\'s own account', () => {
     ...LISTS.map(([name, mod]): [string, Call] => [`${name}s`, { mod, verb: 'GET', query: 'workspaceId=w' }]),
   );
   it.each(PBI)('%s', async (_n, c) => {
-    h.reply = (_w, _m, p) => (/\/exports\/|ExportTo$/.test(p) ? { id: 'i1', status: 'Succeeded' } : /reports\/x$/.test(p) ? { id: 'x', datasetId: 'd', embedUrl: 'https://e' }
+    h.reply = (_w, _m, p) => (p.includes('/exports/') || p.endsWith('ExportTo') ? { id: 'i1', status: 'Succeeded' } : /reports\/x$/.test(p) ? { id: 'x', datasetId: 'd', embedUrl: 'https://e' }
       : _m === 'POST' && /datasets\/x\/refreshes$/.test(p) ? new Response('', { status: 202 }) : undefined);
     h.userToken = false;
     const no = await run(c);
