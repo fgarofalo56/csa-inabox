@@ -25,6 +25,15 @@ This file is maintained automatically by
 [Conventional Commits](https://www.conventionalcommits.org/). See
 [RELEASE.md](RELEASE.md) for the release process.
 
+## [0.129.3](https://github.com/fgarofalo56/csa-inabox/compare/csa-inabox-v0.129.2...csa-inabox-v0.129.3) (2026-12-26)
+
+
+### Bug Fixes
+
+* **console:** apply the item and role rules to ML, data quality, lake, share and streaming routes ([#5998](https://github.com/fgarofalo56/csa-inabox/issues/5998)) ([1477fe3](https://github.com/fgarofalo56/csa-inabox/commit/1477fe3ce0b487e959c9fc477b393698fc965d74))
+* **deps:** update proxy-addr, cross-spawn and vite for critical Dependabot alerts ([#5995](https://github.com/fgarofalo56/csa-inabox/issues/5995)) ([ffb9954](https://github.com/fgarofalo56/csa-inabox/commit/ffb99546ed7c1b6519559bd6cbfb2cd81bb3961c))
+* **images:** update Kafka jars in four images (CVE-2026-110985, CVE-2026-111108, CVE-2026-111115) ([#5999](https://github.com/fgarofalo56/csa-inabox/issues/5999)) ([e5be6e8](https://github.com/fgarofalo56/csa-inabox/commit/e5be6e8ecc1ff715715c500c075516454d04df8f))
+
 ## [0.129.2](https://github.com/fgarofalo56/csa-inabox/compare/csa-inabox-v0.129.1...csa-inabox-v0.129.2) (2026-12-24)
 
 
