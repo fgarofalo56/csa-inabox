@@ -24,9 +24,10 @@
  *   https://learn.microsoft.com/cli/azure/synapse/pipeline#az-synapse-pipeline-create-run
  *   https://learn.microsoft.com/azure/synapse-analytics/monitoring/how-to-monitor-pipeline-runs
  */
-import { loadOwner, objectRef, ownArtifactName, recordCreatedObject } from '@/lib/azure/created-objects';
+import { loadOwner } from '@/lib/azure/created-objects';
+import { underOwnName } from '@/lib/api/adf-definition-access';
+import { createItemSynapsePipeline } from '@/lib/api/synapse-access';
 import {
-  getPipeline,
   upsertPipeline,
   runPipeline,
   getPipelineRun,
@@ -36,7 +37,7 @@ import {
   getDataset,
 } from '@/lib/azure/synapse-dev-client';
 import type { Provisioner, ProvisionResult } from './types';
-import { upsertAndRunDevPipeline, nullOn404, type DevPipelineAdapter } from './_seed-dev-pipeline';
+import { upsertAndRunDevPipeline, nullOn404, statusFromError, type DevPipelineAdapter } from './_seed-dev-pipeline';
 import { safePipelineName } from '@/lib/azure/backing-name';
 import { installerMayReplace, recordSharedSynapseObject } from '@/lib/azure/shared-synapse-objects';
 
@@ -119,21 +120,20 @@ export const synapsePipelineProvisioner: Provisioner = async (input): Promise<Pr
   // The PUT replaces a pipeline of the same name, so take a name that is free or
   // already this item's.
   const base = safePipelineName(input.displayName, SYNAPSE_PIPELINE_FALLBACK);
-  let own: { name: string; isNew: boolean };
+  let pipelineName: string;
   const owner = await loadOwner(input.cosmosItemId, input.workspaceId);
   try {
-    own = await ownArtifactName(owner, 'synapse-pipeline', base, async (n) => (await nullOn404(() => getPipeline(n))) !== null);
+    // The pipeline starts empty, so that nobody else can take its name while its parts are made.
+    pipelineName = await underOwnName(owner, base, (name) => createItemSynapsePipeline(owner, name, (n) => upsertPipeline(n, { name: n, properties: { activities: [] } })));
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
-    const status = (e as { status?: number })?.status;
+    const status = (e as { status?: number })?.status ?? statusFromError(message);
     if (status === 401 || status === 403) return { status: 'remediation', gate: authorGate({ status, message }), steps };
-    return { status: 'failed', error: `Loom could not settle a Synapse pipeline name: ${message}`, steps };
+    return { status: 'failed', error: `Loom could not create the Synapse pipeline: ${message}`, steps };
   }
-  const pipelineName = own.name;
   if (pipelineName !== base) steps.push(`Synapse: '${base}' is another object's name, so this pipeline is '${pipelineName}'.`);
   const seed = await upsertAndRunDevPipeline(adapter, pipelineName, input.content);
   steps.push(...seed.steps);
-  if (seed.upserted && own.isNew) await recordCreatedObject(owner, objectRef('synapse-pipeline', pipelineName));
 
   // Could not even author the pipeline — RBAC gate, missing-reference gate, or
   // hard failure.

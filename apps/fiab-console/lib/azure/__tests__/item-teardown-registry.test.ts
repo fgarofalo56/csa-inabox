@@ -112,6 +112,24 @@ describe('registry membership', () => {
   });
 });
 
+describe('a pipeline that stays when its item is deleted', () => {
+  const warn = async (type: string, state: Record<string, unknown>) => (await teardownForItemDelete(item(type, state), 't')).warning ?? '';
+  const adf = { backend: 'adf', pipelineName: 'p1', factorySubscriptionId: 's', factoryResourceGroup: 'rg', factoryName: 'f' };
+
+  it('is named in the warning when the item has no receipt or did not create it', async () => {
+    // Breaking inputs: a warning for errors only, and one that is not about this pipeline.
+    expect(await warn('data-pipeline', { adfPipelineName: 'p1' })).toMatch(/^Item deleted, but the pipeline "p1" was not deleted and may still exist/);
+    expect(await warn('data-pipeline', { sharedObjectsCreated: ['adf-pipeline:p2', 'adf-dataset:d'] })).toContain('the pipeline "p2" was');
+    expect(await warn('adf-pipeline', { ...prov(adf) })).toContain('the pipeline "p1" was');
+  });
+
+  it('gives no warning when there was no pipeline, or it was deleted', async () => {
+    expect(await warn('data-pipeline', {})).toBe('');
+    expect(await warn('lakehouse', { adfPipelineName: 'p1' })).toBe('');
+    expect(await warn('synapse-pipeline', { ...prov({ backend: 'synapse', pipelineName: 'p1' }), sharedObjectsCreated: ['synapse-pipeline:p1'] })).toBe('');
+  });
+});
+
 describe('recorded-only: nothing is derived from the display name or ids', () => {
   it('lakehouse WITHOUT a recorded rootPath: skipped, deletePath NOT called', async () => {
     const r = await teardownForItemDelete(item('lakehouse', prov({ container: 'silver' }), 'Sales Lake'), 't');

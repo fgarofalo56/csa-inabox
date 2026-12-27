@@ -562,7 +562,7 @@ export interface DevPipelineSeedResult {
 
 /** Pull an HTTP status out of the client error messages, which are formatted
  * `"<label> failed <status>: <body>"` by both clients' jsonOrThrow. */
-function statusFromError(msg: string): number | undefined {
+export function statusFromError(msg: string): number | undefined {
   const m = msg.match(/failed\s+(\d{3})\b/);
   return m ? Number(m[1]) : undefined;
 }

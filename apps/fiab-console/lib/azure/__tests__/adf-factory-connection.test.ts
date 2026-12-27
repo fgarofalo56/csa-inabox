@@ -26,12 +26,14 @@ vi.mock('@/lib/azure/cosmos-client', () => ({
     item: () => ({ read: async () => ({ resource: h.doc }), replace: async (d: any) => { h.saved.push(d); return { resource: d }; } }),
   }),
   workspacesContainer: async () => ({ item: () => ({ read: async () => ({ resource: { id: 'w', tenantId: h.oid } }) }) }),
+  tenantSettingsContainer: async () => ({ item: () => ({ read: async () => ({}), delete: async () => ({}) }) }),
 }));
 const adf = vi.hoisted(() => ({
   listPipelines: vi.fn(async () => [{ name: 'p' }]), upsertPipeline: vi.fn(async () => ({ name: 'p' })), getPipeline: vi.fn(async () => ({ name: 'p', properties: { activities: [{}] } })),
   listMountedFactoryPipelines: vi.fn(async () => []), listMountedFactoryTriggers: vi.fn(async () => []), listMountedFactoryRuns: vi.fn(async () => []),
   runMountedFactoryPipeline: vi.fn(async () => ({ runId: 'r' })),
 }));
+vi.mock('@/lib/azure/object-claims', () => ({ withObjectClaim: async (_ref: string, work: (held: () => Promise<void>) => Promise<unknown>) => ({ busy: false, value: await work(async () => undefined) }) }));
 vi.mock('@/lib/azure/adf-client', async (orig) => ({ ...(await orig<object>()), ...adf }));
 
 import { factoryKey, isConnectedFactory, isDeploymentFactory } from '../adf-factory-context';

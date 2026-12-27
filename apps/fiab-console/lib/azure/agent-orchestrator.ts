@@ -21,6 +21,7 @@ import {
   chatGrounded, type DataAgentConfig, type DataAgentAnswer, type DataAgentTool, type ChatTurn,
 } from './data-agent-client';
 import { withSourceNotices } from './data-agent-notices';
+import type { SessionPayload } from '@/lib/auth/session';
 
 /** A resolved sub-agent ready to run (config already loaded from its item). */
 export interface SubAgentRuntime {
@@ -51,7 +52,7 @@ export async function orchestrate(
   subAgents: SubAgentRuntime[],
   history: ChatTurn[],
   question: string,
-  ctx?: { tenantId?: string },
+  ctx?: { tenantId?: string; session?: SessionPayload },
 ): Promise<DataAgentAnswer> {
   const active = subAgents.slice(0, MAX_SUB_AGENTS);
   if (active.length === 0) {

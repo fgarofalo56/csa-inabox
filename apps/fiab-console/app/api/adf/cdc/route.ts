@@ -30,7 +30,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { withFactoryFromRequest } from '@/lib/azure/adf-factory-context';
 import { apiHonestGateError } from '@/lib/api/gate-envelope';
 import { denyAdfAccess, withAdfAccess } from '@/lib/api/adf-access';
-import { saveAdfCapture } from '@/lib/api/adf-definition-access';
+import { changeAdfObject, deleteAdfObject, saveAdfCapture, startAdfCapture } from '@/lib/api/adf-definition-access';
 import { admitStorageRead } from '@/app/api/lakehouse/_lib/storage-read';
 import { EndpointRefusedError } from '@/lib/azure/endpoint-host-policy';
 import { apiError } from '@/lib/api/respond';
@@ -136,7 +136,7 @@ export const GET = withAdfAccess('read', (req: NextRequest, { session }) => with
   }
 }));
 
-export const POST = withAdfAccess('write', async (req: NextRequest, { session }) => {
+export const POST = withAdfAccess('write', async (req: NextRequest, { session, item }) => {
   const body = await req.json().catch(() => ({}));
   return withFactoryFromRequest(req, async () => {
     const g = gate(); if (g) return g;
@@ -147,17 +147,17 @@ export const POST = withAdfAccess('write', async (req: NextRequest, { session })
 
     try {
       if (body.action === 'start') {
-        const r = await saveAdfCapture(session, async () => (await getAdfCdc(name)).properties, () => startAdfCdc(name)); if ('denied' in r) return r.denied;
+        const denied = await startAdfCapture(session, name, () => startAdfCdc(name)); if (denied) return denied;
         return NextResponse.json({ ok: true, action: 'start' });
       }
-      if (body.action === 'stop')   { await stopAdfCdc(name);   return NextResponse.json({ ok: true, action: 'stop' }); }
-      if (body.action === 'delete') { await deleteAdfCdc(name); return NextResponse.json({ ok: true, action: 'delete' }); }
+      if (body.action === 'stop') { const denied = await changeAdfObject(session, 'cdc', name, () => stopAdfCdc(name)); if (denied) return denied; return NextResponse.json({ ok: true, action: 'stop' }); }
+      if (body.action === 'delete') { const denied = await deleteAdfObject(session, 'cdc', name, () => deleteAdfCdc(name)); if (denied) return denied; return NextResponse.json({ ok: true, action: 'delete' }); }
 
       // Upsert path — caller supplies a full AdfCdcSpec (built by the mirror
       // wizard / mirror-engine). The CDC resource is created Stopped; the
       // operator clicks Start once they've inspected source/target mapping.
       if (body.spec && typeof body.spec === 'object') {
-        const r = await saveAdfCapture(session, async () => body.spec, () => upsertAdfCdc(name, body.spec as AdfCdcSpec)); if ('denied' in r) return r.denied;
+        const r = await saveAdfCapture(session, await item(), name, body.spec, () => upsertAdfCdc(name, body.spec as AdfCdcSpec)); if ('denied' in r) return r.denied;
         return NextResponse.json({ ok: true, cdc: summarize(r.saved) });
       }
 
@@ -168,12 +168,12 @@ export const POST = withAdfAccess('write', async (req: NextRequest, { session })
   });
 });
 
-export const DELETE = withAdfAccess('write', (req: NextRequest) => withFactoryFromRequest(req, async () => {
+export const DELETE = withAdfAccess('write', (req: NextRequest, { session }) => withFactoryFromRequest(req, async () => {
   const g = gate(); if (g) return g;
   const name = req.nextUrl.searchParams.get('name')?.trim();
   if (!name) return NextResponse.json({ ok: false, error: 'name query param is required' }, { status: 400 });
   try {
-    await deleteAdfCdc(name);
+    const denied = await deleteAdfObject(session, 'cdc', name, () => deleteAdfCdc(name)); if (denied) return denied;
     return NextResponse.json({ ok: true });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });

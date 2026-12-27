@@ -51,7 +51,9 @@ export const POST = withSession<{ id: string }>(async (_req: NextRequest, { sess
   if (!item) return NextResponse.json({ ok: false, code: 'not_found', error: `geo-pipeline ${id} not found in this tenant.` }, { status: 404 });
 
   const st = (item.state || {}) as Record<string, unknown>;
-  const adfPipelineName = typeof st.adfPipelineName === 'string' ? st.adfPipelineName.trim() : '';
+  // `adfPipelineName` holds the choice of an item saved before `targetPipelineName`.
+  const chosen = st.targetPipelineName ?? st.adfPipelineName;
+  const adfPipelineName = typeof chosen === 'string' ? chosen.trim() : '';
   if (!adfPipelineName) {
     return NextResponse.json(
       { ok: false, code: 'unbound', error: 'No target ADF pipeline is set on this geo-pipeline. Pick a pipeline in the editor and Save first.' },

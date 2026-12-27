@@ -70,11 +70,11 @@ const SCALE_ONLY = new Set([
 const ADMIN_CHECK = /^(withTenantAdmin|requireTenantAdmin)\(/;
 const SCALE_CHECK = /^(withDlzAccess|denyIfNoDlzAccess)\(|^enforceCapability\([^]*'Admin'/;
 /** Checks that need write access to an item (each defaults to write). */
-const WRITE_CHECK = /^(authorizeDatabricksJobItem|authorizeNotebookItem|denyApimObjectAccess|createEntityForItem|withWorkspaceOwner|loadOwnedItem|loadKustoItem|readModelState|authorizeDatabricksPipelineItem|authorizeItemWorkspace|authorizeNotebookWrite|deleteOwnedItem|resolveBinding|persistBinding|guardAdxItemRequest|guardSynapseItemRequest)\((?![^]*allowReadRoles: *true)|^authorize(AndBind)?Item\([^]*write: true|^(denySynapse(Work|Object|Run)|saveSynapseObject(For)?|denyApimObject|denyItemHub|denySubscriptionAccess|denyDatabricks(Work|Object)|createDatabricksObject|denyWarehouseChange|denyAsaJob|refItemAccess|runSynapsePipeline)\(|^denyEntityAccess\([^]*'(write|addReader)'/;
+const WRITE_CHECK = /^(authorizeDatabricksJobItem|authorizeNotebookItem|denyApimObjectAccess|createEntityForItem|withWorkspaceOwner|loadOwnedItem|loadKustoItem|readModelState|authorizeDatabricksPipelineItem|authorizeItemWorkspace|authorizeNotebookWrite|deleteOwnedItem|resolveBinding|persistBinding|guardAdxItemRequest|guardSynapseItemRequest)\((?![^]*allowReadRoles: *true)|^authorize(AndBind)?Item\([^]*write: true|^(denySynapse(Work|Object|Run)|changeSynapseObject|deleteSynapseObject|saveSynapseObject(For)?|denyApimObject|denyItemHub|denySubscriptionAccess|denyDatabricks(Work|Object)|createDatabricksObject|denyWarehouseChange|denyAsaJob|refItemAccess|runSynapsePipeline)\(|^denyEntityAccess\([^]*'(write|addReader)'/;
 const READ_CHECK = /^denyEntityAccess\(/;
 
 /** The object is new, or recorded by the server as the item's own. */
-const OWN_OBJECT_CHECK = /^(publishItemApi|ensureItemHub|itemMayUseHub|ownArtifactName|itemOwnsArtifact|adxDatabaseOfLoadedItem|readFollowerAttach)\(/;
+const OWN_OBJECT_CHECK = /^(createItemSynapsePipeline|publishItemApi|ensureItemHub|itemMayUseHub|ownArtifactName|itemOwnsArtifact|adxDatabaseOfLoadedItem|readFollowerAttach)\(/;
 /**
  * Library functions that take no name or key from the request, each with what
  * bounds it: `file#declaration: function`. A new entry needs the same.

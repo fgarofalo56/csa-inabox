@@ -211,7 +211,7 @@ describe('buildSnowflakeLinkedService', () => {
 describe('snowflakeLinkedServiceName / adfSafeName', () => {
   it('names the backing object after the Loom connection (auto-bind §2)', () => {
     expect(snowflakeLinkedServiceName({ id: '1234abcd-ef', name: 'demo snowflake' }))
-      .toBe('demo_snowflake_1234abcd');
+      .toBe('LS_Loom_demo_snowflake_1234abcd');
   });
 
   it('produces an ADF-legal name from hostile input', () => {
@@ -235,5 +235,3 @@ describe('snowflakeLinkedServiceName / adfSafeName', () => {
 // node-environment file pulls the whole Fluent tree and times out when the
 // suites run together (it passed alone, which is exactly the kind of
 // green-in-isolation result that is not worth trusting).
-
-

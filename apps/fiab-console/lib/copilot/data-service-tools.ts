@@ -11,7 +11,7 @@ import type { SessionPayload } from '@/lib/auth/session';
 import type { LoomItemRef } from '@/lib/api/loom-item-header';
 import { isTenantAdmin, requireTenantAdmin } from '@/lib/auth/feature-gate';
 import { denyIfNoDlzAccess } from '@/lib/auth/dlz-gate';
-import { denySynapseObject, runSynapsePipeline, type SynapseKind } from '@/lib/api/synapse-access';
+import { changeSynapseObject, runSynapsePipeline, type SynapseKind } from '@/lib/api/synapse-access';
 import { denyApimObject } from '@/lib/api/apim-access';
 import { askerSession, refuseTool, toolItem, toolRefusal, type ToolRefusal } from './asker-session';
 import * as synapseDev from '@/lib/azure/synapse-dev-client';
@@ -130,8 +130,10 @@ export const kqlLookupTool = <T>(args: { database: string; item?: string }, ctx:
   );
 
 /** Changing a Synapse object, as its route. */
-export const withSynapseObject = <T>(ctx: ToolContext | undefined, kind: SynapseKind, name: unknown, run: () => Promise<T>) =>
-  gated(ctx, (asker) => denySynapseObject(asker, kind, String(name ?? '').trim()), run);
+export const withSynapseObject = <T>(ctx: ToolContext | undefined, kind: SynapseKind, name: unknown, run: () => Promise<T>) => {
+  let done: { value: T };
+  return gated(ctx, (asker) => changeSynapseObject(asker, kind, String(name ?? '').trim(), async () => { done = { value: await run() }; }), async () => done.value);
+};
 
 /** Running a Synapse pipeline, as its route. */
 export const withSynapseRun = <T>(ctx: ToolContext | undefined, name: unknown, run: () => Promise<T>) => {

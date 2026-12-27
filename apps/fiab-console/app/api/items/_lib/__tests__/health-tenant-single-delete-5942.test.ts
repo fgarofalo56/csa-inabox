@@ -78,6 +78,8 @@ vi.mock('@/lib/azure/adf-client', () => ({
   getPipeline: vi.fn(), upsertPipeline: vi.fn(), adfConfigGate: () => null,
   deletePipeline: async () => { h.log.push('teardown-adf'); },
 }));
+// Which item owns a pipeline is in lib/api/__tests__/shared-object-use-rules.test.ts.
+vi.mock('@/lib/api/adf-definition-access', async (orig) => ({ ...(await orig<object>()), deleteAdfObject: async (_s: unknown, _k: string, _n: string, remove: () => Promise<unknown>) => { await remove(); return null; } }));
 vi.mock('@/lib/azure/loom-search', () => ({ upsertLoomDoc: vi.fn(), deleteLoomDoc: vi.fn(), docForItem: vi.fn() }));
 vi.mock('@/lib/azure/governance-catalog-index', () => ({
   upsertGovernanceItem: vi.fn(), deleteGovernanceItem: vi.fn(),

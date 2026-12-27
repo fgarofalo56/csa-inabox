@@ -55,6 +55,10 @@ vi.mock('@/lib/azure/cosmos-client', () => ({
     item: () => ({ read: async () => ({ resource: { state: h.state } }) }),
   }),
 }));
+// The names are free. Which names an install takes is in lib/api/__tests__/shared-object-use-rules.test.ts.
+vi.mock('@/lib/api/adf-ownership', async (orig) => ({ ...(await orig<object>()), adfRef: (kind: string, name: string) => `${kind}:${name}`, ownAdfBase: async (_i: unknown, base: string) => base, itemOwnsAdfObject: async () => true }));
+vi.mock('@/lib/azure/created-objects', async (orig) => ({ ...(await orig<object>()), createRecorded: async (_i: unknown, _r: string, _e: unknown, _held: unknown, put: () => unknown) => put() }));
+vi.mock('@/lib/api/adf-definition-access', () => ({ adfObjectExists: async () => false, inFactoryTurn: async (work: (held: () => Promise<void>) => unknown) => work(async () => undefined) }));
 vi.mock('@/lib/azure/adf-client', () => ({
   adfConfigGate: vi.fn(() => null),
   upsertLinkedService: (...a: any[]) => (h.upsertLinkedService as any)(...a),
@@ -199,7 +203,9 @@ describe('mirrored-database — the source table list is discovered, not demande
     expect(r.gate?.reason).toMatch(/Login failed for user/);
     expect(r.gate?.reason).not.toMatch(/returned no user tables/);
     expect(r.gate?.remediation).toMatch(/db_datareader/);
-    expect(h.upsertPipeline).not.toHaveBeenCalled();
+    // The pipeline that holds the name copies nothing yet.
+    expect(h.upsertPipeline).toHaveBeenCalledTimes(1);
+    expect(copiedTables()).toEqual([]);
   });
 
   it('a genuinely EMPTY catalog says so, and says what it probed', async () => {

@@ -13,7 +13,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getPipeline, upsertPipeline, deletePipeline, type SynapsePipeline } from '@/lib/azure/synapse-dev-client';
 import { resolveBinding, bindingErrorResponse, pipelineDefinitionFromContent, loadPipelineItem } from '@/lib/azure/pipeline-binding';
 import { withSession } from '@/lib/api/route-toolkit';
-import { deleteSynapseObject, denySynapseObject, saveSynapseObjectFor } from '@/lib/api/synapse-access';
+import { deleteSynapseObject, saveSynapseObjectFor } from '@/lib/api/synapse-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -114,10 +114,8 @@ export const DELETE = withSession<{ id: string }>(async (_req: NextRequest, { se
     const { status, body } = bindingErrorResponse(e);
     return NextResponse.json(body, { status });
   }
-  const denied = await denySynapseObject(session, 'pipeline', pipelineName);
-  if (denied) return denied;
   try {
-    await deleteSynapseObject('pipeline', pipelineName, () => deletePipeline(pipelineName));
+    const denied = await deleteSynapseObject(session, 'pipeline', pipelineName, () => deletePipeline(pipelineName)); if (denied) return denied;
     return NextResponse.json({ ok: true });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });

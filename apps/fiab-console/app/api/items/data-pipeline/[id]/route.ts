@@ -6,13 +6,18 @@
  *
  * v3.25: backed by ADF, not Fabric REST.
  */
+import { replaceItem } from '@/lib/azure/item-state-update';
 import { NextRequest, NextResponse } from 'next/server';
 import { apiError, apiServerError } from '@/lib/api/respond';
-import { saveAdfObject } from '@/lib/api/adf-definition-access';
+import { itemOwnsAdfObject } from '@/lib/api/adf-ownership';
+import { deleteAdfObject, saveAdfObject } from '@/lib/api/adf-definition-access';
+import { nullOn404 } from '@/lib/install/provisioners/_seed-dev-pipeline';
 import { getSession } from '@/lib/auth/session';
 import { authorizeItemWorkspace } from '@/lib/auth/workspace-guard';
 import { itemsContainer } from '@/lib/azure/cosmos-client';
 import { getPipeline, upsertPipeline, deletePipeline, adfConfigGate, type AdfPipeline } from '@/lib/azure/adf-client';
+import { factoryKey, withFactoryOverride } from '@/lib/azure/adf-factory-context';
+import { isDeployTargetGate, prepareItemCreate } from '@/lib/azure/topology';
 import { itemAdfPipelineName } from '@/lib/azure/backing-name';
 import { pipelineDefinitionFromContent, toAdfWireShape } from '@/lib/azure/pipeline-binding';
 import type { WorkspaceItem } from '@/lib/types/workspace';
@@ -183,7 +188,7 @@ export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string 
         // `typeProperties` and ignores root keys, so PUT raw this authored a
         // pipeline that saved green and did nothing. `state.definition` below
         // keeps the CANVAS shape deliberately — that is what the editor reloads.
-        const r = await saveAdfObject(s, 'pipeline', adfName, wire, () => upsertPipeline(adfName, { name: adfName, properties: wire })); if ('denied' in r) return r.denied;
+        const r = await saveAdfObject(s, existing, 'pipeline', adfName, wire, () => upsertPipeline(adfName, { name: adfName, properties: wire })); if ('denied' in r) return r.denied;
       } catch (e: any) { return apiError(`ADF write failed: ${e?.message || e}`, 502); }
     }
     const next: WorkspaceItem = {
@@ -197,7 +202,7 @@ export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string 
       },
       updatedAt: new Date().toISOString(),
     };
-    const { resource } = await items.item(existing.id, workspaceId).replace(next);
+    const resource = await replaceItem(next);
     return NextResponse.json({ ok: true, pipeline: resource, adfPipelineName: adfName, published: !!adfName });
   } catch (e: any) { return apiServerError(e); }
 }
@@ -222,7 +227,26 @@ export async function DELETE(req: NextRequest, ctx: { params: Promise<{ id: stri
     const health = await healthTenantDeleteGate(existing, s);
     if (health.refusal) return health.refusal;
     const adfName = (existing?.state as any)?.adfPipelineName;
-    if (adfName) { try { await deletePipeline(adfName); } catch { /* tolerate ADF 404 */ } }
+    if (existing && adfName && !adfConfigGate()) {
+      // Publish writes to the factory of the workspace's domain, a save to the factory of this deployment.
+      const target = await prepareItemCreate(workspaceId, 'data-pipeline');
+      if (isDeployTargetGate(target)) {
+        return apiError(`Loom cannot reach the Data Factory that this pipeline publishes to, so this item was kept. ${target.reason}`, 409, {
+          code: 'rbac_gate', missingGrant: target.missingGrant, fixScript: target.fixScript,
+        });
+      }
+      const published = { subscriptionId: target.subscriptionId, resourceGroup: target.resourceGroup };
+      try {
+        for (const factory of factoryKey(published) === factoryKey() ? [undefined] : [published, undefined]) {
+          const denied = await withFactoryOverride(factory, async () => (await itemOwnsAdfObject(existing, 'pipeline', adfName)
+            ? deleteAdfObject(s, 'pipeline', adfName, () => nullOn404(() => deletePipeline(adfName))) : null));
+          if (denied) return denied;
+        }
+      } catch (e: any) {
+        // Without the item, a trigger that still runs the pipeline would belong to nothing.
+        return apiError(`Data Factory did not delete the pipeline "${adfName}", so this item was kept. If a trigger uses the pipeline, stop and delete the trigger, then delete the item again. Data Factory said: ${e?.message || e}`, 502);
+      }
+    }
     await items.item((await ctx.params).id, workspaceId).delete();
     return NextResponse.json({ ok: true });
   } catch (e: any) {

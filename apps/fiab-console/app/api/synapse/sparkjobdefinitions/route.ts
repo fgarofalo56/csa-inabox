@@ -16,7 +16,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { deleteSynapseObject, denySynapseObject, saveSynapseObject } from '@/lib/api/synapse-access';
+import { deleteSynapseObject, saveSynapseObject } from '@/lib/api/synapse-access';
 import {
   synapseConfigGate, listSparkJobDefinitions, upsertSparkJobDefinition, deleteSparkJobDefinition,
   emptySparkJobDefinitionProperties,
@@ -91,9 +91,8 @@ export const DELETE = withSession(async (req: NextRequest, { session }) => {
   const g = gate(); if (g) return g;
   const name = req.nextUrl.searchParams.get('name')?.trim();
   if (!name) return NextResponse.json({ ok: false, error: 'name query param is required' }, { status: 400 });
-  const denied = await denySynapseObject(session, 'sparkjob', name); if (denied) return denied;
   try {
-    await deleteSynapseObject('sparkjob', name, () => deleteSparkJobDefinition(name));
+    const denied = await deleteSynapseObject(session, 'sparkjob', name, () => deleteSparkJobDefinition(name)); if (denied) return denied;
     return NextResponse.json({ ok: true });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });

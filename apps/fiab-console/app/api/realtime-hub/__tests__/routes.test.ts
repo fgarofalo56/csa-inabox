@@ -347,6 +347,8 @@ describe('POST /api/realtime-hub/connect-source — MQTT mTLS', () => {
     expect(j.sourceType).toBe('Mqtt');
     const [, , body] = (createOwnedItem as any).mock.calls[0];
     expect(body.state.source.type).toBe('Mqtt');
+    // Breaking input: the same default name for every stream.
+    expect(body.state.source.name).toMatch(/^source-1-[0-9a-f]{8}$/);
     expect(body.state.source.properties.caCertName).toBe('mqtt-ca');
     expect(body.state.source.properties.clientCertName).toBe('mqtt-client');
     expect(body.state.source.properties.certVaultUri).toBe('https://kv.vault.azure.net');

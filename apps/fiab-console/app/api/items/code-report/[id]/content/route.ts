@@ -19,6 +19,7 @@
 import type { NextRequest } from 'next/server';
 import { withWorkspaceOwner } from '@/lib/api/route-toolkit';
 import { apiOk, apiError, apiServerError, apiNotFound } from '@/lib/api/respond';
+import { recordQuerySave } from '@/lib/api/project-saver';
 import { updateOwnedItem } from '@/app/api/items/_lib/item-crud';
 import {
   parseCodeReport,
@@ -94,6 +95,8 @@ export const PUT = withWorkspaceOwner(ITEM_TYPE, async (req: NextRequest, { sess
     };
     const saved = await updateOwnedItem(item.id, ITEM_TYPE, session.claims.oid, { state: nextState });
     if (!saved) return apiNotFound('code report not found or not owned by you');
+    // The person who last saved the source answers for its SQL.
+    if (body.source !== undefined) await recordQuerySave(session, saved, item);
     return apiOk({ source, engine, valid, parseError, queryCount, maxQueries: DEFAULT_QUERY_MAX });
   } catch (e) {
     return apiServerError(e);

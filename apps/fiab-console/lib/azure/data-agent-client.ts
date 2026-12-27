@@ -24,8 +24,10 @@ import { resolveAoaiTarget, NoAoaiDeploymentError, type AoaiTarget } from './cop
 import { buildAoaiBody, type AoaiChatMessage } from './aoai-model-contract';
 import { cogScope } from './cloud-endpoints';
 import { gatewayFetch, aoaiChatCompletionsUrl, aoaiApimHeaders } from './aoai-apim-gateway';
-import { executeSourceQuery, executionToText, type SourceExecution } from './data-agent-execute';
+import { executeSourceQuery, executionToText, withTableNames, type SourceExecution } from './data-agent-execute';
 import { withSourceNotices } from './data-agent-notices';
+import { requestSession } from '@/lib/azure/endpoint-host-policy';
+import type { SessionPayload } from '@/lib/auth/session';
 
 const uamiClientId = process.env.LOOM_UAMI_CLIENT_ID || process.env.AZURE_CLIENT_ID;
 const credential: ChainedTokenCredential | DefaultAzureCredential = uamiClientId
@@ -111,6 +113,8 @@ export interface DataAgentSource {
   aiSearch?: DataAgentAiSearchConfig;  // ai-search retrieval options (honored by the executor)
   graph?: DataAgentGraphScope;         // microsoft-graph scope (site/drive/mail)
   agent?: DataAgentAgentConfig;        // agent compose-back (hosted Loom App /invoke)
+  /** Set for one turn, never stored: the Delta tables that this caller can name (`withTableNames`). */
+  deltaTables?: string;
 }
 
 export interface DataAgentConfig {
@@ -121,7 +125,7 @@ export interface DataAgentConfig {
 
 const QUERY_LANG: Record<DataAgentSourceType, string> = {
   warehouse: 'T-SQL',
-  lakehouse: 'Spark SQL',
+  lakehouse: 'T-SQL',
   kql: 'KQL',
   'semantic-model': 'DAX',
   'metric-view': 'SQL over the governed metric view (GROUP BY governed dimensions, select the governed measure expressions)',
@@ -237,6 +241,10 @@ function composeSystemPrompt(cfg: DataAgentConfig): string {
     lines.push(`### ${src.name} — ${src.type} (queries expressed as ${QUERY_LANG[src.type] ?? 'the source-native query language'})`);
     if (src.description?.trim()) lines.push(`When to use this source: ${src.description.trim()}`);
     if (src.tables?.trim()) lines.push(`Selected tables / model: ${src.tables.trim()}`);
+    if (src.deltaTables) lines.push(`Delta tables of this lakehouse: ${src.deltaTables}. Only these can be queried by name: views and INFORMATION_SCHEMA are not available.`);
+    if (src.type === 'lakehouse') {
+      lines.push('Write one T-SQL SELECT that names each table by its bare name, without a schema or database (FROM sales). Give a WITH query of your own another name than a table.');
+    }
     if (src.type === 'ai-search' && src.aiSearch) {
       const kind = src.aiSearch.queryKind || 'keyword';
       lines.push(`Retrieval mode: ${kind}${src.aiSearch.top ? ` · top ${src.aiSearch.top} documents` : ''}. Emit a plain search phrase as the query — the platform runs it in ${kind} mode.`);
@@ -485,6 +493,7 @@ function composeQueryOnlyPrompt(cfg: DataAgentConfig): string {
   for (const src of cfg.sources) {
     lines.push(`### ${src.name} — ${src.type} (queries expressed as ${QUERY_LANG[src.type] ?? 'the source-native query language'})`);
     if (src.tables?.trim()) lines.push(`Selected tables / model: ${src.tables.trim()}`);
+    if (src.deltaTables) lines.push(`Delta tables of this lakehouse: ${src.deltaTables}. Only these can be queried by name: views and INFORMATION_SCHEMA are not available.`);
     if (src.description?.trim()) lines.push(`When to use this source: ${src.description.trim()}`);
     if (src.instructions?.trim()) lines.push(src.instructions.trim());
     if (src.examples?.length) {
@@ -522,8 +531,9 @@ function hasRunnableQuery(a: Pick<DataAgentAnswer, 'tools'>): boolean {
  * Throws NoAoaiDeploymentError when no model is deployed (editor surfaces a
  * MessageBar with the Foundry-hub "deploy gpt-4o-mini" remediation).
  */
-export async function chatGrounded(cfg: DataAgentConfig, history: ChatTurn[], question: string, ctx?: { tenantId?: string; deployment?: string; temperature?: number; maxCompletionTokens?: number }): Promise<DataAgentAnswer> {
+export async function chatGrounded(agent: DataAgentConfig, history: ChatTurn[], question: string, ctx?: { tenantId?: string; session?: SessionPayload; deployment?: string; temperature?: number; maxCompletionTokens?: number }): Promise<DataAgentAnswer> {
   const target = await resolveAoaiTarget();
+  const cfg = { ...agent, sources: await withTableNames(agent.sources, ctx?.session ?? requestSession()) };
 
   // One AOAI round-trip on the resolved target (shared temperature-fallback path).
   // A caller may PIN this turn to a specific tier deployment / temperature / token

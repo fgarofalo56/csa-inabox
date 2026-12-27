@@ -236,23 +236,34 @@ export const adfPipelineAutoBind: AutoBindProvider = {
     };
   },
 
-  probe: async (name, coords) => {
+  alternateNameFor: (ctx) => ({
+    name: suffixedArtifactName(safePipelineName(ctx.displayName, 'loom-adf-pipeline'), ctx.itemId),
+    sanitized: true,
+  }),
+
+  probe: async (name, coords, ctx) => {
     const { getPipeline } = await import('./adf-client');
     const { withFactoryOverride } = await import('./adf-factory-context');
+    const factory = { factoryName: coords.factoryName, subscriptionId: coords.subscriptionId, resourceGroup: coords.resourceGroup };
     try {
-      await withFactoryOverride(
-        { factoryName: coords.factoryName, subscriptionId: coords.subscriptionId, resourceGroup: coords.resourceGroup },
-        () => getPipeline(name),
-      );
-      return true;
+      await withFactoryOverride(factory, () => getPipeline(name));
     } catch (e) {
       if (isNotFound(e)) return false;
       throw e;
     }
+    // The pipeline the item is already bound to opens as it is; `isEmpty` and
+    // the routes decide whether it may be changed.
+    if (stateString(ctx, 'pipelineName') === name || stateString(ctx, 'adfPipelineName') === name) return true;
+    // A pipeline this item did not create is neither attached nor seeded.
+    const { itemOwnsAdfObject } = await import('@/lib/api/adf-ownership');
+    const { NameInUseError } = await import('./created-objects');
+    if (!(await withFactoryOverride(factory, () => itemOwnsAdfObject(ownerOf(ctx), 'pipeline', name)))) throw new NameInUseError('Data Factory pipeline', name);
+    return true;
   },
 
-  create: async (name, coords) => {
+  create: async (name, coords, ctx) => {
     const { upsertPipeline } = await import('./adf-client');
+    const { createItemAdfPipeline } = await import('@/lib/api/adf-definition-access');
     const { withFactoryOverride } = await import('./adf-factory-context');
     await withFactoryOverride(
       { factoryName: coords.factoryName, subscriptionId: coords.subscriptionId, resourceGroup: coords.resourceGroup },
@@ -263,7 +274,7 @@ export const adfPipelineAutoBind: AutoBindProvider = {
       // provisioner config-gated), `seedFromContent` below fills this in right
       // after — see #3549. Creating empty first keeps `create` a single
       // idempotent PUT that cannot half-succeed.
-      () => upsertPipeline(name, { name, properties: { activities: [] } }),
+      () => createItemAdfPipeline(ownerOf(ctx), name, (n) => upsertPipeline(n, { name: n, properties: { activities: [] } })),
     );
   },
 
@@ -290,15 +301,17 @@ export const adfPipelineAutoBind: AutoBindProvider = {
    * This lets the engine repair it — and retry a seed that previously failed.
    *
    * Fails CLOSED: any error means we could not establish that it is empty, and
-   * the engine must not overwrite on a guess.
+   * the engine must not overwrite on a guess. A pipeline that is not the item's
+   * is never filled.
    */
-  isEmpty: async (name, coords) => {
+  isEmpty: async (name, coords, ctx) => {
     const { getPipeline } = await import('./adf-client');
+    const { itemOwnsAdfObject } = await import('@/lib/api/adf-ownership');
     const { withFactoryOverride } = await import('./adf-factory-context');
     try {
       const p: any = await withFactoryOverride(
         { factoryName: coords.factoryName, subscriptionId: coords.subscriptionId, resourceGroup: coords.resourceGroup },
-        () => getPipeline(name),
+        async () => ((await itemOwnsAdfObject(ownerOf(ctx), 'pipeline', name)) ? getPipeline(name) : null),
       );
       const activities = p?.properties?.activities;
       return Array.isArray(activities) && activities.length === 0;
@@ -400,9 +413,8 @@ export const synapsePipelineAutoBind: AutoBindProvider = {
 
   create: async (name, _coords, ctx) => {
     const { upsertPipeline } = await import('./synapse-dev-client');
-    await upsertPipeline(name, { name, properties: { activities: [] } } as never);
-    const { objectRef, recordCreatedObject } = await import('./created-objects');
-    await recordCreatedObject(ownerOf(ctx), objectRef('synapse-pipeline', name));
+    const { createItemSynapsePipeline } = await import('@/lib/api/synapse-access');
+    await createItemSynapsePipeline(ownerOf(ctx), name, (n) => upsertPipeline(n, { name: n, properties: { activities: [] } } as never));
   },
 
   /** #3549 — see the ADF twin above. */

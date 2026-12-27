@@ -21,9 +21,9 @@
  * On success the deployment receipt (monitor rule ids + optional foundryAgentId +
  * lastDeployedAt) is persisted back to the Cosmos item.
  */
+import { replaceItem } from '@/lib/azure/item-state-update';
 import { trimEdges } from '@/lib/util/trim';
 import { NextRequest, NextResponse } from 'next/server';
-import { itemsContainer } from '@/lib/azure/cosmos-client';
 import {
   createOrUpdateAgent,
   FoundryAgentNotConfiguredError,
@@ -192,11 +192,7 @@ export const POST = withSession<{ id: string }>(async (_req: NextRequest, { sess
   }
   let resource: WorkspaceItem | undefined;
   try {
-    const items = await itemsContainer();
-    const res = await items.item(item.id, item.workspaceId).replace<WorkspaceItem>({
-      ...item, state: nextState, updatedAt: now,
-    });
-    resource = res.resource ?? undefined;
+    resource = await replaceItem({ ...item, state: nextState, updatedAt: now });
   } catch (e: any) {
     return apiServerError(e, 'failed to persist deploy receipt');
   }

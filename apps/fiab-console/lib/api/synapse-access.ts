@@ -31,7 +31,7 @@ import type { LoomItemRef } from '@/lib/api/loom-item-header';
 import { pageItemAccess, refItemAccess } from '@/lib/api/page-item-access';
 import { canUseAnItem } from '@/lib/api/recorded-object-access';
 import {
-  forgetObject, itemsRecording, itemsWithPipelineReceipt, notebookOwners, objectRef, recordCreatedObject, type OwnerItem,
+  createRecorded, forgetObject, itemOwnsArtifact, itemsRecording, NameInUseError, itemsWithPipelineReceipt, notebookOwners, objectRef, recordCreatedObject, type OwnerItem,
 } from '@/lib/azure/created-objects';
 import {
   dropInstallerMark, inTurn, refusedBySchedules, refusedDefinition, SCALE_OR_OWN, SERVICE_BUSY, type DefinitionSource,
@@ -171,18 +171,10 @@ const hasParts = (kind: SynapseKind): kind is PartKind => (PART_KINDS as readonl
 const turnKey = () => `synapse/${(process.env.LOOM_SYNAPSE_WORKSPACE || '').trim().toLowerCase()}`;
 const busy = () => NextResponse.json({ ok: false, code: 'busy', error: SERVICE_BUSY }, { status: 409 });
 
-/** Write a definition with `put`, or say which running schedule does not allow it. `item`: content that Loom writes for it. */
-async function putUnlessRunning<T>(
-  session: SessionPayload | null, item: OwnerItem | null, kind: SynapseKind, name: string, spec: unknown, put: () => Promise<T>,
-): Promise<{ saved: T } | { refused: string } | null> {
-  if (!hasParts(kind)) return { saved: await put() };
-  const turn = await inTurn(turnKey(), async (held) => {
-    const refused = await mayRunPoolSql(session) ? null : await refusedBySchedules(session, workspaceFor(session, item), { kind, name, properties: spec });
-    if (refused) return { refused };
-    await held();
-    return { saved: await put() };
-  });
-  return turn && turn.value;
+/** Why a running schedule does not allow this definition, or null. `item`: content that Loom writes for it. */
+async function refusedWhileRunning(session: SessionPayload | null, item: OwnerItem | null, kind: SynapseKind, name: string, spec: unknown): Promise<string | null> {
+  if (!hasParts(kind) || (await mayRunPoolSql(session))) return null;
+  return refusedBySchedules(session, workspaceFor(session, item), { kind, name, properties: spec });
 }
 
 /** A refusal, or null when `session` may use every part of the definition of the object. */
@@ -197,8 +189,14 @@ export async function writeItemPipeline(session: SessionPayload | null, item: Ow
   const refused = await mayRunPoolSql(session) ? null
     : await refusedDefinition({ session, source: workspaceFor(session, item), run: false, seen: new Set([refOf('pipeline', name)]) }, 'pipeline', spec, false);
   if (refused) throw new Error(`${refused} The activities were not written.`);
-  const r = await putUnlessRunning(session, item, 'pipeline', name, spec, put);
-  if (!r || 'refused' in r) throw new Error(`${r?.refused ?? SERVICE_BUSY} The activities were not written.`);
+  const turn = await inTurn(turnKey(), async (held) => {
+    const running = await refusedWhileRunning(session, item, 'pipeline', name, spec);
+    if (running) return running;
+    await held();
+    await put();
+    return null;
+  });
+  if (!turn || turn.value) throw new Error(`${turn?.value ?? SERVICE_BUSY} The activities were not written.`);
 }
 
 /** `denySynapseObject` for a run of the object, which also uses everything its definition names. */
@@ -234,15 +232,33 @@ export async function startSynapseTrigger(session: SessionPayload, name: string,
   return turn ? turn.value : busy();
 }
 
+/** Create the pipeline `name` of `item` with `put`, unless it is there and the item's. Throws when it is something else's. */
+export async function createItemSynapsePipeline(item: OwnerItem, name: string, put: (name: string) => Promise<unknown>): Promise<void> {
+  const there = () => exists('pipeline', name);
+  const turn = await inTurn(turnKey(), async (held) => {
+    if (!(await there())) {
+      await createRecorded(item, refOf('pipeline', name), there, held, () => put(name));
+    } else if (!(await itemOwnsArtifact(item, 'synapse-pipeline', name))) throw new NameInUseError('Synapse pipeline', name);
+  });
+  if (!turn) throw new Error(SERVICE_BUSY);
+}
+
 /**
  * Create or overwrite an object. A new one is recorded on `item`; an existing
  * one follows `denySynapseObject`. The PUT replaces what it finds, so the name
- * is looked up first, and nothing is written when that fails.
+ * is looked up first, and nothing is written when that fails. All of it is one turn.
  */
 export async function saveSynapseObjectFor<T>(
   session: SessionPayload, item: OwnerItem | null, kind: SynapseKind, name: string, spec: unknown, put: () => Promise<T>,
 ): Promise<{ saved: T } | { denied: NextResponse }> {
   dropInstallerMark(spec);
+  const turn = await inTurn(turnKey(), (held) => saveInTurn(session, item, kind, name, spec, held, put));
+  return turn?.value ?? { denied: busy() };
+}
+
+async function saveInTurn<T>(
+  session: SessionPayload, item: OwnerItem | null, kind: SynapseKind, name: string, spec: unknown, held: StillHeld, put: () => Promise<T>,
+): Promise<{ saved: T } | { denied: NextResponse }> {
   const mine = await mayChange(session, kind, name);
   if (!mine && !item) return { denied: requireTenantAdmin(session, ITEM_WRITE_NEEDED)! };
   if (!mine && kind === 'linkedservice' && isInstallerLinkedService(name)) {
@@ -260,15 +276,14 @@ export async function saveSynapseObjectFor<T>(
       }, { status: 409 }),
     };
   }
-  const written = await putUnlessRunning(session, null, kind, name, spec, put);
-  if (!written) return { denied: busy() };
-  if ('refused' in written) return { denied: requireTenantAdmin(session, { reason: `${written.refused} ${SCALE_OR_OWN.who}`, remediation: SCALE_OR_OWN.remediation })! };
-  const { saved } = written;
+  const refused = await refusedWhileRunning(session, null, kind, name, spec);
+  if (refused) return { denied: requireTenantAdmin(session, { reason: `${refused} ${SCALE_OR_OWN.who}`, remediation: SCALE_OR_OWN.remediation })! };
+  if (taken || !item) await held();
+  const saved = await (!taken && item ? createRecorded(item, refOf(kind, name), () => exists(kind, name), held, put) : put());
   if (!taken && (kind === 'dataset' || kind === 'linkedservice')) await forgetSharedSynapseObject(kind, name);
   // A record left by an object that was deleted outside Loom does not cover a tenant admin's new one.
   // For anyone else that record is what allowed the save, so it stays.
-  if (!taken && item) await recordCreatedObject(item, refOf(kind, name));
-  else if (!taken && isTenantAdmin(session)) await forgetObject(refOf(kind, name));
+  if (!taken && !item && isTenantAdmin(session)) await forgetObject(refOf(kind, name));
   return { saved };
 }
 
@@ -280,12 +295,27 @@ export async function saveSynapseObject<T>(
   return saveSynapseObjectFor(session, access?.canWrite ? access.item : null, kind, name, spec, put);
 }
 
-/** Delete an object, then drop its records. */
-export async function deleteSynapseObject(kind: SynapseKind, name: string, remove: () => Promise<void>): Promise<void> {
-  await remove();
-  await forgetObject(refOf(kind, name));
-  if (kind === 'dataset' || kind === 'linkedservice') await forgetSharedSynapseObject(kind, name);
+/** Start, stop or delete an object with `change`, or a refusal. */
+export async function changeSynapseObject(
+  session: SessionPayload, kind: SynapseKind, name: string, change: () => Promise<unknown>, o: { deletes?: true } = {},
+): Promise<NextResponse | null> {
+  const turn = await inTurn(turnKey(), async (held) => {
+    const denied = await denySynapseObject(session, kind, name);
+    if (denied) return denied;
+    await held();
+    await change();
+    if (o.deletes) {
+      await forgetObject(refOf(kind, name));
+      if (kind === 'dataset' || kind === 'linkedservice') await forgetSharedSynapseObject(kind, name);
+    }
+    return null;
+  });
+  return turn ? turn.value : busy();
 }
+
+/** `changeSynapseObject` for a delete, which also drops the records. */
+export const deleteSynapseObject = (session: SessionPayload, kind: SynapseKind, name: string, remove: () => Promise<unknown>): Promise<NextResponse | null> =>
+  changeSynapseObject(session, kind, name, remove, { deletes: true });
 
 /** Give a pipeline that no item owns to `item`. For a tenant admin who binds it there. */
 export async function assignUnownedPipeline(item: OwnerItem, name: string): Promise<void> {

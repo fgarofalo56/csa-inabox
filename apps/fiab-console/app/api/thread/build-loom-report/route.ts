@@ -47,11 +47,14 @@ import { getSession } from '@/lib/auth/session';
 import { loadOwnedItem, createOwnedItem } from '../../items/_lib/item-crud';
 import { dedicatedTarget, serverlessTarget, executeQuery, type SynapseTarget } from '@/lib/azure/synapse-sql-client';
 import { denyPoolSql, denyPoolTable } from '@/lib/api/shared-pool-access';
-import { requireTenantAdmin } from '@/lib/auth/feature-gate';
+import { recordQuerySave } from '@/lib/api/project-saver';
+import { denyWithoutScaleRole } from '@/lib/api/scale-role';
+import { deltaTableNamed, deltaTableWhere, selectDelta, tablesOf } from '@/lib/api/lakehouse-tables';
+import { itemSqlSurface, runOverWorkspaceLakehouses } from '@/app/api/items/synapse-serverless-sql-pool/_lib/reader-run';
 import { listColumnsOf } from '@/lib/azure/sql-objects-client';
 import { isSqlLoginFailure, sqlLoginGateBody } from '@/lib/azure/sql-login-gate';
 import { readOnlySelect } from '@/lib/thread/sql-guard';
-import { inferPushColumnsFromResult, bracket } from '@/lib/thread/sql-to-pushdataset';
+import { inferPushColumnsFromResult } from '@/lib/thread/sql-to-pushdataset';
 import { recordThreadEdge } from '@/lib/thread/thread-edges';
 import type { SemanticModelContent, ReportContent } from '@/lib/apps/content-bundles/types';
 import type { ReportDataSource } from '@/lib/azure/report-model-resolver';
@@ -273,13 +276,16 @@ export async function POST(req: NextRequest) {
   //    modelItemId) so the source is reusable + appears in the catalog. ──
   let sql = query;
   if (sourceMode === 'table' && kind === 'lakehouse') {
-    // Lakehouse table picks have no catalog object_id; project the named
-    // serverless view/external table as a SELECT and run it as a query.
-    const parts = table.includes('|') ? table.split('|') : table.split('.');
-    const schema = (parts.length >= 2 ? parts[parts.length - 2] : 'dbo').trim();
-    const name = (parts[parts.length - 1] || '').trim();
+    // A pick is `name|adlsPath` (lakehouse-delta-tables), `objectId|schema|name` or a name.
+    if (from.type !== 'lakehouse') return bad('Pick a table in a lakehouse. For this source, enter a query.', 400);
+    const parts = table.split('|');
+    const name = (parts.length === 2 ? parts[0] : parts[parts.length - 1]).trim();
     if (!name) return bad('pick a lakehouse table', 400);
-    sql = `SELECT * FROM ${bracket(schema)}.${bracket(name)}`;
+    const tables = await tablesOf(src);
+    if ('error' in tables) return bad(tables.error, tables.status);
+    const picked = await (parts.length === 2 ? deltaTableWhere(tables, name, src, (t) => t.adlsPath === parts[1]) : deltaTableNamed(tables, name, src));
+    if ('error' in picked) return bad(picked.error, picked.status);
+    sql = selectDelta(picked);
   }
   if (!sql) return bad('enter a SQL query for the report source', 400);
 
@@ -288,11 +294,8 @@ export async function POST(req: NextRequest) {
   if (kind === 'warehouse') {
     const denied = await denyPoolSql(session);
     if (denied) return denied;
-  } else {
-    const denied = requireTenantAdmin(session, {
-      reason: 'Building a report from a query of your own on the serverless endpoint needs a tenant admin.',
-      remediation: 'Pick a table, or ask a tenant admin.',
-    });
+  } else if (sourceMode !== 'table') {
+    const denied = await denyWithoutScaleRole(session, 'Building a report from a query of your own on the serverless endpoint needs the Scale role.');
     if (denied) return denied;
   }
 
@@ -300,7 +303,14 @@ export async function POST(req: NextRequest) {
   // rows so we can infer real column types for the minted model (no mock schema).
   let res;
   try {
-    res = await executeQuery(target, `SELECT TOP ${SAMPLE_ROWS} * FROM (\n${guard.sql}\n) AS loom_q`);
+    const sample = `SELECT TOP ${SAMPLE_ROWS} * FROM (\n${guard.sql}\n) AS loom_q`;
+    if (kind === 'lakehouse' && sourceMode === 'table') {
+      const run = await runOverWorkspaceLakehouses(sample, src, session, itemSqlSurface('this report', 'Someone with the Scale role'), 60_000);
+      if ('refused' in run) return bad(run.refused.error, run.refused.status);
+      res = run.result;
+    } else {
+      res = await executeQuery(target, sample);
+    }
   } catch (e: any) {
     if (isSqlLoginFailure(e)) {
       return NextResponse.json(
@@ -335,6 +345,7 @@ export async function POST(req: NextRequest) {
     state: { dataSource, content: emptyReport() },
   });
   if (!report.ok) return bad(report.error, report.status);
+  await recordQuerySave(session, report.item, null);
   const reportId = report.item.id;
 
   await recordThreadEdge(session, {

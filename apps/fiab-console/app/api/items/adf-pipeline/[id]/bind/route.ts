@@ -39,6 +39,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+import { saveAdfObject } from '@/lib/api/adf-definition-access';
 import { listPipelines, upsertPipeline } from '@/lib/azure/adf-client';
 import { factoryOverrideFromSearchParams, isConnectedFactory, withFactoryOverride } from '@/lib/azure/adf-factory-context';
 import {
@@ -177,9 +178,10 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     if (create) {
       // Create a new empty pipeline in the SELECTED (or env-default) factory via
       // the real upsert REST, then bind the Loom item to it.
-      await withFactoryOverride(override, () =>
-        upsertPipeline(pipelineName, { name: pipelineName, properties: { activities: [] } }),
-      );
+      const properties = { activities: [] };
+      const r = await withFactoryOverride(override, () => saveAdfObject(session, target, 'pipeline', pipelineName, properties,
+        () => upsertPipeline(pipelineName, { name: pipelineName, properties })));
+      if ('denied' in r) return r.denied;
     }
     const item = await persistBinding(id, ACCEPTED_TYPES, session.claims.oid, {
       pipelineName,

@@ -69,6 +69,7 @@ import {
   Eye20Regular,
   Settings20Regular,
 } from '@fluentui/react-icons';
+import { defaultSourceName } from '@/lib/util/eventstream-source-name';
 import { EventstreamFlowNode, type EsNodeData, type NodeRole } from './eventstream-flow-node';
 import {
   GhostNextStepNode, CanvasRightRail, ghostAnchorPosition, ghostEdgeId,
@@ -288,14 +289,14 @@ export function VisualDesigner({ config, onChange, itemId, onCreateGeoAlert, onP
   const addSource = useCallback(() => {
     const next: SourceNode = {
       kind: 'eventhub',
-      name: `source-${sources.length + 1}`,
+      name: defaultSourceName(itemId, sources.length + 1),
       namespace: '',
       consumerGroup: '$Default',
     };
     const updated = [...sources, next];
     commit({ sources: updated, source: updated[0] });
     setSelected({ type: 'source', idx: updated.length - 1 });
-  }, [sources, commit]);
+  }, [sources, commit, itemId]);
 
   const addTransform = useCallback(() => {
     const next: TransformNode = {

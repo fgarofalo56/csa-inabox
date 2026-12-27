@@ -109,6 +109,7 @@ import { AdfPipelineEditor, SynapsePipelineEditor } from './azure-services-edito
 import { PipelineCopilotPane } from './pipeline-editor';
 import { useSharedEditorStyles } from './shared-styles';
 import { refusalText } from '@/lib/util/admin-refusal';
+import { deletePipeline } from './pipeline-fetch';
 
 const useLocalStyles = makeStyles({
   shell: {
@@ -924,9 +925,9 @@ export function DataPipelineEditor({ item, id, runtimePreset, templateId }: Prop
   }, [workspaceId, createName, loadList, dispatchToast]);
 
   const del = useCallback(async () => {
-    if (!workspaceId || !pipelineId) return;
-    if (!confirm('Delete this pipeline? This cannot be undone.')) return;
-    await clientFetch(`/api/items/data-pipeline/${encodeURIComponent(pipelineId)}?workspaceId=${encodeURIComponent(workspaceId)}`, { method: 'DELETE' });
+    if (!workspaceId || !pipelineId || !confirm('Delete this pipeline? This cannot be undone.')) return;
+    const r = await deletePipeline(workspaceId, pipelineId);
+    setDetailErr(r.error ? `The pipeline was not deleted. ${r.error}` : null); if (r.error) return;
     setPipelineId('');
     await loadList(workspaceId);
   }, [workspaceId, pipelineId, loadList]);

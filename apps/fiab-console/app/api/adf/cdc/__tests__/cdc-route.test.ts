@@ -21,6 +21,8 @@ vi.mock('@/lib/auth/session', () => ({ getSession: () => getSessionMock() }));
 // What a caller without the Scale role may save or run is in lib/api/__tests__/shared-object-use-rules.test.ts.
 vi.mock('@/lib/azure/object-claims', () => ({ withObjectClaim: async (_ref: string, work: (held: () => Promise<void>) => Promise<unknown>) => ({ busy: false, value: await work(async () => undefined) }) }));
 vi.mock('@/lib/api/shared-pool-access', async (orig) => ({ ...(await orig<object>()), mayRunPoolSql: async () => true }));
+// Which item owns an object is in lib/api/__tests__/shared-object-use-rules.test.ts.
+vi.mock('@/lib/api/adf-ownership', async (orig) => ({ ...(await orig<object>()), refusedAdfChange: async () => null, admitAdfWrite: async () => ({ write: (_held: unknown, put: () => unknown) => put() }) }));
 
 let gateValue: { missing: string } | null = null;
 const listAdfCdcs = vi.fn((..._a: any[]) => Promise.resolve([] as any[]));

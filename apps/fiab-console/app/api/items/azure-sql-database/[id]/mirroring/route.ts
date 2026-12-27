@@ -49,11 +49,11 @@
  * the feature; WHOSE database is not.
  */
 
+import { replaceItem } from '@/lib/azure/item-state-update';
 import { NextResponse } from 'next/server';
 import { enableMirroring } from '@/lib/azure/azure-sql-client';
 import { runMirrorSnapshot, type MirrorSource, type MirrorTableSpec, type MirrorTableResult } from '@/lib/azure/mirror-engine';
 import { withBoundSqlServer } from '@/app/api/items/_lib/sql-server-scope';
-import { itemsContainer } from '@/lib/azure/cosmos-client';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 
 export const runtime = 'nodejs';
@@ -107,7 +107,6 @@ export const POST = withBoundSqlServer(
 
     // Persist the run so the next Start syncs incrementally and the receipt survives.
     try {
-      const items = await itemsContainer();
       const next: WorkspaceItem = {
         ...item,
         state: {
@@ -117,7 +116,7 @@ export const POST = withBoundSqlServer(
         },
         updatedAt: new Date().toISOString(),
       };
-      await items.item(item.id, item.workspaceId).replace(next);
+      await replaceItem(next);
     } catch { /* persistence is best-effort; the snapshot already landed in Bronze */ }
 
     return NextResponse.json({

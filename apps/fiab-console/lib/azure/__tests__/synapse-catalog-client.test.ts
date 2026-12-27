@@ -43,6 +43,8 @@ const DATA: Record<string, Record<string, any[]>> = {
 function makeFs(container: string) {
   return {
     listPaths({ path, recursive }: { path?: string; recursive?: boolean }) {
+      if (container === 'locked') return (async function* () { throw Object.assign(new Error('not allowed'), { statusCode: 403 }); })();
+      if (container === 'missing') return (async function* () { throw Object.assign(new Error('no container'), { statusCode: 404, code: 'FilesystemNotFound' }); })();
       const key = `${recursive ? 'R' : 'N'}:${path}`;
       const entries = DATA[container]?.[key];
       if (entries === undefined) {
@@ -62,6 +64,7 @@ vi.mock('../adls-client', () => ({
   getServiceClientFor: () => ({ getFileSystemClient: (c: string) => makeFs(c) }),
   pathToHttpsUrl: (container: string, path: string) =>
     `https://acct.dfs.core.windows.net/${container}/${path}`,
+  pathToHttpsUrlFor: (account: string, container: string, path: string) => `https://${account}.dfs.core.windows.net/${container}/${path}`,
 }));
 
 const executeQueryMock = vi.fn();
@@ -70,10 +73,36 @@ vi.mock('../synapse-sql-client', () => ({
   serverlessTarget: () => ({ server: 'ws-ondemand.sql.azuresynapse.net', database: 'master', cacheKey: 'k' }),
 }));
 
-import { scanLakehouseTables } from '../synapse-catalog-client';
+import { isDeltaFolder, listTableFolders, scanLakehouseTables } from '../synapse-catalog-client';
 
 beforeEach(() => {
   executeQueryMock.mockReset();
+});
+
+describe('the tables of one lakehouse', () => {
+  DATA.bronze['N:lh/Tables'] = [{ name: 'lh/Tables/b', isDirectory: true }, { name: 'lh/Tables/a', isDirectory: true }, { name: 'lh/Tables/note.txt', isDirectory: false }, { name: 'lh/Tables/_delta_log', isDirectory: true }];
+  DATA.bronze['N:lh/Tables/a/_delta_log'] = [{ name: 'lh/Tables/a/_delta_log/_x', isDirectory: true }, { name: 'lh/Tables/a/_delta_log/0.json', isDirectory: false }];
+  DATA.bronze['N:lh/Tables/c/_delta_log'] = [{ name: 'lh/Tables/c/_delta_log/.tmp', isDirectory: false }];
+  const lh = { container: 'bronze', root: 'lh' };
+
+  it('lists the folders with their address, in the account of the lakehouse', async () => {
+    expect((await listTableFolders(lh)).map((t) => t.name)).toEqual(['a', 'b']);
+    expect((await listTableFolders({ ...lh, account: 'other' }))[0]).toEqual({
+      schema: 'bronze', name: 'a', adlsPath: 'bronze/lh/Tables/a', bulkUrl: 'https://other.dfs.core.windows.net/bronze/lh/Tables/a',
+    });
+  });
+
+  it('has no tables before the first one, and fails when the storage does not answer', async () => {
+    expect(await listTableFolders({ container: 'bronze', root: 'new' })).toEqual([]);
+    // Breaking input: an error that reads as an empty lakehouse.
+    await expect(listTableFolders({ container: 'locked', root: 'lh' })).rejects.toThrow('not allowed');
+    await expect(listTableFolders({ container: 'missing', root: 'lh' })).rejects.toThrow('no container');
+  });
+
+  it('a Delta table has a commit in its log', async () => {
+    expect(await Promise.all(['a', 'b', 'c'].map((name) => isDeltaFolder(lh, { name })))).toEqual([true, false, false]);
+    await expect(isDeltaFolder({ container: 'locked', root: 'lh' }, { name: 'a' })).rejects.toThrow('not allowed');
+  });
 });
 
 describe('scanLakehouseTables', () => {

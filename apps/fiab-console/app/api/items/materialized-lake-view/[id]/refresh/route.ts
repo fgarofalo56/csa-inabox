@@ -14,9 +14,9 @@
  * an honest structured gate (ok:false, gate, remediation) naming the exact
  * env var / role missing.
  */
+import { replaceItem } from '@/lib/azure/item-state-update';
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth/session';
-import { itemsContainer } from '@/lib/azure/cosmos-client';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import { adoptUnowned } from '@/lib/api/recorded-object-access';
 import { denyMlvFolder, mlvRef } from '../../_lib/access';
@@ -66,8 +66,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
         state: { ...(item.state || {}), spec },
         updatedAt: new Date().toISOString(),
       };
-      const items = await itemsContainer();
-      await items.item(item.id, item.workspaceId).replace<WorkspaceItem>(next);
+      await replaceItem(next);
     } catch (e: any) {
       return apiServerError(e, 'Failed to save definition');
     }

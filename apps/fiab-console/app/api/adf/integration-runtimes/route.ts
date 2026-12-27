@@ -19,6 +19,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { withFactoryFromRequest } from '@/lib/azure/adf-factory-context';
 import { apiHonestGateError } from '@/lib/api/gate-envelope';
 import { denyAdfAccess, withAdfAccess } from '@/lib/api/adf-access';
+import { changeAdfObject, deleteAdfObject, saveAdfRuntime } from '@/lib/api/adf-definition-access';
 import {
   adfConfigGate,
   listIntegrationRuntimes, getIntegrationRuntimeStatus, upsertIntegrationRuntime,
@@ -71,7 +72,7 @@ export const GET = withAdfAccess('read', (req: NextRequest) => withFactoryFromRe
   }
 }));
 
-export const POST = withAdfAccess('write', async (req: NextRequest, { session }) => {
+export const POST = withAdfAccess('write', async (req: NextRequest, { session, item }) => {
   const body = await req.json().catch(() => ({}));
   if (body?.action === 'authKeys') {
     const denied = await denyAdfAccess(req, session, 'admin');
@@ -84,8 +85,8 @@ export const POST = withAdfAccess('write', async (req: NextRequest, { session })
     if (!NAME_RE.test(name)) return NextResponse.json({ ok: false, error: 'name must be 1-260 chars: letters, digits, _' }, { status: 400 });
 
     try {
-      if (body.action === 'start') { await startIntegrationRuntime(name); return NextResponse.json({ ok: true, action: 'start' }); }
-      if (body.action === 'stop')  { await stopIntegrationRuntime(name);  return NextResponse.json({ ok: true, action: 'stop' }); }
+      if (body.action === 'start') { const denied = await changeAdfObject(session, 'runtime', name, () => startIntegrationRuntime(name)); if (denied) return denied; return NextResponse.json({ ok: true, action: 'start' }); }
+      if (body.action === 'stop') { const denied = await changeAdfObject(session, 'runtime', name, () => stopIntegrationRuntime(name)); if (denied) return denied; return NextResponse.json({ ok: true, action: 'stop' }); }
       if (body.action === 'authKeys') {
         const authKeys = await listIntegrationRuntimeAuthKeys(name);
         return NextResponse.json({ ok: true, authKeys });
@@ -95,7 +96,8 @@ export const POST = withAdfAccess('write', async (req: NextRequest, { session })
       if (!properties || (properties.type !== 'Managed' && properties.type !== 'SelfHosted')) {
         return NextResponse.json({ ok: false, error: "properties.type must be 'Managed' or 'SelfHosted'" }, { status: 400 });
       }
-      const saved = await upsertIntegrationRuntime(name, { name, properties });
+      const r = await saveAdfRuntime(session, await item(), name, () => upsertIntegrationRuntime(name, { name, properties })); if ('denied' in r) return r.denied;
+      const { saved } = r;
       return NextResponse.json({ ok: true, runtime: { name: saved.name, type: saved.properties?.type, description: saved.properties?.description } });
     } catch (e: any) {
       return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
@@ -103,12 +105,12 @@ export const POST = withAdfAccess('write', async (req: NextRequest, { session })
   });
 });
 
-export const DELETE = withAdfAccess('write', (req: NextRequest) => withFactoryFromRequest(req, async () => {
+export const DELETE = withAdfAccess('write', (req: NextRequest, { session }) => withFactoryFromRequest(req, async () => {
   const g = gate(); if (g) return g;
   const name = req.nextUrl.searchParams.get('name')?.trim();
   if (!name) return NextResponse.json({ ok: false, error: 'name query param is required' }, { status: 400 });
   try {
-    await deleteIntegrationRuntime(name);
+    const denied = await deleteAdfObject(session, 'runtime', name, () => deleteIntegrationRuntime(name)); if (denied) return denied;
     return NextResponse.json({ ok: true });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });

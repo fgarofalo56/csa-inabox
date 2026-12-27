@@ -63,7 +63,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { bracket } from '@/lib/sql/quoting';
 import { getSession } from '@/lib/auth/session';
 import { denyPoolSql, denyPoolTable, synapseEndpoint } from '@/lib/api/shared-pool-access';
-import { requireTenantAdmin } from '@/lib/auth/feature-gate';
+import { denyWithoutScaleRole } from '@/lib/api/scale-role';
 import {
   executeQuery,
   dedicatedTarget,
@@ -525,10 +525,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     const denied = table ? await denyPoolTable(session, target.database, table.schema, table.name, 'read') : await denyPoolSql(session);
     if (denied) return denied;
   } else if (!table) {
-    const denied = requireTenantAdmin(session, {
-      reason: 'Profiling a query of your own on the serverless endpoint needs a tenant admin.',
-      remediation: 'Point the source at a table, or ask a tenant admin.',
-    });
+    const denied = await denyWithoutScaleRole(session, 'Profiling a query of your own on the serverless endpoint needs the Scale role.');
     if (denied) return denied;
   }
 

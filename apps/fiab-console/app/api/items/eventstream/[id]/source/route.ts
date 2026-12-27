@@ -373,17 +373,17 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
       //    linked services + pipeline are real ARM mutations; if the run can't
       //    start yet (SHIR offline / source secret unset), the endpoint is still
       //    provisioned and we surface a precise gate instead of a 500.
-      const srcLs = `loom-cdc-src-${tableSafe}`.slice(0, 60);
-      const sinkLs = `loom-cdc-sink-${tableSafe}`.slice(0, 60);
+      const srcLs = `loom-cdc-src-${id}-${tableSafe}`.slice(0, 120);
+      const sinkLs = `loom-cdc-sink-${id}-${tableSafe}`.slice(0, 120);
       const pipelineName = `loom-cdc-${id}-${tableSafe}`.slice(0, 60);
       try {
         const byLoom = { parts: false } as const;
         const source = cdcSourceLinkedService(srcLs, cfg);
-        await writeAdfObjectOrThrow(session, 'linkedservice', srcLs, source.properties, () => upsertLinkedService(srcLs, source), byLoom);
+        await writeAdfObjectOrThrow(session, item, 'linkedservice', srcLs, source.properties, () => upsertLinkedService(srcLs, source), byLoom);
         // EH sink linked service (system-assigned MI auth — the ADF factory MI
         // holds Azure Event Hubs Data Sender, granted in eventhubs.bicep).
         const sink = { type: 'AzureEventHubs', typeProperties: { fullyQualifiedNamespace: fqdn, eventHubName: sinkHub } };
-        await writeAdfObjectOrThrow(session, 'linkedservice', sinkLs, sink, () => upsertLinkedService(sinkLs, { name: sinkLs, properties: sink }), byLoom);
+        await writeAdfObjectOrThrow(session, item, 'linkedservice', sinkLs, sink, () => upsertLinkedService(sinkLs, { name: sinkLs, properties: sink }), byLoom);
         const pipeline: AdfPipeline = {
           name: pipelineName,
           properties: {
@@ -401,7 +401,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
             annotations: ['csa-loom', 'eventstream-cdc'],
           },
         };
-        await writeAdfObjectOrThrow(session, 'pipeline', pipelineName, pipeline.properties, () => upsertPipeline(pipelineName, pipeline), byLoom);
+        await writeAdfObjectOrThrow(session, item, 'pipeline', pipelineName, pipeline.properties, () => upsertPipeline(pipelineName, pipeline), byLoom);
         const run = await runPipeline(pipelineName);
         adf = { pipelineName, runId: run.runId };
         hint = `CDC pipeline ${pipelineName} started (runId ${run.runId}). Event Hub sink "${sinkHub}" is the live ingest endpoint. Set the source DB password as a factory Key Vault secret if the run reports an auth error.`;

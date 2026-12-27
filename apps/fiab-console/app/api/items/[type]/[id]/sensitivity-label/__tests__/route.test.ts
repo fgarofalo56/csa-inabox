@@ -35,7 +35,8 @@ const assignCreate = vi.fn(async (d: any) => ({ resource: d }));
 vi.mock('@/lib/azure/cosmos-client', () => ({
   itemsContainer: async () => ({
     items: { query: () => ({ fetchAll: async () => ({ resources: [item] }) }) },
-    item: () => ({ replace: replaceMock }),
+    // The stored item records an object that was created after the route read the item.
+    item: () => ({ read: async () => ({ resource: { ...item, state: { ...item.state, sharedObjectsCreated: ['adf-pipeline:new'] } } }), replace: replaceMock }),
   }),
   workspacesContainer: async () => ({
     item: () => ({ read: async () => ({ resource: { id: 'ws-1', tenantId: 'ten-1' } }) }),
@@ -60,6 +61,7 @@ vi.mock('@/lib/azure/mip-graph-client', () => ({
     if (mipShouldThrowNotConfigured) throw new FakeMipNotConfigured();
     return labels;
   },
+  getSensitivityLabel: async (id: string) => labels.find((l) => l.id === id),
   MipNotConfiguredError: FakeMipNotConfigured,
   MipError: class extends Error { status = 500; body: any; },
 }));
@@ -180,5 +182,21 @@ describe('PUT /api/items/[type]/[id]/sensitivity-label', () => {
     expect(j.cleared).toBe(true);
     const patched = replaceMock.mock.calls.at(-1)?.[0];
     expect(patched.state.sensitivityLabel).toBeUndefined();
+  });
+
+  it('every write keeps the record of created objects as it is stored now', async () => {
+    // Breaking input: a write of the item as the route read it, which has no record.
+    const { PUT, PATCH, DELETE } = await import('../route');
+    for (const [name, call, label] of [
+      ['apply', () => PUT(req({ labelId: 'lab-conf' }), ctx('lakehouse', 'item-1')), 'Confidential'],
+      ['clear', () => PUT(req({ labelId: '' }), ctx('lakehouse', 'item-1')), undefined],
+      ['patch', () => PATCH(req({ labelId: 'lab-general' }), ctx('lakehouse', 'item-1')), 'General'],
+      ['delete', () => DELETE(req({}), ctx('lakehouse', 'item-1')), undefined],
+    ] as const) {
+      replaceMock.mockClear();
+      const r = await call();
+      expect([name, r.status]).toEqual([name, 200]);
+      expect([name, replaceMock.mock.calls[0]?.[0].state.sharedObjectsCreated, replaceMock.mock.calls[0]?.[0].state.sensitivityLabel]).toEqual([name, ['adf-pipeline:new'], label]);
+    }
   });
 });

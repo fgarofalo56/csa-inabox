@@ -17,9 +17,9 @@
  *  - On success → persists state.foundryAgentId + state.lastDeployedAt back
  *    to the Cosmos item.
  */
+import { replaceItem } from '@/lib/azure/item-state-update';
 import { trimEdges } from '@/lib/util/trim';
 import { NextRequest, NextResponse } from 'next/server';
-import { itemsContainer } from '@/lib/azure/cosmos-client';
 import {
   createOrUpdateAgent,
   FoundryAgentNotConfiguredError,
@@ -118,8 +118,7 @@ export const POST = withSession<{ id: string }>(async (_req: NextRequest, { sess
       foundryProjectId: projectId,
       lastDeployedAt: now,
     };
-    const items = await itemsContainer();
-    const { resource } = await items.item(item.id, item.workspaceId).replace<WorkspaceItem>({
+    const resource = await replaceItem({
       ...item,
       state: nextState,
       updatedAt: now,

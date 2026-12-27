@@ -239,7 +239,7 @@
   "lib/azure/workspace-grants.ts": {"calls": 6, "fixed": "CREATE USER and role membership for the identity of a workspace; names are quoted"},
   "lib/cdc/schema-capture.ts": {"calls": 1, "fixed": "one constant query over sys.columns, on the source of the connector"},
   "lib/clients/usage-client.ts": {"calls": 3, "fixed": "usage counts from the request logs; the time window is a number and the feature an escaped value"},
-  "lib/code-report/render.ts": {"calls": 3, "by": ["runOverWorkspaceLakehouses", "resolveItemDatabase", "isTenantAdmin"]},
+  "lib/code-report/render.ts": {"calls": 3, "by": ["runOverWorkspaceLakehouses", "resolveItemDatabase", "denyWithoutScaleRole"]},
   "lib/coe-library/report-render/live-bindings.ts": {"calls": 1, "fixed": "constant queries that ship with a report of the library"},
   "lib/copilot/activator-tools.ts": {"calls": 1, "by": ["maySeeLogs"]},
   "lib/copilot/agent-config-tools.ts": {"calls": 3, "by": ["contextlessDatabaseRefusal", "openPoolTables"]},

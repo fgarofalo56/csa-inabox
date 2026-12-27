@@ -24,6 +24,7 @@ import {
   type AgentMcpContext, type ChatTurnLike,
 } from '@/lib/copilot/data-agent-mcp';
 import type { WorkspaceItem } from '@/lib/types/workspace';
+import type { SessionPayload } from '@/lib/auth/session';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -35,7 +36,7 @@ function rpcError(id: unknown, code: number, message: string, status = 200) {
 }
 
 async function loadPublishedFlow(req: NextRequest, id: string): Promise<
-  | { ok: true; item: WorkspaceItem; oid: string }
+  | { ok: true; item: WorkspaceItem; session: SessionPayload }
   | { ok: false; status: number; code: number; message: string }
 > {
   const session = await getApiSession(req);
@@ -53,7 +54,7 @@ async function loadPublishedFlow(req: NextRequest, id: string): Promise<
   if (!published) {
     return { ok: false, status: 403, code: RPC.UNAUTHORIZED, message: 'This agent flow is not published as MCP. Publish it first (Publish as MCP).' };
   }
-  return { ok: true, item, oid: session.claims.oid };
+  return { ok: true, item, session };
 }
 
 export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
@@ -64,7 +65,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   const loaded = await loadPublishedFlow(req, id);
   if (!loaded.ok) return rpcError(Array.isArray(body) ? null : body?.id, loaded.code, loaded.message, loaded.status);
 
-  const { item, oid } = loaded;
+  const { item, session } = loaded;
+  const { oid } = session.claims;
   const flowName = item.displayName || 'Agent flow';
   const state = (item.state || {}) as AgentFlowState & Record<string, unknown>;
   const toolName = (typeof state.mcpToolName === 'string' && state.mcpToolName) || agentMcpToolName(flowName);
@@ -72,7 +74,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   // The real backend the ask_<flow> tool calls: run one full flow turn.
   const ask = async (question: string, history: ChatTurnLike[]): Promise<string> => {
     try {
-      const turn = await runAgentFlowTurn(state, oid, question, history as any);
+      const turn = await runAgentFlowTurn(state, oid, question, history as any, session);
       return turn.answer || '(the flow returned no answer)';
     } catch (e: any) {
       if (e instanceof NoAoaiDeploymentError) {

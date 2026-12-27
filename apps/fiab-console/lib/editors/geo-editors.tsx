@@ -1036,7 +1036,7 @@ export function GeoQueryEditor({ item, id }: { item: FabricItemType; id: string 
   );
 }
 
-interface GeoPipelineState { adfPipelineName: string; enrichH3: boolean; reverseGeocode: boolean; bufferMeters: number; [k: string]: unknown }
+interface GeoPipelineState { targetPipelineName?: string; /** The choice of items saved before `targetPipelineName`. */ adfPipelineName?: string; enrichH3: boolean; reverseGeocode: boolean; bufferMeters: number; [k: string]: unknown }
 
 interface AdfPipelineLite { name: string; id?: string; properties?: { description?: string } }
 
@@ -1111,8 +1111,9 @@ function GeoPipelineEditorBody({ item, id }: { item: FabricItemType; id: string 
   const s = useStyles();
   const router = useRouter();
   const { state, setState, loading, saving, savedAt, error, dirty, save, loadStatus, canSave: loadCanSave, reload } = useGeoItemState<GeoPipelineState>('geo-pipeline', id, {
-    adfPipelineName: '', enrichH3: true, reverseGeocode: false, bufferMeters: 0,
+    enrichH3: true, reverseGeocode: false, bufferMeters: 0,
   });
+  const target = state.targetPipelineName ?? state.adfPipelineName ?? '';
   const adf = useAdfPipelines();
   // [geo-template] NEW geo pipelines are authored as a Data pipeline pre-seeded
   // with the built-in "Geo enrichment" template (a complete, runnable ADF-runtime
@@ -1142,7 +1143,7 @@ function GeoPipelineEditorBody({ item, id }: { item: FabricItemType; id: string 
     runId: string; pipelineName: string; parametersUsed: string[]; parametersSkipped: string[]; parameters: Record<string, unknown>; at: string;
   } | null>(null);
   const triggerRun = useCallback(async () => {
-    if (!state.adfPipelineName) { setTriggerMsg({ intent: 'error', text: 'Pick a target ADF pipeline first.' }); return; }
+    if (!target) { setTriggerMsg({ intent: 'error', text: 'Pick a target ADF pipeline first.' }); return; }
     setTriggering(true); setTriggerMsg(null);
     try {
       // The geo flags persist to Cosmos item state; the run route reads them
@@ -1157,7 +1158,7 @@ function GeoPipelineEditorBody({ item, id }: { item: FabricItemType; id: string 
         const used = Array.isArray(j.parametersUsed) ? j.parametersUsed : [];
         const skipped = Array.isArray(j.parametersSkipped) ? j.parametersSkipped : [];
         setLastRun({
-          runId: j.runId || '', pipelineName: j.pipelineName || state.adfPipelineName,
+          runId: j.runId || '', pipelineName: j.pipelineName || target,
           parametersUsed: used, parametersSkipped: skipped,
           parameters: (j.parameters && typeof j.parameters === 'object') ? j.parameters : {},
           at: new Date().toISOString(),
@@ -1173,11 +1174,11 @@ function GeoPipelineEditorBody({ item, id }: { item: FabricItemType; id: string 
       }
     } catch (e: any) { setTriggerMsg({ intent: 'error', text: e?.message || String(e) }); }
     finally { setTriggering(false); }
-  }, [id, state.adfPipelineName, dirty, save]);
+  }, [id, target, dirty, save]);
   // C19 — `loadCanSave` is false while the stored state is unknown (load in
   // flight or failed), so a blank/default surface can never be written over it.
   const canSave = dirty && !saving && loadCanSave;
-  const canTrigger = !!state.adfPipelineName && !triggering;
+  const canTrigger = !!target && !triggering;
   const ribbon: RibbonTab[] = useMemo(() => [
     { id: 'home', label: 'Home', groups: [
       { label: 'Pipeline', actions: [
@@ -1214,15 +1215,15 @@ function GeoPipelineEditorBody({ item, id }: { item: FabricItemType; id: string 
           </MessageBar>
           <Field label="ADF pipeline (target)">
             <Dropdown
-              value={state.adfPipelineName || ''}
-              selectedOptions={state.adfPipelineName ? [state.adfPipelineName] : []}
+              value={target}
+              selectedOptions={target ? [target] : []}
               placeholder={
                 adf.loading ? 'Loading pipelines…'
                   : (adf.pipelines?.length ?? 0) === 0 ? (adf.error ? 'Discovery failed' : 'No ADF pipelines in factory')
                   : 'Select a pipeline'
               }
               disabled={adf.loading || (adf.pipelines?.length ?? 0) === 0}
-              onOptionSelect={(_, d) => setState((p) => ({ ...p, adfPipelineName: d.optionValue || '' }))}
+              onOptionSelect={(_, d) => setState((p) => ({ ...p, targetPipelineName: d.optionValue || '' }))}
             >
               {(adf.pipelines || []).map((p) => (
                 <Option key={p.name} value={p.name} text={p.name}>

@@ -37,6 +37,7 @@ import {
 } from '@/lib/azure/copilot-personas-pipeline';
 import { loadPipelineItem } from '@/lib/azure/pipeline-binding';
 import { loadTenantCopilotConfig } from '@/lib/azure/copilot-config-store';
+import type { WorkspaceItem } from '@/lib/types/workspace';
 import { randomId } from '@/lib/util/random-id';
 
 export const runtime = 'nodejs';
@@ -56,8 +57,9 @@ export const POST = withSession(async (req: NextRequest, { session, params }) =>
   // published pipeline and break the docked Copilot. Same honest 409
   // "save first" gate the siblings return when there is no ADF backing yet.
   let pipelineName: string;
+  let item: WorkspaceItem | null;
   try {
-    const item = await loadPipelineItem(id, ITEM_TYPE, session.claims.oid);
+    item = await loadPipelineItem(id, ITEM_TYPE, session.claims.oid);
     if (!item) return NextResponse.json({ ok: false, error: 'pipeline not found' }, { status: 404 });
     const adfName = (item.state as any)?.adfPipelineName;
     if (!adfName) {
@@ -89,7 +91,7 @@ export const POST = withSession(async (req: NextRequest, { session, params }) =>
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
 
-  const registry = buildPipelineRegistry(BACKEND, pipelineName, aoaiTarget, session.claims.oid);
+  const registry = buildPipelineRegistry(BACKEND, pipelineName, aoaiTarget, session.claims.oid, item);
   const userOid = session.claims.oid;
 
   const encoder = new TextEncoder();

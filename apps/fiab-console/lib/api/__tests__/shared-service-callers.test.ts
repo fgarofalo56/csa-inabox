@@ -72,8 +72,9 @@ vi.mock('@/lib/azure/cosmos-client', async (orig) => ({
     items: { create: async (d: any) => { sent.push('COSMOS workspace'); return { resource: d }; } },
   }),
   itemsContainer: async () => ({
-    items: { query: () => ({ fetchAll: async () => ({ resources: [h.ft] }) }) },
-    item: () => ({ replace: async (d: any) => { h.ft = d; return { resource: d }; } }),
+    // Every Data Factory object belongs to the item `mine`.
+    items: { query: (q: { query: string }) => ({ fetchAll: async () => ({ resources: q.query.includes('sharedObjectsCreated') ? [{ id: 'mine', itemType: 'data-pipeline', workspaceId: 'ws', state: {} }] : [h.ft] }) }) },
+    item: (id: string) => (id === 'mine' ? { read: async () => ({ resource: { id, state: {} } }), replace: async (d: any) => ({ resource: d }) } : { replace: async (d: any) => { h.ft = d; return { resource: d }; } }),
   }),
 }));
 

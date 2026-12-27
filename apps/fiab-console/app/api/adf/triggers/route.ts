@@ -18,7 +18,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { withFactoryFromRequest } from '@/lib/azure/adf-factory-context';
 import { apiHonestGateError } from '@/lib/api/gate-envelope';
 import { withAdfAccess } from '@/lib/api/adf-access';
-import { saveAdfObject, startAdfTrigger } from '@/lib/api/adf-definition-access';
+import { changeAdfObject, deleteAdfObject, saveAdfObject, startAdfTrigger } from '@/lib/api/adf-definition-access';
 import {
   adfConfigGate, listTriggers, upsertTrigger, deleteTrigger, startTrigger, stopTrigger,
   type AdfTrigger,
@@ -56,7 +56,7 @@ export const GET = withAdfAccess('read', (req: NextRequest) => withFactoryFromRe
   }
 }));
 
-export const POST = withAdfAccess('write', async (req: NextRequest, { session }) => {
+export const POST = withAdfAccess('write', async (req: NextRequest, { session, item }) => {
   const body = await req.json().catch(() => ({}));
   return withFactoryFromRequest(req, async () => {
     const g = gate(); if (g) return g;
@@ -67,8 +67,8 @@ export const POST = withAdfAccess('write', async (req: NextRequest, { session })
       if (body.action === 'start') {
         const denied = await startAdfTrigger(session, name, () => startTrigger(name)); if (denied) return denied;
         return NextResponse.json({ ok: true, action: 'start' }); }
-      if (body.action === 'stop')  { await stopTrigger(name);  return NextResponse.json({ ok: true, action: 'stop' }); }
-      if (body.action === 'delete'){ await deleteTrigger(name); return NextResponse.json({ ok: true, action: 'delete' }); }
+      if (body.action === 'stop') { const denied = await changeAdfObject(session, 'trigger', name, () => stopTrigger(name)); if (denied) return denied; return NextResponse.json({ ok: true, action: 'stop' }); }
+      if (body.action === 'delete') { const denied = await deleteAdfObject(session, 'trigger', name, () => deleteTrigger(name)); if (denied) return denied; return NextResponse.json({ ok: true, action: 'delete' }); }
 
       // Upsert. Caller may pass full `properties`; otherwise build a daily
       // ScheduleTrigger (Stopped, no pipelines wired — the operator wires a
@@ -80,7 +80,7 @@ export const POST = withAdfAccess('write', async (req: NextRequest, { session })
           recurrence: { frequency: 'Day', interval: 1, startTime: new Date().toISOString(), timeZone: 'UTC' },
         },
       };
-      const r = await saveAdfObject(session, 'trigger', name, properties, () => upsertTrigger(name, { name, properties })); if ('denied' in r) return r.denied;
+      const r = await saveAdfObject(session, await item(), 'trigger', name, properties, () => upsertTrigger(name, { name, properties })); if ('denied' in r) return r.denied;
       const saved = r.saved;
       return NextResponse.json({
         ok: true,
@@ -92,12 +92,12 @@ export const POST = withAdfAccess('write', async (req: NextRequest, { session })
   });
 });
 
-export const DELETE = withAdfAccess('write', (req: NextRequest) => withFactoryFromRequest(req, async () => {
+export const DELETE = withAdfAccess('write', (req: NextRequest, { session }) => withFactoryFromRequest(req, async () => {
   const g = gate(); if (g) return g;
   const name = req.nextUrl.searchParams.get('name')?.trim();
   if (!name) return NextResponse.json({ ok: false, error: 'name query param is required' }, { status: 400 });
   try {
-    await deleteTrigger(name);
+    const denied = await deleteAdfObject(session, 'trigger', name, () => deleteTrigger(name)); if (denied) return denied;
     return NextResponse.json({ ok: true });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });

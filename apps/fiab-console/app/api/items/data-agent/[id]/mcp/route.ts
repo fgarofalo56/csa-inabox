@@ -22,6 +22,7 @@ import {
   type AgentMcpContext, type ChatTurnLike,
 } from '@/lib/copilot/data-agent-mcp';
 import type { WorkspaceItem } from '@/lib/types/workspace';
+import type { SessionPayload } from '@/lib/auth/session';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -43,7 +44,7 @@ function stateToConfig(state: Record<string, unknown>): DataAgentConfig {
 }
 
 async function loadPublishedAgent(req: NextRequest, id: string): Promise<
-  | { ok: true; item: WorkspaceItem; oid: string }
+  | { ok: true; item: WorkspaceItem; session: SessionPayload }
   | { ok: false; status: number; code: number; message: string }
 > {
   const session = await getApiSession(req);
@@ -61,7 +62,7 @@ async function loadPublishedAgent(req: NextRequest, id: string): Promise<
   if (!published) {
     return { ok: false, status: 403, code: RPC.UNAUTHORIZED, message: 'This data agent is not published as MCP. Publish it first (Publish as MCP).' };
   }
-  return { ok: true, item, oid: session.claims.oid };
+  return { ok: true, item, session };
 }
 
 export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
@@ -72,7 +73,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   const loaded = await loadPublishedAgent(req, id);
   if (!loaded.ok) return rpcError(Array.isArray(body) ? null : body?.id, loaded.code, loaded.message, loaded.status);
 
-  const { item, oid } = loaded;
+  const { item, session } = loaded;
+  const { oid } = session.claims;
   const agentName = item.displayName || 'Data agent';
   const state = (item.state || {}) as Record<string, unknown>;
   const toolName = (typeof state.mcpToolName === 'string' && state.mcpToolName) || agentMcpToolName(agentName);
@@ -83,7 +85,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     const cfg = stateToConfig(state);
     cfg.sources = await enrichSemanticModelSources(cfg.sources, oid);
     try {
-      const answer = await chatGrounded(cfg, history as ChatTurn[], question, { tenantId: oid });
+      const answer = await chatGrounded(cfg, history as ChatTurn[], question, { tenantId: oid, session });
       return answer.answer || '(the agent returned no answer)';
     } catch (e: any) {
       if (e instanceof NoAoaiDeploymentError) {

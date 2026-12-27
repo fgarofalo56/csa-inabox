@@ -28,7 +28,7 @@ const replaceMock = vi.fn(async (doc: any) => ({ resource: doc }));
 vi.mock('@/lib/azure/cosmos-client', () => ({
   itemsContainer: async () => ({
     items: { query: () => ({ fetchAll: async () => ({ resources: [item] }) }) },
-    item: () => ({ replace: replaceMock }),
+    item: () => ({ read: async () => ({ resource: item }), replace: replaceMock }),
   }),
   // The caller created the workspace, so `authorizeItemWorkspace` admits them
   // for write on its owner fast path.

@@ -495,7 +495,7 @@ export const POST = withSession<{ id: string }>(async (_req: NextRequest, { sess
       buildDataset(srcDs, spec.source.type, spec.source.linkedService, spec.source.sourceTable),
       buildDataset(snkDs, spec.sink.type, spec.sink.linkedService, spec.sink.table),
     ]) {
-      const r = await writeAdfObject(session, 'dataset', ds.name, ds.properties, () => upsertDataset(ds.name, ds));
+      const r = await writeAdfObject(session, item, 'dataset', ds.name, ds.properties, () => upsertDataset(ds.name, ds));
       if ('refused' in r) return jerr(r.refused, r.busy ? 409 : 403);
     }
     const refused = await refusedCopy(session, srcDs, snkDs);
@@ -517,7 +517,7 @@ export const POST = withSession<{ id: string }>(async (_req: NextRequest, { sess
           },
         },
       };
-      await writeAdfObjectOrThrow(session, 'linkedservice', CONTROL_LS, controlLs.properties, () => upsertLinkedService(CONTROL_LS, controlLs), { parts: false });
+      await writeAdfObjectOrThrow(session, null, 'linkedservice', CONTROL_LS, controlLs.properties, () => upsertLinkedService(CONTROL_LS, controlLs), { parts: false, shared: true });
     }
 
     const pipelineName = `loom-copy-${id}`;
@@ -526,7 +526,7 @@ export const POST = withSession<{ id: string }>(async (_req: NextRequest, { sess
       : mode === 'CDC'
         ? cdcPipeline(id, spec, srcDs, snkDs)
         : fullPipeline(id, spec, srcDs, snkDs);
-    await writeAdfObjectOrThrow(session, 'pipeline', pipelineName, pipeline.properties, () => upsertPipeline(pipelineName, pipeline), { parts: false });
+    await writeAdfObjectOrThrow(session, item, 'pipeline', pipelineName, pipeline.properties, () => upsertPipeline(pipelineName, pipeline), { parts: false });
 
     // The datasets are checked again in the turn of the run: someone can have saved one meanwhile.
     const r = await runAdfPipeline(session, pipelineName, () => runPipeline(pipelineName), async () => {

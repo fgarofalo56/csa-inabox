@@ -63,7 +63,7 @@ export const ENGINES = [
 /** What decides whether a caller may run a text or read a table. */
 export const HELPERS = [
   // tenant admin, Scale role
-  'requireTenantAdmin', 'withTenantAdmin', 'isTenantAdmin', 'denyIfNoDlzAccess', 'withDlzAccess',
+  'requireTenantAdmin', 'withTenantAdmin', 'isTenantAdmin', 'denyIfNoDlzAccess', 'denyWithoutScaleRole', 'withDlzAccess',
   // the item of the request
   'guardSynapseItemRequest', 'guardSqlPoolQueryItem', 'guardAdxItemRequest', 'guardSqlDbRequest', 'withBoundSqlServer',
   'withWorkspaceOwner', 'loadOwnedItem', 'loadOwnedSqlItem', 'resolveOwnedSqlTarget', 'authorizeItemWorkspace', 'authorizeItem', 'denyWorkspaceEdit',
@@ -92,7 +92,7 @@ export const HELPERS = [
  * tables in it.
  */
 export const POOL_HELPERS = [
-  'requireTenantAdmin', 'withTenantAdmin', 'isTenantAdmin', 'denyIfNoDlzAccess', 'withDlzAccess',
+  'requireTenantAdmin', 'withTenantAdmin', 'isTenantAdmin', 'denyIfNoDlzAccess', 'denyWithoutScaleRole', 'withDlzAccess',
   'denyPoolSql', 'admitPoolSql', 'mayRunPoolSql', 'mayRunAnySqlAt', 'denyPoolTable', 'admitPoolTable', 'withPoolSql', 'openPoolTables',
   'admitReportRead', 'denyReportSource', 'admitModelRead', 'admitConnectionRead', 'denyItemSqlTarget', 'refuseItemSqlTargetById', 'denyDabSqlSource', 'denyDqTarget',
 ];

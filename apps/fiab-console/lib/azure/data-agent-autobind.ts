@@ -157,11 +157,9 @@ export function pickAutoBindCandidate(candidates: readonly DaBindCandidate[]): D
 /**
  * Build the typed source entry for a chosen candidate.
  *
- * The `id` is `<sourceType>:<itemId>:auto`. THE THIRD SEGMENT IS LOAD-BEARING,
- * not decoration: `data-agent-execute` recovers a semantic model's item id with
- * `/^semantic-model:([^:]+):/`, which requires a trailing colon, so a two-part
- * id would silently fail to resolve. The editor's hand-add path uses
- * `Date.now()` there; a FIXED `auto` marker is used instead so the same
+ * The `id` is `<sourceType>:<itemId>:auto`. `data-agent-execute` takes the
+ * second segment as the item id. The editor's hand-add path uses `Date.now()`
+ * as the third; a FIXED `auto` marker is used instead so the same
  * workspace produces a byte-identical binding on every run (idempotent) and so
  * an auto-bound source is self-describing in the persisted document.
  */

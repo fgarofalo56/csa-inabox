@@ -1,13 +1,16 @@
 /**
- * Who last saved a dbt or SQLMesh project, or the definition (RDL) of a paginated report.
+ * Who last saved a dbt or SQLMesh project, the definition (RDL) of a paginated
+ * report, or the query of a report, code report or dataflow.
  *
  * A project is SQL of the person who wrote it, and a run uses the rights of the
  * person who starts it. So a run also needs the person who last saved the
  * project to be allowed to run it, as a schedule does (`schedule-access.ts`).
- * The SQL of a report runs with Loom's identity for everyone who can open the
- * report, so there the person who last saved it needs the right.
+ * The SQL of a report, and the script of a dataflow, run with an identity of Loom
+ * for everyone who can use the item, so there the person who last saved it needs
+ * the right.
  *
- * The record is server-owned item state (`projectSavedBy`, `rdlSavedBy`). It holds
+ * The record is server-owned item state (`projectSavedBy`, `rdlSavedBy`,
+ * `querySavedBy`). It holds
  * the item and a hash of what a run uses, so a project or report that was changed,
  * copied, imported or restored in another way has no record until someone saves it.
  */
@@ -23,6 +26,8 @@ interface Saved {
   key: string;
   /** The state of the item that decides what a run does. */
   runKeys: readonly string[];
+  /** The part of these keys that does, when it is not all of them. */
+  part?: (value: unknown) => unknown;
   /** For the messages. */
   code: string; what: string; done: string; none: string; other: string;
 }
@@ -42,6 +47,23 @@ const REPORT: Saved = {
   other: 'Someone with the Scale role can check its queries and save its definition (RDL) with a change, such as a comment.',
 };
 
+const query = (runKeys: readonly string[], what: string, where: string, part?: Saved['part']): Saved => ({
+  key: 'querySavedBy', runKeys, part,
+  code: 'query_not_confirmed', what, done: 'run its query, so it was not run',
+  none: `Someone with the Scale role can check its query and save ${where} once.`,
+  other: `Someone with the Scale role can check its query and save ${where} with a change, such as a comment.`,
+});
+/** The items with a query of their own that runs with an identity of Loom. */
+const QUERIES: Record<string, Saved> = {
+  // Loom writes the SQL of the transform steps, so they are not a part of the query.
+  report: query(['dataSource'], 'report', 'its data source', (v) => {
+    const { appliedSteps: _steps, transformMode: _mode, modelItemId: _model, ...source } = (v ?? {}) as Record<string, unknown>;
+    return source;
+  }),
+  'code-report': query(['source', 'engine'], 'report', 'it'),
+  dataflow: query(['definition', 'sink'], 'dataflow', 'it'),
+};
+
 interface ProjectSave { itemId: string; hash: string; oid: string; tid?: string; upn?: string; at: string }
 export type ProjectItem = Pick<WorkspaceItem, 'id' | 'workspaceId' | 'itemType' | 'state'>;
 
@@ -54,7 +76,7 @@ function canonical(v: unknown): unknown {
 
 const stateOf = (item: Pick<ProjectItem, 'state'>) => (item.state ?? {}) as Record<string, unknown>;
 const hashOf = (of: Saved, item: Pick<ProjectItem, 'state'>): string =>
-  createHash('sha256').update(JSON.stringify(of.runKeys.map((k) => canonical(stateOf(item)[k])))).digest('hex');
+  createHash('sha256').update(JSON.stringify(of.runKeys.map((k) => canonical(of.part ? of.part(stateOf(item)[k]) : stateOf(item)[k])))).digest('hex');
 
 /** The record, when it is about the project or report as it is now. */
 function currentSave(of: Saved, item: Pick<ProjectItem, 'id' | 'state'>): ProjectSave | null {
@@ -85,9 +107,16 @@ export async function recordProjectSave(session: SessionPayload, item: ProjectIt
  * save with no change counts only when there is no record: the request holds the
  * whole definition and nothing else.
  */
-export async function recordReportSave(session: SessionPayload, item: ProjectItem, before: ProjectItem): Promise<void> {
-  if (hashOf(REPORT, before) === hashOf(REPORT, item) && currentSave(REPORT, before)) return;
-  await record(REPORT, session, item);
+export const recordReportSave = (session: SessionPayload, item: ProjectItem, before: ProjectItem): Promise<void> =>
+  recordWhole(REPORT, session, item, before);
+
+/** The same for the query of a report, code report or dataflow. `before` is null for a new item. */
+export const recordQuerySave = (session: SessionPayload, item: ProjectItem, before: ProjectItem | null): Promise<void> =>
+  recordWhole(QUERIES[item.itemType], session, item, before);
+
+async function recordWhole(of: Saved, session: SessionPayload, item: ProjectItem, before: ProjectItem | null): Promise<void> {
+  if (before && hashOf(of, before) === hashOf(of, item) && currentSave(of, before)) return;
+  await record(of, session, item);
 }
 
 /**
@@ -100,6 +129,10 @@ export const denyProjectSaver = (session: SessionPayload, item: ProjectItem, che
 /** A refusal, or null when the person who last saved the report's definition passes `check`. `session` renders it. */
 export const denyReportSaver = (session: SessionPayload, item: ProjectItem, check: Check) =>
   denySaver(REPORT, item, async (save) => check(save.oid === session.claims.oid ? session : await storedUserSession(save.oid, save.tid ?? '')));
+
+/** A refusal, or null when the person who last saved the query of a report, code report or dataflow passes `check`. */
+export const denyQuerySaver = (session: SessionPayload | null, item: ProjectItem, check: Check) =>
+  denySaver(QUERIES[item.itemType], item, async (save) => check(save.oid === session?.claims.oid ? session : await storedUserSession(save.oid, save.tid ?? '')));
 
 type Check = (saver: SessionPayload) => Promise<Response | null>;
 

@@ -37,6 +37,7 @@ import { getPbiUserToken } from './pbi-user-token-store';
 import type { AgentTool } from '@/lib/copilot/agent-tool-catalog';
 import { loadOwnedItem } from '@/app/api/items/_lib/item-crud';
 import { enrichSemanticModelSources } from '@/app/api/items/semantic-model/_lib/prep-for-ai-store';
+import type { SessionPayload } from '@/lib/auth/session';
 
 /** The outcome of one flow turn (the route shapes its response + run receipt from this). */
 export interface FlowTurnResult {
@@ -131,6 +132,8 @@ export async function runAgentFlowTurn(
   oid: string,
   question: string,
   history: ChatTurn[] = [],
+  /** Who asks, for a route that accepts an API token. */
+  session?: SessionPayload,
 ): Promise<FlowTurnResult> {
   const capabilityCount = flowCapabilityToolCount(state);
   const guardrails = normalizeGuardrails(state.guardrails);
@@ -164,8 +167,8 @@ export async function runAgentFlowTurn(
   const subAgents = await resolveFlowSubAgents(state, oid);
   const delegated = subAgents.length > 0;
   const answer = delegated
-    ? await orchestrate(cfg, subAgents, history, question, { tenantId: oid })
-    : await chatGrounded(cfg, history, question, { tenantId: oid });
+    ? await orchestrate(cfg, subAgents, history, question, { tenantId: oid, session })
+    : await chatGrounded(cfg, history, question, { tenantId: oid, session });
 
   const mergedTools = [...(answer.tools || []), ...mcp.traces];
   const executedRows = mergedTools.some((t: any) => t?.executed && (t?.rowCount ?? 1) >= 0) || mcp.anyExecuted;

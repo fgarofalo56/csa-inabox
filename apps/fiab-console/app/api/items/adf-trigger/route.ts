@@ -20,13 +20,13 @@ export const GET = withAdfAccess('read', async () => {
   }
 });
 
-export const POST = withAdfAccess('write', async (req: NextRequest, { session }) => {
+export const POST = withAdfAccess('write', async (req: NextRequest, { session, item }) => {
   const body = (await req.json().catch(() => null)) as AdfTrigger | null;
   if (!body || !body.name || !body.properties) {
     return NextResponse.json({ error: 'body must be { name, properties: {...} }' }, { status: 400 });
   }
   try {
-    const r = await saveAdfObject(session, 'trigger', body.name, body.properties, () => upsertTrigger(body.name, body)); if ('denied' in r) return r.denied;
+    const r = await saveAdfObject(session, await item(), 'trigger', body.name, body.properties, () => upsertTrigger(body.name, body)); if ('denied' in r) return r.denied;
     const trigger = r.saved;
     return NextResponse.json({ ok: true, trigger });
   } catch (e: any) {

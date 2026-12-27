@@ -25,6 +25,8 @@
  * from the eventstream's first source node (its name + kind), so the alert is
  * ready to fire against that stream's events table the moment it is created.
  */
+import { replaceItem } from '@/lib/azure/item-state-update';
+import { defaultSourceName } from '@/lib/util/eventstream-source-name';
 import { kqlEscapeDouble } from '@/lib/azure/kql-escape';
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth/session';
@@ -38,6 +40,9 @@ import { monitorGate, type MonitorGateBodies } from '@/lib/azure/monitor-gate';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import { apiError } from '@/lib/api/respond';
 import { denyNewQueryText, maySeeLogs } from '@/lib/api/alert-queries';
+import { canUseAnItem } from '@/lib/api/recorded-object-access';
+import { itemsRecording, objectRef, recordCreatedObject } from '@/lib/azure/created-objects';
+import type { SessionPayload } from '@/lib/auth/session';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -64,13 +69,13 @@ function firstSource(item: WorkspaceItem): { kind: string; name: string } | null
   const st = (item.state || {}) as Record<string, any>;
   const arr = Array.isArray(st.sources) ? st.sources : (st.source ? [st.source] : []);
   if (arr.length && arr[0] && typeof arr[0] === 'object') {
-    return { kind: String(arr[0].kind || 'eventhub'), name: String(arr[0].name || 'source-1') };
+    return { kind: String(arr[0].kind || 'eventhub'), name: String(arr[0].name || defaultSourceName(item.id)) };
   }
   // Bundle-installed topology stranded on state.content.sources[].
   const content = st.content;
   if (content && Array.isArray(content.sources) && content.sources[0]) {
     const n = content.sources[0];
-    return { kind: String(n.type || 'eventhub'), name: String(n.id || n.type || 'source-1') };
+    return { kind: String(n.type || 'eventhub'), name: String(n.id || n.type || defaultSourceName(item.id)) };
   }
   return null;
 }
@@ -152,6 +157,21 @@ function formatVal(v: unknown): string {
   return `"${kqlEscapeDouble(String(v))}"`;
 }
 
+/** True when an eventstream that `session` cannot open recorded or uses this source name. */
+async function sourceOfAClosedStream(session: SessionPayload, id: string, name: string): Promise<boolean> {
+  const recorded = await itemsRecording(objectRef('stream-source', name));
+  const { resources } = await (await itemsContainer()).items.query<WorkspaceItem>({
+    query: 'SELECT * FROM c WHERE c.itemType = @es AND (c.state.source.name = @src '
+      + 'OR EXISTS(SELECT VALUE s FROM s IN c.state.sources WHERE s.name = @src) '
+      + 'OR EXISTS(SELECT VALUE s FROM s IN c.state.content.sources WHERE s.id = @src))',
+    parameters: [{ name: '@es', value: ITEM_TYPE }, { name: '@src', value: name }],
+  }).fetchAll();
+  for (const other of [...recorded, ...resources]) {
+    if (other.id !== id && !(await canUseAnItem(session, [other], 'read'))) return true;
+  }
+  return false;
+}
+
 export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
   const session = getSession();
   if (!session) return err('unauthenticated', 401, 'unauthenticated');
@@ -213,6 +233,12 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     if (refusal) return refusal;
   }
 
+  // The events table keeps every stream's events under the name of their source, so
+  // a name that another eventstream uses shows the events of that one too.
+  if (source && !(await maySeeLogs(session)) && (await sourceOfAClosedStream(session, es.id, source.name))) {
+    return err(`Another eventstream that you cannot open uses the source name "${source.name}", so this alert would read its events. Rename the source of this eventstream, save, then add the alert, or ask someone with the Scale role.`, 403, 'source_name_in_use');
+  }
+
   // 1. Lazily create the backing Azure-native (Cosmos) activator item and link
   //    it onto the eventstream (state.activatorId). Pre-seed it with the stream
   //    source so the linked Activator records what stream it watches.
@@ -257,6 +283,11 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     return monitorGate(e, monitorGateBodies) || NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
 
+  if (source) {
+    const ref = objectRef('stream-source', source.name);
+    if (!(await itemsRecording(ref)).length) await recordCreatedObject(es, ref);
+  }
+
   // 3. Persist the rule onto the Cosmos activator item (same store the
   //    activator/[id]/rules default branch reads from). Stamp eventstream
   //    provenance alongside the monitor record.
@@ -268,9 +299,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     ...(source ? { sourceNode: source } : {}),
   } as MonitorRuleRecord & Record<string, unknown>;
   const nextRules = [...rules.filter((r) => r.id !== rule.id), stampedRule];
-  const items = await itemsContainer();
   const nextItem: WorkspaceItem = { ...act, state: { ...(act.state || {}), rules: nextRules }, updatedAt: new Date().toISOString() };
-  await items.item(act.id, act.workspaceId).replace(nextItem);
+  await replaceItem(nextItem);
 
   return NextResponse.json({
     ok: true,

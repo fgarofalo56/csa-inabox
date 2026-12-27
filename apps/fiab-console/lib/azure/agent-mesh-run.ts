@@ -194,7 +194,7 @@ export function buildMeshDeps(session: SessionPayload, ctx: InterAgentPolicyCtx 
       const toolCalls = await scopedToolCalls(agent, oid);
       const { instructions, sources } = await agentConfig(agent, oid, findings);
       const history: ChatTurn[] = [];
-      const answer = await chatGrounded({ instructions, sources }, history, task, { tenantId: oid });
+      const answer = await chatGrounded({ instructions, sources }, history, task, { tenantId: oid, session });
       return { answer: String(answer.answer || ''), toolCalls };
     },
     audit: async (row) => {

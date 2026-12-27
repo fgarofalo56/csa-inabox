@@ -40,6 +40,7 @@
  * (shared pool, no recorded ref) are reported as `retained`, never as errors.
  */
 
+import { createdBy } from '@/lib/azure/created-objects';
 import {
   teardownItemBackend,
   type TeardownItem,
@@ -147,6 +148,17 @@ export interface ItemDeleteTeardownReport {
   warning?: string;
 }
 
+/** The pipelines that stay because the item has no receipt or did not create them, by name. */
+function keptPipelines(item: TeardownItem, retained: TeardownResourceResult[]): string[] {
+  const unowned = retained.filter((r) => r.unowned && r.kind.endsWith('pipeline')).map((r) => r.ref);
+  if (unowned.length || !item.itemType.endsWith('pipeline') || !retained.some((r) => r.ref === '(none)' || r.ref === '(unknown)')) return unowned;
+  const state = item.state ?? {};
+  const recorded = createdBy({ id: item.id, workspaceId: item.workspaceId, state })
+    .map((ref) => /^(?:adf|synapse)-pipeline:(.+)$/.exec(ref)?.[1] ?? '');
+  const named = recorded.some(Boolean) ? recorded : [state.adfPipelineName, state.pipelineName];
+  return [...new Set(named.filter((n): n is string => typeof n === 'string' && !!n.trim()))];
+}
+
 function summarize(rows: TeardownResourceResult[]): string {
   return rows.map((r) => `${r.kind} ${r.ref}${r.error ? ` (${r.error})` : ''}`).join('; ');
 }
@@ -196,6 +208,10 @@ export async function teardownForItemDelete(
   }
   if (unverified.length) {
     parts.push(`${unverified.length} backing resource(s) were NOT deleted because a safety check could not be completed and they may still exist: ${summarize(unverified)}`);
+  }
+  const kept = keptPipelines(item, retained);
+  if (kept.length) {
+    parts.push(`the pipeline ${kept.map((n) => `"${n}"`).join(', ')} was not deleted and may still exist, because the item has no install receipt for it or did not create it`);
   }
   const warning = parts.length ? `Item deleted, but ${parts.join('. Also, ')}.` : undefined;
   if (warning) console.error(`[item-delete] ${item.itemType} ${item.id}: ${warning}`);

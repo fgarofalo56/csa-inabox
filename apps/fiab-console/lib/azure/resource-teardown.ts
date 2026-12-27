@@ -29,6 +29,7 @@
  */
 
 import { deletePath } from '@/lib/azure/adls-client';
+import { adfRef, itemOwnsAdfObject } from '@/lib/api/adf-ownership';
 import { forgetObject, itemOwnsArtifact, itemRecords, objectRef } from '@/lib/azure/created-objects';
 import {
   deleteDedicatedSqlPool,
@@ -79,6 +80,8 @@ export interface TeardownResourceResult {
   error?: string;
   /** True when the resource was RETAINED only because a safety check could not run (fail closed). */
   unverified?: boolean;
+  /** True when the resource was RETAINED because the item has no record of it. */
+  unowned?: boolean;
 }
 
 export interface TeardownOutcome {
@@ -335,18 +338,15 @@ async function attemptDelete(
 }
 
 /**
- * ADF pipeline delete in the factory the receipt recorded (#5624): auto-bind may
- * create the pipeline in a discovered factory that is not the env default, and a
+ * Run `work` in the factory the receipt recorded (#5624): auto-bind may create
+ * the pipeline in a discovered factory that is not the env default, and a
  * same-named pipeline in the default factory is not this item's.
  */
-function adfDeleteRecorded(item: TeardownItem, name: string): Promise<void> {
+function inReceiptFactory<T>(item: TeardownItem, work: () => Promise<T>): Promise<T> {
   const factoryName = sid(item, 'factoryName');
   const subscriptionId = sid(item, 'factorySubscriptionId');
   const resourceGroup = sid(item, 'factoryResourceGroup');
-  if (factoryName && subscriptionId && resourceGroup) {
-    return withFactoryOverride({ factoryName, subscriptionId, resourceGroup }, () => adfDeletePipelineRaw(name));
-  }
-  return adfDeletePipelineRaw(name);
+  return factoryName && subscriptionId && resourceGroup ? withFactoryOverride({ factoryName, subscriptionId, resourceGroup }, work) : work();
 }
 
 function skip(kind: string, ref: string, reason: string): TeardownResourceResult {
@@ -572,7 +572,17 @@ export async function teardownItemBackend(
         await remove(name);
         await forgetObject(objectRef(kind, name));
       })
-      : skip(kind, name, 'Loom has no record that this item created it, so it is retained.'));
+      : { ...skip(kind, name, 'Loom has no record that this item created it, so it is retained.'), unowned: true });
+  /** The same for an object of the Data Factory that the receipt names. */
+  const removeAdfObject = (
+    label: string, kind: 'pipeline' | 'cdc', name: string, remove: (name: string) => Promise<unknown>,
+  ): Promise<TeardownResourceResult> => inReceiptFactory(item, async () => (
+    (await itemOwnsAdfObject(item, kind, name))
+      ? attempt(label, name, async () => {
+        await remove(name);
+        await forgetObject(adfRef(kind, name));
+      })
+      : { ...skip(label, name, 'Loom has no record that this item created it, so it is retained.'), unowned: true }));
   /** Delete an object only when this item records creating it. */
   const removeRecorded = async (
     kind: string, recordKind: 'dbx-model' | 'dbx-endpoint', name: string, remove: (name: string) => Promise<unknown>,
@@ -792,7 +802,7 @@ export async function teardownItemBackend(
     }
     case 'adf-pipeline': {
       const name = sid(item, 'pipelineName') || resourceId(item);
-      if (name) push(await attempt('adf-pipeline', name, () => adfDeleteRecorded(item, name)));
+      if (name) push(await removeAdfObject('adf-pipeline', 'pipeline', name, adfDeletePipelineRaw));
       else push(skip('adf-pipeline', '(unknown)', 'No pipeline name recorded on the item state.'));
       break;
     }
@@ -801,7 +811,7 @@ export async function teardownItemBackend(
       if (!name) {
         push(skip('data-pipeline', '(unknown)', 'No pipeline name recorded on the item state.'));
       } else if (routeBe === 'adf') {
-        push(await attempt('adf-pipeline', name, () => adfDeleteRecorded(item, name)));
+        push(await removeAdfObject('adf-pipeline', 'pipeline', name, adfDeletePipelineRaw));
       } else {
         push(await removeSynapseArtifact('synapse-pipeline', name, synapseDeletePipeline));
       }
@@ -811,7 +821,7 @@ export async function teardownItemBackend(
     // --- Mirrored database → ADF CDC pipeline + Bronze Delta tree --------------
     case 'mirrored-database': {
       const pipeline = sid(item, 'pipeline') || resourceId(item);
-      if (pipeline) push(await attempt('adf-cdc-pipeline', pipeline, () => deleteAdfCdc(pipeline)));
+      if (pipeline) push(await removeAdfObject('adf-cdc-pipeline', 'cdc', pipeline, deleteAdfCdc));
       else push(skip('adf-cdc-pipeline', '(unknown)', 'No CDC pipeline recorded on the item state.'));
       // The mirror engine lands each table under bronze/mirrors/<ws>/<itemId>/…
       {

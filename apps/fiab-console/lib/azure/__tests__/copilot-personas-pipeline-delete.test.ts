@@ -18,6 +18,12 @@ vi.mock('../../copilot/pipeline-tools', () => ({
   handlePipelineRemoveFactoryObject: vi.fn(async () => ({ kind: 'summary', deleted: true })),
 }));
 
+// Who may delete is in lib/api/__tests__/shared-object-use-rules.test.ts.
+vi.mock('../../copilot/shared-service-tool-access', () => ({
+  managedEndpointRefusal: () => null,
+  deleteOwnFactoryObject: async (_ctx: unknown, _type: string, _name: string, _confirmed: boolean, remove: () => Promise<unknown>) => remove(),
+}));
+
 import * as pipelineTools from '../../copilot/pipeline-tools';
 import { buildPipelineRegistry } from '../copilot-personas-pipeline';
 import { FACTORY_OBJECT_KINDS } from '../adf-resource-ops';

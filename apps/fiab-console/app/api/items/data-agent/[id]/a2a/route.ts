@@ -103,7 +103,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     const cfg = stateToConfig(state);
     cfg.sources = await enrichSemanticModelSources(cfg.sources, oid);
     try {
-      const answer = await chatGrounded(cfg, [] as ChatTurn[], question, { tenantId: oid });
+      const answer = await chatGrounded(cfg, [] as ChatTurn[], question, { tenantId: oid, session });
       return answer.answer || '(the agent returned no answer)';
     } catch (e: any) {
       if (e instanceof NoAoaiDeploymentError) throw new Error(`${e.message} — deploy a model, or set LOOM_AOAI_ENDPOINT + LOOM_AOAI_DEPLOYMENT.`);

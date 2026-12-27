@@ -201,7 +201,7 @@ async function adfSeedAdapter(ctx: AutoBindContext) {
     async upsert(n: string, properties: any) {
       const { writeAdfObjectOrThrow } = await import('@/lib/api/adf-definition-access');
       const { requestSession } = await import('./endpoint-host-policy');
-      await writeAdfObjectOrThrow(requestSession(), 'pipeline', n, properties, () => upsertPipeline(n, { name: n, properties }));
+      await writeAdfObjectOrThrow(requestSession(), { id: ctx.itemId, workspaceId: ctx.workspaceId, state: ctx.state }, 'pipeline', n, properties, () => upsertPipeline(n, { name: n, properties }));
     },
     async createRun(n: string, params?: Record<string, unknown>) { return (await runPipeline(n, params)).runId; },
     async getRunStatus(runId: string) {

@@ -38,6 +38,8 @@ vi.mock('@/lib/auth/feature-gate', () => ({ requireTenantAdmin: vi.fn(), enforce
 vi.mock('@/lib/azure/object-claims', () => ({ withObjectClaim: async (_ref: string, work: (held: () => Promise<void>) => Promise<unknown>) => ({ busy: false, value: await work(async () => undefined) }) }));
 // What a caller without the Scale role may write is in lib/api/__tests__/shared-object-use-rules.test.ts.
 vi.mock('@/lib/api/shared-pool-access', async (orig) => ({ ...(await orig<object>()), mayRunPoolSql: async () => true }));
+// Which item owns an object is in lib/api/__tests__/shared-object-use-rules.test.ts.
+vi.mock('@/lib/api/adf-ownership', async (orig) => ({ ...(await orig<object>()), refusedAdfChange: async () => null, admitAdfWrite: async () => ({ write: (_held: unknown, put: () => unknown) => put() }) }));
 vi.mock('@/lib/auth/dlz-gate', () => ({ denyIfNoDlzAccess: vi.fn() }));
 vi.mock('@/lib/gates/registry', () => ({ getGate: vi.fn(), gateStatus: vi.fn() }));
 

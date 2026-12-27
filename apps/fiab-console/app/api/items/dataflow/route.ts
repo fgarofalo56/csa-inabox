@@ -7,33 +7,23 @@
  * loom-managed Data Factory. Create+save+list live here; Refresh dispatches
  * to the ADF Mapping Data Flow via POST /api/items/dataflow/[id]/refresh.
  */
-import { NextRequest, NextResponse } from 'next/server';
+import { NextResponse } from 'next/server';
 import { apiError, apiServerError } from '@/lib/api/respond';
-import { getSession } from '@/lib/auth/session';
-import { itemsContainer, workspacesContainer } from '@/lib/azure/cosmos-client';
-import type { Workspace, WorkspaceItem } from '@/lib/types/workspace';
+import { recordQuerySave } from '@/lib/api/project-saver';
+import { withSession } from '@/lib/api/route-toolkit';
+import { authorizeWorkspace } from '@/lib/auth/workspace-guard';
+import { itemsContainer } from '@/lib/azure/cosmos-client';
+import type { WorkspaceItem } from '@/lib/types/workspace';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-
-
-async function loadWs(id: string, tenantId: string): Promise<Workspace | null> {
-  const c = await workspacesContainer();
-  try {
-    const { resource } = await c.item(id, tenantId).read<Workspace>();
-    return resource?.tenantId === tenantId ? resource : null;
-  } catch (e: any) { if (e?.code === 404) return null; throw e; }
-}
-
-export async function GET(req: NextRequest) {
-  const s = getSession();
-  if (!s) return apiError('unauthenticated', 401);
+export const GET = withSession(async (req, { session: s }) => {
   const workspaceId = req.nextUrl.searchParams.get('workspaceId');
   if (!workspaceId) return apiError('workspaceId required', 400);
   try {
-    const ws = await loadWs(workspaceId, s.claims.oid);
-    if (!ws) return apiError('workspace not found', 404);
+    const denied = await authorizeWorkspace(s, workspaceId, { allowReadRoles: true });
+    if (denied) return denied;
     const items = await itemsContainer();
     const { resources } = await items.items.query<WorkspaceItem>({
       query: 'SELECT * FROM c WHERE c.workspaceId = @w AND c.itemType = @t ORDER BY c.updatedAt DESC',
@@ -47,19 +37,17 @@ export async function GET(req: NextRequest) {
       })),
     });
   } catch (e: any) { return apiServerError(e); }
-}
+});
 
-export async function POST(req: NextRequest) {
-  const s = getSession();
-  if (!s) return apiError('unauthenticated', 401);
+export const POST = withSession(async (req, { session: s }) => {
   const workspaceId = req.nextUrl.searchParams.get('workspaceId');
   if (!workspaceId) return apiError('workspaceId required', 400);
   const body = await req.json().catch(() => ({}));
   const displayName = String(body?.displayName || '').trim();
   if (!displayName) return apiError('displayName required', 400);
   try {
-    const ws = await loadWs(workspaceId, s.claims.oid);
-    if (!ws) return apiError('workspace not found', 404);
+    const denied = await authorizeWorkspace(s, workspaceId);
+    if (denied) return denied;
     const items = await itemsContainer();
     const now = new Date().toISOString();
     const item: WorkspaceItem = {
@@ -70,6 +58,7 @@ export async function POST(req: NextRequest) {
       createdAt: now, updatedAt: now,
     };
     const { resource } = await items.items.create(item);
+    if (resource) await recordQuerySave(s, resource, null);
     return NextResponse.json({ ok: true, dataflow: resource });
   } catch (e: any) { return apiServerError(e); }
-}
+});

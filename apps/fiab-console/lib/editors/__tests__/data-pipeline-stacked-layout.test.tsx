@@ -187,6 +187,35 @@ describe('DataPipelineEditor designer StackedSplit', () => {
     await waitFor(() => expect(pane('outputDock')).not.toBeNull());
   }
 
+  it.each([
+    ['a refusal of Data Factory', 502, { ok: false, error: 'Data Factory did not delete the pipeline' }, /was not deleted.*did not delete the pipeline/],
+    ['a refusal of the rule', 403, { ok: false, error: 'forbidden', reason: 'You cannot edit this item.' }, /was not deleted.*You cannot edit this item/],
+    ['an answer that is no JSON', 500, null, /was not deleted.*HTTP 500/],
+  ])('keeps the pipeline open and says why it was not deleted: %s', async (_what, status, body, text) => {
+    await mounted();
+    vi.stubGlobal('confirm', () => true);
+    const real = global.fetch;
+    let deleted = 0; let lists = 0; let answer = body === null ? () => new Response('<html>', { status }) : () => Response.json(body, { status });
+    vi.spyOn(global, 'fetch').mockImplementation(async (url: any, init?: any) => {
+      if (init?.method === 'DELETE') { deleted += 1; return answer(); }
+      if (String(url).includes('/api/items/data-pipeline?')) lists += 1;
+      return Response.json({ ok: true, workspaceId: 'ws-1', pipelines: [] });
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    // Breaking input: a delete that does not read the answer.
+    expect(await screen.findByText(text)).toBeInTheDocument();
+    expect([deleted, lists]).toEqual([1, 0]);
+    expect(pane('outputDock')).not.toBeNull();
+    // A delete that worked closes the pipeline and reloads the list.
+    answer = () => Response.json({ ok: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(lists).toBeGreaterThan(0));
+    await waitFor(() => expect(screen.queryByText(text)).toBeNull());
+    expect(pane('outputDock')).toBeNull();
+    global.fetch = real;
+    vi.unstubAllGlobals();
+  });
+
   it('renders canvas, config dock and output dock as three panes of one stack', async () => {
     await mounted();
     expect(pane('canvas')).not.toBeNull();

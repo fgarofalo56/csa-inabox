@@ -13,6 +13,7 @@
  * No mocks — every step is a real ARM call against the DLZ Data Factory.
  */
 
+import { replaceItem } from './item-state-update';
 import { itemsContainer } from '@/lib/azure/cosmos-client';
 import { dfsUrl } from '@/lib/azure/cloud-endpoints';
 import { resolveBoundDataflowAdls } from '@/lib/clients/azure-connections-client';
@@ -29,6 +30,8 @@ import { parseSharedQueries, type DataflowSink } from '@/lib/components/pipeline
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import type { SessionPayload } from '@/lib/auth/session';
 import { refusedCopy, refusedPowerQuery, writeAdfObject } from '@/lib/api/adf-definition-access';
+import { denyQuerySaver } from '@/lib/api/project-saver';
+import { denyWithoutScaleRole } from '@/lib/api/scale-role';
 import { trimSlashes } from '@/lib/util/trim';
 
 export type RunResult =
@@ -72,17 +75,17 @@ function resolveAdls(): { account: string; dfsBase: string } | null {
  */
 async function buildSink(
   session: SessionPayload,
-  itemId: string,
+  item: WorkspaceItem,
   outputQuery: string,
   sink: DataflowSink,
   boundAdls?: { account: string; dfsBase: string; container: string } | null,
 ): Promise<{ sink: WranglingSink } | { gate: { status: number; error: string; hint: string } }> {
-  const datasetName = `loom-pqsink-${itemId.slice(0, 8)}`;
+  const datasetName = `loom-pqsink-${item.id}`;
   const refusedGate = (r: { refused: string; busy?: true }) => ({
     gate: { status: r.busy ? 409 : 403, error: r.refused, hint: 'Use a destination in a lakehouse you can edit, or ask someone with the Scale role to run this dataflow.' },
   });
   const writeDataset = async (properties: Parameters<typeof upsertDataset>[1]['properties']) => {
-    const r = await writeAdfObject(session, 'dataset', datasetName, properties, () => upsertDataset(datasetName, { name: datasetName, properties }));
+    const r = await writeAdfObject(session, item, 'dataset', datasetName, properties, () => upsertDataset(datasetName, { name: datasetName, properties }));
     return 'refused' in r ? refusedGate(r) : null;
   };
   if (sink.type === 'adls') {
@@ -98,7 +101,8 @@ async function buildSink(
         },
       };
     }
-    const lsName = 'loom-adls-mi';
+    // One per lake account, the same for every item that writes to it.
+    const lsName = adls.dfsBase === resolveAdls()?.dfsBase ? 'loom-adls-mi' : `loom-adls-mi-${adls.account}`;
     const lake = {
       type: 'AzureBlobFS',
       description: 'Loom ADLS Gen2 (factory managed identity auth).',
@@ -106,10 +110,10 @@ async function buildSink(
       // system-assigned MI (granted Storage Blob Data Contributor in bicep).
       typeProperties: { url: adls.dfsBase },
     };
-    const service = await writeAdfObject(session, 'linkedservice', lsName, lake, () => upsertLinkedService(lsName, { name: lsName, properties: lake }));
+    const service = await writeAdfObject(session, null, 'linkedservice', lsName, lake, () => upsertLinkedService(lsName, { name: lsName, properties: lake }), { shared: true });
     if ('refused' in service) return refusedGate(service);
     const container = sink.container || ('container' in adls && adls.container) || 'silver';
-    const folderPath = trimSlashes(sink.path || `dataflows/${itemId}`);
+    const folderPath = trimSlashes(sink.path || `dataflows/${item.id}`);
     const format = sink.format || 'parquet';
     const refused = await writeDataset({
       type: format === 'csv' ? 'DelimitedText' : 'Parquet',
@@ -143,8 +147,9 @@ async function buildSink(
 
 /**
  * Run a Cosmos-backed Dataflow Gen2 item on the Azure-native ADF backend.
- * The caller has already checked that `session` can edit the item. The script and
- * its destination must be ones that `session` may use in the factory.
+ * The caller has already checked that `session` can edit the item, and the
+ * destination must be one that `session` may use in the factory. A script that does
+ * more than compute runs when the person who last saved it has the Scale role.
  */
 export async function runDataflowAdf(itemId: string, workspaceId: string, session: SessionPayload): Promise<RunResult> {
   const gate = adfConfigGate();
@@ -175,17 +180,17 @@ export async function runDataflowAdf(itemId: string, workspaceId: string, sessio
       error: 'No destination set. Choose an ADLS or Azure SQL destination on the Output tab before running.',
     };
   }
-  const refused = (error: string): RunResult => ({
-    ok: false, status: 403, error,
-    hint: 'Use a destination in a lakehouse you can edit, or ask someone with the Scale role to run this dataflow.',
+  const refused = (error: string, hint = 'Use a destination in a lakehouse you can edit, or ask someone with the Scale role to run this dataflow.'): RunResult => ({
+    ok: false, status: 403, error, hint,
   });
-  const script = await refusedPowerQuery(session, m);
-  if (script) return refused(script);
+  const script = await refusedPowerQuery(null, m);
+  const saver = script && await denyQuerySaver(session, resource, (who) => denyWithoutScaleRole(who, script));
+  if (saver) return refused(`${script} ${((await saver.json()) as { error: string }).error}`, 'Ask someone with the Scale role to check the script and save this dataflow with a change, such as a comment. After that, everyone who can edit it can run it.');
   const outputQuery = (sink.query && queries.some((q) => q.name === sink.query) ? sink.query : queries[queries.length - 1].name);
   // F16: resolve a workspace-bound ADLS staging account (if connected) so the
   // ADF sink writes there instead of the global DLZ lake. Null → env fallback.
   const boundAdls = await resolveBoundDataflowAdls(workspaceId);
-  const built = await buildSink(session, itemId, outputQuery, sink, boundAdls);
+  const built = await buildSink(session, resource, outputQuery, sink, boundAdls);
   if ('gate' in built) {
     return { ok: false, status: built.gate.status, error: built.gate.error, hint: built.gate.hint };
   }
@@ -193,7 +198,7 @@ export async function runDataflowAdf(itemId: string, workspaceId: string, sessio
   const ownFolder = sink.type === 'adls' && !sink.path && !sink.container;
   const target = ownFolder ? null : await refusedCopy(session, null, built.sink.datasetName);
   if (target) return refused(target);
-  const dataFlowName = `loom-pq-${itemId.slice(0, 8)}`;
+  const dataFlowName = `loom-pq-${itemId}`;
   await upsertWranglingDataFlow(dataFlowName, m);
   // Resolve an Integration Runtime that actually resolves in THIS factory. The
   // built-in AutoResolveIntegrationRuntime is rejected by some factories for
@@ -217,7 +222,7 @@ export async function runDataflowAdf(itemId: string, workspaceId: string, sessio
       state: { ...(resource.state || {}), lastRunId: run.runId, lastRunAt: new Date().toISOString() },
       updatedAt: new Date().toISOString(),
     };
-    await items.item(resource.id, workspaceId).replace(next);
+    await replaceItem(next);
   } catch { /* non-fatal — the run is already dispatched */ }
   return {
     ok: true, backend: 'adf', runId: run.runId, pipelineName: run.pipelineName, dataFlowName, outputQuery,

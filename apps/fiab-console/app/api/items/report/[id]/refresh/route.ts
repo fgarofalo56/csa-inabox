@@ -75,6 +75,7 @@ import { withSession } from '@/lib/api/route-toolkit';
 import { ownAccount } from '@/lib/auth/own-account';
 import { denyAnalysisServices } from '@/app/api/items/_lib/power-bi-item-access';
 import { ownStoreResponse } from '@/lib/api/loom-own-store-response';
+import { denyReportQuery, ownQuery } from '@/lib/report/console-read';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -170,6 +171,7 @@ function materializableFromSourceGroups(sg: SourceGroupSqlSource): MaterializeTa
 function materializableFromConnection(
   item: WorkspaceItem,
   tableStorage: Record<string, { mode: StorageMode }>,
+  query: string | null,
 ): MaterializeTable[] {
   const source = readReportDataSource(item);
   if (!source || source.kind !== 'connection') return [];
@@ -182,7 +184,7 @@ function materializableFromConnection(
     baseSelectSql = `SELECT * FROM ${rel}`;
   } else if (ref.mode === 'query') {
     table = 'Query';
-    baseSelectSql = ref.sql;
+    baseSelectSql = query ?? '';
   } else {
     // file / kql connection objects are not a materializable tabular cache here.
     return [];
@@ -311,6 +313,9 @@ export const POST = withSession<{ id: string }>(ownAccount(async (req: NextReque
     }
   }
 
+  // Spark runs the report's own query as Loom, and every viewer reads the copy.
+  const own = ownQuery(item);
+
   // loom-native | connection → Azure-native materialization of Import/Dual tables.
   const tableStorage = parseTableStorage(state.tableStorage);
   let tables: MaterializeTable[] =
@@ -318,7 +323,7 @@ export const POST = withSession<{ id: string }>(ownAccount(async (req: NextReque
       ? resolved.sqlSource.mode === 'source-groups'
         ? materializableFromSourceGroups(resolved.sqlSource)
         : [] // table-map / derived ⇒ no per-table storage ⇒ nothing to materialize
-      : materializableFromConnection(item, tableStorage);
+      : materializableFromConnection(item, tableStorage, own?.sql ?? null);
 
   // Scope to a single table when requested.
   if (body.table) tables = tables.filter((t) => t.table === body.table);
@@ -330,6 +335,14 @@ export const POST = withSession<{ id: string }>(ownAccount(async (req: NextReque
       mode: 'live',
       message: 'Live source (DirectQuery/Direct Lake) — nothing to materialize.',
     });
+  }
+
+  if (own) {
+    if (own.sql === null) {
+      return NextResponse.json({ ok: false, error: 'The query of this report is not one read-only statement that starts with SELECT or WITH, so it was not run. Change it in the data source.' }, { status: 400 });
+    }
+    const refused = await denyReportQuery(session, item);
+    if (refused) return refused;
   }
 
   // Persist whatever has materialized so far (called on success AND before a gate

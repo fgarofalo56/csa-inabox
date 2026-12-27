@@ -106,7 +106,7 @@ export async function executePlatformSkill(
       const cfg = stateToConfig((item.state || {}) as Record<string, unknown>);
       try {
         cfg.sources = await enrichSemanticModelSources(cfg.sources, oid);
-        const answer = await chatGrounded(cfg, [] as ChatTurn[], input.text, { tenantId: oid });
+        const answer = await chatGrounded(cfg, [] as ChatTurn[], input.text, { tenantId: oid, session });
         return text(answer.answer || '(the agent returned no answer)');
       } catch (e: any) {
         if (e instanceof NoAoaiDeploymentError) {
@@ -123,7 +123,7 @@ export async function executePlatformSkill(
       const item = await loadOwnedItem(flowId, 'agent-flow', oid);
       if (!item) return fail(`Agent flow "${flowId}" not found or not accessible to the delegating caller.`);
       try {
-        const turn = await runAgentFlowTurn((item.state || {}) as AgentFlowState, oid, input.text, []);
+        const turn = await runAgentFlowTurn((item.state || {}) as AgentFlowState, oid, input.text, [], session);
         return text(turn.answer || '(the flow returned no answer)');
       } catch (e: any) {
         if (e instanceof NoAoaiDeploymentError) {

@@ -35,8 +35,10 @@ import {
   getDataset,
 } from '@/lib/azure/adf-client';
 import type { Provisioner, ProvisionResult } from './types';
-import { upsertAndRunDevPipeline, nullOn404, type DevPipelineAdapter } from './_seed-dev-pipeline';
+import { upsertAndRunDevPipeline, nullOn404, statusFromError, type DevPipelineAdapter } from './_seed-dev-pipeline';
 import { safePipelineName } from '@/lib/azure/backing-name';
+import { loadOwner } from '@/lib/azure/created-objects';
+import { createItemAdfPipeline, underOwnName } from '@/lib/api/adf-definition-access';
 
 /**
  * ADF pipeline names: letters/digits/_/- only, ≤ 140 chars (matches the
@@ -84,6 +86,14 @@ const adapter: DevPipelineAdapter = {
   },
 };
 
+const authorGate = (refused: { status: number; message: string }) => ({
+  reason: `ADF ARM REST ${refused.status}: cannot author the pipeline.`,
+  remediation:
+    'Grant the Console UAMI (LOOM_UAMI_CLIENT_ID) the Data Factory Contributor role on the factory (LOOM_ADF_NAME) so it can PUT and run pipelines: ' +
+    refused.message,
+  link: 'https://learn.microsoft.com/azure/data-factory/concepts-roles-permissions',
+});
+
 export const adfPipelineProvisioner: Provisioner = async (input): Promise<ProvisionResult> => {
   const steps: string[] = [];
 
@@ -103,7 +113,21 @@ export const adfPipelineProvisioner: Provisioner = async (input): Promise<Provis
     };
   }
 
-  const pipelineName = safePipelineName(input.displayName, ADF_PIPELINE_FALLBACK);
+  // The PUT replaces a pipeline of the same name, so take a name that is free or
+  // already this item's.
+  const base = safePipelineName(input.displayName, ADF_PIPELINE_FALLBACK);
+  const owner = await loadOwner(input.cosmosItemId, input.workspaceId);
+  let pipelineName: string;
+  try {
+    // The pipeline starts empty, so that nobody else can take its name while its parts are made.
+    pipelineName = await underOwnName(owner, base, (name) => createItemAdfPipeline(owner, name, (n) => upsertPipeline(n, { name: n, properties: { activities: [] } })));
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    const status = (e as { status?: number })?.status ?? statusFromError(message);
+    if (status === 401 || status === 403) return { status: 'remediation', gate: authorGate({ status, message }), steps };
+    return { status: 'failed', error: `Loom could not create the Data Factory pipeline: ${message}`, steps };
+  }
+  if (pipelineName !== base) steps.push(`ADF: '${base}' is another object's name, so this pipeline is '${pipelineName}'.`);
   const seed = await upsertAndRunDevPipeline(adapter, pipelineName, input.content);
   steps.push(...seed.steps);
 
@@ -123,13 +147,7 @@ export const adfPipelineProvisioner: Provisioner = async (input): Promise<Provis
     if (seed.authGate) {
       return {
         status: 'remediation',
-        gate: {
-          reason: `ADF ARM REST ${seed.authGate.status}: cannot author the pipeline.`,
-          remediation:
-            'Grant the Console UAMI (LOOM_UAMI_CLIENT_ID) the Data Factory Contributor role on the factory (LOOM_ADF_NAME) so it can PUT and run pipelines: ' +
-            seed.authGate.message,
-          link: 'https://learn.microsoft.com/azure/data-factory/concepts-roles-permissions',
-        },
+        gate: authorGate(seed.authGate),
         steps,
       };
     }

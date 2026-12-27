@@ -280,10 +280,10 @@ export const THREAD_ACTIONS: ThreadAction[] = [
         name: 'table',
         label: 'Table',
         kind: 'select',
-        optionsRoute: '/api/thread/warehouse-tables?fromType={fromType}&fromId={fromId}',
+        optionsRoute: '/api/thread/warehouse-tables?fromType={fromType}&fromId={fromId}&delta=1',
         required: true,
         showWhen: { field: 'sourceMode', equals: 'table' },
-        hint: 'The Azure-native warehouse table to model and visualize.',
+        hint: 'The warehouse table or lakehouse Delta table to model and visualize.',
       },
       {
         // Drives `sqlKindFor` in /api/thread/build-loom-report: for a notebook

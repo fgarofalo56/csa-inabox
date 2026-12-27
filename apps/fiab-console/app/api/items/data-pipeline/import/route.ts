@@ -26,7 +26,7 @@ import { itemAdfPipelineName } from '@/lib/azure/backing-name';
 import { readZip } from '@/lib/azure/zip';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import { apiError } from '@/lib/api/respond';
-import { saveAdfObject } from '@/lib/api/adf-definition-access';
+import { adfRecord, saveAdfObject } from '@/lib/api/adf-definition-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -116,7 +116,7 @@ export const POST = withSession(async (req: NextRequest, { session: s }) => {
   if (!gate) {
     const { properties } = pipelineJson;
     try {
-      const r = await saveAdfObject(s, 'pipeline', adfName, properties, () => upsertPipeline(adfName, { name: adfName, properties: properties as any })); if ('denied' in r) return r.denied;
+      const r = await saveAdfObject(s, { id: itemId, workspaceId }, 'pipeline', adfName, properties, () => upsertPipeline(adfName, { name: adfName, properties: properties as any }), { unsaved: true }); if ('denied' in r) return r.denied;
       adfPublished = true;
     } catch (e: any) {
       return err(`ADF write failed: ${e?.message || e}`, 502);
@@ -132,7 +132,7 @@ export const POST = withSession(async (req: NextRequest, { session: s }) => {
     displayName,
     state: {
       definition: pipelineJson,
-      ...(adfPublished ? { adfPipelineName: adfName } : {}),
+      ...(adfPublished ? { adfPipelineName: adfName, ...adfRecord(adfName) } : {}),
     },
     createdBy: s.claims.upn || s.claims.email || s.claims.oid,
     createdAt: now,

@@ -1,9 +1,10 @@
 /**
  * Dataflow Gen2 detail. Cosmos-backed in v3.25.
  */
-import { NextRequest, NextResponse } from 'next/server';
+import { NextResponse } from 'next/server';
 import { apiError, apiServerError } from '@/lib/api/respond';
-import { getSession } from '@/lib/auth/session';
+import { recordQuerySave } from '@/lib/api/project-saver';
+import { withSession } from '@/lib/api/route-toolkit';
 import { authorizeItemWorkspace } from '@/lib/auth/workspace-guard';
 import { itemsContainer } from '@/lib/azure/cosmos-client';
 import type { WorkspaceItem } from '@/lib/types/workspace';
@@ -14,16 +15,14 @@ export const dynamic = 'force-dynamic';
 
 
 
-export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const s = getSession();
-  if (!s) return apiError('unauthenticated', 401);
+export const GET = withSession<{ id: string }>(async (req, { session: s, params }) => {
   const workspaceId = req.nextUrl.searchParams.get('workspaceId');
   if (!workspaceId) return apiError('workspaceId required', 400);
   // #2947 — was owner-only `assertOwner` ("did you CREATE this workspace"),
   // which 404'd a tenant admin / shared member. Canonical ladder, read-scoped.
   {
     const denied = await authorizeItemWorkspace(s, {
-      workspaceId, itemId: (await ctx.params).id, itemType: 'dataflow',
+      workspaceId, itemId: params.id, itemType: 'dataflow',
       allowReadRoles: true,
       notFound: 'dataflow not found',
     });
@@ -31,7 +30,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
   }
   try {
     const items = await itemsContainer();
-    const { resource } = await items.item((await ctx.params).id, workspaceId).read<WorkspaceItem>();
+    const { resource } = await items.item(params.id, workspaceId).read<WorkspaceItem>();
     if (!resource || resource.itemType !== 'dataflow') return apiError('dataflow not found', 404);
     return NextResponse.json({
       ok: true,
@@ -44,18 +43,16 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     if (e?.code === 404) return apiError('dataflow not found', 404);
     return apiServerError(e);
   }
-}
+});
 
-export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const s = getSession();
-  if (!s) return apiError('unauthenticated', 401);
+export const PUT = withSession<{ id: string }>(async (req, { session: s, params }) => {
   const workspaceId = req.nextUrl.searchParams.get('workspaceId');
   if (!workspaceId) return apiError('workspaceId required', 400);
   // #2947 — was owner-only `assertOwner` ("did you CREATE this workspace"),
   // which 404'd a tenant admin / shared member. Canonical ladder, write-scoped.
   {
     const denied = await authorizeItemWorkspace(s, {
-      workspaceId, itemId: (await ctx.params).id, itemType: 'dataflow',
+      workspaceId, itemId: params.id, itemType: 'dataflow',
       notFound: 'dataflow not found',
     });
     if (denied) return denied;
@@ -63,7 +60,7 @@ export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string 
   const body = await req.json().catch(() => ({}));
   try {
     const items = await itemsContainer();
-    const { resource: existing } = await items.item((await ctx.params).id, workspaceId).read<WorkspaceItem>();
+    const { resource: existing } = await items.item(params.id, workspaceId).read<WorkspaceItem>();
     if (!existing || existing.itemType !== 'dataflow') return apiError('dataflow not found', 404);
     const next: WorkspaceItem = {
       ...existing,
@@ -79,32 +76,32 @@ export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string 
       updatedAt: new Date().toISOString(),
     };
     const { resource } = await items.item(existing.id, workspaceId).replace(next);
+    // The person who last saved the script answers for what it reads.
+    if (resource && body?.definition !== undefined) await recordQuerySave(s, resource, existing);
     return NextResponse.json({ ok: true, dataflow: resource });
   } catch (e: any) { return apiServerError(e); }
-}
+});
 
-export async function DELETE(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const s = getSession();
-  if (!s) return apiError('unauthenticated', 401);
+export const DELETE = withSession<{ id: string }>(async (req, { session: s, params }) => {
   const workspaceId = req.nextUrl.searchParams.get('workspaceId');
   if (!workspaceId) return apiError('workspaceId required', 400);
   // #2947 — was owner-only `assertOwner` ("did you CREATE this workspace"),
   // which 404'd a tenant admin / shared member. Canonical ladder, write-scoped.
   {
     const denied = await authorizeItemWorkspace(s, {
-      workspaceId, itemId: (await ctx.params).id, itemType: 'dataflow',
+      workspaceId, itemId: params.id, itemType: 'dataflow',
       notFound: 'dataflow not found',
     });
     if (denied) return denied;
   }
   try {
     const items = await itemsContainer();
-    const health = await healthTenantDeleteGateById(items, (await ctx.params).id, workspaceId, s);
+    const health = await healthTenantDeleteGateById(items, params.id, workspaceId, s);
     if (health.refusal) return health.refusal;
-    await items.item((await ctx.params).id, workspaceId).delete();
+    await items.item(params.id, workspaceId).delete();
     return NextResponse.json({ ok: true });
   } catch (e: any) {
     if (e?.code === 404) return NextResponse.json({ ok: true });
     return apiServerError(e);
   }
-}
+});

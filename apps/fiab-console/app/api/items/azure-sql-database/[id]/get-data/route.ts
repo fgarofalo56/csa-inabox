@@ -88,7 +88,7 @@ function factoryParam(): string {
 
 export const POST = withBoundSqlServer(
   { provider: 'sql', requireDatabase: true },
-  async (_req, { session, server, database, body }) => {
+  async (_req, { session, item, server, database, body }) => {
   // Honest config gate — names the exact missing env var.
   const g = adfConfigGate();
   if (g) {
@@ -161,6 +161,7 @@ export const POST = withBoundSqlServer(
 
     // 1) AzureSqlDatabase linked service — SystemAssignedManagedIdentity auth
     //    (no secret on disk; the factory MI authenticates to the DB).
+    //    Every item on this database uses the same one.
     //    Such a sign-in needs the Scale role, so nothing is written without it.
     const service = {
       type: 'AzureSqlDatabase',
@@ -173,7 +174,7 @@ export const POST = withBoundSqlServer(
         authenticationType: 'SystemAssignedManagedIdentity',
       },
     };
-    const ls = await saveAdfObject(session, 'linkedservice', lsName, service, () => upsertLinkedService(lsName, { name: lsName, properties: service }));
+    const ls = await saveAdfObject(session, null, 'linkedservice', lsName, service, () => upsertLinkedService(lsName, { name: lsName, properties: service }), { shared: true });
     if ('denied' in ls) return ls.denied;
 
     // 2) AzureSqlTable dataset bound to that linked service. The target table
@@ -187,7 +188,7 @@ export const POST = withBoundSqlServer(
       parameters: { tableName: { type: 'string', defaultValue: '' } },
       typeProperties: { tableName: { value: "@dataset().tableName", type: 'Expression' } },
     };
-    const ds = await saveAdfObject(session, 'dataset', dsName, table, () => upsertDataset(dsName, { name: dsName, properties: table }));
+    const ds = await saveAdfObject(session, null, 'dataset', dsName, table, () => upsertDataset(dsName, { name: dsName, properties: table }), { shared: true });
     if ('denied' in ds) return ds.denied;
 
     const ts = new Date().toISOString().replace(/[^0-9]/g, '').slice(0, 14);
@@ -219,7 +220,7 @@ export const POST = withBoundSqlServer(
           ],
         },
       };
-      const r = await saveAdfObject(session, 'pipeline', pipelineName, ingest.properties, () => upsertPipeline(pipelineName, ingest));
+      const r = await saveAdfObject(session, item, 'pipeline', pipelineName, ingest.properties, () => upsertPipeline(pipelineName, ingest));
       if ('denied' in r) return r.denied;
       const url = `${adfStudioBase()}/authoring/pipeline/${encodeURIComponent(pipelineName)}?${factoryParam()}`;
       return NextResponse.json({
@@ -255,7 +256,7 @@ export const POST = withBoundSqlServer(
         },
       },
     };
-    const r = await saveAdfObject(session, 'dataflow', dataflowName, flow.properties, () => upsertDataFlow(dataflowName, flow));
+    const r = await saveAdfObject(session, item, 'dataflow', dataflowName, flow.properties, () => upsertDataFlow(dataflowName, flow));
     if ('denied' in r) return r.denied;
     const url = `${adfStudioBase()}/authoring/dataflow/${encodeURIComponent(dataflowName)}?${factoryParam()}`;
     return NextResponse.json({

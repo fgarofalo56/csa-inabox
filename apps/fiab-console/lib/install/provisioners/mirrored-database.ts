@@ -64,6 +64,10 @@ import { refuseItemSqlTargetById } from '@/lib/azure/sql-connection-record';
 // run.
 import { MAX_TABLES } from '@/lib/azure/mirror-adf-shared';
 import { encodeIdList } from '../secondary-id-list';
+import { adfObjectExists, inFactoryTurn } from '@/lib/api/adf-definition-access';
+import { adfLabel, adfRef, itemOwnsAdfObject, ownAdfBase, type AdfKind } from '@/lib/api/adf-ownership';
+import { createRecorded, loadOwner, NameInUseError } from '@/lib/azure/created-objects';
+import type { StillHeld } from '@/lib/azure/object-claims';
 
 /**
  * Upper bound on AUTO-DISCOVERED source tables (#3511, #4315). An explicit list
@@ -299,39 +303,52 @@ async function provisionAdfCdc(input: any, steps: string[]): Promise<ProvisionRe
     };
   }
 
-  const base = adfName(input.displayName);
-  const srcLs = `${base}_src_sql`;
-  const sinkLs = `${base}_sink_adls`;
-  const pipelineName = `${base}_to_bronze`;
+  const names = (b: string) => ({ srcLs: `${b}_src_sql`, sinkLs: `${b}_sink_adls`, pipelineName: `${b}_to_bronze` });
 
   try {
-    // 1. Source linked service — Azure SQL via the factory's managed identity.
-    await upsertLinkedService(srcLs, {
-      name: srcLs,
-      properties: {
-        type: 'AzureSqlDatabase',
-        typeProperties: {
-          server,
-          database,
-          authenticationType: 'SystemAssignedManagedIdentity',
+    const owner = await loadOwner(input.cosmosItemId, input.workspaceId);
+    // The PUTs replace objects of the same name, so take names that are free or already this item's.
+    const own = (kind: AdfKind, name: string, held: StillHeld, put: () => Promise<unknown>) => createRecorded(owner, adfRef(kind, name), () => adfObjectExists(kind, name), held, put);
+    // Both linked services and the pipeline, empty at first, are made in the turn that
+    // settles the names, so that nobody else can take one of them.
+    const base = await inFactoryTurn(async (held) => {
+      const settled = await ownAdfBase(owner, adfName(input.displayName), (b) => {
+        const n = names(b);
+        return { pipeline: n.pipelineName, parts: [['linkedservice', n.srcLs], ['linkedservice', n.sinkLs]] };
+      }, adfObjectExists);
+      // 1. Source linked service — Azure SQL via the factory's managed identity.
+      const n = names(settled);
+      await own('linkedservice', n.srcLs, held, () => upsertLinkedService(n.srcLs, {
+        name: n.srcLs,
+        properties: {
+          type: 'AzureSqlDatabase',
+          typeProperties: {
+            server,
+            database,
+            authenticationType: 'SystemAssignedManagedIdentity',
+          },
         },
-      },
-    } as any);
+      } as any));
+      // 2. Sink linked service — ADLS Gen2 via the factory's managed identity.
+      //    The DFS host comes from `dfsUrl()` (cloud-endpoints.ts), never a
+      //    literal. This line used to hard-code the Commercial DFS host, so every
+      //    GCC-High / IL5 / DoD mirror bound to a hostname that does not resolve in
+      //    those boundaries and the Copy activity failed at run time on an estate
+      //    whose lake was fine (cloud-parity.md).
+      await own('linkedservice', n.sinkLs, held, () => upsertLinkedService(n.sinkLs, {
+        name: n.sinkLs,
+        properties: {
+          type: 'AzureBlobFS',
+          typeProperties: { url: dfsUrl(adlsAccount) },
+        },
+      } as any));
+      if (!(await adfObjectExists('pipeline', n.pipelineName))) {
+        await own('pipeline', n.pipelineName, held, () => upsertPipeline(n.pipelineName, { name: n.pipelineName, properties: { activities: [] } }));
+      }
+      return settled;
+    });
+    const { srcLs, sinkLs, pipelineName } = names(base);
     steps.push(`Linked service '${srcLs}' → ${server}/${database} (factory MI auth).`);
-
-    // 2. Sink linked service — ADLS Gen2 via the factory's managed identity.
-    //    The DFS host comes from `dfsUrl()` (cloud-endpoints.ts), never a
-    //    literal. This line used to hard-code the Commercial DFS host, so every
-    //    GCC-High / IL5 / DoD mirror bound to a hostname that does not resolve in
-    //    those boundaries and the Copy activity failed at run time on an estate
-    //    whose lake was fine (cloud-parity.md).
-    await upsertLinkedService(sinkLs, {
-      name: sinkLs,
-      properties: {
-        type: 'AzureBlobFS',
-        typeProperties: { url: dfsUrl(adlsAccount) },
-      },
-    } as any);
     steps.push(`Linked service '${sinkLs}' → ${dfsUrl(adlsAccount)} (factory MI auth).`);
 
     // 3. One source+sink dataset + copy activity per mounted table.
@@ -475,10 +492,13 @@ async function provisionAdfCdc(input: any, steps: string[]): Promise<ProvisionRe
     }
 
     // 4. The Bronze-copy pipeline.
-    await upsertPipeline(pipelineName, {
-      name: pipelineName,
-      properties: { activities, annotations: ['loom-mirror', input.appId] },
-    } as any);
+    await inFactoryTurn(async (held) => {
+      if (!(await itemOwnsAdfObject(owner, 'pipeline', pipelineName))) throw new NameInUseError(adfLabel('pipeline'), pipelineName);
+      await own('pipeline', pipelineName, held, () => upsertPipeline(pipelineName, {
+        name: pipelineName,
+        properties: { activities, annotations: ['loom-mirror', input.appId] },
+      } as any));
+    });
     steps.push(`Created ADF pipeline '${pipelineName}' with ${made} table copy activit${made === 1 ? 'y' : 'ies'} → ${adlsAccount}/${bronzeContainer}.`);
 
     // 5. Prove it's real — trigger an on-demand run (settle, don't block).

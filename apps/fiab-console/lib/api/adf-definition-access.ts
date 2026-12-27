@@ -7,10 +7,12 @@
  * Scale role every part of it, and of the stored objects it uses, must be one
  * that `lib/api/pipeline-parts` understands, and its lake folders must be in a
  * lakehouse the caller can open, or edit to write. Any editor can use a stored
- * object by its name.
+ * object by its name. To overwrite, start, stop or delete one, it must belong to
+ * an item the caller can edit (`lib/api/adf-ownership`).
  *
  * Every write of a definition goes through `saveAdfObject`, every start of a
- * trigger through `startAdfTrigger` and every run through `runAdfPipeline`: a
+ * trigger through `startAdfTrigger`, every stop and delete through
+ * `changeAdfObject` and every run through `runAdfPipeline`: a
  * schedule or run uses what is stored, so a change is checked against the running
  * schedules that use the object, and one of these is done at a time in a factory.
  *
@@ -26,12 +28,15 @@ import {
   dropInstallerMark, inTurn, refusedBySchedules, refusedDefinition, SCALE_OR_OWN, SERVICE_BUSY, type DefinitionSource,
 } from '@/lib/api/pipeline-definitions';
 import { checkParts, type PartKind } from '@/lib/api/pipeline-parts';
+import { admitAdfWrite, adfLabel, adfRef, itemOwnsAdfObject, refusedAdfChange, type AdfKind } from '@/lib/api/adf-ownership';
 import { checkPowerQuery } from '@/lib/api/power-query-parts';
 import { admitWorkFolder, isLakeService, namesIn, type ReferenceKind } from '@/lib/api/synapse-references';
 import { EndpointRefusedError } from '@/lib/azure/endpoint-host-policy';
-import { getDataFlow, getDataset, getLinkedService, getPipeline, getTrigger, listFactoryObjects } from '@/lib/azure/adf-client';
+import { getAdfCdc, getDataFlow, getDataset, getIntegrationRuntime, getLinkedService, getPipeline, getTrigger, listFactoryObjects } from '@/lib/azure/adf-client';
 import { currentFactoryOverride, factoryKey } from '@/lib/azure/adf-factory-context';
-import { objectRef } from '@/lib/azure/created-objects';
+import type { StillHeld } from '@/lib/azure/object-claims';
+import { suffixedArtifactName } from '@/lib/azure/backing-name';
+import { CREATED_OBJECTS_KEY, createRecorded, forgetObject, NameInUseError, objectRef, type OwnerItem } from '@/lib/azure/created-objects';
 import { nullOn404 } from '@/lib/install/provisioners/_seed-dev-pipeline';
 
 const READ: Partial<Record<ReferenceKind, (name: string) => Promise<{ properties?: unknown }>>> = {
@@ -85,21 +90,76 @@ async function refusedWhileRunning(session: SessionPayload | null, kind: PartKin
 }
 
 type Saved<T> = { saved: T } | { refused: string; busy?: true };
+interface WriteOptions {
+  /** For a definition that Loom wrote itself: its parts are not checked, only the running schedules. */
+  parts?: false;
+  /** For an object that Loom keeps for every item, with the same content each time: it belongs to no item. */
+  shared?: true;
+  /** For an item that is stored after this write, with `adfRecord` in its state. */
+  unsaved?: true;
+}
+
+/** Item state that records the pipeline of an item that is not stored yet. */
+export const adfRecord = (name: string): Record<string, string[]> => ({ [CREATED_OBJECTS_KEY]: [adfRef('pipeline', name)] });
+
+/** True when the factory of the request has the object. */
+export const adfObjectExists = async (kind: AdfKind, name: string): Promise<boolean> => (
+  await nullOn404<unknown>(() => (kind === 'cdc' ? getAdfCdc(name) : kind === 'runtime' ? getIntegrationRuntime(name) : READ[kind]!(name)))) !== null;
+
+/** Write an object that `session` may write from `item`, and record a new one there. */
+async function putOwned<T>(
+  session: SessionPayload | null, item: OwnerItem | null, kind: AdfKind, name: string, held: StillHeld, put: () => Promise<T>, o: WriteOptions = {},
+): Promise<Saved<T>> {
+  const may = o.shared ? null : await admitAdfWrite(session, item, kind, name, () => adfObjectExists(kind, name));
+  if (may && 'refused' in may) return may;
+  if (may && !o.unsaved) return { saved: await may.write(held, put) };
+  await held();
+  return { saved: await put() };
+}
+
+/** `work` in the turn of the factory, for content that Loom writes for an item. Throws when it stays busy. */
+export async function inFactoryTurn<T>(work: (held: StillHeld) => Promise<T>): Promise<T> {
+  const turn = await inTurn(factoryKey(currentFactoryOverride()), work);
+  if (!turn) throw new Error(SERVICE_BUSY);
+  return turn.value;
+}
+
+/** Create the pipeline `name` of `item` with `put`, unless it is there and the item's. Throws when it is something else's. */
+export async function createItemAdfPipeline(item: OwnerItem, name: string, put: (name: string) => Promise<unknown>): Promise<void> {
+  const exists = () => adfObjectExists('pipeline', name);
+  await inFactoryTurn(async (held) => {
+    if (!(await exists())) {
+      await createRecorded(item, adfRef('pipeline', name), exists, held, () => put(name));
+    } else if (!(await itemOwnsAdfObject(item, 'pipeline', name))) throw new NameInUseError(adfLabel('pipeline'), name);
+  });
+}
+
+/** `create` under `name`, or under the item's own suffixed name when `name` is something else's. Answers with the name. */
+export async function underOwnName(item: OwnerItem, name: string, create: (name: string) => Promise<unknown>): Promise<string> {
+  try {
+    await create(name);
+    return name;
+  } catch (e) {
+    if (!(e instanceof NameInUseError)) throw e;
+    const own = suffixedArtifactName(name, item.id);
+    await create(own);
+    return own;
+  }
+}
+
 /**
- * Write a definition with `put`, or say why not. `parts: false` is for one that
- * Loom wrote itself: only the running schedules are checked.
+ * Write a definition with `put`, or say why not. `item` is the item the caller
+ * works in and can edit: a new object then belongs to it.
  */
 export async function writeAdfObject<T>(
-  session: SessionPayload | null, kind: PartKind, name: string, properties: unknown, put: () => Promise<T>, o: { parts?: false } = {},
+  session: SessionPayload | null, item: OwnerItem | null, kind: PartKind, name: string, properties: unknown, put: () => Promise<T>, o: WriteOptions = {},
 ): Promise<Saved<T>> {
   dropInstallerMark(properties);
   const refused = o.parts === false ? null : await refusedIn(session, kind, name, properties, false);
   if (refused) return { refused };
   const turn = await inTurn(factoryKey(currentFactoryOverride()), async (held): Promise<Saved<T>> => {
     const running = await refusedWhileRunning(session, kind, name, properties);
-    if (running) return { refused: running };
-    await held();
-    return { saved: await put() };
+    return running ? { refused: running } : putOwned(session, item, kind, name, held, put, o);
   });
   return turn?.value ?? { refused: SERVICE_BUSY, busy: true };
 }
@@ -108,24 +168,53 @@ const busy = () => NextResponse.json({ ok: false, code: 'busy', error: SERVICE_B
 
 /** `writeAdfObject` for a route. */
 export async function saveAdfObject<T>(
-  session: SessionPayload, kind: PartKind, name: string, properties: unknown, put: () => Promise<T>, o: { parts?: false } = {},
+  session: SessionPayload, item: OwnerItem | null, kind: PartKind, name: string, properties: unknown, put: () => Promise<T>, o: WriteOptions = {},
 ): Promise<{ saved: T } | { denied: NextResponse }> {
-  const r = await writeAdfObject(session, kind, name, properties, put, o);
-  return 'saved' in r ? r : { denied: r.busy ? busy() : refusal(session, r.refused)! };
+  return answer(session, await writeAdfObject(session, item, kind, name, properties, put, o));
 }
+
+const answer = <T>(session: SessionPayload, r: Saved<T>): { saved: T } | { denied: NextResponse } =>
+  ('saved' in r ? r : { denied: r.busy ? busy() : refusal(session, r.refused)! });
+
+/** Write an integration runtime, which has no parts to check. */
+export async function saveAdfRuntime<T>(
+  session: SessionPayload, item: OwnerItem | null, name: string, put: () => Promise<T>,
+): Promise<{ saved: T } | { denied: NextResponse }> {
+  const turn = await inTurn(factoryKey(currentFactoryOverride()), (held) => putOwned(session, item, 'runtime', name, held, put));
+  return turn ? answer(session, turn.value) : { denied: busy() };
+}
+
+/** Stop, start or delete an object with `change`, or a refusal. A deleted object loses its record. */
+export async function changeAdfObject(
+  session: SessionPayload, kind: AdfKind, name: string, change: () => Promise<unknown>, o: { deletes?: true } = {},
+): Promise<NextResponse | null> {
+  const turn = await inTurn(factoryKey(currentFactoryOverride()), async (held) => {
+    const denied = refusal(session, await refusedAdfChange(session, kind, name));
+    if (denied) return denied;
+    await held();
+    await change();
+    if (o.deletes) await forgetObject(adfRef(kind, name));
+    return null;
+  });
+  return turn ? turn.value : busy();
+}
+
+/** `changeAdfObject` for a delete. */
+export const deleteAdfObject = (session: SessionPayload, kind: AdfKind, name: string, remove: () => Promise<unknown>): Promise<NextResponse | null> =>
+  changeAdfObject(session, kind, name, remove, { deletes: true });
 
 /** `writeAdfObject` that throws, for content that Loom writes for an item. */
 export async function writeAdfObjectOrThrow(
-  session: SessionPayload | null, kind: PartKind, name: string, properties: unknown, put: () => Promise<unknown>, o: { parts?: false } = {},
+  session: SessionPayload | null, item: OwnerItem | null, kind: PartKind, name: string, properties: unknown, put: () => Promise<unknown>, o: WriteOptions = {},
 ): Promise<void> {
-  const r = await writeAdfObject(session, kind, name, properties, put, o);
+  const r = await writeAdfObject(session, item, kind, name, properties, put, o);
   if ('refused' in r) throw new Error(`${r.refused} The ${LABELS[kind] ?? kind} was not written.`);
 }
 
 /** Start a trigger, or a refusal. */
 export async function startAdfTrigger(session: SessionPayload, name: string, start: () => Promise<void>): Promise<NextResponse | null> {
   const turn = await inTurn(factoryKey(currentFactoryOverride()), async (held) => {
-    const denied = await denyAdfRun(session, 'trigger', name);
+    const denied = refusal(session, await refusedAdfChange(session, 'trigger', name)) ?? await denyAdfRun(session, 'trigger', name);
     if (denied) return denied;
     await held();
     await start();
@@ -175,8 +264,8 @@ export async function refusedCopy(session: SessionPayload, from: string | null, 
   return refusedIn(session, 'pipeline', '', { activities: [{ name: 'Copy', type: 'Copy', inputs: side(from), outputs: side(to) }] }, true);
 }
 
-/** Why `session` may not run this Power Query script in the factory, or null. */
-export const refusedPowerQuery = (session: SessionPayload, script: string): Promise<string | null> => (
+/** Why `session` may not run this Power Query script in the factory, or null. For null: why the script needs the Scale role. */
+export const refusedPowerQuery = (session: SessionPayload | null, script: string): Promise<string | null> => (
   reasonOf(session, async () => checkPowerQuery(script)));
 
 const list = (v: unknown): unknown[] => {
@@ -250,13 +339,26 @@ async function refusedByCaptures(session: SessionPayload | null, name: string, p
   return null;
 }
 
-/** Save or start a change data capture with `put`, or a refusal. */
-export async function saveAdfCapture<T>(session: SessionPayload, spec: () => Promise<unknown>, put: () => Promise<T>): Promise<{ saved: T } | { denied: NextResponse }> {
-  const turn = await inTurn(factoryKey(currentFactoryOverride()), async (held): Promise<{ saved: T } | { denied: NextResponse }> => {
-    const denied = refusal(session, await reasonOf(session, async () => checkCapture(session, await spec())));
-    if (denied) return { denied };
-    await held();
-    return { saved: await put() };
+/** Save a change data capture with `put`, or a refusal. */
+export async function saveAdfCapture<T>(
+  session: SessionPayload, item: OwnerItem | null, name: string, spec: unknown, put: () => Promise<T>,
+): Promise<{ saved: T } | { denied: NextResponse }> {
+  const turn = await inTurn(factoryKey(currentFactoryOverride()), async (held): Promise<Saved<T>> => {
+    const refused = await reasonOf(session, () => checkCapture(session, spec));
+    return refused ? { refused } : putOwned(session, item, 'cdc', name, held, put);
   });
-  return turn?.value ?? { denied: busy() };
+  return turn ? answer(session, turn.value) : { denied: busy() };
+}
+
+/** Start a stored change data capture, or a refusal. */
+export async function startAdfCapture(session: SessionPayload, name: string, start: () => Promise<void>): Promise<NextResponse | null> {
+  const turn = await inTurn(factoryKey(currentFactoryOverride()), async (held) => {
+    const denied = refusal(session, await refusedAdfChange(session, 'cdc', name)
+      ?? await reasonOf(session, async () => checkCapture(session, (await getAdfCdc(name)).properties)));
+    if (denied) return denied;
+    await held();
+    await start();
+    return null;
+  });
+  return turn ? turn.value : busy();
 }

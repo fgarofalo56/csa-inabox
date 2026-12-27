@@ -15,8 +15,8 @@
  * itemType 'activator', so it can't persist rules onto an operations-agent item.
  * Rules persist on the ops-agent's own Cosmos state.rules. No Fabric required.
  */
+import { replaceItem } from '@/lib/azure/item-state-update';
 import { NextRequest, NextResponse } from 'next/server';
-import { itemsContainer } from '@/lib/azure/cosmos-client';
 import {
   createMonitorActivatorRule,
   triggerMonitorActivatorRule,
@@ -68,9 +68,8 @@ function persistedRules(item: WorkspaceItem | null): MonitorRuleRecord[] {
 }
 
 async function saveRules(item: WorkspaceItem, rules: MonitorRuleRecord[]): Promise<void> {
-  const items = await itemsContainer();
   const next: WorkspaceItem = { ...item, state: { ...(item.state || {}), rules }, updatedAt: new Date().toISOString() };
-  await items.item(item.id, item.workspaceId).replace(next);
+  await replaceItem(next);
 }
 
 export const GET = withSession<{ id: string }>(async (_req: NextRequest, { session, params }) => {

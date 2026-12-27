@@ -14,7 +14,7 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { apiError, apiServerError } from '@/lib/api/respond';
-import { saveAdfObject } from '@/lib/api/adf-definition-access';
+import { adfRecord, saveAdfObject } from '@/lib/api/adf-definition-access';
 import { withSession } from '@/lib/api/route-toolkit';
 import { authorizeWorkspace } from '@/lib/auth/workspace-guard';
 import { itemsContainer } from '@/lib/azure/cosmos-client';
@@ -68,7 +68,7 @@ export const POST = withSession(async (req: NextRequest, { session: s }) => {
     if (!gate) {
       const properties = body?.definition?.properties ? toAdfWireShape(body.definition.properties) : { activities: [] };
       try {
-        const r = await saveAdfObject(s, 'pipeline', adfName, properties, () => upsertPipeline(adfName, { name: adfName, properties })); if ('denied' in r) return r.denied;
+        const r = await saveAdfObject(s, { id: itemId, workspaceId }, 'pipeline', adfName, properties, () => upsertPipeline(adfName, { name: adfName, properties }), { unsaved: true }); if ('denied' in r) return r.denied;
       } catch (e: any) { return apiError(`ADF write failed: ${e?.message || e}`, 502); }
     }
 
@@ -81,7 +81,7 @@ export const POST = withSession(async (req: NextRequest, { session: s }) => {
       itemType: 'data-pipeline',
       displayName,
       description: body?.description,
-      state: { ...(gate ? {} : { adfPipelineName: adfName }), definition: body?.definition },
+      state: { ...(gate ? {} : { adfPipelineName: adfName, ...adfRecord(adfName) }), definition: body?.definition },
       createdBy: s.claims.upn || s.claims.email || s.claims.oid,
       createdAt: now,
       updatedAt: now,

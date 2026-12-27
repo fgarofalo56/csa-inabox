@@ -87,6 +87,7 @@ vi.mock('../copilot-orchestrator', () => ({
 const { executeSourceQuery } = vi.hoisted(() => ({ executeSourceQuery: vi.fn() }));
 vi.mock('../data-agent-execute', () => ({
   executeSourceQuery,
+  withTableNames: async (sources: unknown) => sources,
   executionToText: (src: string, exec: any) =>
     exec.executed
       ? `Source "${src}" returned ${exec.rowCount} row(s):\n${(exec.columns || []).join(' | ')}\n${(exec.rows || []).map((r: any[]) => r.join(' | ')).join('\n')}`

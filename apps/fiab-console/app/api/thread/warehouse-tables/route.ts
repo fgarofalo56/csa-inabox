@@ -21,6 +21,7 @@ import { guardSynapseItemRequest } from '@/app/api/items/_lib/synapse-item-scope
 import { dedicatedTarget } from '@/lib/azure/synapse-sql-client';
 import { openPoolTables } from '@/lib/api/shared-pool-access';
 import { listTables } from '@/lib/azure/sql-objects-client';
+import { GET as listDeltaTables } from '../lakehouse-delta-tables/route';
 import { isSqlLoginFailure, sqlLoginGateBody } from '@/lib/azure/sql-login-gate';
 
 export const runtime = 'nodejs';
@@ -31,6 +32,8 @@ const WAREHOUSE_TYPES = new Set(['warehouse', 'synapse-dedicated-sql-pool']);
 
 export async function GET(req: NextRequest) {
   const fromType = req.nextUrl.searchParams.get('fromType') || '';
+  // A step that also takes a lakehouse lists the Delta tables in its files.
+  if (fromType === 'lakehouse' && req.nextUrl.searchParams.get('delta')) return listDeltaTables(req, { params: Promise.resolve({}) });
   if (!WAREHOUSE_TYPES.has(fromType)) {
     return NextResponse.json(
       { ok: false, error: `This edge isn't wired for "${fromType}" yet — supported sources: warehouse.` },

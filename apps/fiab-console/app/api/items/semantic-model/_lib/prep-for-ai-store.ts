@@ -50,9 +50,9 @@ export async function writePrepForAi(
   return !!updated;
 }
 
-/** Parse the model item id out of a data-agent source id (`semantic-model:<id>:<ts>`). */
+/** Parse the model item id out of a data-agent source id (`semantic-model:<id>`, or with `:<ts>` after it). */
 export function modelIdFromSourceId(sourceId: string): string | null {
-  const m = /^semantic-model:([^:]+):/.exec(String(sourceId || ''));
+  const m = /^semantic-model:([^:]+)/.exec(String(sourceId || ''));
   return m ? m[1] : null;
 }
 
