@@ -282,6 +282,8 @@ function SynapseNotebookAuthoring({ item, id }: { item: FabricItemType; id: stri
   const liveSessionRef = useRef<{ compute: string; sessionId: number | string } | null>(null);
   // Monotonic Livy execution counter — surfaced as [n] in the shared cell gutter.
   const execCounterRef = useRef(0);
+  /** True once the user opened or imported a notebook. The cells of the item then no longer replace it. */
+  const ownNotebookRef = useRef(false);
 
   // Notebook default language (new cells inherit it) + attached environment
   // (Synapse Spark configuration applied to the session).
@@ -528,6 +530,7 @@ function SynapseNotebookAuthoring({ item, id }: { item: FabricItemType; id: stri
   useEffect(() => {
     if (!id || id === 'new') return;
     let cancelled = false;
+    ownNotebookRef.current = false;
     (async () => {
       try {
         // Resolve the owning workspace, then pull the Cosmos-backed cells.
@@ -541,7 +544,7 @@ function SynapseNotebookAuthoring({ item, id }: { item: FabricItemType; id: stri
         setBindState(bound ? 'bound' : 'no-token');
         const r = await clientFetch(`/api/items/synapse-notebook/${encodeURIComponent(id)}?workspaceId=${encodeURIComponent(item.workspaceId)}`);
         const j = await r.json();
-        if (cancelled || !j?.ok) return;
+        if (cancelled || !j?.ok || ownNotebookRef.current) return;
         const props = j.notebook?.properties || {};
         if (!Array.isArray(props.cells) || props.cells.length === 0) return;
         setOpenName(boundNotebookName(item.displayName, id) ?? j.notebook?.name ?? 'notebook');
@@ -568,6 +571,7 @@ function SynapseNotebookAuthoring({ item, id }: { item: FabricItemType; id: stri
       const j = await r.json();
       if (!j?.ok) { setBanner({ intent: 'error', text: j?.error || `Failed to open ${name}` }); return; }
       const props = j.notebook?.properties || {};
+      ownNotebookRef.current = true;
       setOpenName(name);
       setCells(ipynbToCells(props));
       // #3171 — a saved binding wins; its ABSENCE must not wipe an auto-bound pool.
@@ -658,6 +662,7 @@ function SynapseNotebookAuthoring({ item, id }: { item: FabricItemType; id: stri
       }
       pushHistory();
       const imported = ipynbToCells(json);
+      ownNotebookRef.current = true;
       setCells(imported);
       setAttachedPool(json?.bigDataPool?.referenceName ?? attachedPool);
       setDirty(true);

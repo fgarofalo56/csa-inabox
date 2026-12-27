@@ -11,7 +11,7 @@
  * scope (T17) — these tests cover the authoring surface only.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { render, screen, waitFor, cleanup, fireEvent } from '@testing-library/react';
+import { render, screen, waitFor, cleanup, fireEvent, act } from '@testing-library/react';
 
 // U3 — CodeCell reads the 'u3-notebook-cell-resize' runtime flag through a
 // react-query hook; mock it so this editor mounts without a QueryClientProvider
@@ -96,6 +96,8 @@ describe('SynapseNotebookEditor (F15 authoring)', () => {
     });
     render(<SynapseNotebookEditor item={makeItem('synapse-notebook', 'Synapse notebook')} id={ID} />);
     fireEvent.click(await screen.findByText('nb', undefined, { timeout: 5000 }));
+    // The dot marks the open notebook. Before that, its cells still have to replace the ones on the page.
+    await screen.findByText('nb ·', undefined, { timeout: 5000 });
     const runAll = await waitFor(() => {
       const b = screen.getAllByRole('button', { name: /run all/i }).find((el) => !(el as HTMLButtonElement).disabled);
       expect(b).toBeTruthy();
@@ -104,6 +106,36 @@ describe('SynapseNotebookEditor (F15 authoring)', () => {
     fireEvent.click(runAll);
     // Breaking input: show `error`, which is the one word "forbidden".
     await screen.findByText(/You need edit access here\. Save the notebook first\./, undefined, { timeout: 8000 });
+  }, 20_000);
+
+  it('cells of the item that arrive late do not replace the notebook the user opened', async () => {
+    const ID = '3f2a9c1e-7b4d-4e8a-9f10-1234567890ab';
+    const properties = (code: string) => ({ cells: [{ cell_type: 'code', source: [code], metadata: {}, outputs: [] }] });
+    log = installFetchMock({
+      '/api/synapse/notebooks': () => ({ ok: true, notebooks: [{ name: 'nb' }] }),
+      '/api/synapse/notebooks/': () => ({ ok: true, notebook: { name: 'nb', properties: properties('opened') } }),
+      '/api/cosmos-items/synapse-notebook/': () => ({ id: ID, displayName: 'Sales nb', workspaceId: 'ws1' }),
+      '/api/items/synapse-notebook/': () => ({ ok: true, notebook: { name: 'nb', properties: properties('from the item') } }),
+    });
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    let answered = false;
+    vi.mocked(global.fetch).mockImplementation(async (url, init) => {
+      const late = String(url).includes('/api/items/synapse-notebook/');
+      if (late) await held;
+      const res = await log.fetchMock(url, init);
+      if (late) answered = true;
+      return res;
+    });
+    render(<SynapseNotebookEditor item={makeItem('synapse-notebook', 'Synapse notebook')} id={ID} />);
+    fireEvent.click(await screen.findByText('nb', undefined, { timeout: 5000 }));
+    await screen.findByText('nb ·', undefined, { timeout: 5000 });
+    release();
+    await waitFor(() => expect(answered).toBe(true));
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    // Breaking input: no check after the late answer. The open name is then the item's.
+    expect(screen.getByText('nb ·')).toBeInTheDocument();
+    expect(screen.queryByText(/Loaded notebook cells from the installed app bundle/)).toBeNull();
   }, 20_000);
 
   it('#4619: an empty Create publishes the item-bound name WITH the item id, and Save and Delete send ?itemId=', async () => {
