@@ -25,6 +25,28 @@ This file is maintained automatically by
 [Conventional Commits](https://www.conventionalcommits.org/). See
 [RELEASE.md](RELEASE.md) for the release process.
 
+## [0.130.0](https://github.com/fgarofalo56/csa-inabox/compare/csa-inabox-v0.129.2...csa-inabox-v0.130.0) (2026-12-27)
+
+
+### Features
+
+* **console:** apply the item and role rules to dbt, training data, Power BI and traces ([#6000](https://github.com/fgarofalo56/csa-inabox/issues/6000)) ([cc8cc89](https://github.com/fgarofalo56/csa-inabox/commit/cc8cc893b09433bb8c8b67e03557f09a699e6eda))
+* **console:** one access rule for shared Azure objects, SQL and pipelines ([#6001](https://github.com/fgarofalo56/csa-inabox/issues/6001)) ([4532141](https://github.com/fgarofalo56/csa-inabox/commit/45321413493febdaede5716d867f349af8068b67))
+* **console:** the Scale role for own SQL, and an owner for each Data Factory object ([#6008](https://github.com/fgarofalo56/csa-inabox/issues/6008)) ([a1a0895](https://github.com/fgarofalo56/csa-inabox/commit/a1a0895d59c901b03f25942b1263cf160580243a))
+
+
+### Bug Fixes
+
+* **console:** apply the item and role rules to ML, data quality, lake, share and streaming routes ([#5998](https://github.com/fgarofalo56/csa-inabox/issues/5998)) ([1477fe3](https://github.com/fgarofalo56/csa-inabox/commit/1477fe3ce0b487e959c9fc477b393698fc965d74))
+* **dbt:** install dbt_expectations from metaplane ([#6007](https://github.com/fgarofalo56/csa-inabox/issues/6007)) ([bfb8be9](https://github.com/fgarofalo56/csa-inabox/commit/bfb8be90b5e862e72cb3dd59cf7a27ca21945832))
+* **deps:** update proxy-addr, cross-spawn and vite for critical Dependabot alerts ([#5995](https://github.com/fgarofalo56/csa-inabox/issues/5995)) ([ffb9954](https://github.com/fgarofalo56/csa-inabox/commit/ffb99546ed7c1b6519559bd6cbfb2cd81bb3961c))
+* **images:** update Kafka jars in four images (CVE-2026-110985, CVE-2026-111108, CVE-2026-111115) ([#5999](https://github.com/fgarofalo56/csa-inabox/issues/5999)) ([e5be6e8](https://github.com/fgarofalo56/csa-inabox/commit/e5be6e8ecc1ff715715c500c075516454d04df8f))
+
+
+### Tests
+
+* **ci:** add a manual probe for warehouse areas on the dedicated SQL pool ([#6006](https://github.com/fgarofalo56/csa-inabox/issues/6006)) ([3f88305](https://github.com/fgarofalo56/csa-inabox/commit/3f88305367b00ffbbc7bd55e9c3c00a2bae58083))
+
 ## [0.129.2](https://github.com/fgarofalo56/csa-inabox/compare/csa-inabox-v0.129.1...csa-inabox-v0.129.2) (2026-12-24)
 
 
