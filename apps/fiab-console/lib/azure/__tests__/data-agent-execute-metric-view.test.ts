@@ -30,6 +30,10 @@ vi.mock('@/lib/azure/graph-search-client', () => ({
   GraphSearchAccessError: class extends Error {},
 }));
 
+const pool = vi.hoisted(() => ({ admitPoolSql: vi.fn(async () => {}) }));
+vi.mock('@/lib/api/shared-pool-access', () => pool);
+
+import { EndpointRefusedError } from '@/lib/azure/endpoint-host-policy';
 import { executeSourceQuery } from '@/lib/azure/data-agent-execute';
 import { executeQuery, dedicatedTarget } from '@/lib/azure/synapse-sql-client';
 
@@ -45,6 +49,14 @@ it('executes a metric-view SELECT against the Synapse Dedicated pool', async () 
   expect(res.rows).toEqual([['O', 100]]);
   expect(dedicatedTarget).toHaveBeenCalled();
   expect(executeQuery).toHaveBeenCalledOnce();
+});
+
+it('does not run SQL on the shared pool for a caller without the Scale role', async () => {
+  pool.admitPoolSql.mockRejectedValue(new EndpointRefusedError('needs the Scale role'));
+  const res = await executeSourceQuery({ id: 'm1', type: 'metric-view', name: 'orders_mv' } as any, 'SELECT 1 AS a');
+  // Breaks when the check is gone: the query runs and `executed` is true.
+  expect(res).toMatchObject({ executed: false, gate: expect.stringContaining('needs the Scale role') });
+  expect(executeQuery).not.toHaveBeenCalled();
 });
 
 it('refuses a write query on a metric-view source (read-only guard)', async () => {

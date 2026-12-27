@@ -7,7 +7,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { denySynapseObject } from '@/lib/api/synapse-access';
+import { runSynapsePipeline } from '@/lib/api/synapse-access';
 import { runPipeline } from '@/lib/azure/synapse-dev-client';
 import { resolveBinding, bindingErrorResponse } from '@/lib/azure/pipeline-binding';
 import { withSession } from '@/lib/api/route-toolkit';
@@ -29,11 +29,10 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     const { status, body: errBody } = bindingErrorResponse(e);
     return NextResponse.json(errBody, { status });
   }
-  const denied = await denySynapseObject(session, 'pipeline', pipelineName);
-  if (denied) return denied;
   try {
-    const res = await runPipeline(pipelineName, body?.params || {});
-    return NextResponse.json({ ok: true, boundTo: pipelineName, ...res });
+    const r = await runSynapsePipeline(session, pipelineName, () => runPipeline(pipelineName, body?.params || {}));
+    if ('denied' in r) return r.denied;
+    return NextResponse.json({ ok: true, boundTo: pipelineName, ...r.run });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }

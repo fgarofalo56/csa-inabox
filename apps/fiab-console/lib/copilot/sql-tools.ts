@@ -8,7 +8,7 @@
  */
 
 import type { LoomToolRegistry } from '../azure/copilot-orchestrator';
-import { dedicatedToolTarget, ITEM_PARAM } from './data-service-tools';
+import { dedicatedToolTarget, ITEM_PARAM, withPoolSql } from './data-service-tools';
 import {
   dedicatedTarget,
   executeQuery,
@@ -112,7 +112,7 @@ export function registerWarehouseTools(registry: LoomToolRegistry): void {
     description:
       'Read the Synapse Dedicated SQL pool schema (every user table and its columns) for NL2SQL grounding. Returns compact schema.table(col type, …) lines, or empty when the pool is paused.',
     parameters: { type: 'object', properties: {}, additionalProperties: false },
-    handler: async () => ({ schema: await fetchSynapseSchemaContext() }),
+    handler: async (_args: unknown, ctx) => withPoolSql(ctx, async () => ({ schema: await fetchSynapseSchemaContext() })),
   });
   registry.register({
     name: 'warehouse_explain_plan',

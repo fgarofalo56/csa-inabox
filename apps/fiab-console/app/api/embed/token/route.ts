@@ -31,6 +31,7 @@
 import crypto from 'node:crypto';
 import type { NextRequest } from 'next/server';
 import { withSession } from '@/lib/api/route-toolkit';
+import { isTenantAdmin } from '@/lib/auth/feature-gate';
 import { apiOk, apiError } from '@/lib/api/respond';
 import { runtimeFlag } from '@/lib/admin/runtime-flags';
 import { auditLogContainer } from '@/lib/azure/cosmos-client';
@@ -68,7 +69,7 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
   const reportId = typeof body.reportId === 'string' ? body.reportId.trim() : '';
   if (!reportId) return apiError('reportId is required', 400);
 
-  const owner = { oid: session.claims.oid, tid: session.claims.tid || session.claims.oid };
+  const owner = { oid: session.claims.oid, tid: session.claims.tid || session.claims.oid, tenantAdmin: isTenantAdmin(session) };
   const identity = parseIdentity(body.identity, session.claims.upn || session.claims.oid);
 
   const minted = mintEmbedToken({

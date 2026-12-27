@@ -20,6 +20,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth/session';
 import { loadOwnedItem } from '../../../_lib/item-crud';
+import { denyPoolTable } from '@/lib/api/shared-pool-access';
 import { serverlessTarget, dedicatedTarget, executeQuery } from '@/lib/azure/synapse-sql-client';
 import { getPoolState } from '@/lib/azure/synapse-pool-arm';
 import { escapeSqlLiteral } from '@/lib/sql/quoting';
@@ -67,6 +68,8 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
       }
       if (table) {
         const [schemaName, tableName] = table.includes('.') ? table.split('.', 2) : ['dbo', table];
+        const denied = await denyPoolTable(s, dedicatedTarget().database, schemaName, tableName, 'read');
+        if (denied) return denied;
         const cols = await executeQuery(
           dedicatedTarget(),
           `SELECT COLUMN_NAME, DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS

@@ -1266,7 +1266,7 @@ const bundle: AppBundle = {
         kind: 'activator',
         rule: {
           name: 'DLZ deployment stalled past SLA',
-          condition: { metric: 'stalled_deployments().stalled_min', op: '>', threshold: 45 },
+          condition: { metric: 'stalled_min', op: '>', threshold: 45 },
           window: 'PT5M',
           action: {
             kind: 'teams',

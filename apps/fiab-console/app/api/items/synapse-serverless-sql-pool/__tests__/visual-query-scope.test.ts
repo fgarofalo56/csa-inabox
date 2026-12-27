@@ -14,6 +14,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const SESSION = { claims: { oid: 'oid-reader', tid: 'tid-1', upn: 'r@loom.test', groups: [] } } as any;
 vi.mock('@/lib/auth/session', () => ({ getSession: () => SESSION, tenantScopeId: () => 'tid-1' }));
+// The caller has the Scale role and may run any Databricks SQL; both rules have their own tests.
+vi.mock('@/lib/auth/dlz-gate', () => ({ denyIfNoDlzAccess: async () => null }));
+vi.mock('@/lib/api/databricks-sql-access', () => ({ admitDatabricksSql: async () => ({ scope: {} }), recordDatabricksSql: async () => {} }));
 vi.mock('@/lib/auth/pdp/enforce', () => ({ pdpCheck: vi.fn(async () => null) }));
 
 const guard = vi.hoisted(() => ({ authorizeItemWorkspace: vi.fn(async (..._a: any[]) => null as any) }));

@@ -6,13 +6,8 @@
  * by the same Synapse Dedicated compute. create/alter return the real
  * OBJECT_DEFINITION body; drop returns a runnable DROP … IF EXISTS.
  *
- * SECURITY — GHSA-v2g8-gp3r-rg4r. `GET(req)` took no `ctx` and ran
- * `getSession()` alone, then returned the full `OBJECT_DEFINITION` of any
- * view / procedure / function in the shared dedicated pool — i.e. another
- * tenant's business logic, verbatim. Layer 1 now authorizes the caller against
- * the warehouse item (read-scoped). Per `_lib/synapse-item-scope.ts` there is no
- * item→object ownership in the shared pool to bind `schema`/`name` against, so
- * this is a FLOOR and not a BOUND; recorded in the PR ledger.
+ * ACCESS: a role on the item's workspace. The body of an object in the shared pool
+ * (create, alter) needs the Scale role as well.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
@@ -21,6 +16,7 @@ import { getPoolState } from '@/lib/azure/synapse-pool-arm';
 import {
   scriptOutSqlObject, asScriptObjectType, asScriptMode,
 } from '@/lib/azure/sql-object-scripting';
+import { denyPoolSql } from '@/lib/api/shared-pool-access';
 import { guardSynapseItemRequest } from '../../../_lib/synapse-item-scope';
 
 export const runtime = 'nodejs';
@@ -47,6 +43,8 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
   if (!mode) return NextResponse.json({ ok: false, error: 'mode must be create|alter|drop' }, { status: 400 });
 
   if (mode !== 'drop') {
+    const denied = await denyPoolSql(guard.ctx.session);
+    if (denied) return denied;
     const state = await getPoolState().catch(() => null);
     if (!state || state.state !== 'Online') {
       return NextResponse.json(

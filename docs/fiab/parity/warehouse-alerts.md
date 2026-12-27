@@ -41,7 +41,8 @@ the cloud client-side.
 | # | Capability | Loom coverage | Backend per control |
 |---|---|---|---|
 | 1 | Rule list (name / enabled / severity) | built ✅ | GET `listScheduledQueryRules()` → list table |
-| 2 | Query (KQL over the Log Analytics workspace) | built ✅ | Monaco Kusto editor → rule `criteria.allOf[0].query` |
+| 2 | Query from a template (failed, long-running or queued queries, compute use) and a number | built ✅ | template dropdown → `lib/api/alert-templates.ts` writes the KQL for the pool behind the item |
+| 2a | Own query (KQL over the Log Analytics workspace), for the Scale role | built ✅ | Monaco Kusto editor → rule `criteria.allOf[0].query` |
 | 3 | Condition — operator + threshold (row count) | built ✅ | `upsertScheduledQueryRule` `operator` + `threshold` |
 | 4 | Evaluation frequency | built ✅ | frequency dropdown → `evaluationFrequency` (ISO-8601) |
 | 5 | Look-back window | built ✅ | window dropdown → `windowSize` |

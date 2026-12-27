@@ -37,8 +37,11 @@ import { withSession } from '@/lib/api/route-toolkit';
 import {
   METRIC_VIEW_ITEM_TYPES,
   createDatabricksObject, deleteDatabricksObject, denyDatabricksObject, denyDatabricksWork, mayChangeDatabricksObject,
-  usableWarehouse,
+  denyTables, usableWarehouse,
 } from '@/lib/api/databricks-access';
+import { admitDatabricksSql } from '@/lib/api/databricks-sql-access';
+import { requireTenantAdmin } from '@/lib/auth/feature-gate';
+import { expressionProblem } from '@/lib/sql/databricks-sql-scope';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -61,6 +64,9 @@ function resolveGate(): Gate | null {
   }
   return null;
 }
+
+/** The most rows one query returns. */
+const MAX_ROWS = 1000;
 
 const NO_WAREHOUSE = 'No SQL warehouse found. Create or start a DBR 17.3+ SQL warehouse in the Databricks workspace.';
 
@@ -159,8 +165,9 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
       const name = String(body?.name || '').trim();
       const dimensions: string[] = Array.isArray(body?.dimensions) ? body.dimensions.map((x: any) => String(x || '').trim()).filter(Boolean) : [];
       const measures: string[] = Array.isArray(body?.measures) ? body.measures.map((x: any) => String(x || '').trim()).filter(Boolean) : [];
-      const limit = Number.isInteger(body?.limit) ? body.limit : undefined;
+      const limit = Number.isInteger(body?.limit) ? Math.min(body.limit, MAX_ROWS) : undefined;
       if (!catalog || !schema || !name) return NextResponse.json({ ok: false, error: 'query requires catalog, schema and name' }, { status: 400 });
+      const denied = await denyTables(session, [`${catalog}.${schema}.${name}`], 'read'); if (denied) return denied;
       const r = await queryUcMetricView(warehouseId, { catalog, schema, name, dimensions, measures, limit });
       return NextResponse.json({ ok: true, sql: r.sql, columns: r.columns, rows: r.rows, rowCount: r.rowCount, executionMs: r.executionMs });
     }
@@ -174,6 +181,19 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
     const spec = parseSpec(raw?.spec ?? {});
     const full = `${catalog}.${schema}.${name}`;
     const preview = body?.preview === true;
+    if (!preview) {
+      // Whoever may query the view reads its source. Without its catalog, the source would be looked up elsewhere.
+      const admitted = await admitDatabricksSql(session, warehouseId, `SELECT 1 FROM ${spec.source}`, { readOnly: true });
+      if ('denied' in admitted) return admitted.denied;
+      for (const expr of [...spec.dimensions.map((d) => d.expr), ...spec.measures.map((m) => m.expr), spec.filter]) {
+        const problem = expr && expressionProblem(expr);
+        const denied = problem ? requireTenantAdmin(session, {
+          reason: `The expression "${expr.slice(0, 80)}" can use more than the columns of the source (${problem}), so only a tenant admin can save it.`,
+          remediation: 'Use columns of the source and built-in functions, or ask a tenant admin.',
+        }) : null;
+        if (denied) return denied;
+      }
+    }
     // An existing view is replaced only by those who may change it; for others the create fails on a name in use.
     const orReplace = raw?.orReplace === true && (preview || (await mayChangeDatabricksObject(session, 'table', full)));
     const run = () => createUcMetricView(warehouseId, { catalog, schema, name, orReplace, spec }, preview);

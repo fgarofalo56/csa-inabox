@@ -10,7 +10,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 vi.hoisted(() => { process.env.LOOM_TENANT_ADMIN_OID = 'admin'; });
-const ADMIN = { userOid: 'admin' } as any;
+const ADMIN = { userOid: 'admin', asker: { tid: 't', groups: [], authVia: null } } as any;
 
 vi.mock('@azure/identity', () => {
   class Cred { async getToken() { return { token: 'tk', expiresOnTimestamp: Date.now() + 3600_000 }; } }

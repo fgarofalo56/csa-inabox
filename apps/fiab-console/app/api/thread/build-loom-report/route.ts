@@ -11,7 +11,7 @@
  *   • model      — `from` is an existing `semantic-model` item. The report binds
  *                  straight to it (`dataSource:{kind:'semantic-model',itemId:from.id}`).
  *   • table      — `from` is a warehouse / dedicated-pool. We read the table's REAL
- *                  column schema from the catalog (`listColumns`), mint a Loom-native
+ *                  column schema from the catalog (`listColumnsOf`), mint a Loom-native
  *                  `semantic-model` whose single table maps 1:1 to `[schema].[table]`
  *                  (so the resolver's table-map path runs `SELECT … GROUP BY` over the
  *                  dedicated pool), and bind the report to that model.
@@ -32,7 +32,7 @@
  *    SQL over a warehouse/lakehouse). NO `api.powerbi.com` / `api.fabric.microsoft.com`
  *    is ever called here. Power BI is reached only via the separate, opt-in
  *    `build-powerbi-model` edge — left untouched.
- *  - no-vaporware: real `listColumns` / real `executeQuery` introspection, real
+ *  - no-vaporware: real `listColumnsOf` / real `executeQuery` introspection, real
  *    `SemanticModelContent`, real `createOwnedItem`. Every unconfigured branch is
  *    an honest gate naming the exact env var / role — never a mock.
  *  - loom-no-freeform-config: the table picker value is a catalog-verified
@@ -46,7 +46,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth/session';
 import { loadOwnedItem, createOwnedItem } from '../../items/_lib/item-crud';
 import { dedicatedTarget, serverlessTarget, executeQuery, type SynapseTarget } from '@/lib/azure/synapse-sql-client';
-import { listColumns } from '@/lib/azure/sql-objects-client';
+import { denyPoolSql, denyPoolTable } from '@/lib/api/shared-pool-access';
+import { requireTenantAdmin } from '@/lib/auth/feature-gate';
+import { listColumnsOf } from '@/lib/azure/sql-objects-client';
 import { isSqlLoginFailure, sqlLoginGateBody } from '@/lib/azure/sql-login-gate';
 import { readOnlySelect } from '@/lib/thread/sql-guard';
 import { inferPushColumnsFromResult, bracket } from '@/lib/thread/sql-to-pushdataset';
@@ -195,15 +197,16 @@ export async function POST(req: NextRequest) {
   //    is the headline Azure-native default (the no-vaporware verify receipt). ──
   if (sourceMode === 'table' && kind === 'warehouse') {
     if (!table) return bad('pick a table', 400);
-    const [objIdStr, schema, name] = table.split('|');
-    const objectId = Number(objIdStr);
-    if (!Number.isInteger(objectId) || !schema || !name) {
+    const [, schema, name] = table.split('|');
+    if (!schema || !name) {
       return bad('invalid table selection (expected objectId|schema|name)', 400);
     }
 
+    const denied = await denyPoolTable(session, target.database, schema, name, 'read');
+    if (denied) return denied;
     let columns: { name: string; dataType: string }[];
     try {
-      const cols = await listColumns(target.server, target.database, objectId);
+      const cols = await listColumnsOf(target.server, target.database, schema, name);
       if (!cols.length) return bad(`Table ${schema}.${name} has no readable columns.`, 400);
       columns = cols.map((c) => ({ name: c.name, dataType: c.dataType }));
     } catch (e: any) {
@@ -282,6 +285,16 @@ export async function POST(req: NextRequest) {
 
   const guard = readOnlySelect(sql);
   if (!guard.ok) return bad(guard.error, 400);
+  if (kind === 'warehouse') {
+    const denied = await denyPoolSql(session);
+    if (denied) return denied;
+  } else {
+    const denied = requireTenantAdmin(session, {
+      reason: 'Building a report from a query of your own on the serverless endpoint needs a tenant admin.',
+      remediation: 'Pick a table, or ask a tenant admin.',
+    });
+    if (denied) return denied;
+  }
 
   // Run once: prove the SELECT executes against the chosen backend AND sample
   // rows so we can infer real column types for the minted model (no mock schema).

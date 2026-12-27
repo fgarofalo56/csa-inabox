@@ -33,7 +33,9 @@ import type { WorkspaceItem } from '@/lib/types/workspace';
 import { dabRuntimeGate, dabRuntimeTarget } from '../../_lib/dab-runtime';
 import { emitDabConfigJson, type DabConfig } from '../../_lib/dab-config-model';
 import { mergeDabConfigs } from '../../_lib/dab-merge';
+import { appliedEntities, DAB_APPLIED_KEY } from '../../_lib/dab-preview-access';
 import { updateContainerAppEnv, AcaNotConfiguredError, AcaArmError } from '@/lib/azure/container-apps-arm-client';
+import { saveItemState } from '@/lib/azure/kusto-client';
 import { sameTenantConfirmed } from '@/lib/auth/tenant-boundary';
 import { withSession } from '@/lib/api/route-toolkit';
 
@@ -129,9 +131,16 @@ export const POST = withSession<{ id: string }>(async (_req: NextRequest, { sess
     // An empty set is applied too: it takes the last removed entities off the runtime.
     const b64 = Buffer.from(emitDabConfigJson(merged.config), 'utf-8').toString('base64');
 
+    // The record of what is on the runtime is dropped before the change and written after it, so it
+    // never names entities of an earlier configuration.
+    for (const it of items) await saveItemState(it as never, { [DAB_APPLIED_KEY]: [] });
     // ARM: overwrite the shared dab-config-b64 secret + roll a revision. The init
     // container re-materialises /config/dab-config.json from it on the new revision.
     const res = await updateContainerAppEnv(dabApp, {}, { secrets: { DAB_CONFIG_B64: b64 } });
+    for (const it of items) {
+      const applied = appliedEntities(merged, it.id);
+      if (applied.length) await saveItemState(it as never, { [DAB_APPLIED_KEY]: applied });
+    }
 
     return apiOk({
       entitiesApplied: merged.entitiesApplied,

@@ -6,7 +6,7 @@
  * re-export stays wired. State is the flat CopyJobSpec the wizard emits.
  */
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
-import { render, screen, waitFor, cleanup } from '@testing-library/react';
+import { render, screen, waitFor, cleanup, fireEvent } from '@testing-library/react';
 import { CopyJobEditor } from '../phase2-misc-editors';
 import { makeItem, installFetchMock } from './test-helpers';
 
@@ -72,6 +72,29 @@ describe('CopyJobEditor', () => {
     await waitFor(() => {
       expect(screen.getByText('2026-01-01T00:00:00Z')).toBeInTheDocument();
     });
+  });
+});
+
+describe('CopyJobEditor — a run that needs the Scale role', () => {
+  afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+  // Breaking input: an editor that shows `error`, which is the word "forbidden".
+  it('says why, and what to do', async () => {
+    installFetchMock({
+      '/api/adf/linked-services': () => ({ ok: true, linkedServices: [] }),
+      '/api/items/copy-job/cj-1/runs': () => ({ ok: true, runs: [] }),
+      '/api/items/copy-job/cj-1/watermark': () => ({ ok: true, configured: false }),
+      '/api/items/copy-job/cj-1/run': () => ({ ok: false, error: 'forbidden', code: 'admin_only', reason: 'This copy needs the Scale role.', remediation: 'Ask a domain admin to run it.' }),
+      '/api/items/copy-job/cj-1': () => ({
+        ok: true,
+        item: { id: 'cj-1', workspaceId: 'ws-1', displayName: 'c', state: { source: { linkedService: 'a', type: 'AzureSqlSource', sourceTable: 'dbo.t' }, sink: { linkedService: 'b', type: 'AzureSqlSink', table: 'dbo.u' } } },
+      }),
+    });
+    render(<CopyJobEditor item={makeItem('copy-job', 'Copy Job')} id="cj-1" />);
+    await screen.findByText(/a · AzureSqlSource · dbo\.t/);
+    const button = screen.getAllByRole('button').find((b) => /^run/i.test(b.textContent ?? '') && !(b as HTMLButtonElement).disabled)!;
+    fireEvent.click(button);
+    expect(await screen.findByText(/This copy needs the Scale role\. Ask a domain admin to run it\./)).toBeInTheDocument();
+    expect(screen.queryByText('forbidden')).toBeNull();
   });
 });
 

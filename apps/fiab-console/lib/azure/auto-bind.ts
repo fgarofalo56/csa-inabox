@@ -1054,7 +1054,7 @@ export function stripLakehouseCreateState(state: Record<string, unknown> | null 
  * the deployment of its model, and `projectSavedBy` and `rdlSavedBy`, who last
  * saved its project or its report definition.
  */
-export const CREATE_CLEARED_STATE_KEYS = ['provisioning', 'storageAccount', 'adxCreatedDatabases', 'adxBinding', 'healthTenant', 'lakebase', 'sqlBinding', 'postgresBinding', 'sourceAuthorization', 'adfFactoryBinding', 'sharedObjectsCreated', 'predictRuns', 'fineTuningJob', 'fineTuningDeployment', 'projectSavedBy', 'rdlSavedBy'] as const;
+export const CREATE_CLEARED_STATE_KEYS = ['provisioning', 'storageAccount', 'adxCreatedDatabases', 'adxBinding', 'healthTenant', 'lakebase', 'sqlBinding', 'postgresBinding', 'sourceAuthorization', 'adfFactoryBinding', 'sharedObjectsCreated', 'predictRuns', 'fineTuningJob', 'fineTuningDeployment', 'dabApplied', 'projectSavedBy', 'rdlSavedBy'] as const;
 
 /**
  * `state` as a NEW item of `itemType` may start with: a lakehouse loses every

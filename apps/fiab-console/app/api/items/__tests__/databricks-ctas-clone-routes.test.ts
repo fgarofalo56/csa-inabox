@@ -54,6 +54,14 @@ vi.mock('@/lib/azure/cosmos-client', () => ({
     },
   }),
 }));
+// Who may use the shared pool: lib/api/__tests__/shared-object-use-rules.test.ts.
+vi.mock('@/lib/api/shared-pool-access', async (orig) => ({
+  ...(await orig<object>()), mayRunPoolSql: async () => true, mayRunAnySqlAt: async () => true,
+  denyPoolSql: async () => null, admitPoolSql: async () => undefined, denyPoolTable: async () => null, admitPoolTable: async () => undefined,
+}));
+// Who may use the warehouse and the tables: lib/api/__tests__/shared-object-use-rules.test.ts.
+vi.mock('@/lib/api/databricks-access', async (orig) => ({ ...(await orig<object>()), denyWarehouseUse: async () => null, denyTables: async () => null }));
+vi.mock('@/lib/api/databricks-sql-access', async (orig) => ({ ...(await orig<object>()), recordDatabricksSql: async () => undefined }));
 vi.mock('@/lib/azure/databricks-client', () => ({
   executeStatement: vi.fn(),
   getWarehouse: vi.fn(),
@@ -163,7 +171,7 @@ describe('POST /databricks-sql-warehouse/[id]/clone', () => {
     expect(j.numCopiedFiles).toBe(0);
     expect(j.sourceNumFiles).toBe(7);
     const sql = (executeStatement as any).mock.calls[0][1] as string;
-    expect(sql).toBe('CREATE TABLE IF NOT EXISTS main.d.o SHALLOW CLONE main.s.o');
+    expect(sql).toBe('CREATE TABLE `main`.`d`.`o` SHALLOW CLONE `main`.`s`.`o`');
   });
 
   it('DEEP clone with replace emits CREATE OR REPLACE … DEEP CLONE and reports copied files', async () => {
@@ -177,7 +185,7 @@ describe('POST /databricks-sql-warehouse/[id]/clone', () => {
     expect(j.cloneType).toBe('DEEP');
     expect(j.numCopiedFiles).toBe(7);
     const sql = (executeStatement as any).mock.calls[0][1] as string;
-    expect(sql).toBe('CREATE OR REPLACE TABLE main.d.o DEEP CLONE main.s.o');
+    expect(sql).toBe('CREATE OR REPLACE TABLE `main`.`d`.`o` DEEP CLONE `main`.`s`.`o`');
   });
 });
 

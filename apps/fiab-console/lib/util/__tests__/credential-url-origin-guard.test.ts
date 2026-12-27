@@ -305,7 +305,6 @@ const HEADER_CHANNEL_RESIDUAL = [
   'apps/fiab-console/lib/azure/aas-client.ts',
   'apps/fiab-console/lib/azure/aas-incremental-refresh.ts',
   'apps/fiab-console/lib/azure/aas-server-client.ts',
-  'apps/fiab-console/lib/azure/adf-client.ts',
   'apps/fiab-console/lib/azure/app-service-slots-client.ts',
   'apps/fiab-console/lib/azure/azure-sql-client.ts',
   'apps/fiab-console/lib/azure/devcenter-client.ts',

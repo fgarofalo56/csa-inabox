@@ -74,6 +74,14 @@ export interface DevPipelineAdapter {
   getLinkedService?(name: string): Promise<DevPipelineExistingRef | null>;
   /** READ a dataset by name. Same null-vs-throw contract as above. */
   getDataset?(name: string): Promise<DevPipelineExistingRef | null>;
+  /**
+   * Where the service records what the installer made for every pipeline:
+   * whether an object with the installer's mark may be replaced, and the record itself.
+   */
+  shared?: {
+    mayReplace(kind: 'linkedservice' | 'dataset', name: string): Promise<boolean>;
+    record(kind: 'linkedservice' | 'dataset', name: string): Promise<void>;
+  };
 }
 
 /**
@@ -265,7 +273,7 @@ function adlsStubUrl(): string {
 /** Does an existing ADF/Synapse artifact carry Loom's auto-provision marker?
  *  Reads `properties.annotations` (both services' wire shape) and tolerates a
  *  flattened `annotations` for adapters that hand us the properties bag alone. */
-function isLoomAutoprovisioned(existing: DevPipelineExistingRef | null): boolean {
+export function isLoomAutoprovisioned(existing: DevPipelineExistingRef | null): boolean {
   const ann = existing?.properties?.annotations ?? existing?.annotations;
   return Array.isArray(ann) && ann.some((a) => a === LOOM_AUTOPROVISIONED);
 }
@@ -304,6 +312,7 @@ async function ensureReference(
   name: string,
   properties: Record<string, unknown>,
   steps: string[],
+  shared?: DevPipelineAdapter['shared'],
 ): Promise<{ verdict: RefEnsureVerdict; authGate?: { status: number; message: string } }> {
   let existing: DevPipelineExistingRef | null;
   try {
@@ -323,7 +332,8 @@ async function ensureReference(
         : { verdict: 'blocked' };
     }
   }
-  if (existing && !isLoomAutoprovisioned(existing)) {
+  const recordKind = kind === 'dataset' ? 'dataset' : 'linkedservice';
+  if (existing && !(isLoomAutoprovisioned(existing) && (!shared || (await shared.mayReplace(recordKind, name))))) {
     steps.push(
       `${label}: ${kind} '${name}' already exists and was not created by Loom — using it as-is (not overwritten).`,
     );
@@ -331,6 +341,7 @@ async function ensureReference(
   }
   try {
     await write(name, properties);
+    await shared?.record(recordKind, name);
     return { verdict: existing ? 'refreshed' : 'created' };
   } catch (e: any) {
     const msg = e?.message || String(e);
@@ -408,9 +419,9 @@ async function ensurePipelineReferences(
   const refs = collectPipelineRefs(content);
   const adopted: string[] = [];
   const ensureLs = (name: string, properties: Record<string, unknown>) =>
-    ensureReference(adapter.getLinkedService!, adapter.upsertLinkedService!, adapter.label, 'linked service', name, properties, steps);
+    ensureReference(adapter.getLinkedService!, adapter.upsertLinkedService!, adapter.label, 'linked service', name, properties, steps, adapter.shared);
   const ensureDs = (name: string, properties: Record<string, unknown>) =>
-    ensureReference(adapter.getDataset!, adapter.upsertDataset!, adapter.label, 'dataset', name, properties, steps);
+    ensureReference(adapter.getDataset!, adapter.upsertDataset!, adapter.label, 'dataset', name, properties, steps, adapter.shared);
 
   // ── Databricks linked services need an AzureDatabricks-typed LS (NOT the
   //    AzureBlobFS stub used for ADLS refs). Auto-stub from the opt-in

@@ -46,6 +46,7 @@ import {
   serializeDataFlow, type MappingDataFlowGraph, type DataflowQuickAction,
 } from './mapping-dataflow-designer';
 import type { DfsColumn, SchemaDriftEntry, ColumnStat } from '@/lib/azure/dataflow-debug';
+import { refusalText } from '@/lib/util/admin-refusal';
 
 /** DFS types offered by the Typecast quick-action submenu. */
 const CAST_TYPES = ['string', 'integer', 'long', 'double', 'boolean', 'date', 'timestamp'] as const;
@@ -264,12 +265,12 @@ export function DataflowDebugPanel({
       );
       const j = await r.json().catch(() => ({}));
       if (r.status === 503) {
-        setSessionGate(String(j?.gate?.remediation || j?.error || 'A data-flow debug session is not available in this deployment.'));
+        setSessionGate(String(j?.gate?.remediation || refusalText(j, 'A data-flow debug session is not available in this deployment.')));
         setDebugOn(false);
         return false;
       }
       if (!r.ok || j?.ok === false || !j?.sessionId) {
-        setSessionError(String(j?.error || `HTTP ${r.status}`));
+        setSessionError(refusalText(j, r.status));
         setDebugOn(false);
         return false;
       }
@@ -336,8 +337,8 @@ export function DataflowDebugPanel({
       );
       const j = await r.json().catch(() => ({}));
       if (r.status === 409 && j?.code === 'session_gone') { handleSessionGone(setPreviewError); setPreview(null); return; }
-      if (r.status === 503) { setPreviewError(String(j?.gate?.remediation || j?.error || 'Debug session not available.')); setPreview(null); return; }
-      if (!r.ok || j?.ok === false) { setPreviewError(String(j?.error || `HTTP ${r.status}`)); setPreview(null); return; }
+      if (r.status === 503) { setPreviewError(String(j?.gate?.remediation || refusalText(j, 'Debug session not available.'))); setPreview(null); return; }
+      if (!r.ok || j?.ok === false) { setPreviewError(refusalText(j, r.status)); setPreview(null); return; }
       setPreview({
         columns: Array.isArray(j.columns) ? j.columns.map(String) : [],
         rows: Array.isArray(j.rows) ? j.rows : [],
@@ -370,8 +371,8 @@ export function DataflowDebugPanel({
       );
       const j = await r.json().catch(() => ({}));
       if (r.status === 409 && j?.code === 'session_gone') { handleSessionGone(setSchemaError); setSchema(null); return; }
-      if (r.status === 503) { setSchemaError(String(j?.gate?.remediation || j?.error || 'Debug session not available.')); setSchema(null); return; }
-      if (!r.ok || j?.ok === false) { setSchemaError(String(j?.error || `HTTP ${r.status}`)); setSchema(null); return; }
+      if (r.status === 503) { setSchemaError(String(j?.gate?.remediation || refusalText(j, 'Debug session not available.'))); setSchema(null); return; }
+      if (!r.ok || j?.ok === false) { setSchemaError(refusalText(j, r.status)); setSchema(null); return; }
       setSchema({
         in: Array.isArray(j.in) ? j.in : [],
         out: Array.isArray(j.out) ? j.out : [],
@@ -401,8 +402,8 @@ export function DataflowDebugPanel({
       );
       const j = await r.json().catch(() => ({}));
       if (r.status === 409 && j?.code === 'session_gone') { handleSessionGone(setStatsError); setStats(null); return; }
-      if (r.status === 503) { setStatsError(String(j?.gate?.remediation || j?.error || 'Debug session not available.')); setStats(null); return; }
-      if (!r.ok || j?.ok === false) { setStatsError(String(j?.error || `HTTP ${r.status}`)); setStats(null); return; }
+      if (r.status === 503) { setStatsError(String(j?.gate?.remediation || refusalText(j, 'Debug session not available.'))); setStats(null); return; }
+      if (!r.ok || j?.ok === false) { setStatsError(refusalText(j, r.status)); setStats(null); return; }
       setStats({
         sampleSize: typeof j.sampleSize === 'number' ? j.sampleSize : 0,
         rowCount: typeof j.rowCount === 'number' ? j.rowCount : 0,

@@ -452,7 +452,7 @@ describe('#3744 — a bound Databricks workspace is a native RLS endpoint (the w
     expect(j).toMatchObject({ ok: false, kind: 'permission', entitlement: 'allow-cluster-create', persisted: true });
   });
 
-  it('deploys to, and tests on, only tables an item of the caller created; the roles are saved either way', async () => {
+  it('deploys to, and tests on, only tables an item of the caller created, and saves nothing otherwise', async () => {
     const { executeStatement } = await import('@/lib/azure/databricks-client');
     const roles = [{
       name: 'West', modelPermission: 'read', members: [{ memberName: 'ops@contoso.com' }],
@@ -463,8 +463,9 @@ describe('#3744 — a bound Databricks workspace is a native RLS endpoint (the w
     try {
       // Breaking input: one table of several that is not the caller's.
       const put = await PUT(putReq(LOOM_ID, { roles: (seedItem(), roles) }), params(LOOM_ID));
-      expect({ status: put.status, body: await put.json() }).toMatchObject({ status: 403, body: { ok: false, code: 'admin_only', persisted: true } });
+      expect({ status: put.status, body: await put.json() }).toMatchObject({ status: 403, body: { ok: false, code: 'admin_only' } });
       expect(asked.every((a) => a.startsWith('write '))).toBe(true);
+      expect(updateOwnedItemMock).not.toHaveBeenCalled(); // breaking input: a save before the refusal
       seedItem([{ name: 'West', members: [], tablePermissions: [{ table: 'Pay', filterExpression: '[Region] = "West"' }] }]);
       const test = () => POST(testReq(LOOM_ID, { roleName: 'West', effectiveUserName: 'ops@contoso.com' }), params(LOOM_ID));
       expect((await test()).status).toBe(403);

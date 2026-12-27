@@ -7,7 +7,9 @@ vi.mock('../../azure/copilot-orchestrator', () => ({
   resolveAoaiTarget: vi.fn(async () => ({ endpoint: 'https://aoai.example', deployment: 'gpt-4o', apiVersion: '2024-10-21' })),
   NoAoaiDeploymentError: class NoAoaiDeploymentError extends Error {},
 }));
-vi.mock('../../azure/cloud-endpoints', () => ({ cogScope: () => 'https://cognitiveservices.azure.com/.default' }));
+// Everything on the pool is open here; lib/api/__tests__/shared-object-use-rules.test.ts covers the filter.
+vi.mock('@/lib/api/shared-pool-access', () => ({ openPoolTables: async () => ({ all: true, has: () => true }) }));
+vi.mock('../../azure/cloud-endpoints', async (orig) => ({ ...(await orig<object>()), cogScope: () => 'https://cognitiveservices.azure.com/.default' }));
 vi.mock('../../azure/synapse-sql-client', () => ({
   executeQuery: vi.fn(),
   dedicatedTarget: vi.fn(() => ({ server: 'd', database: 'dw' })),

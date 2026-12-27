@@ -151,7 +151,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     const out = await resolved.executor.preview(limit);
     return NextResponse.json({ ok: true, columns: out.columns, rows: out.rows, truncated: out.truncated });
   } catch (e: any) {
-    const refused = sqlPolicyResponse(e); if (refused) return refused;
+    const refused = sqlPolicyResponse(e) ?? ownStoreResponse(e); if (refused) return refused;
     return NextResponse.json({ ok: false, error: e?.message || String(e), status: 502 }, { status: 502 });
   }
 });

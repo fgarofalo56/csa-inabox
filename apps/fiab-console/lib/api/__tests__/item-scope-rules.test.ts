@@ -24,7 +24,7 @@ const h = vi.hoisted(() => {
   });
   for (const k of ['LOOM_TENANT_ADMIN_GROUP_ID', 'LOOM_ARM_ENDPOINT', 'AZURE_CLOUD', 'AZURE_ARM_HOST', 'LOOM_NOTEBOOK_BACKEND', 'LOOM_MODEL_SERVING_BACKEND', 'LOOM_ASA_SUB']) delete process.env[k];
   return {
-    oid: 'user', dlz: false, tokens: 0,
+    oid: 'user', dlz: false, tokens: 0, storeDown: false, lostAnswer: false,
     items: {} as Record<string, { canWrite?: boolean; state: Record<string, any> }>,
     reply: undefined as undefined | ((method: string, path: string, body: any) => object | undefined),
   };
@@ -63,11 +63,11 @@ vi.mock('@/lib/azure/feature-store-client', async (orig) => ({
 }));
 vi.mock('@/lib/azure/rate-limiter', () => ({ enforceRateLimit: async () => null }));
 /** Like Cosmos: one document for each id, and a write under an old etag fails. It does not expire documents. */
-const claims = vi.hoisted(() => new Map<string, { etag: string; ts: number }>());
+const claims = vi.hoisted(() => new Map<string, { etag: string; ts: number; owner?: string }>());
 let etags = 0;
-const writeClaim = (id: string) => {
+const writeClaim = (id: string, owner?: string) => {
   const etag = `e${etags += 1}`;
-  claims.set(id, { etag, ts: Math.floor(Date.now() / 1000) });
+  claims.set(id, { etag, ts: Math.floor(Date.now() / 1000), owner });
   return etag;
 };
 const sameEtag = (id: string, o?: { accessCondition?: { condition: string } }) => {
@@ -77,23 +77,25 @@ vi.mock('@/lib/azure/cosmos-client', async (orig) => ({
   ...(await orig<object>()),
   rateLimitsContainer: async () => ({
     items: {
-      create: async (d: { id: string }) => {
+      create: async (d: { id: string; owner?: string }) => {
         if (claims.has(d.id)) throw Object.assign(new Error('conflict'), { code: 409 });
-        return { resource: { ...d, _etag: writeClaim(d.id) } };
+        // The document is there, and the client sends the create again.
+        if (h.lostAnswer) { h.lostAnswer = false; writeClaim(d.id, d.owner); throw Object.assign(new Error('conflict'), { code: 409 }); }
+        return { resource: { ...d, _etag: writeClaim(d.id, d.owner) } };
       },
     },
     item: (id: string) => ({
       read: async () => {
         const c = claims.get(id);
-        return { resource: c && { id, key: id, _etag: c.etag, _ts: c.ts } };
+        return { resource: c && { id, key: id, owner: c.owner, _etag: c.etag, _ts: c.ts } };
       },
-      replace: async (d: object, o?: any) => { sameEtag(id, o); return { resource: { ...d, _etag: writeClaim(id) } }; },
+      replace: async (d: { owner?: string }, o?: any) => { if (h.storeDown) throw Object.assign(new Error('down'), { code: 503 }); sameEtag(id, o); sent.push('GET claim'); return { resource: { ...d, _etag: writeClaim(id, d.owner) } }; },
       delete: async (o?: any) => { sameEtag(id, o); claims.delete(id); },
     }),
   }),
   workspacesContainer: async () => ({
     items: { query: () => ({ fetchAll: async () => ({ resources: [] }) }) },
-    item: () => ({ read: async () => ({ resource: h.oid === 'user' ? { id: 'ws', tenantId: 'user' } : undefined }) }),
+    item: () => ({ read: async () => ({ resource: ['user', 'admin'].includes(h.oid) ? { id: 'ws', tenantId: h.oid } : undefined }) }),
   }),
   itemsContainer: async () => ({
     items: {
@@ -106,7 +108,7 @@ vi.mock('@/lib/azure/cosmos-client', async (orig) => ({
           if (/AS dabConfig/.test(q.query)) return { resources: all.filter((i) => i.itemType === arg('@t')).map((i) => ({ id: i.id, dabConfig: i.state.dabConfig })) };
           if (/itemType = 'lakehouse'/.test(q.query)) return { resources: all.filter((i) => i.itemType === 'lakehouse').map((i) => ({ ...i, ...i.state })) };
           if (arg('@types')) return { resources: all.filter((i) => arg('@types').includes(i.itemType)) };
-          return { resources: all.filter((i) => i.id === arg('@id') && (!arg('@t') || arg('@t') === i.itemType)) };
+          return { resources: all.filter((i) => (!arg('@id') || i.id === arg('@id')) && (!arg('@t') || arg('@t') === i.itemType)) };
         },
       }),
     },
@@ -134,6 +136,8 @@ const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
   return Response.json({ value: [], name: 'n', id: 'i1', state: 'idle', properties: { gatewayUrl: 'https://gw.example', properties: {} } });
 });
 const changes = () => sent.filter((s) => !s.startsWith('GET'));
+/** True when the request asked for its claim again right before its first change. */
+const askedBeforeChange = () => sent[sent.findIndex((s) => !s.startsWith('GET')) - 1] === 'GET claim';
 
 beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock);
@@ -262,7 +266,11 @@ describe('alert rules', () => {
   const item = (verb: string, alertId?: string, body?: object): Call => ({
     mod: () => import('@/app/api/items/[type]/[id]/alerts/route'), verb, params: { type: 'warehouse', id: 'wh' }, query: alertId ? `alertId=${encodeURIComponent(alertId)}` : '', body,
   });
+  /** The rules there are, each with this query. */
+  const existing = (query = rule.query) => ({ value: ['late', 'mine'].map((name) => ({ name, id: `/x/${name}`, properties: { enabled: true, criteria: { allOf: [{ query, operator: 'GreaterThan', threshold: 1 }] } } })) });
+  const listOf = (path: string, query?: string) => (/\/scheduledQueryRules$/i.test(path) ? existing(query) : undefined);
   beforeEach(() => {
+    h.reply = (_m, p) => listOf(p);
     h.items['warehouse/wh'] = { state: { sharedObjectsCreated: ['alert:mine', 'dbx-alert:a-1'] } };
     // The name in editable state is not a record.
     h.items['warehouse/wh2'] = { state: { alertId: 'late', alerts: ['late'] } };
@@ -275,6 +283,25 @@ describe('alert rules', () => {
     await works(page('mine')[i][1]);
     as('other', true);
     await works(page('late')[i][1]);
+  });
+  it('new query text needs the Scale role, on the Monitor page and on the item', async () => {
+    vi.stubEnv('AZURE_CLOUD', 'AzureUSGovernment');
+    h.reply = (_m, p) => listOf(p, 'T | where secret');
+    const text = { name: 'mine', sql: rule.query, op: 'GREATER_THAN', threshold: 1 };
+    const saves = [page('mine')[1][1], item('PATCH', 'mine', text), item('POST', undefined, { ...text, name: 'fresh' })];
+    for (const c of saves) {
+      as('user');
+      const r = await run(c);
+      expect({ status: r.status, changes: changes() }).toEqual({ status: 403, changes: [] });
+      expect((await r.json()).reason).toContain('Scale role');
+      as('user', true);
+      h.reply = (m, p) => (m === 'GET' && /scheduledQueryRules\/fresh$/i.test(p) ? Response.json({}, { status: 404 }) : listOf(p, 'T | where secret'));
+      expect((await works(c)).status).toBe(200);
+      expect(changes()).toHaveLength(1);
+    }
+    // An editor of the item keeps the query and changes the rest.
+    as('user');
+    expect((await works(item('PATCH', 'mine', { ...text, sql: ' T | where secret ', threshold: 5 }))).status).toBe(200);
   });
   it('the list stays open, and deleting a rule drops its record', async () => {
     as('other');
@@ -298,6 +325,7 @@ describe('alert rules', () => {
     expect((await (await works(item('PATCH', 'a-2', change))).json()).ownerRecorded).toBeUndefined();
     as('user');
     await works(item('DELETE', 'a-2'));
+    expect(askedBeforeChange()).toBe(true);
     expect(h.items['warehouse/wh'].state.sharedObjectsCreated).toEqual(['alert:mine', 'dbx-alert:a-1']);
     // Creating one records it.
     const warehouse = { id: 'w', name: 'wh', tags: { custom_tags: [{ key: 'loom_item_id', value: 'sw' }] } };
@@ -318,13 +346,15 @@ describe('alert rules', () => {
     const rules = new Set(['late', 'mine']);
     h.reply = (m, p) => {
       const name = decodeURIComponent(/\/scheduledQueryRules\/([^/]+)$/i.exec(p)?.[1] ?? '');
-      return m === 'GET' && name && !rules.has(name) ? Response.json({}, { status: 404 }) : undefined;
+      return m === 'GET' && name && !rules.has(name) ? Response.json({}, { status: 404 }) : listOf(p);
     };
     const save = (name: string) => ({ name, sql: 'T | count', op: 'GREATER_THAN', threshold: 1 });
     // Breaking input: create without looking the name up, which would replace the rule.
     const taken = await run(item('POST', undefined, save('late')));
     expect({ status: taken.status, changes: changes() }).toEqual({ status: 409, changes: [] });
+    as('user', true);
     await works(item('POST', undefined, save('fresh')));
+    as('user');
     expect(h.items['warehouse/wh'].state.sharedObjectsCreated).toContain('alert:fresh');
     await denied(item('PATCH', 'late', save('late')));
     await denied(item('DELETE', 'late'));
@@ -337,6 +367,7 @@ describe('alert rules', () => {
 });
 
 describe('model serving endpoints', () => {
+  const REF = `aml-endpoint:${process.env.LOOM_SUBSCRIPTION_ID}/rg-dlz/aml1/`;
   const ROOT = () => import('@/app/api/items/model-serving-endpoint/[id]/route');
   const uses = (endpoint: string, id = 'ms'): [string, Call][] => [
     ['traffic', { mod: () => import('@/app/api/items/model-serving-endpoint/[id]/traffic/route'), verb: 'POST', params: { id }, body: { endpoint, traffic: { a: 100 } } }],
@@ -351,7 +382,7 @@ describe('model serving endpoints', () => {
     h.items['model-serving-endpoint/ms'] = { state: { sharedObjectsCreated: ['aml-endpoint:aml1/ep-mine'] } };
     // The bound name is editable state: that is not ownership.
     h.items['model-serving-endpoint/claims'] = { state: { endpointName: 'ep-theirs' } };
-    h.items['feature-table/ft'] = { state: { featureTable: { fullName: 'c.s.t', primaryKeys: ['id'], timestampKey: 'ts', features: [] } } };
+    h.items['feature-table/ft'] = { state: { sharedObjectsCreated: ['dbx-table:c.s.t'], featureTable: { fullName: 'c.s.t', primaryKeys: ['id'], timestampKey: 'ts', features: [] } } };
     h.items['ml-model/mm'] = { state: { modelName: 'm', workspaceName: 'aml1' } };
   });
   it.each(uses('x').map(([n], i) => [n, i] as const))('%s needs the item that created the endpoint, or the Scale role', async (_n, i) => {
@@ -373,13 +404,31 @@ describe('model serving endpoints', () => {
       if (uses('x')[i][1].verb === 'DELETE') expect(h.items['model-serving-endpoint/ms'].state.sharedObjectsCreated).toEqual([]);
     }
   });
+  it('a record names the resource group; one without it counts while the workspace name is unique', async () => {
+    const use = uses('ep-one')[0][1];
+    const set = (...refs: string[]) => { h.items['model-serving-endpoint/ms'].state = { sharedObjectsCreated: refs }; };
+    const may = async () => { const r = await run(use); return r.status === 200 && changes().some((c) => /\/onlineEndpoints\/ep-one$/.test(c)); };
+    set(`${REF}ep-one`);
+    expect(await may()).toBe(true);
+    // Breaking input: leave the resource group out of the key.
+    set(`aml-endpoint:${process.env.LOOM_SUBSCRIPTION_ID}/rg-far/aml1/ep-one`);
+    expect((await run(use)).status).toBe(403);
+    set('aml-endpoint:aml1/ep-one');
+    expect(await may()).toBe(true);
+    // A record with the resource group outranks one without it.
+    h.items['model-serving-endpoint/other'] = { canWrite: false, state: { sharedObjectsCreated: [`${REF}ep-one`] } };
+    expect((await run(use)).status).toBe(403);
+    delete h.items['model-serving-endpoint/other'];
+    vi.stubEnv('LOOM_AML_RG', 'rg-second');
+    expect((await run(use)).status).toBe(403);
+  });
   it('creating an endpoint records it; a name in use is a 409', async () => {
     const create = (name: string): Call => ({ mod: ROOT, verb: 'POST', params: { id: 'ms' }, body: { name, modelName: 'm', modelVersion: '1' } });
     const taken = await run(create('ep-theirs'));
     expect({ status: taken.status, changes: changes() }).toEqual({ status: 409, changes: [] });
     h.reply = (m, p) => (m === 'GET' && /\/onlineEndpoints\/ep-new$/.test(p) && !changes().length ? Response.json({}, { status: 404 }) : undefined);
     await works(create('ep-new'));
-    expect(h.items['model-serving-endpoint/ms'].state.sharedObjectsCreated).toContain('aml-endpoint:aml1/ep-new');
+    expect(h.items['model-serving-endpoint/ms'].state.sharedObjectsCreated).toContain(`${REF}ep-new`);
     expect(h.items['model-serving-endpoint/ms'].state.endpointName).toBe('ep-new');
   });
   it('two items that create one name at the same moment end with one owner', async () => {
@@ -397,12 +446,12 @@ describe('model serving endpoints', () => {
     // Breaking input: both look the name up before either has created it.
     const both = await Promise.all([create('ms'), create('ms2')]);
     expect(both.map((r) => r.status).sort()).toEqual([200, 409]);
-    const owners = ['ms', 'ms2'].filter((id) => h.items[`model-serving-endpoint/${id}`].state.sharedObjectsCreated?.includes('aml-endpoint:aml1/ep-race'));
+    const owners = ['ms', 'ms2'].filter((id) => h.items[`model-serving-endpoint/${id}`].state.sharedObjectsCreated?.includes(`${REF}ep-race`));
     expect(owners).toEqual([both[0].status === 200 ? 'ms' : 'ms2']);
     expect(claims.size).toBe(0);
   });
   it('a create that fails leaves the record of another item, and records only what nobody owns', async () => {
-    const ref = 'aml-endpoint:aml1/ep-late';
+    const ref = `${REF}ep-late`;
     const rec = (id: string) => h.items[`model-serving-endpoint/${id}`].state.sharedObjectsCreated ?? [];
     const create: Call = { mod: ROOT, verb: 'POST', params: { id: 'ms' }, body: { name: 'ep-late', modelName: 'm', modelVersion: '1' } };
     const attempt = async (status: number, owner: boolean, message = 'no') => {
@@ -427,6 +476,23 @@ describe('model serving endpoints', () => {
     expect(await attempt(400, false, 'Endpoint already exists.')).toEqual([[], []]);
     expect(await attempt(500, false)).toEqual([[ref], []]);
   });
+  it('a claim is renewed while its work goes on', async () => {
+    const { withObjectClaim } = await import('@/lib/azure/object-claims');
+    vi.useFakeTimers();
+    try {
+      let finish = () => {};
+      const long = withObjectClaim('alert:long', () => new Promise<string>((r) => { finish = () => r('done'); }));
+      // Breaking input: a claim without renewals, or renewed too late.
+      for (let i = 0; i < 60; i += 1) {
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(await withObjectClaim('alert:long', async () => 'second')).toEqual({ busy: true });
+      }
+      finish();
+      expect(await long).toEqual({ busy: false, value: 'done' });
+      // Breaking input: drop the claim under its first etag, or go on renewing.
+      expect([claims.size, vi.getTimerCount()]).toEqual([0, 0]);
+    } finally { vi.useRealTimers(); }
+  });
   it('a claim that a stopped request left behind is taken over by one other request', async () => {
     const { withObjectClaim } = await import('@/lib/azure/object-claims');
     const age = (seconds: number) => { for (const c of claims.values()) c.ts = Math.floor(Date.now() / 1000) - seconds; };
@@ -437,9 +503,9 @@ describe('model serving endpoints', () => {
     writeClaim((await import('node:crypto')).createHash('sha256').update('alert:left').digest('hex').replace(/^/, 'object-claim:'));
     // Breaking inputs: take over a claim that is still held; never take one over.
     expect(await take()).toEqual({ busy: true });
-    age(500);
+    age(50);
     expect(await take()).toEqual({ busy: true });
-    age(700);
+    age(70);
     expect((await Promise.all([take(), take()])).map((r) => r.busy).sort()).toEqual([false, true]);
     expect({ most, left: claims.size }).toEqual({ most: 1, left: 0 });
     expect(await take()).toEqual({ busy: false, value: 'done' });
@@ -456,17 +522,69 @@ describe('model serving endpoints', () => {
     await second;
     expect(claims.size).toBe(0);
   });
+  it('work that lost its claim writes nothing', async () => {
+    const { withObjectClaim } = await import('@/lib/azure/object-claims');
+    const wrote: string[] = [];
+    let finish = () => {};
+    let other: Promise<unknown> | undefined;
+    const lost = await withObjectClaim('alert:lost', async (held) => {
+      await held();
+      wrote.push('first');
+      for (const c of claims.values()) c.ts -= 70;
+      other = withObjectClaim('alert:lost', () => new Promise<void>((r) => { finish = r; }));
+      await new Promise((r) => { setTimeout(r, 5); });
+      await held();
+      wrote.push('second');
+    });
+    // Breaking inputs: write without asking; take over the etag of whoever has the claim; drop the other claim.
+    expect({ lost, wrote, claims: claims.size }).toEqual({ lost: { busy: true }, wrote: ['first'], claims: 1 });
+    finish();
+    await other;
+    expect(claims.size).toBe(0);
+    // An error of the work is not that of a lost claim.
+    await expect(withObjectClaim('alert:lost', async () => { throw new Error('the work'); })).rejects.toThrow('the work');
+  });
+  it('a claim stays with its request when the store kept a write whose answer was lost', async () => {
+    const { withObjectClaim } = await import('@/lib/azure/object-claims');
+    h.lostAnswer = true;
+    expect(await withObjectClaim('alert:answer', async (held) => {
+      for (const [id, c] of claims) writeClaim(id, c.owner);
+      await held();
+      return 'done';
+    })).toEqual({ busy: false, value: 'done' });
+    // Breaking input: keep the old etag, which leaves the claim behind.
+    expect([h.lostAnswer, claims.size]).toEqual([false, 0]);
+  });
+  it('when the store does not answer, work goes on only while its claim cannot be too old', async () => {
+    const { withObjectClaim } = await import('@/lib/azure/object-claims');
+    vi.useFakeTimers();
+    try {
+      const after = async (ms: number) => {
+        const r = await withObjectClaim('alert:down', async (held) => {
+          h.storeDown = true;
+          vi.setSystemTime(Date.now() + ms);
+          await held();
+          return 'wrote';
+        });
+        h.storeDown = false;
+        claims.clear();
+        return r;
+      };
+      expect(await after(40_000)).toEqual({ busy: false, value: 'wrote' });
+      expect(await after(50_000)).toEqual({ busy: true });
+    } finally { vi.useRealTimers(); h.storeDown = false; }
+  });
   it('binding waits for a request that holds the endpoint', async () => {
     const { withObjectClaim } = await import('@/lib/azure/object-claims');
     as('user', true);
     const bind: Call = { mod: ROOT, verb: 'PATCH', params: { id: 'ms' }, body: { endpointName: 'ep-held' } };
-    await withObjectClaim('aml-endpoint:aml1/ep-held', async () => {
+    await withObjectClaim(`${REF}ep-held`, async () => {
       const r = await run(bind);
       expect({ status: r.status, error: (await r.json()).error }).toEqual({ status: 409, error: expect.stringContaining('up to 10 minutes') });
     });
     expect(h.items['model-serving-endpoint/ms'].state.endpointName).toBeUndefined();
     expect((await run(bind)).status).toBe(200);
-    expect(h.items['model-serving-endpoint/ms'].state.sharedObjectsCreated).toContain('aml-endpoint:aml1/ep-held');
+    expect(h.items['model-serving-endpoint/ms'].state.sharedObjectsCreated).toContain(`${REF}ep-held`);
   });
   it('binding an older endpoint takes the Scale role, and then the item\'s editors can use it', async () => {
     const bind: Call = { mod: ROOT, verb: 'PATCH', params: { id: 'ms' }, body: { endpointName: 'ep-old' } };
@@ -539,7 +657,7 @@ describe('notebook cells and sessions', () => {
 });
 
 describe('the Data API preview', () => {
-  const entity = (name: string, roles: string[], path?: string) => ({ name, rest: { enabled: true, path }, permissions: roles.map((role) => ({ role, actions: [{ action: 'read' }] })) });
+  const entity = (name: string, roles: string[], path?: string) => ({ name, source: { object: name, type: 'table' }, rest: { enabled: true, path }, graphql: { enabled: true }, permissions: roles.map((role) => ({ role, actions: [{ action: 'read' }] })) });
   const rest = (body: object, id = 'd1'): Call => ({ mod: () => import('@/app/api/dab/[id]/preview/rest/route'), verb: 'POST', params: { id }, body: { restBasePath: '/api', entityPath: '/book', ...body } });
   const gql = (body: object = {}): Call => ({ mod: () => import('@/app/api/dab/[id]/preview/graphql/route'), verb: 'POST', params: { id: 'd1' }, body: { query: '{ books { id } }', ...body } });
   const CALLS: [string, (id: string) => Call][] = [
@@ -548,10 +666,19 @@ describe('the Data API preview', () => {
     ['schema', (id) => ({ mod: () => import('@/app/api/dab/[id]/preview/schema/route'), verb: 'GET', params: { id } })],
     ['probe', (id) => ({ mod: () => import('@/app/api/dab/[id]/preview/probe/route'), verb: 'GET', params: { id } })],
   ];
+  /** Records what is on the runtime, as applying does. */
+  const apply = async () => {
+    const { mergeDabConfigs } = await import('@/app/api/dab/_lib/dab-merge');
+    const { appliedEntities } = await import('@/app/api/dab/_lib/dab-preview-access');
+    const ids = ['d1', 'd2'];
+    const merged = mergeDabConfigs(ids.map((id) => ({ itemId: id, displayName: id, config: h.items[`data-api-builder/${id}`].state.dabConfig })));
+    for (const id of ids) h.items[`data-api-builder/${id}`].state.dabApplied = appliedEntities(merged, id);
+  };
   const roleSent = () => (fetchMock.mock.calls.at(-1)?.[1]?.headers as Record<string, string>)['X-MS-API-ROLE'];
   beforeEach(() => {
     h.items['data-api-builder/d1'] = { state: { dabConfig: { entities: [entity('Book', ['anonymous', 'editor']), entity('Shared', ['editor'])] } } };
     h.items['data-api-builder/d2'] = { state: { dabConfig: { entities: [entity('Payroll', ['hr'], '/payroll'), entity('shared', ['hr'], '/other')] } } };
+    return apply();
   });
   it.each(CALLS)('%s needs access to the item', async (name, call) => {
     as('other');
@@ -564,6 +691,14 @@ describe('the Data API preview', () => {
       if (oid === 'viewer' && name === 'GraphQL') await denied(call('d1'));
       else await works(call('d1'));
     }
+  });
+  it('an editor is told when nothing of the item was applied yet', async () => {
+    const needsApply = async () => (await (await run(CALLS[3][1]('d1'))).json()).needsApply;
+    expect(await needsApply()).toBe(false);
+    delete h.items['data-api-builder/d1'].state.dabApplied;
+    expect(await needsApply()).toBe(true);
+    as('viewer');
+    expect(await needsApply()).toBe(false);
   });
   it('a REST read runs as anonymous unless the item grants the role', async () => {
     // Breaking input: send the role of the request.
@@ -578,26 +713,68 @@ describe('the Data API preview', () => {
     await works(rest({ role: 'hr' }));
     expect(roleSent()).toBe('hr');
   });
+  it('a role follows what was applied, not the definition of the item', async () => {
+    const { state } = h.items['data-api-builder/d1'];
+    // Breaking input: read the roles of the saved definition.
+    state.dabConfig.entities[0] = entity('Book', ['hr']);
+    await denied(rest({ role: 'hr' }));
+    await works(rest({ role: 'editor' }));
+    delete state.dabApplied;
+    await denied(rest({ role: 'editor' }));
+    await works(rest({}));
+    as('admin');
+    await works(rest({ role: 'editor' }));
+    const { assertNoServerDerivedScopeChange } = await import('@/app/api/items/_lib/server-derived-scope');
+    expect(() => assertNoServerDerivedScopeChange({ dabApplied: [{ name: 'Book', path: '/book', roles: ['hr'] }] }, {})).toThrow(/dabApplied/);
+  });
+  it('applying writes the record, after the change', async () => {
+    vi.stubEnv('LOOM_DAB_APP_NAME', 'dab');
+    const { state } = h.items['data-api-builder/d1'];
+    state.dabConfig.entities[0] = entity('Book', ['hr']);
+    const APPLY: Call = { mod: () => import('@/app/api/dab/[id]/apply-to-runtime/route'), verb: 'POST', params: { id: 'd1' } };
+    as('admin');
+    const applied = () => (h.items['data-api-builder/d1'].state.dabApplied as { name: string; roles: string[] }[]).map((e) => `${e.name}:${e.roles}`);
+    let status = 400;
+    h.reply = (m, path) => {
+      if (!path.endsWith('/containerApps/dab')) return undefined;
+      if (m === 'GET') return { properties: { template: { containers: [{ name: 'dab', env: [] }] }, configuration: {} } };
+      // Breaking input: keep the old record while the change is under way.
+      expect(applied()).toEqual([]);
+      return Response.json({ properties: {} }, { status });
+    };
+    const failed = await run(APPLY);
+    expect({ status: failed.status, code: (await failed.json()).code }).toEqual({ status: 400, code: 'aca_arm_error' });
+    expect(applied()).toEqual([]);
+    status = 200;
+    const r = await run(APPLY);
+    expect({ status: r.status, b: r.status === 200 ? '' : await r.json() }).toEqual({ status: 200, b: '' });
+    expect(applied()).toContain('Book:hr');
+  });
   it('a role reaches only an entity that this item alone defines', async () => {
     const own = h.items['data-api-builder/d1'].state.dabConfig.entities;
     // Another item has an entity of the same name.
     await denied(rest({ role: 'editor', entityPath: '/shared' }));
     // The item's own definition names a path of another item, or one above it.
     own.push(entity('Mine', ['hr'], '/payroll'));
+    await apply();
     await denied(rest({ role: 'hr', entityPath: '/payroll' }));
     h.items['data-api-builder/d2'].state.dabConfig.entities.push(entity('Deep', ['hr'], '/book/secret'));
+    await apply();
     await denied(rest({ role: 'editor' }));
     // The address leads into another entity through the base path or a long path.
     own.push(entity('One', ['hr'], '/1'), entity('Long', ['hr'], '/payroll/id'));
+    await apply();
     await denied(rest({ role: 'hr', restBasePath: '/api/payroll/id', entityPath: '/1' }));
     await denied(rest({ role: 'hr', entityPath: '/payroll/id' }));
     // No entity of the item, or two, answer on the path.
     await denied(rest({ role: 'hr', entityPath: '/nobody' }));
     own.push(entity('First', ['hr'], '/twice'), entity('Second', ['editor'], '/twice'));
+    await apply();
     await denied(rest({ role: 'hr', entityPath: '/twice' }));
   });
   it('the row of a read stays below the path of the entity', async () => {
     h.items['data-api-builder/d1'].state.dabConfig.entities.push(entity('Pay', ['editor'], '/pay'));
+    await apply();
     // Breaking inputs: 'roll' makes "/payroll"; the others leave the path once they are decoded.
     for (const pkSegment of ['roll', '/../payroll', '/%2e%2e/payroll', '/id/..%2f..%2fpayroll', '/%252e%252e/payroll', '/id/..%5c..', '/id?x', '/id#x', '//payroll', '/id/', '/%zz']) {
       for (const role of ['editor', undefined]) await denied(rest({ role, entityPath: '/pay', pkSegment }), 400);

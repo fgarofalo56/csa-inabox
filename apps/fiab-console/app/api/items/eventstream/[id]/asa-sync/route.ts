@@ -32,7 +32,7 @@ import {
   type AsaOutputCreateSpec,
 } from '@/lib/azure/stream-analytics-client';
 import { withSession } from '@/lib/api/route-toolkit';
-import { denyAsaJob, denyAsaTargets } from '@/lib/api/stream-analytics-access';
+import { denyAsaJob, denyAsaTargets, editableJobOwner } from '@/lib/api/stream-analytics-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -188,7 +188,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
       }
       specs.push(mapped.spec);
     }
-    const denied = (await denyAsaJob(session, asaJobName)) ?? (await denyAsaTargets(session, item, specs, 'write'));
+    const denied = (await denyAsaJob(session, asaJobName)) ?? (await denyAsaTargets(session, (await editableJobOwner(session, asaJobName)) ?? item, specs, 'write'));
     if (denied) return denied;
     const created: Array<{ name: string; type: string; id: string }> = [];
     for (const spec of specs) {

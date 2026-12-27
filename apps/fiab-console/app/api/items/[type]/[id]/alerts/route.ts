@@ -7,6 +7,8 @@
  *   POST   /api/items/[type]/[id]/alerts
  *          body { name, sql, column, op, threshold, cron?, timezone?,
  *                 frequency?, window?, severity?, warehouseId?, actionGroupId? }
+ *          On Azure Monitor `template` and `value` can take the place of `sql`,
+ *          `op` and `threshold`: Loom writes the query (`lib/api/alert-templates`).
  *          → creates a real alert and returns { ok, alertId, backend }.
  *   PATCH  /api/items/[type]/[id]/alerts?alertId=…   body { same fields }
  *   DELETE /api/items/[type]/[id]/alerts?alertId=…   (Gov: alertId = rule name)
@@ -31,13 +33,19 @@
  * PATCH and DELETE change an alert that an item the caller can edit created here;
  * any other alert needs the Scale role or a tenant admin, whose PATCH also gives
  * an alert that no item records to this item.
+ *
+ * The query runs later as the Console identity. On Databricks it is one query of
+ * tables the caller may read, else a tenant admin's; on Azure Monitor new query
+ * text needs the Scale role, and a template does not.
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { withSession } from '@/lib/api/route-toolkit';
 import { adoptUnowned, createForItem, deleteRecorded, denyUnlessOwnOrScale } from '@/lib/api/recorded-object-access';
-import { withReadableQueries } from '@/lib/api/alert-queries';
-import { denyWarehouseUse } from '@/lib/api/databricks-access';
+import { denyNewQueryText, withReadableQueries } from '@/lib/api/alert-queries';
+import { alertTemplates, templateQuery } from '@/lib/api/alert-templates';
+import { admitDatabricksSql } from '@/lib/api/databricks-sql-access';
 import { NameInUseError, objectRef, recordCreatedObject } from '@/lib/azure/created-objects';
+import type { SessionPayload } from '@/lib/auth/session';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import { guardSynapseItemRequest, UNSAVED_ITEM_ID } from '../../../_lib/synapse-item-scope';
 import { isGovCloud } from '@/lib/azure/cloud-endpoints';
@@ -60,6 +68,7 @@ import {
   deleteScheduledQueryRule,
   MonitorNotConfiguredError,
   MonitorError,
+  type ScheduledQueryRuleInput,
 } from '@/lib/azure/monitor-client';
 import { monitorGate, type MonitorGateBodies } from '@/lib/azure/monitor-gate';
 
@@ -81,6 +90,9 @@ const MONITOR_OP: Record<string, string> = {
 
 interface AlertBody {
   name?: string;
+  /** Azure Monitor: a template of the item type, and its number. */
+  template?: string;
+  value?: number;
   sql?: string;
   column?: string;
   op?: string;
@@ -202,6 +214,36 @@ const monitorStatus = (e: unknown) => (e instanceof MonitorError && e.status ===
 /** The record of an alert: the rule name on Azure Monitor, the alert id on Databricks. */
 const alertRef = (alertId: string) => objectRef(isGovCloud() ? 'alert' : 'dbx-alert', alertId);
 
+const invalid = (error: string) => ({ res: NextResponse.json({ ok: false, error }, { status: 400 }) });
+
+/** The Azure Monitor rule `name` that the request asks for, or the response that refuses it. */
+async function monitorRule(session: SessionPayload, itemType: string, name: string, body: AlertBody): Promise<
+  { rule: ScheduledQueryRuleInput } | { res: NextResponse }
+> {
+  if (body.actionGroupId) assertDeploymentActionGroup(String(body.actionGroupId));
+  const rest = {
+    name,
+    severity: Number.isFinite(body.severity as number) ? Number(body.severity) : 3,
+    evaluationFrequency: body.frequency || 'PT5M',
+    windowSize: body.window || 'PT5M',
+    actionGroupIds: body.actionGroupId ? [String(body.actionGroupId)] : undefined,
+  };
+  if (body.template) {
+    const made = await templateQuery(itemType, String(body.template), body.value);
+    // The query returns a row when the alert should fire.
+    return 'error' in made ? invalid(made.error) : { rule: { ...rest, query: made.query, operator: 'GreaterThan', threshold: 0 } };
+  }
+  const query = String(body.sql || '').trim();
+  const threshold = Number(body.threshold);
+  const op = String(body.op || 'GREATER_THAN');
+  const operator = MONITOR_OP[op];
+  if (!query) return invalid('query (sql) required');
+  if (!Number.isFinite(threshold)) return invalid('numeric threshold required');
+  if (!operator) return invalid(`operator '${op}' is not supported by Azure Monitor scheduled query rules`);
+  const denied = await denyNewQueryText(session, name, query);
+  return denied ? { res: denied } : { rule: { ...rest, query, operator, threshold } };
+}
+
 /** Azure Monitor's rules for a rule name. */
 const RULE_NAME_RE = /^[^*#&+:<>?@%{}\\/|]{0,259}[^*#&+:<>?@%{}\\/|.]$/;
 
@@ -210,24 +252,8 @@ const RULE_NAME_RE = /^[^*#&+:<>?@%{}\\/|]{0,259}[^*#&+:<>?@%{}\\/|.]$/;
 // ============================================================
 
 /**
- * LAYER 0 — AUTHENTICATION, as the route-toolkit `withSession` wrapper rather
- * than a line inside each handler, and that placement is the fix for a defect
- * review MEASURED on the first version of this PR.
- *
- * `guardSynapseItemRequest` reads the session itself, so the first version
- * relied on it for authentication too — but the `id === 'new'` gate sits ABOVE
- * the guard, so `GET/POST/PATCH/DELETE …/new` all answered **200 to a caller
- * with no cookie**. An unauthenticated DELETE returning 200 is a finding to any
- * scanner whatever its body contains, and on `main` all four verbs opened with
- * `getSession()` → 401. `apps/fiab-console` has NO `middleware.ts`, so the route
- * handler is the ONLY enforcement point.
- *
- * `withSession` rather than a hand-rolled prologue: the handler is an ARGUMENT
- * so the check cannot be dropped while the name stays; `apiUnauthorized()` is
- * byte-identical to the pre-fix envelope (pinned by a spec); it keeps
- * `check-route-toolkit`'s ratchet satisfied (a hand-rolled `getSession` prologue
- * put all three routes straight back into it — which is how this was caught);
- * and an unexpected throw becomes a safe JSON 500 rather than Next's HTML 500.
+ * Every verb runs inside `withSession`, so a request without a session is refused
+ * before the answer for an unsaved item, which does not read one.
  */
 export const GET = withSession<{ type: string; id: string }>(async (_req: NextRequest, { session, params }) => {
   // READ-ONLY — shared read roles admitted.
@@ -249,7 +275,7 @@ export const GET = withSession<{ type: string; id: string }>(async (_req: NextRe
         window: r.windowSize,
         severity: r.severity,
       }));
-      return NextResponse.json({ ok: true, backend: 'azure-monitor', alerts });
+      return NextResponse.json({ ok: true, backend: 'azure-monitor', alerts, templates: alertTemplates(params.type) });
     } catch (e) {
       return monitorGate(e, monitorGateBodies) || NextResponse.json({ ok: false, error: (e as Error)?.message || String(e) }, { status: monitorStatus(e) });
     }
@@ -301,30 +327,15 @@ export const POST = withSession<{ type: string; id: string }>(async (req: NextRe
   const op = String(body.op || 'GREATER_THAN');
   const threshold = Number(body.threshold);
   if (!name) return NextResponse.json({ ok: false, error: 'name required' }, { status: 400 });
-  if (!sql) return NextResponse.json({ ok: false, error: 'query (sql) required' }, { status: 400 });
-  if (!Number.isFinite(threshold)) return NextResponse.json({ ok: false, error: 'numeric threshold required' }, { status: 400 });
 
   // ── Government boundary → Azure Monitor scheduled-query alert rule ──
   if (isGovCloud()) {
-    const operator = MONITOR_OP[op];
-    if (!operator) {
-      return NextResponse.json({ ok: false, error: `operator '${op}' is not supported by Azure Monitor scheduled query rules` }, { status: 400 });
-    }
     if (!RULE_NAME_RE.test(name)) {
       return NextResponse.json({ ok: false, error: 'An alert name cannot contain * # & + : < > ? @ % { } \\ / |' }, { status: 400 });
     }
     try {
-      if (body.actionGroupId) assertDeploymentActionGroup(String(body.actionGroupId));
-      const ruleId = await createForItem(session, auth.item, alertRef(name), 'alert', name, () => scheduledQueryRuleExists(name), () => upsertScheduledQueryRule({
-        name,
-        query: sql,
-        operator,
-        threshold,
-        severity: Number.isFinite(body.severity as number) ? Number(body.severity) : 3,
-        evaluationFrequency: body.frequency || 'PT5M',
-        windowSize: body.window || 'PT5M',
-        actionGroupIds: body.actionGroupId ? [String(body.actionGroupId)] : undefined,
-      }));
+      const asked = await monitorRule(session, params.type, name, body); if ('res' in asked) return asked.res;
+      const ruleId = await createForItem(session, auth.item, alertRef(name), 'alert', name, () => scheduledQueryRuleExists(name), () => upsertScheduledQueryRule(asked.rule));
       return NextResponse.json({ ok: true, backend: 'azure-monitor', alertId: ruleId, name });
     } catch (e) {
       if (e instanceof NameInUseError) return NextResponse.json({ ok: false, code: e.code, error: e.message }, { status: e.status });
@@ -333,6 +344,8 @@ export const POST = withSession<{ type: string; id: string }>(async (req: NextRe
   }
 
   // ── Commercial / GCC → Databricks SQL alert (saved query + alert) ──
+  if (!sql) return NextResponse.json({ ok: false, error: 'query (sql) required' }, { status: 400 });
+  if (!Number.isFinite(threshold)) return NextResponse.json({ ok: false, error: 'numeric threshold required' }, { status: 400 });
   if (!column) return NextResponse.json({ ok: false, error: 'value column required for a Databricks alert condition' }, { status: 400 });
   if (!DBX_OPS.includes(op as DbxAlertOp)) {
     return NextResponse.json({ ok: false, error: `operator '${op}' is not a valid Databricks alert op` }, { status: 400 });
@@ -358,8 +371,8 @@ export const POST = withSession<{ type: string; id: string }>(async (req: NextRe
     : undefined;
 
   try {
-    const denied = await denyWarehouseUse(session, warehouseId);
-    if (denied) return denied;
+    const admitted = await admitDatabricksSql(session, warehouseId, sql, { readOnly: true });
+    if ('denied' in admitted) return admitted.denied;
     const query = await createDbxQuery(`${name} — alert query`, sql, warehouseId);
     if (!query?.id) throw new Error('Databricks did not return a query id');
     const alert = await createDbxAlert({ display_name: name, query_id: query.id, condition, schedule });
@@ -397,20 +410,9 @@ export const PATCH = withSession<{ type: string; id: string }>(async (req: NextR
     if (body.name && String(body.name).trim().toLowerCase() !== name.toLowerCase()) {
       return NextResponse.json({ ok: false, error: 'An Azure Monitor alert cannot be renamed. Create one with the new name and delete this one.' }, { status: 400 });
     }
-    const sql = String(body.sql || '').trim();
-    const operator = MONITOR_OP[op];
-    if (!sql) return NextResponse.json({ ok: false, error: 'query (sql) required' }, { status: 400 });
-    if (!operator) return NextResponse.json({ ok: false, error: `operator '${op}' is not supported by Azure Monitor` }, { status: 400 });
-    if (!Number.isFinite(threshold)) return NextResponse.json({ ok: false, error: 'numeric threshold required' }, { status: 400 });
     try {
-      if (body.actionGroupId) assertDeploymentActionGroup(String(body.actionGroupId));
-      const ruleId = await upsertScheduledQueryRule({
-        name, query: sql, operator, threshold,
-        severity: Number.isFinite(body.severity as number) ? Number(body.severity) : 3,
-        evaluationFrequency: body.frequency || 'PT5M',
-        windowSize: body.window || 'PT5M',
-        actionGroupIds: body.actionGroupId ? [String(body.actionGroupId)] : undefined,
-      });
+      const asked = await monitorRule(session, params.type, name, body); if ('res' in asked) return asked.res;
+      const ruleId = await upsertScheduledQueryRule(asked.rule);
       const recorded = await adoptUnowned(auth.item, alertRef(name));
       return NextResponse.json({ ok: true, backend: 'azure-monitor', alertId: ruleId, name, ...ownerNote(recorded) });
     } catch (e) {

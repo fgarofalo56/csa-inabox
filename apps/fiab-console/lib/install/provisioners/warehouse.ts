@@ -10,6 +10,10 @@
  * dbtModels[] are run after the DDL in bronze→silver→gold order, each wrapped
  * in CREATE VIEW IF NOT EXISTS.
  *
+ * The pool is shared. The content of an app that ships with Loom runs for everyone who
+ * can install it; changed content needs the Scale role. A table that did not exist
+ * before is recorded on the item, so that people who can open the item can read it.
+ *
  * Remediation gates:
  *   - Synapse dedicated pool not configured → gate `svc-synapse` (inline Fix-it).
  *   - 401/403 on TDS → UAMI not added as a member of the warehouse DB.
@@ -20,6 +24,8 @@
  * `.claude/rules/auto-bind-by-default.md` §5.
  */
 import { executeQuery as synapseExec, dedicatedTarget, type SynapseTarget } from '@/lib/azure/synapse-sql-client';
+import { mayRunPoolSql, POOL_SQL_REFUSED, poolTableRef } from '@/lib/api/shared-pool-access';
+import { recordCreatedObject } from '@/lib/azure/created-objects';
 import { getPoolState, resumePool } from '@/lib/azure/synapse-pool-arm';
 import { isEstatePausedError } from '@/lib/estate/estate-wake-guard';
 import type { Provisioner, ProvisionResult, RemediationGate } from './types';
@@ -419,6 +425,27 @@ async function seedSampleRows(
   }
 }
 
+/** True when the SQL and rows are those of a warehouse in the app bundle that ships with Loom. */
+async function isShippedContent(appId: string, content: any): Promise<boolean> {
+  const { getBundle } = await import('@/lib/apps/content-bundles');
+  const key = (c: any) => JSON.stringify([c?.ddl ?? '', c?.dbtModels ?? [], c?.sampleRows ?? []]);
+  return !!(await getBundle(appId))?.items.some((i) => i.itemType === 'warehouse' && key(i.content) === key(content));
+}
+
+/** Any object of that name: when the lookup fails, the table counts as existing and is not recorded. */
+async function tableExists(target: SynapseTarget, [schema, table]: [string, string]): Promise<boolean> {
+  const r = await synapseExec(target, `SELECT CASE WHEN OBJECT_ID(N'${escapeSqlLiteral(`${schema}.${table}`)}') IS NULL THEN 0 ELSE 1 END AS found;`);
+  return Number(r?.rows?.[0]?.[0] ?? 1) !== 0;
+}
+
+/** The schema and name of a leading CREATE TABLE in `batch`, or null. */
+function createdTable(batch: string): [string, string] | null {
+  const m = /^\s*CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([^\s(]+)/i.exec(batch);
+  const parts = m?.[1].split('.').map((p) => p.replace(/^\[|\]$/g, ''));
+  if (!parts || parts.length > 2 || parts.some((p) => !/^[A-Za-z0-9_]+$/.test(p))) return null;
+  return parts.length === 2 ? [parts[0], parts[1]] : ['dbo', parts[0]];
+}
+
 export const warehouseProvisioner: Provisioner = async (input): Promise<ProvisionResult> => {
   const steps: string[] = [];
   const content = input.content as any;
@@ -458,6 +485,16 @@ export const warehouseProvisioner: Provisioner = async (input): Promise<Provisio
       };
     }
     steps.push(`Synapse target: ${target.server} / ${target.database}`);
+    if (!(await isShippedContent(input.appId, content)) && !(await mayRunPoolSql(input.session))) {
+      return {
+        status: 'remediation',
+        gate: {
+          reason: `${POOL_SQL_REFUSED}. The definition of this warehouse is not the one that ships with Loom.`,
+          remediation: 'Ask a tenant admin or someone with the Scale role to run this step.',
+        },
+        steps,
+      };
+    }
 
     // A paused dedicated pool can't accept TDS connections. Probe state and,
     // if it's offline, FIRE a non-blocking ARM resume and hand off with an
@@ -478,27 +515,32 @@ export const warehouseProvisioner: Provisioner = async (input): Promise<Provisio
     //   • CREATE VIEW   → must be FIRST and ONLY statement in its batch, so the
     //     existence-check/DROP is emitted as its OWN preceding batch and the
     //     bare CREATE VIEW follows in a batch by itself.
-    const batches: string[] = [];
+    const batches: { sql: string; creates?: [string, string] | null }[] = [];
     for (const raw of splitBatches(ddl)) {
       if (isCreateViewBatch(raw)) {
         const vn = viewNameFromCreate(raw);
         if (vn) {
           const bare = escapeSqlLiteral(vn.replace(/^\[|\]$/g, ''));
-          batches.push(`IF OBJECT_ID(N'${bare}', N'V') IS NOT NULL DROP VIEW ${vn};`);
+          batches.push({ sql: `IF OBJECT_ID(N'${bare}', N'V') IS NOT NULL DROP VIEW ${vn};` });
         }
         // Bare CREATE VIEW (OR ALTER stripped) alone in its own batch.
-        batches.push(normalizeCreateView(raw));
+        batches.push({ sql: normalizeCreateView(raw) });
         continue;
       }
-      batches.push(makeAddConstraintIdempotent(makeCreateSchemaIdempotent(makeCreateTableIdempotent(raw))));
+      batches.push({ sql: makeAddConstraintIdempotent(makeCreateSchemaIdempotent(makeCreateTableIdempotent(raw))), creates: createdTable(raw) });
     }
     let resumedMidLoop = false;
-    for (const sql of batches) {
+    for (const { sql, creates } of batches) {
       let attempted = false;
       // eslint-disable-next-line no-constant-condition
       while (true) {
         try {
+          const isNew = creates && !(await tableExists(target, creates));
           await synapseExec(target, sql);
+          if (isNew) {
+            await recordCreatedObject({ id: input.cosmosItemId, workspaceId: input.workspaceId }, poolTableRef(target.database, ...creates))
+              .catch((e: any) => steps.push(`Could not record ${creates.join('.')} on this item: ${e?.message || String(e)}`));
+          }
           steps.push(`Ran DDL batch (${sql.slice(0, 80).replace(/\s+/g, ' ')}…).`);
           break;
         } catch (e: any) {

@@ -50,7 +50,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
   if (denied) return denied;
 
   try {
-    const result = await runDataflowAdf(id, workspaceId);
+    const result = await runDataflowAdf(id, workspaceId, session);
     if (!result.ok) {
       return NextResponse.json(
         { ok: false, error: result.error, ...(result.hint ? { hint: result.hint } : {}) },

@@ -28,6 +28,8 @@ vi.mock('@/lib/azure/kusto-client', () => {
 });
 // Which hubs an item may use is pinned in lib/api/__tests__/shared-service-access.test.ts.
 vi.mock('@/lib/api/messaging-entity-access', async (orig) => ({ ...(await orig<object>()), denyItemHub: vi.fn(async () => null) }));
+// Who owns a job is covered by lib/api/__tests__/shared-object-use-rules.test.ts; here no item records one.
+vi.mock('@/lib/azure/created-objects', async (orig) => ({ ...(await orig<object>()), itemsRecording: async () => [] }));
 vi.mock('@/lib/azure/stream-analytics-client', () => {
   class AsaNotConfiguredError extends Error { missing: string[] = []; }
   class AsaTestNotAvailableError extends Error { hint = ''; }
@@ -41,6 +43,7 @@ vi.mock('@/lib/azure/stream-analytics-client', () => {
     createOrUpdateOutput: vi.fn(async () => ({ id: 'out' })),
     createOrUpdateInput: vi.fn(async () => ({ id: 'in' })),
     deleteInput: vi.fn(),
+    getJobTags: vi.fn(async () => null),
   };
 });
 const arm = vi.hoisted(() => ({ inputs: [] as any[], fail: false }));

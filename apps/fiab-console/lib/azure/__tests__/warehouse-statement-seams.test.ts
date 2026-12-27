@@ -36,6 +36,9 @@ vi.mock('@/lib/azure/connections-store', async () => {
   return { ...actual, loadConnection: (...a: unknown[]) => m.loadConnection(...a) };
 });
 
+// Who may read through a connection: lib/api/__tests__/shared-object-use-rules.test.ts.
+vi.mock('@/lib/report/console-read', async (orig) => ({ ...(await orig<object>()), admitDatabricksRead: async () => undefined }));
+
 import { introspectDatabricks } from '@/lib/report/navigator/introspect';
 import { buildConnectionExecutor } from '@/lib/azure/report-model-resolver';
 

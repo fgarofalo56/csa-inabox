@@ -230,7 +230,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       action,
       sourceKind: 'adx',
       adxDatabase: database,
-    });
+    }, { session, item: act });
   } catch (e: any) {
     return monitorGate(e, monitorGateBodies) || NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
@@ -256,7 +256,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   let preview: { count: number; fired: boolean } | undefined;
   let previewError: string | undefined;
   try {
-    const out = await triggerMonitorActivatorRule(stampedRule, { workspaceId: dash.workspaceId });
+    const out = await triggerMonitorActivatorRule(stampedRule, { session, item: { workspaceId: dash.workspaceId } });
     preview = { count: out.count, fired: out.fired };
   } catch (e: any) {
     previewError = e instanceof KustoError

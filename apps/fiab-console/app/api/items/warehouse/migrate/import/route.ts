@@ -15,15 +15,19 @@
  *   result (applied / failed + the real SQL error) so partial failures are
  *   visible. No simulated success.
  *
+ * ACCESS: the Scale role. The DDL comes from the uploaded file and runs on the pool
+ * that every warehouse item shares.
+ *
  * Azure-native by default (no-fabric-dependency.md): the backend is the Synapse
  * Dedicated SQL pool — no Fabric workspace is read or required.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { denyPoolSql } from '@/lib/api/shared-pool-access';
 import { parseDacpac } from '@/lib/azure/dacpac-model';
 import { generateDdl, type GeneratedDdl } from '@/lib/azure/synapse-compat';
 import { dedicatedTarget, executeQuery } from '@/lib/azure/synapse-sql-client';
 import { getPoolState } from '@/lib/azure/synapse-pool-arm';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -31,9 +35,9 @@ export const dynamic = 'force-dynamic';
 const MAX_BYTES = 50 * 1024 * 1024;
 const ALL_KINDS = new Set(['schema', 'table', 'view', 'procedure', 'function']);
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession(async (req: NextRequest, { session }) => {
+  const denied = await denyPoolSql(session);
+  if (denied) return denied;
 
   // Parse the kind filter (default: all).
   const kindsParam = req.nextUrl.searchParams.get('kinds');
@@ -137,4 +141,4 @@ export async function POST(req: NextRequest) {
     database: target.database,
     importedBy: session.claims.upn || session.claims.email || session.claims.oid,
   });
-}
+});

@@ -189,6 +189,43 @@ describe('KqlDatabaseEditor', () => {
     });
   });
 
+  describe('the dialog closes by itself after a command', () => {
+    /** Sends a file from the ribbon dialog. */
+    const send = async () => {
+      const view = renderWithProviders(<KqlDatabaseEditor item={makeItem('kql-database', 'KQL Database')} id="kqldb-fixture" />);
+      await waitFor(() => expect(screen.getByText('Events')).toBeInTheDocument());
+      fireEvent.click(screen.getByText('Get data', { selector: 'button' }));
+      await screen.findByText(/Get data — ingest a file/);
+      fireEvent.change(screen.getByPlaceholderText('events'), { target: { value: 'Events' } });
+      const file = new File(['a,1'], 'sample.csv', { type: 'text/csv' });
+      Object.defineProperty(file, 'text', { value: async () => 'a,1' });
+      fireEvent.change(screen.getByLabelText('File to ingest'), { target: { files: [file] } });
+      const set = vi.spyOn(globalThis, 'setTimeout');
+      const cleared = vi.spyOn(globalThis, 'clearTimeout');
+      fireEvent.click(screen.getByText(/^Create$/, { selector: 'button' }));
+      /** The timers that close the dialog. */
+      const closing = () => set.mock.calls.flatMap(([, ms], i) => (ms === 600 ? [set.mock.results[i].value] : []));
+      return { view, closing, cleared };
+    };
+    it('while the page is open', async () => {
+      const { closing } = await send();
+      await waitFor(() => expect(closing()).toHaveLength(1));
+      await waitFor(() => expect(screen.queryByText(/Get data — ingest a file/)).toBeNull(), { timeout: 3000 });
+    });
+    it('and its timer ends with the page', async () => {
+      const { view, closing, cleared } = await send();
+      await waitFor(() => expect(closing()).toHaveLength(1));
+      view.unmount();
+      expect(cleared.mock.calls.map(([t]) => t)).toContain(closing()[0]);
+    });
+    it('and no timer starts when the answer comes after the page is gone', async () => {
+      const { view, closing } = await send();
+      view.unmount();
+      await new Promise((r) => { setTimeout(r, 100); });
+      expect(closing()).toEqual([]);
+    });
+  });
+
   it('Diagram tab fetches schema-graph and renders entity nodes', async () => {
     renderWithProviders(<KqlDatabaseEditor item={makeItem('kql-database', 'KQL Database')} id="kqldb-fixture" />);
     await waitFor(() => expect(screen.getByText('Events')).toBeInTheDocument());

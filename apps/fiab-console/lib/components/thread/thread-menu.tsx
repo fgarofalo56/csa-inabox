@@ -1,6 +1,7 @@
 'use client';
 
 import { clientFetch } from '@/lib/client-fetch';
+import { refusalText } from '@/lib/util/admin-refusal';
 /**
  * ThreadMenu — the universal "Weave" action on every Loom editor.
  *
@@ -82,7 +83,7 @@ function ThreadFieldControl({
           const j = await r.json();
           // Honest discovery gate (route returned ok:false with a reason).
           if (j?.ok === false) {
-            if (!cancelled) { setLoadErr(j.error || j.gate?.missing || `HTTP ${r.status}`); setOpts([]); }
+            if (!cancelled) { setLoadErr(j.error ? refusalText(j) : j.gate?.missing || `HTTP ${r.status}`); setOpts([]); }
             return;
           }
           let mapped: { value: string; label: string }[] = [];
@@ -188,7 +189,7 @@ function ThreadWizard({
         // that page as the result link.
         setResult({
           ok: false,
-          error: j?.error || j?.hint || `HTTP ${r.status}`,
+          error: j?.error ? refusalText(j) : j?.hint || `HTTP ${r.status}`,
           ...(typeof j?.fixHref === 'string' ? { link: j.fixHref, linkLabel: 'Open Admin > Readiness' } : {}),
         });
         return;

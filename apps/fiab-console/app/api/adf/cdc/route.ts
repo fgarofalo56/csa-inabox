@@ -17,6 +17,10 @@
  *   POST   /api/adf/cdc   body { name, spec: AdfCdcSpec }                  → upsert
  *   DELETE /api/adf/cdc?name=NAME              → delete
  *
+ * The lake folders of a resource must be in a lakehouse the caller can open, or
+ * edit for a target: on save, on start and on preview. The Scale role saves and
+ * starts any.
+ *
  * Factory: the editor appends the selected factory's coords (factorySubscriptionId
  * / factoryResourceGroup / factoryName); absent → the env-pinned default. Honest
  * 503 gate when neither is configured. Real ARM REST. No mocks.
@@ -26,6 +30,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { withFactoryFromRequest } from '@/lib/azure/adf-factory-context';
 import { apiHonestGateError } from '@/lib/api/gate-envelope';
 import { denyAdfAccess, withAdfAccess } from '@/lib/api/adf-access';
+import { saveAdfCapture } from '@/lib/api/adf-definition-access';
+import { admitStorageRead } from '@/app/api/lakehouse/_lib/storage-read';
+import { EndpointRefusedError } from '@/lib/azure/endpoint-host-policy';
+import { apiError } from '@/lib/api/respond';
 import {
   adfCdcConfigGate, listAdfCdcs, getAdfCdc, upsertAdfCdc,
   startAdfCdc, stopAdfCdc, deleteAdfCdc, statusAdfCdc, previewAdfCdcTarget,
@@ -114,7 +122,7 @@ export const GET = withAdfAccess('read', (req: NextRequest, { session }) => with
         }
         const rowsParam = Number(req.nextUrl.searchParams.get('rows'));
         const rowLimit = Number.isFinite(rowsParam) && rowsParam > 0 ? rowsParam : 100;
-        const preview = await previewAdfCdcTarget(name, entity, rowLimit);
+        const preview = await previewAdfCdcTarget(name, async (folder) => (await admitStorageRead(folder, session, { write: true })).bulkUrl, entity, rowLimit);
         return NextResponse.json({ ok: true, preview });
       }
       const c = await getAdfCdc(name);
@@ -123,11 +131,12 @@ export const GET = withAdfAccess('read', (req: NextRequest, { session }) => with
     const cdcs = (await listAdfCdcs()).map(summarize);
     return NextResponse.json({ ok: true, cdcs });
   } catch (e: any) {
+    if (e instanceof EndpointRefusedError) return apiError(e.message, e.status, { code: e.code });
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
 }));
 
-export const POST = withAdfAccess('write', async (req: NextRequest) => {
+export const POST = withAdfAccess('write', async (req: NextRequest, { session }) => {
   const body = await req.json().catch(() => ({}));
   return withFactoryFromRequest(req, async () => {
     const g = gate(); if (g) return g;
@@ -137,7 +146,10 @@ export const POST = withAdfAccess('write', async (req: NextRequest) => {
     if (!NAME_RE.test(name)) return NextResponse.json({ ok: false, error: 'name must be 1-260 chars: letters, digits, _ or -' }, { status: 400 });
 
     try {
-      if (body.action === 'start')  { await startAdfCdc(name);  return NextResponse.json({ ok: true, action: 'start' }); }
+      if (body.action === 'start') {
+        const r = await saveAdfCapture(session, async () => (await getAdfCdc(name)).properties, () => startAdfCdc(name)); if ('denied' in r) return r.denied;
+        return NextResponse.json({ ok: true, action: 'start' });
+      }
       if (body.action === 'stop')   { await stopAdfCdc(name);   return NextResponse.json({ ok: true, action: 'stop' }); }
       if (body.action === 'delete') { await deleteAdfCdc(name); return NextResponse.json({ ok: true, action: 'delete' }); }
 
@@ -145,8 +157,8 @@ export const POST = withAdfAccess('write', async (req: NextRequest) => {
       // wizard / mirror-engine). The CDC resource is created Stopped; the
       // operator clicks Start once they've inspected source/target mapping.
       if (body.spec && typeof body.spec === 'object') {
-        const saved = await upsertAdfCdc(name, body.spec as AdfCdcSpec);
-        return NextResponse.json({ ok: true, cdc: summarize(saved) });
+        const r = await saveAdfCapture(session, async () => body.spec, () => upsertAdfCdc(name, body.spec as AdfCdcSpec)); if ('denied' in r) return r.denied;
+        return NextResponse.json({ ok: true, cdc: summarize(r.saved) });
       }
 
       return NextResponse.json({ ok: false, error: 'provide action (start|stop|delete) or spec' }, { status: 400 });

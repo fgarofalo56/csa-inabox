@@ -292,21 +292,16 @@ export function matchClassesToTables(
  * day-one: a real table + a column-safe predicate.
  *
  * Pure + side-effect-free except for reading the env default table name, so it
- * is vitest-coverable. `sourceKind`/`sourceItemId` are recorded in the query
- * comment for provenance (and to scope future per-source filters) without
- * changing the firing condition.
+ * is vitest-coverable.
  */
 export function buildEntityChangeQuery(
   entityType: string,
-  sourceKind: 'lakehouse' | 'warehouse',
-  sourceItemId: string,
   defaultTable?: string,
 ): string {
   const table = (defaultTable || process.env.LOOM_ACTIVATOR_DEFAULT_TABLE || 'AppEvents').trim() || 'AppEvents';
   const et = kqlEscapeDouble(String(entityType || ''));
-  const src = String(sourceItemId || '').replace(/[\r\n]/g, ' ');
   return [
-    `// Loom ontology entity-change trigger — ${sourceKind} ${src}`,
+    '// Loom ontology entity-change trigger',
     table,
     // column-safe: use the literal column when present, else read the custom
     // dimension from the App Insights Properties bag (where Loom emits it).

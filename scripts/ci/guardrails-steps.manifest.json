@@ -55,6 +55,10 @@
     },
     {
       "shard": "guardrails-static",
+      "key": "console-sql-admission (every SQL or KQL text the Console runs has a rule for whose text it may be) #99f1e4856d41e76d"
+    },
+    {
+      "shard": "guardrails-static",
       "key": "loom-content-id-chokepoint (a `loom:` bundle id must not 404 an item that exists — #89a40e798b2c8dba"
     },
     {

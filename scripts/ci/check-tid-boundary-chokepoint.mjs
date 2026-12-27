@@ -4762,6 +4762,56 @@ const CENSUS_VERDICTS = new Set(['NARROWS', 'ORG-WIDE', 'UNRESOLVED']);
 
 const ADMIN_SHAPE_UNSCOPED = new Map([
   [
+    'app/api/items/databricks-sql-warehouse/[id]/model/route.ts:readable',
+    {
+      verdict: 'ORG-WIDE',
+      requires: ['isTenantAdmin(', 'readableRecords('],
+      why:
+        'ORG-WIDE (the admin branch only). ' +
+        'It lists tables of the Databricks workspace of the deployment. Every other caller is judged on the items that record a table or its schema, through `readableRecords`.',
+    },
+  ],
+  [
+    'app/api/items/materialized-lake-view/_lib/access.ts:denyMlvFolder',
+    {
+      verdict: 'ORG-WIDE',
+      requires: ['isTenantAdmin(', 'canUseAnItem('],
+      why:
+        'ORG-WIDE (the admin branch only). ' +
+        'It judges a folder of the lake of the deployment. The route has loaded the view for the caller, and every other caller is judged on the items that record the folder.',
+    },
+  ],
+  [
+    'app/api/items/[type]/[id]/assist/route.ts:databricksSchemaContext',
+    {
+      verdict: 'ORG-WIDE',
+      requires: ['isTenantAdmin('],
+      why:
+        'ORG-WIDE (the admin branch only). ' +
+        'It reads the column names of a whole schema of the Databricks workspace, for a tenant admin only.',
+    },
+  ],
+  [
+    'lib/azure/tabular-eval-client.ts:admitModelRead',
+    {
+      verdict: 'ORG-WIDE',
+      requires: ['isTenantAdmin(', 'mine.has('],
+      why:
+        'ORG-WIDE (the admin branch only). ' +
+        'It judges a table and a database of the SQL endpoint of the deployment. `evalDax` has loaded the model, and every other caller reads the tables of that model.',
+    },
+  ],
+  [
+    'lib/install/provisioners/mirrored-databricks.ts:mirroredDatabricksProvisioner',
+    {
+      verdict: 'ORG-WIDE',
+      requires: ['isTenantAdmin('],
+      why:
+        'ORG-WIDE (the admin branch only). ' +
+        'A tenant admin lets the Console read a catalog of the Databricks workspace of the deployment. Every other caller mounts tables of items they can open.',
+    },
+  ],
+  [
     'lib/api/feature-table-access.ts:featureTableNameProblem',
     {
       verdict: 'ORG-WIDE',
@@ -4847,11 +4897,11 @@ const ADMIN_SHAPE_UNSCOPED = new Map([
     'app/api/dab/_lib/dab-preview-access.ts:dabPreviewRole',
     {
       verdict: 'ORG-WIDE',
-      requires: ['isTenantAdmin(', 'preview.canWrite', 'definedElsewhere('],
+      requires: ['isTenantAdmin(', 'preview.canWrite', 'preview.applied'],
       why:
         'ORG-WIDE. `isTenantAdmin` decides whether the caller may choose the role of a preview on the one Data API ' +
         'runtime of the deployment. The item check comes first, the same for everyone: `dabPreviewItem` through ' +
-        '`resolveItemAccessByOid` (the tenant boundary); an admin gets no item that way that they could not open.',
+        '`resolveItemAccessByOid` (the tenant boundary); an admin gets no item that way that they could not open. Every other caller gets a role only from the record of what was applied.',
     },
   ],
   [
@@ -4983,15 +5033,39 @@ const ADMIN_SHAPE_UNSCOPED = new Map([
     },
   ],
   [
-    'lib/api/stream-analytics-access.ts:mayChangeJob',
+    'lib/api/stream-analytics-access.ts:denyAsaJob',
     {
       verdict: 'ORG-WIDE',
-      requires: ['isTenantAdmin(', 'mayUseRecordedObject(', 'resolveItemAccessByOid('],
+      requires: ['isTenantAdmin(', 'editableJobOwner('],
       why:
         'ORG-WIDE (the admin branch only). `isTenantAdmin` decides who may change a Stream Analytics job, ' +
         'a resource of the deployment; no item document is read for it. Every other ' +
         'caller is judged on the item that records the job or is named in its owner tag, ' +
-        'through `resolveItemAccessByOid`, which carries the tenant boundary.',
+        'through `editableJobOwner` (-> `resolveItemAccessByOid`, which carries the tenant boundary).',
+    },
+  ],
+  [
+    'lib/api/databricks-sql-access.ts:admitDatabricksSql',
+    {
+      verdict: 'ORG-WIDE',
+      requires: ['isTenantAdmin(', 'denyWarehouseUse(', 'denyTables('],
+      why:
+        'ORG-WIDE (the admin branch only). `isTenantAdmin` decides who may run any statement on a SQL warehouse, ' +
+        'a resource of the deployment; no item document is read for it. Every other ' +
+        'caller is judged by `denyWarehouseUse` and `denyTables`, on the items that record the warehouse and the ' +
+        'tables, through `resolveItemAccessByOid`, which carries the tenant boundary.',
+    },
+  ],
+  [
+    'lib/api/synapse-access.ts:denySynapseRun',
+    {
+      verdict: 'ORG-WIDE',
+      requires: ['isTenantAdmin(', 'denySynapseObject(', 'denyReferences('],
+      why:
+        'ORG-WIDE (the admin branch only). `isTenantAdmin` decides who may run any object of the ' +
+        'Synapse workspace, a resource of the deployment. Every other caller is judged by ' +
+        '`denySynapseObject` and `denyReferences`, on the items that record the objects, through ' +
+        '`resolveItemAccessByOid`, which carries the tenant boundary.',
     },
   ],
   [

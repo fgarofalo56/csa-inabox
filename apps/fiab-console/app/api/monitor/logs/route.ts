@@ -7,15 +7,19 @@
  *     body { query?: string, preset?: string, timespan?: string }
  *                                          → { ok, data: { columns, rows, rowCount, kql } }
  *
+ * The workspace holds the logs of the whole deployment: a prepared query is open
+ * to signed-in users, and own query text needs the Scale role.
+ *
  * Honest gate: when LOOM_LOG_ANALYTICS_WORKSPACE_ID is unset, queryLogs throws
  * MonitorNotConfiguredError and we return { ok:false, gate:{ missing, message } }
  * so the pane shows a precise MessageBar instead of erroring. No mocks — real
  * Log Analytics REST only (see .claude/rules/no-vaporware.md).
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { denyLogQuery } from '@/lib/api/alert-queries';
 import { queryLogs, MonitorNotConfiguredError, MonitorError } from '@/lib/azure/monitor-client';
 import { KQL_LIBRARY, KQL_CATEGORIES, kqlById } from '@/lib/azure/kql-library';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -37,20 +41,16 @@ function gateOrError(e: unknown) {
   return NextResponse.json({ ok: false, error: (e as Error).message }, { status });
 }
 
-export async function GET() {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (_req, { session: s }) => {
   // presets: backward-compatible flat list; categories: ordered groups the
   // pane uses to render the categorized library picker.
   return NextResponse.json({
     ok: true,
     data: { presets: PRESETS, categories: KQL_CATEGORIES },
   });
-}
+});
 
-export async function POST(req: NextRequest) {
-  const s = getSession();
-  if (!s) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession(async (req: NextRequest, { session: s }) => {
 
   let body: any;
   try { body = await req.json(); } catch { body = {}; }
@@ -72,8 +72,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: false, error: 'query or preset required' }, { status: 400 });
   }
 
+  const denied = await denyLogQuery(s); if (denied) return denied;
   try {
     const result = await queryLogs(rawQuery, timespan);
     return NextResponse.json({ ok: true, data: { ...result, kql: rawQuery } });
   } catch (e) { return gateOrError(e); }
-}
+});

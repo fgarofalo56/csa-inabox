@@ -8,12 +8,15 @@
  * over the Log Analytics workspace and persists it on the health-check item's
  * state.rules. Azure-native DEFAULT (Fabric Reflex is opt-in via
  * LOOM_ACTIVATOR_BACKEND=fabric). Honest infra-gate when Monitor isn't set up.
+ * The action group of the item is one that an item the caller can edit recorded
+ * creating, or any of the deployment's for the Scale role. A check watches the logs
+ * of the whole deployment, so a new one needs the Scale role; an editor of the item
+ * saves a rule again with the query it has.
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth/session';
 import { loadOwnedItem, updateOwnedItem } from '../../../_lib/item-crud';
 import { createMonitorActivatorRule, type MonitorRuleRecord } from '@/lib/azure/activator-monitor';
-import { MonitorNotConfiguredError, MonitorError } from '@/lib/azure/monitor-client';
 import { monitorGate, type MonitorGateBodies } from '@/lib/azure/monitor-gate';
 import { buildCheckQuery, CHECK_TYPE_BY_ID } from '../../_lib/check-types';
 import { apiError } from '@/lib/api/respond';
@@ -78,7 +81,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   try {
     // Bind the rule to the item's persisted notification action group (from the
     // Notifications tab) when present; otherwise fall back to a per-rule email.
-    const boundActionGroupId = ((hc.state as any)?.actionGroup?.id as string | undefined) || undefined;
+    const bound = (hc.state as any)?.actionGroup?.id;
+    const boundActionGroupId = bound ? String(bound) : undefined;
     rule = await createMonitorActivatorRule(hc.displayName || 'Health check', {
       name,
       query,
@@ -87,7 +91,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       windowSize: typeof body?.windowSize === 'string' ? body.windowSize : 'PT15M',
       existingActionGroupId: boundActionGroupId,
       action: email ? { target: email } : undefined,
-    });
+    }, { session: s, item: hc });
   } catch (e: any) {
     return monitorGate(e, monitorGateBodies) || NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }

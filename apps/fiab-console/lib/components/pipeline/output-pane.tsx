@@ -47,6 +47,7 @@ import {
   type ActivityRunOverlayRow,
 } from './pipeline-debug-overlay';
 import type { PipelineParameter } from './types';
+import { refusalText } from '@/lib/util/admin-refusal';
 
 interface RunRow {
   runId: string;
@@ -165,7 +166,7 @@ function MonitorView({
     try {
       const r = await clientFetch(`/api/items/data-pipeline/${encodeURIComponent(pipelineId)}/output?workspaceId=${encodeURIComponent(workspaceId)}`, { cache: 'no-store' });
       const j = await r.json();
-      if (!j.ok) { setErr(j.error || 'failed'); setRuns([]); setLaFallback(false); }
+      if (!j.ok) { setErr(refusalText(j, 'failed')); setRuns([]); setLaFallback(false); }
       else { setRuns(j.runs || []); setLaFallback(!!j.laFallback); }
     } catch (e: any) {
       setErr(e?.message || String(e));
@@ -189,7 +190,7 @@ function MonitorView({
         },
       );
       const j = await r.json().catch(() => ({}));
-      if (!j.ok || !j.runId) { setErr(j.gate?.remediation || j.error || `HTTP ${r.status}`); return; }
+      if (!j.ok || !j.runId) { setErr(j.gate?.remediation || refusalText(j, r.status)); return; }
       startRunOverlayPolling({
         key: pipelineId,
         runId: j.runId,
@@ -228,7 +229,7 @@ function MonitorView({
       const r = await clientFetch(`/api/items/data-pipeline/${encodeURIComponent(pipelineId)}/output?workspaceId=${encodeURIComponent(workspaceId)}&runId=${encodeURIComponent(runId)}`, { cache: 'no-store' });
       const j = await r.json();
       if (!j.ok) {
-        setActivitiesErr((m) => ({ ...m, [runId]: j.error || 'failed' }));
+        setActivitiesErr((m) => ({ ...m, [runId]: refusalText(j, 'failed') }));
       } else {
         if (j.lineage) setLineage((m) => ({ ...m, [runId]: j.lineage as LineageHarvestReceipt }));
         const rows = (j.activities || []) as ActivityRow[];

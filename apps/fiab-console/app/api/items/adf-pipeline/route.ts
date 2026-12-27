@@ -5,6 +5,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { withAdfAccess } from '@/lib/api/adf-access';
+import { saveAdfObject } from '@/lib/api/adf-definition-access';
 import { listPipelines, upsertPipeline, type AdfPipeline } from '@/lib/azure/adf-client';
 
 export const runtime = 'nodejs';
@@ -19,13 +20,14 @@ export const GET = withAdfAccess('read', async () => {
   }
 });
 
-export const POST = withAdfAccess('write', async (req: NextRequest) => {
+export const POST = withAdfAccess('write', async (req: NextRequest, { session }) => {
   const body = (await req.json().catch(() => null)) as AdfPipeline | null;
   if (!body || !body.name || !body.properties) {
     return NextResponse.json({ error: 'body must be { name, properties: {...} }' }, { status: 400 });
   }
   try {
-    const pipeline = await upsertPipeline(body.name, body);
+    const r = await saveAdfObject(session, 'pipeline', body.name, body.properties, () => upsertPipeline(body.name, body)); if ('denied' in r) return r.denied;
+    const pipeline = r.saved;
     return NextResponse.json({ ok: true, pipeline });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });

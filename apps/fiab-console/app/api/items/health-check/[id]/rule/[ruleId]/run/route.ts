@@ -42,7 +42,7 @@ export async function POST(_req: NextRequest, ctx: { params: Promise<{ id: strin
   if (!rule) return err('rule not found', 404, 'rule_not_found');
   if (!rule.query?.trim()) return err('rule has no query to run', 400, 'no_query');
   try {
-    const r = await triggerMonitorActivatorRule(rule.query);
+    const r = await triggerMonitorActivatorRule(rule, { session: s, item: hc });
     return NextResponse.json({
       ok: true,
       ruleId: rule.id,
@@ -50,6 +50,7 @@ export async function POST(_req: NextRequest, ctx: { params: Promise<{ id: strin
       count: r.count,
       columns: r.columns,
       rows: r.rows.slice(0, 20),
+      ...(r.rowsHidden ? { rowsHidden: true } : {}),
       backend: 'azure-monitor',
     });
   } catch (e: any) {

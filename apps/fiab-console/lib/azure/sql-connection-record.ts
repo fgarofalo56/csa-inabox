@@ -12,8 +12,10 @@
  * creation date Azure reports. Both are checked at use, so a similar name, or a
  * database created later under the same name, needs its own record.
  *
- * Two targets need no record, because the deployment configured them: its own
- * Synapse workspace, and its default Azure SQL database.
+ * The default Azure SQL database of the deployment needs no record. Its own Synapse
+ * workspace is shared: a signed-in caller needs the Scale role for the dedicated
+ * pool and tenant admin for the serverless endpoint (`shared-pool-access.ts`), and a
+ * run without a caller needs a record.
  *
  * A stored connection that signs in as the Console identity carries the same
  * record on its own document (`consoleIdentityTarget`). A connection with its
@@ -22,6 +24,7 @@
 import { itemsContainer } from '@/lib/azure/cosmos-client';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import { updateItemState } from './item-state-update';
+import { requestSession } from './endpoint-host-policy';
 import { checkDatabaseIdentity, sameInstant, type SqlDatabaseIdentity } from './sql-database-identity';
 import {
   PLATFORM_DATABASE_REFUSAL,
@@ -177,7 +180,19 @@ export async function refuseItemSqlTarget(
   const host = sqlHostKey(server);
   const { connected, provisioned } = readSqlBinding(item);
   if (host) {
-    if (isDeploymentTarget(host, database)) return null;
+    const shared = deploymentSynapseHosts().includes(host);
+    if (shared) {
+      const { mayRunAnySqlAt, POOL_SQL_REFUSED, synapseEndpoint } = await import('@/lib/api/shared-pool-access');
+      const session = requestSession();
+      const endpoint = synapseEndpoint(host)!;
+      if (await mayRunAnySqlAt(endpoint, session)) return null;
+      if (session) {
+        return {
+          status: 403, code: 'admin_only',
+          error: endpoint === 'pool' ? `${POOL_SQL_REFUSED}.` : 'Using the serverless SQL endpoint of this deployment by its server name needs a tenant admin.',
+        };
+      }
+    } else if (isDeploymentTarget(host, database)) return null;
     if (database === undefined) {
       if (list(connected).some((r) => r?.host === host)) return null;
     } else {

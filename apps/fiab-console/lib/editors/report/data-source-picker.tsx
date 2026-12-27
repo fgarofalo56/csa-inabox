@@ -117,6 +117,7 @@ import {
 import { StorageModePane, type TableStorageMap } from './storage-mode-pane';
 import { NavigatorDialog, type NavigatorResult } from './navigator-dialog';
 import { RefreshPane } from './refresh-pane';
+import { refusalText } from '@/lib/util/admin-refusal';
 
 /** Local alias so existing call sites keep reading `DirectTarget`
  *  (= the SoT's `DirectQueryTarget`); the target dropdown binds to this. */
@@ -353,7 +354,7 @@ export function DataSourcePicker({ open, reportId, workspaceId, value, onChange,
       const wsParam = workspaceId ? `&workspaceId=${encodeURIComponent(workspaceId)}` : '';
       const r = await clientFetch(`/api/items/by-type?types=semantic-model${wsParam}`);
       const j = await r.json();
-      if (!j.ok) { setModels([]); setModelsErr(j.error || `HTTP ${r.status}`); return; }
+      if (!j.ok) { setModels([]); setModelsErr(refusalText(j, r.status)); return; }
       const items: ModelItem[] = (j.items || []).map((it: any) => ({
         id: it.id, displayName: it.displayName, description: it.description, workspaceId: it.workspaceId,
       }));
@@ -383,7 +384,7 @@ export function DataSourcePicker({ open, reportId, workspaceId, value, onChange,
         // Honest gate: name the exact remediation the route returns (env var /
         // role / login failure), never swallow it into a fake column list.
         const gate = j.gate?.missing ? ` (missing: ${j.gate.missing})` : '';
-        setPreviewErr((j.error || `HTTP ${r.status}`) + gate);
+        setPreviewErr((refusalText(j, r.status)) + gate);
         return;
       }
       setPreviewCols((j.columns || []) as PreviewColumn[]);

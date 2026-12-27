@@ -34,7 +34,7 @@ import {
   resolveTransformBackend, validateTransformProject, type TransformProject,
 } from '@/lib/transform/transform-project-model';
 import { runPipeline, synapseConfigGate } from '@/lib/azure/synapse-dev-client';
-import { denySynapseObject } from '@/lib/api/synapse-access';
+import { runSynapsePipeline } from '@/lib/api/synapse-access';
 import { mayRunTaggedJob } from '@/app/api/items/databricks-job/_lib/job-scope';
 import { runJob, databricksConfigGate } from '@/lib/azure/databricks-client';
 import { refusalText } from '@/lib/api/refusal-text';
@@ -183,13 +183,15 @@ async function materializeSynapsePipeline(
     };
   }
   // As the pipeline run route: an item the caller can edit owns the pipeline.
-  if (await denySynapseObject(session, 'pipeline', binding.pipelineName)) {
+  const r = await runSynapsePipeline(session, binding.pipelineName, () => runPipeline(binding.pipelineName!, {}));
+  if ('denied' in r) {
+    if (r.denied.status === 409) throw new Error(((await r.denied.json()) as { error: string }).error);
     return notYours(
       'synapse-pipeline',
       `The bound pipeline "${binding.pipelineName}" does not belong to an item you can edit. Bind a pipeline of your own, or ask a tenant admin to bind this one to your pipeline item.`,
     );
   }
-  const run = await runPipeline(binding.pipelineName, {});
+  const { run } = r;
   return {
     ok: true,
     engine: 'synapse-pipeline',

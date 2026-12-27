@@ -6,6 +6,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { withAdfAccess } from '@/lib/api/adf-access';
+import { saveAdfObject } from '@/lib/api/adf-definition-access';
 import { getTrigger, upsertTrigger, deleteTrigger, type AdfTrigger } from '@/lib/azure/adf-client';
 
 export const runtime = 'nodejs';
@@ -20,13 +21,14 @@ export const GET = withAdfAccess<{ id: string }>('read', async (_req: NextReques
   }
 });
 
-export const PUT = withAdfAccess<{ id: string }>('write', async (req: NextRequest, { params }) => {
+export const PUT = withAdfAccess<{ id: string }>('write', async (req: NextRequest, { session, params }) => {
   const body = (await req.json().catch(() => null)) as AdfTrigger | null;
   if (!body || !body.properties) {
     return NextResponse.json({ error: 'body must be { name?, properties: {...} }' }, { status: 400 });
   }
   try {
-    const trigger = await upsertTrigger(params.id, { ...body, name: params.id });
+    const r = await saveAdfObject(session, 'trigger', params.id, body.properties, () => upsertTrigger(params.id, { ...body, name: params.id })); if ('denied' in r) return r.denied;
+    const trigger = r.saved;
     return NextResponse.json({ ok: true, trigger });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });

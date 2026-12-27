@@ -11,8 +11,11 @@
  *     serverless (T-SQL) for `synapse`/`lakehouse`, Azure Data Explorer (KQL)
  *     for `adx` — after passing the {@link assertReadOnlyQuery} guard.
  *
- * INJECTION / SAFETY: a raw block is author-controlled SQL (the Evidence.dev
- * model), executed in the AUTHOR's own boundary. The guard restricts it to a
+ * WHOSE DATA: a raw block is SQL of the report. T-SQL runs over the files of the
+ * workspace's lakehouses that the person can open; a tenant admin can read any
+ * table. KQL runs on the KQL database of the report's workspace.
+ *
+ * INJECTION / SAFETY: the guard restricts a raw block to a
  * SINGLE read-only statement (SELECT / WITH / KQL tabular) — a data-modifying
  * or multi-statement body is REJECTED, never executed — so a report can neither
  * mutate data nor stack a second statement. Metric blocks are injection-safe by
@@ -40,10 +43,15 @@ import { runGovernedMetricQuery, type MetricActor } from '@/lib/metrics/run';
 import { serverlessTarget, executeQuery as synapseExecuteQuery } from '@/lib/azure/synapse-sql-client';
 import {
   executeQuery as kustoExecuteQuery,
-  defaultDatabase as kustoDefaultDatabase,
   kustoConfigGate,
   KustoError,
 } from '@/lib/azure/kusto-client';
+import type { SessionPayload } from '@/lib/auth/session';
+import { isTenantAdmin } from '@/lib/auth/feature-gate';
+import type { WorkspaceItem } from '@/lib/types/workspace';
+import { resolveItemDatabase } from '@/app/api/items/_lib/adx-item-scope';
+import { otherDatabaseReference } from '@/lib/azure/kql-database-reference';
+import { itemSqlSurface, runOverWorkspaceLakehouses } from '@/app/api/items/synapse-serverless-sql-pool/_lib/reader-run';
 
 /** The default engine when a report has no explicit binding. */
 export const DEFAULT_CODE_REPORT_ENGINE: CodeReportEngine = 'synapse';
@@ -97,8 +105,11 @@ export type RawExecOutcome =
 /** Injectable execution seams so the renderer is unit-testable without Azure. */
 export interface RenderDeps {
   runMetric: typeof runGovernedMetricQuery;
-  runRaw: (engine: CodeReportEngine, sql: string) => Promise<RawExecOutcome>;
+  runRaw: (engine: CodeReportEngine, sql: string, read: RawRead) => Promise<RawExecOutcome>;
 }
+
+/** Who runs a raw block, and the report it belongs to. */
+export interface RawRead { session: SessionPayload; item: WorkspaceItem }
 
 // ── Default (real Azure) raw executor ────────────────────────────────────────
 
@@ -114,7 +125,7 @@ function toRecords(columns: string[], rows: unknown[][]): Record<string, unknown
 }
 
 /** Execute a raw block on the bound engine (Synapse serverless T-SQL / ADX KQL). */
-async function defaultRunRaw(engine: CodeReportEngine, sql: string): Promise<RawExecOutcome> {
+async function defaultRunRaw(engine: CodeReportEngine, sql: string, { session, item }: RawRead): Promise<RawExecOutcome> {
   const dialect = engineDialect(engine);
   try {
     assertReadOnlyQuery(sql, dialect);
@@ -136,8 +147,11 @@ async function defaultRunRaw(engine: CodeReportEngine, sql: string): Promise<Raw
         error: `Azure Data Explorer is not configured for this report's ADX engine — set ${gate.missing}.`,
       };
     }
+    const database = resolveItemDatabase(item);
+    const other = otherDatabaseReference(sql, database);
+    if (other) return { ok: false, status: 403, code: 'other_database', error: `This block refers to ${other}. A report reads the KQL database of its workspace ("${database}").` };
     try {
-      const r = await kustoExecuteQuery(kustoDefaultDatabase(), sql);
+      const r = await kustoExecuteQuery(database, sql);
       return { ok: true, dialect, columns: r.columns, rows: toRecords(r.columns, r.rows), rowCount: r.rowCount, executionMs: r.executionMs };
     } catch (e) {
       if (e instanceof KustoError) {
@@ -150,8 +164,13 @@ async function defaultRunRaw(engine: CodeReportEngine, sql: string): Promise<Raw
 
   // synapse | lakehouse → Synapse serverless T-SQL.
   try {
-    const target = serverlessTarget();
-    const r = await synapseExecuteQuery(target, sql, 60_000);
+    let r: Awaited<ReturnType<typeof synapseExecuteQuery>>;
+    if (isTenantAdmin(session)) r = await synapseExecuteQuery(serverlessTarget(), sql, 60_000);
+    else {
+      const run = await runOverWorkspaceLakehouses(sql, item, session, itemSqlSurface('this report'), 60_000);
+      if ('refused' in run) return { ok: false, ...run.refused };
+      r = run.result;
+    }
     return { ok: true, dialect, columns: r.columns, rows: toRecords(r.columns, r.rows), rowCount: r.rowCount, executionMs: r.executionMs };
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
@@ -180,7 +199,7 @@ const DEFAULT_DEPS: RenderDeps = { runMetric: runGovernedMetricQuery, runRaw: de
  * unconfigured backend degrades to an honest gate instead of failing the page.
  */
 export async function renderCodeReport(
-  input: { actor: MetricActor; source: string; engine?: CodeReportEngine },
+  input: { actor: MetricActor; source: string; engine?: CodeReportEngine; read: RawRead },
   deps: RenderDeps = DEFAULT_DEPS,
 ): Promise<RenderedCodeReport> {
   const engine: CodeReportEngine = input.engine ?? DEFAULT_CODE_REPORT_ENGINE;
@@ -234,7 +253,7 @@ export async function renderCodeReport(
     // Raw block on the bound engine.
     raw++;
     const targetEngine = engine;
-    const outcome = await deps.runRaw(targetEngine, q.sql);
+    const outcome = await deps.runRaw(targetEngine, q.sql, input.read);
     if (outcome.ok) {
       ok++;
       results[q.name] = {

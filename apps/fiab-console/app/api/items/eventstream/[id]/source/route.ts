@@ -52,6 +52,7 @@ import {
   type AdfPipeline,
 } from '@/lib/azure/adf-client';
 import { provisionMirrorCdf } from '@/lib/azure/mirror-cdf-producer';
+import { writeAdfObjectOrThrow } from '@/lib/api/adf-definition-access';
 import { denyForeignResource } from '@/lib/api/deployment-scope';
 import { denyItemHub, denyMirrorSource } from '@/lib/api/messaging-entity-access';
 import { ensureItemHub, NameInUseError } from '@/lib/azure/created-objects';
@@ -376,16 +377,13 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
       const sinkLs = `loom-cdc-sink-${tableSafe}`.slice(0, 60);
       const pipelineName = `loom-cdc-${id}-${tableSafe}`.slice(0, 60);
       try {
-        await upsertLinkedService(srcLs, cdcSourceLinkedService(srcLs, cfg));
+        const byLoom = { parts: false } as const;
+        const source = cdcSourceLinkedService(srcLs, cfg);
+        await writeAdfObjectOrThrow(session, 'linkedservice', srcLs, source.properties, () => upsertLinkedService(srcLs, source), byLoom);
         // EH sink linked service (system-assigned MI auth — the ADF factory MI
         // holds Azure Event Hubs Data Sender, granted in eventhubs.bicep).
-        await upsertLinkedService(sinkLs, {
-          name: sinkLs,
-          properties: {
-            type: 'AzureEventHubs',
-            typeProperties: { fullyQualifiedNamespace: fqdn, eventHubName: sinkHub },
-          },
-        });
+        const sink = { type: 'AzureEventHubs', typeProperties: { fullyQualifiedNamespace: fqdn, eventHubName: sinkHub } };
+        await writeAdfObjectOrThrow(session, 'linkedservice', sinkLs, sink, () => upsertLinkedService(sinkLs, { name: sinkLs, properties: sink }), byLoom);
         const pipeline: AdfPipeline = {
           name: pipelineName,
           properties: {
@@ -403,7 +401,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
             annotations: ['csa-loom', 'eventstream-cdc'],
           },
         };
-        await upsertPipeline(pipelineName, pipeline);
+        await writeAdfObjectOrThrow(session, 'pipeline', pipelineName, pipeline.properties, () => upsertPipeline(pipelineName, pipeline), byLoom);
         const run = await runPipeline(pipelineName);
         adf = { pipelineName, runId: run.runId };
         hint = `CDC pipeline ${pipelineName} started (runId ${run.runId}). Event Hub sink "${sinkHub}" is the live ingest endpoint. Set the source DB password as a factory Key Vault secret if the run reports an auth error.`;
@@ -485,7 +483,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
       const denied = await denyMirrorSource(session, String(cfg.mirrorItemId), String(cfg.mirrorWorkspaceId));
       if (denied) return denied;
       const prov = await provisionMirrorCdf({
-        eventstreamId: id,
+        item,
         nodeIdx: nodeIdx >= 0 ? nodeIdx : 0,
         mirrorId: String(cfg.mirrorItemId),
         mirrorWorkspaceId: String(cfg.mirrorWorkspaceId),
@@ -524,7 +522,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     if (isClassifiedEventHubsPlacementError(e)) {
       return NextResponse.json({ ok: false, code: e.code, error: e.message }, { status: e.status });
     }
-    if (e instanceof IoTHubArmError || e instanceof EventHubsArmError) {
+    if (e instanceof IoTHubArmError || e instanceof EventHubsArmError || e instanceof NameInUseError) {
       return NextResponse.json({ ok: false, error: e.message }, { status: e.status });
     }
     const status = e instanceof KustoError ? e.status : 500;

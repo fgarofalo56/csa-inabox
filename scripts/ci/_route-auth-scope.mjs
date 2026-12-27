@@ -89,10 +89,9 @@
  *     route level to resolvers that signal refusal BY VALUE (`returnsRefusal`)
  *     plus a rescue for two shapes that analyzer misses (`answerRescued`).
  *     Without the narrowing, 99 routes fell to `session-only` on helpers that
- *     authorize internally and return nothing to short-circuit on; with it, 2
- *     remain and BOTH were read by hand and are genuinely best-effort
- *     (`thread/build-powerbi-model` — `void src; // no longer a hard gate`;
- *     `landing-zones/[id]/attach` — `.catch(() => null)` inside a
+ *     authorize internally and return nothing to short-circuit on; with it, 1
+ *     remains; it was read by hand and is genuinely best-effort
+ *     (`landing-zones/[id]/attach` — `.catch(() => null)` inside a
  *     `/* best-effort *\/` try).
  *   - **Dynamic dispatch is invisible.** A resolver reached through a value in a
  *     map, a `Promise.all` of thunks, or a re-export renamed twice through a

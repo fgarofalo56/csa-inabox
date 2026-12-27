@@ -1,7 +1,6 @@
 'use client';
 
 import { clientFetch } from '@/lib/client-fetch';
-import { refusalText } from '@/lib/util/admin-refusal';
 /**
  * SemanticModelEditor — extracted from phase3-editors.tsx (byte-for-byte move).
  *
@@ -104,6 +103,7 @@ import { useSemanticModelDirectLake, SemanticModelDirectLakeTab } from './semant
 import { DirectLakeSqlScopeNote, DirectLakeQueryFailure } from './semantic-model-editor/direct-lake-sql-scope';
 import { useSemanticModelIncrementalRefreshState, useSemanticModelIncrementalRefreshActions, SemanticModelIncrementalRefreshTab } from './semantic-model-editor/incremental-refresh-tab';
 import type { IncrementalRefreshApi } from './semantic-model-editor/incremental-refresh-tab';
+import { refusalText } from '@/lib/util/admin-refusal';
 
 // Re-export so `import { SemanticModelPrepForAiPane } from '.../semantic-model-editor'`
 // keeps resolving unchanged (the prep-for-ai smoke test imports it from here).
@@ -336,7 +336,7 @@ function SemanticModelEditorInner({ item, id }: { item: FabricItemType; id: stri
       const r = await clientFetch(`/api/items/semantic-model/${encodeURIComponent(datasetId)}/model?workspaceId=${encodeURIComponent(loomWorkspaceId)}`);
       const j = await r.json();
       if (!j.ok && j.gate) { setModelGate(j.gate); setModelTables(null); return; }
-      if (!j.ok) { setModelGate({ missing: 'error', detail: j.error || `HTTP ${r.status}` }); setModelTables(null); return; }
+      if (!j.ok) { setModelGate({ missing: 'error', detail: refusalText(j, r.status) }); setModelTables(null); return; }
       setModelTables(j.tables || []);
       setModelBackend(j.backend || '');
       setSelectedTableName((prev) => prev || (j.tables?.[0]?.name ?? ''));
@@ -396,7 +396,7 @@ function SemanticModelEditorInner({ item, id }: { item: FabricItemType; id: stri
         body: JSON.stringify({ op: 'alter-column', tableName: editCol.tableName, columnName: editCol.col.name, column: full }),
       });
       const j = await r.json();
-      if (!j.ok) { setPatchMsg({ ok: false, text: j.error || (j.gate?.detail) || `HTTP ${r.status}` }); return; }
+      if (!j.ok) { setPatchMsg({ ok: false, text: j.error ? refusalText(j, r.status) : j.gate?.detail || `HTTP ${r.status}` }); return; }
       setPatchMsg({ ok: true, text: `Column "${full.name}" updated.` });
       setEditCol(null); setColPatch({});
       setModelTables(null); await loadModel();
@@ -416,7 +416,7 @@ function SemanticModelEditorInner({ item, id }: { item: FabricItemType; id: stri
         }),
       });
       const j = await r.json();
-      if (!j.ok) { setCalcMsg({ ok: false, text: j.error || (j.gate?.detail) || `HTTP ${r.status}` }); return; }
+      if (!j.ok) { setCalcMsg({ ok: false, text: j.error ? refusalText(j, r.status) : j.gate?.detail || `HTTP ${r.status}` }); return; }
       setCalcMsg({ ok: true, text: `Calculated column "${calcColName}" added to ${selectedTableName}.` });
       setModelTables(null); await loadModel();
       setTimeout(() => { setCalcColDlgOpen(false); setCalcMsg(null); }, 1200);
@@ -433,7 +433,7 @@ function SemanticModelEditorInner({ item, id }: { item: FabricItemType; id: stri
         body: JSON.stringify({ op: 'add-calculated-table', tableName: calcTableName.trim(), expression: calcTableExpr.trim() }),
       });
       const j = await r.json();
-      if (!j.ok) { setCalcMsg({ ok: false, text: j.error || (j.gate?.detail) || `HTTP ${r.status}` }); return; }
+      if (!j.ok) { setCalcMsg({ ok: false, text: j.error ? refusalText(j, r.status) : j.gate?.detail || `HTTP ${r.status}` }); return; }
       setCalcMsg({ ok: true, text: `Calculated table "${calcTableName}" created.` });
       setSelectedTableName(calcTableName.trim());
       setModelTables(null); await loadModel();
@@ -488,7 +488,7 @@ function SemanticModelEditorInner({ item, id }: { item: FabricItemType; id: stri
       const r = await clientFetch(`/api/items/semantic-model/${encodeURIComponent(dsId)}/roles?workspaceId=${encodeURIComponent(wsId)}&catalog=${encodeURIComponent(dsId)}`);
       const j = await r.json();
       if (r.status === 501 && j.gate) { setSecGate(j.gate); setSecRoles([]); return; }
-      if (!j.ok) { setSecErr(j.error || `HTTP ${r.status}`); setSecRoles([]); return; }
+      if (!j.ok) { setSecErr(refusalText(j, r.status)); setSecRoles([]); return; }
       setSecRoles(Array.isArray(j.roles) ? j.roles : []);
       const refused = (j.refusedFilters || []) as Array<{ role: string; table: string; error: string }>;
       if (refused.length) {
@@ -705,7 +705,7 @@ function SemanticModelEditorInner({ item, id }: { item: FabricItemType; id: stri
         body: JSON.stringify({ calculationGroups: calcGroups }),
       });
       const j = await r.json();
-      if (!j.ok) { setCgMsg({ ok: false, text: j.error || `HTTP ${r.status}` }); return; }
+      if (!j.ok) { setCgMsg({ ok: false, text: refusalText(j, r.status) }); return; }
       setCgMsg({ ok: true, text: `Saved via ${j.backend}. ${(j.steps || []).join(' ')}` });
     } catch (e: any) { setCgMsg({ ok: false, text: e?.message || String(e) }); }
     finally { setCgBusy(false); }
@@ -721,7 +721,7 @@ function SemanticModelEditorInner({ item, id }: { item: FabricItemType; id: stri
         body: JSON.stringify({ fieldParameters: fieldParams }),
       });
       const j = await r.json();
-      if (!j.ok) { setFpMsg({ ok: false, text: j.error || `HTTP ${r.status}` }); return; }
+      if (!j.ok) { setFpMsg({ ok: false, text: refusalText(j, r.status) }); return; }
       setFpMsg({ ok: true, text: `Saved via ${j.backend}. ${(j.steps || []).join(' ')}` });
     } catch (e: any) { setFpMsg({ ok: false, text: e?.message || String(e) }); }
     finally { setFpBusy(false); }
@@ -829,7 +829,7 @@ function SemanticModelEditorInner({ item, id }: { item: FabricItemType; id: stri
         body: JSON.stringify({ enabled: schedEnabled, days: schedDays, times, localTimeZoneId: schedTz, notifyOption: schedNotify }),
       });
       const j = await r.json();
-      if (!j.ok) { setSchedMsg({ ok: false, text: j.error || `HTTP ${r.status}` }); return; }
+      if (!j.ok) { setSchedMsg({ ok: false, text: refusalText(j, r.status) }); return; }
       setSchedMsg({ ok: true, text: 'Scheduled refresh updated.' });
       setDetail((prev) => prev ? { ...prev, refreshSchedule: j.schedule } : prev);
     } catch (e: any) { setSchedMsg({ ok: false, text: e?.message || String(e) }); }
@@ -842,7 +842,7 @@ function SemanticModelEditorInner({ item, id }: { item: FabricItemType; id: stri
     try {
       const r = await clientFetch(`/api/items/semantic-model/${encodeURIComponent(datasetId)}/take-over?workspaceId=${encodeURIComponent(pbiWorkspaceId)}`, { method: 'POST' });
       const j = await r.json();
-      if (!j.ok) { setSchedMsg({ ok: false, text: j.error || `HTTP ${r.status}` }); return; }
+      if (!j.ok) { setSchedMsg({ ok: false, text: refusalText(j, r.status) }); return; }
       setSchedMsg({ ok: true, text: 'Dataset taken over by the Console identity. You can now edit the schedule.' });
       loadDetail(pbiWorkspaceId, datasetId);
     } catch (e: any) { setSchedMsg({ ok: false, text: e?.message || String(e) }); }
@@ -892,7 +892,7 @@ function SemanticModelEditorInner({ item, id }: { item: FabricItemType; id: stri
         },
       );
       const j = await r.json();
-      if (!j.ok) { setTmslReceipt(typeof j.tmsl === 'string' ? j.tmsl : null); setModesMsg({ ok: false, text: j.error || `HTTP ${r.status}` }); return; }
+      if (!j.ok) { setTmslReceipt(typeof j.tmsl === 'string' ? j.tmsl : null); setModesMsg({ ok: false, text: refusalText(j, r.status) }); return; }
       setTmslReceipt(typeof j.tmsl === 'string' ? j.tmsl : null);
       const probe = j.probe ? ` Query probe (first rows): ${j.probe}` : '';
       setModesMsg({
@@ -918,7 +918,7 @@ function SemanticModelEditorInner({ item, id }: { item: FabricItemType; id: stri
         body: JSON.stringify({ measureName: measureName.trim(), tableName: measureTable.trim(), daxExpression: daxExpr }),
       });
       const j = await r.json();
-      if (!j.ok) { setDaxResult({ ok: false, error: j.error || `HTTP ${r.status}` }); return; }
+      if (!j.ok) { setDaxResult({ ok: false, error: refusalText(j, r.status) }); return; }
       const row = j?.probe?.rows?.[0] || {};
       const v = Object.values(row)[0];
       setDaxResult({ ok: true, value: v });
@@ -963,7 +963,7 @@ function SemanticModelEditorInner({ item, id }: { item: FabricItemType; id: stri
       });
       const j = await r.json();
       if (!j.ok) {
-        setSaveResult({ ok: false, text: j.error || `HTTP ${r.status}`, remediation: j.remediation, link: j.link });
+        setSaveResult({ ok: false, text: refusalText(j, r.status), remediation: j.remediation, link: j.link });
         return;
       }
       const evalNote = j?.evaluate ? ` Evaluated value: ${j.evaluate.value === null || j.evaluate.value === undefined ? 'NULL' : String(j.evaluate.value)}.` : '';
@@ -1023,7 +1023,7 @@ function SemanticModelEditorInner({ item, id }: { item: FabricItemType; id: stri
         }),
       });
       const j = await r.json();
-      if (!j.ok) { setBMsg({ ok: false, text: j.error || `HTTP ${r.status}` }); return; }
+      if (!j.ok) { setBMsg({ ok: false, text: refusalText(j, r.status) }); return; }
       setBMsg({ ok: true, text: `Created semantic model "${j.name}" (id ${String(j.datasetId).slice(0, 8)}…). Reloading workspace…` });
       await loadList(pbiWorkspaceId);
       if (j.datasetId) { setDatasetId(j.datasetId); setTab('tables'); }

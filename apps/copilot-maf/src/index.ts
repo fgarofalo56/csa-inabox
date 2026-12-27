@@ -71,7 +71,7 @@ async function handleOrchestrate(req: IncomingMessage, res: ServerResponse): Pro
 
   send('session', { sessionId });
   try {
-    for await (const step of orchestrateMaf({ prompt, sessionId, userOid, maxIterations })) {
+    for await (const step of orchestrateMaf({ prompt, sessionId, userOid, asker: body?.asker, maxIterations })) {
       send('step', step);
       if (step.kind === 'final' || step.kind === 'error') break;
     }
@@ -112,6 +112,7 @@ async function handleAgentRun(req: IncomingMessage, res: ServerResponse): Promis
     model: typeof body?.model === 'string' ? body.model : undefined,
     question,
     userOid,
+    asker: body?.asker,
     enableTools: body?.enableTools !== false,
     maxIterations: typeof body?.maxIterations === 'number' ? body.maxIterations : undefined,
   });

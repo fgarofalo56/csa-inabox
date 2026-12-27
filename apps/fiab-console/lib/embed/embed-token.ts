@@ -93,6 +93,8 @@ export interface EmbedTokenClaims {
   oid: string;
   /** Spec-owner tenant id. */
   tid: string;
+  /** The owner was a tenant admin when they made the token. */
+  adm?: true;
   /** Effective viewer identity (audit). */
   sub: string;
   /** The identity's RLS claims (applied at query time by the metric compiler). */
@@ -111,7 +113,7 @@ export interface EmbedTokenClaims {
 export interface MintEmbedTokenInput {
   reportId: string;
   /** The signed-in owner minting the token — becomes the governed-metric partition. */
-  owner: { oid: string; tid: string };
+  owner: { oid: string; tid: string; tenantAdmin?: boolean };
   identity: EffectiveIdentity;
   /** Requested lifetime (seconds) — clamped to [MIN, MAX], defaulting when absent/invalid. */
   ttlSeconds?: number;
@@ -228,6 +230,7 @@ export function mintEmbedToken(input: MintEmbedTokenInput): MintedEmbedToken {
     reportId: String(input.reportId || '').trim(),
     oid: input.owner.oid,
     tid: input.owner.tid || input.owner.oid,
+    ...(input.owner.tenantAdmin ? { adm: true as const } : {}),
     sub: String(input.identity.sub || '').trim() || input.owner.oid,
     rls: normalizeRlsClaims(input.identity.rls),
     aud: EMBED_AUDIENCE,

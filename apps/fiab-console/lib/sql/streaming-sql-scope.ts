@@ -6,6 +6,9 @@
  * follow has a `problem` and no answer. Where it cannot tell whether a name is a
  * table, it counts it as one. The one exception is a query of the statement's own
  * WITH that is in scope there.
+ *
+ * `readQuery` also follows Databricks SQL (`databricks-sql-scope.ts`) and T-SQL
+ * (`tsql-named-tables.ts`), each with its own tokens and {@link ReadDialect}.
  */
 
 export interface StreamingScope {
@@ -19,10 +22,10 @@ export interface StreamingScope {
   problem?: string;
 }
 
-interface Token { t: 'word' | 'quoted' | 'string' | 'number' | 'op'; v: string }
+export interface Token { t: 'word' | 'quoted' | 'string' | 'number' | 'op'; v: string }
 
-class ScopeProblem extends Error {}
-const fail = (why: string): never => { throw new ScopeProblem(why); };
+export class ScopeProblem extends Error {}
+export const fail = (why: string): never => { throw new ScopeProblem(why); };
 
 const TOKENS = /([ \t\r\n]+|--[^\n]*(?:\n|$))|([A-Za-z_][A-Za-z0-9_$]*)|"((?:[^"]|"")+)"|('(?:[^']|'')*')|(\d+(?:\.\d*)?(?:[eE][+-]?\d+)?)(?![A-Za-z0-9_.$])|([-+*/%<>=!~^&|#?@.,:()[\]])/y;
 
@@ -51,12 +54,12 @@ function tokenize(sql: string): Token[] {
   return out;
 }
 
-const isWord = (t: Token | undefined, ...words: string[]) => t?.t === 'word' && words.includes(t.v);
-const isOp = (t: Token | undefined, v: string) => t?.t === 'op' && t.v === v;
-const isName = (t: Token | undefined) => t?.t === 'word' || t?.t === 'quoted';
+export const isWord = (t: Token | undefined, ...words: string[]) => t?.t === 'word' && words.includes(t.v);
+export const isOp = (t: Token | undefined, v: string) => t?.t === 'op' && t.v === v;
+export const isName = (t: Token | undefined) => t?.t === 'word' || t?.t === 'quoted';
 
 /** The index of the `)` that closes the `(` at `open`. */
-function closing(tokens: Token[], open: number): number {
+export function closing(tokens: Token[], open: number): number {
   let depth = 0;
   for (let i = open; i < tokens.length; i += 1) {
     if (isOp(tokens[i], '(')) depth += 1;
@@ -129,14 +132,95 @@ const WINDOW_FUNCTIONS = new Set(['tumble', 'hop']);
 const TABLE_FUNCTIONS = new Set(['generate_series', 'jsonb_array_elements', 'unnest']);
 /** `f(a FROM b)`: here FROM names a value. */
 const FROM_ARGUMENT = new Set(['extract', 'trim', 'substring', 'overlay']);
-/** Reserved words after which a comma no longer separates tables. */
-const ENDS_FROM = ['where', 'group', 'having', 'order', 'union', 'intersect', 'except'];
 
-/** One pair of parentheses. `table`: a table name comes next. `inFrom`: after a comma, one does. */
-interface Level { inFrom: boolean; table: boolean; fn?: string }
+/** One pair of parentheses. `table`: a table name comes next. `inFrom`: after a comma, one does. `windows`: in a WINDOW clause. */
+interface Level { inFrom: boolean; table: boolean; fn?: string; windows?: boolean }
+
+/** What differs between SQL dialects where a query names tables. */
+export interface ReadDialect {
+  /** The table name at `i`, and the index after it. */
+  objectName(tokens: Token[], i: number): { name: string; next: number };
+  /** Functions in the place of a table that read no object. */
+  tableFunctions: ReadonlySet<string>;
+  /** Fails for the call at `i` when it can do more than compute a value. */
+  checkCall(tokens: Token[], i: number, isTable: boolean): void;
+  /** Functions whose first argument is a table. */
+  windowFunctions: ReadonlySet<string>;
+  /** `TABLE t` is a query of the table t, and `FROM ONLY t` reads t. */
+  postgres: boolean;
+  /** It has `LATERAL VIEW f(..) name AS a, b`. */
+  lateralView: boolean;
+  /** Words that combine two queries. */
+  combine: readonly string[];
+}
+
+const STREAMING: ReadDialect = {
+  objectName,
+  tableFunctions: TABLE_FUNCTIONS,
+  checkCall: (tokens, i, isTable) => { if (!isTable) checkCall(tokens, i); },
+  windowFunctions: WINDOW_FUNCTIONS,
+  postgres: true,
+  lateralView: false,
+  combine: ['union', 'intersect', 'except'],
+};
+
+/**
+ * True when the word at `i` ends the tables of a FROM. Words such as WHERE, HAVING and
+ * LIMIT do not: they can also be names, after which a comma still separates tables.
+ */
+const endsFrom = (tokens: Token[], i: number) => isWord(tokens[i], 'group', 'order', 'sort', 'cluster', 'distribute') && isWord(tokens[i + 1], 'by');
+
+/**
+ * The index of the query that the word at `i`, such as UNION, adds to the one
+ * before it, or undefined when that word is a name. A form that can be read both
+ * ways is refused, because after a name a comma still separates tables.
+ */
+function combinedQuery(tokens: Token[], i: number, combine: readonly string[]): number | undefined {
+  let at = i + 1;
+  if (isWord(tokens[at], 'all', 'distinct')) at += 1;
+  if (isWord(tokens[at], 'by') && isWord(tokens[at + 1], 'name')) at += 2;
+  const query = isWord(tokens[at], 'select', 'values');
+  if (!query && !isOp(tokens[at], '(')) return at === i + 1 ? undefined : fail(`it is not clear what "${tokens[i].v}" means`);
+  if (isWord(tokens[i - 1], 'as')) return fail(`it uses "${tokens[i].v}" as a name`);
+  if (query) return !tokens[at + 1] || isOp(tokens[at + 1], ',') ? fail(`it is not clear what "${tokens[i].v}" means`) : at;
+  const after = closing(tokens, at) + 1;
+  const ends = !tokens[after] || isOp(tokens[after], ')') || isWord(tokens[after], ...combine, 'limit', 'offset', 'for', 'option') || endsFrom(tokens, after);
+  const inner = isOp(tokens[at + 1], '(') || isWord(tokens[at + 1], 'select', 'with', 'values', 'from');
+  return ends && inner ? at : fail(`it is not clear what "${tokens[i].v}" means`);
+}
+
+/** The index after `LATERAL VIEW [OUTER] f(..) [name] [AS a, b]` at `i`, whose commas separate columns, not tables. */
+function lateralView(tokens: Token[], i: number): number {
+  let at = isWord(tokens[i + 2], 'outer') ? i + 3 : i + 2;
+  if (!isName(tokens[at]) || !isOp(tokens[at + 1], '(')) return fail('it has LATERAL VIEW without a function');
+  at = closing(tokens, at + 1) + 1;
+  if (isName(tokens[at]) && isWord(tokens[at + 1], 'as')) at += 1;
+  if (!isWord(tokens[at], 'as') || !isName(tokens[at + 1])) return at;
+  at += 2;
+  while (isOp(tokens[at], ',') && isName(tokens[at + 1]) && !isOp(tokens[at + 2], '.') && !isOp(tokens[at + 2], '(')) at += 2;
+  return at;
+}
+
+/** The index of the last token of `VALUES (..), (..)` at `i`. A row holds constants and calls, so no name of a table. */
+function inlineRows(tokens: Token[], i: number, dialect: ReadDialect): number {
+  let at = i;
+  do {
+    const end = closing(tokens, at + 1);
+    for (let k = at + 2; k < end; k += 1) {
+      if (!isName(tokens[k])) continue;
+      if (isOp(tokens[k + 1], '(')) dialect.checkCall(tokens, k, false);
+      else if (!isWord(tokens[k], 'null', 'true', 'false', 'as') && !isWord(tokens[k - 1], 'as')
+        && !(isWord(tokens[k], 'date', 'timestamp') && tokens[k + 1]?.t === 'string')) return fail('its VALUES have more than constants');
+    }
+    at = end;
+    if (!isOp(tokens[at + 1], ',') || !isOp(tokens[at + 2], '(')) return at;
+    at += 1;
+  } while (at < tokens.length);
+  return at;
+}
 
 /** Add the objects a query reads to `reads`. `outer` are the WITH queries in scope. */
-function readQuery(tokens: Token[], outer: ReadonlySet<string>, reads: Set<string>): void {
+export function readQuery(tokens: Token[], outer: ReadonlySet<string>, reads: Set<string>, dialect: ReadDialect = STREAMING): void {
   const ctes = new Set(outer);
   let i = 0;
   if (isWord(tokens[0], 'with')) {
@@ -148,7 +232,7 @@ function readQuery(tokens: Token[], outer: ReadonlySet<string>, reads: Set<strin
       if (isOp(tokens[i], '(')) i = closing(tokens, i) + 1;
       if (!isWord(tokens[i], 'as') || !isOp(tokens[i + 1], '(')) return fail('a WITH query is not in the form name AS (query)');
       const end = closing(tokens, i + 1);
-      readQuery(tokens.slice(i + 2, end), ctes, reads);
+      readQuery(tokens.slice(i + 2, end), ctes, reads, dialect);
       // In scope only for what follows: before this, the name is that of an object.
       ctes.add(cte);
       i = end + 1;
@@ -158,7 +242,9 @@ function readQuery(tokens: Token[], outer: ReadonlySet<string>, reads: Set<strin
   }
   if (!isWord(tokens[i], 'select', 'values') && !isOp(tokens[i], '(')) return fail('it is not a SELECT');
 
+  const start = i;
   const levels: Level[] = [{ inFrom: false, table: false }];
+  let columnsUntil = 0;
   for (; i < tokens.length; i += 1) {
     const tok = tokens[i];
     const level = levels[levels.length - 1];
@@ -167,7 +253,7 @@ function readQuery(tokens: Token[], outer: ReadonlySet<string>, reads: Set<strin
       level.table = false;
       if (isWord(tokens[i + 1], 'select', 'with', 'values')) {
         const end = closing(tokens, i);
-        readQuery(tokens.slice(i + 1, end), ctes, reads);
+        readQuery(tokens.slice(i + 1, end), ctes, reads, dialect);
         i = end;
         continue;
       }
@@ -182,13 +268,43 @@ function readQuery(tokens: Token[], outer: ReadonlySet<string>, reads: Set<strin
     }
     if (isOp(tok, ',')) {
       if (level.table) return fail('a table name is missing');
-      level.table = level.inFrom;
+      const column = i < columnsUntil || (level.windows && isName(tokens[i + 1]) && isWord(tokens[i + 2], 'as') && isOp(tokens[i + 3], '('));
+      level.table = level.inFrom && !column;
       continue;
     }
-    if (!level.table && isName(tok) && isOp(tokens[i + 1], '(')) checkCall(tokens, i);
+    if (isName(tok) && isOp(tokens[i + 1], '(')) dialect.checkCall(tokens, i, level.table);
     // After a dot, any word is a name.
     if (tok.t === 'word' && !isOp(tokens[i - 1], '.')) {
       if (tok.v === 'into') return fail('it has INTO');
+      if (tok.v === 'table' && !dialect.postgres) return fail('it has TABLE');
+      if (level.table && (tok.v === 'from' || tok.v === 'join' || tok.v === 'table')) return fail('a table name is missing');
+      if (tok.v === 'using' && tokens[i + 1]?.t === 'string') return fail('it runs a script');
+      if (tok.v === 'select' && i !== start && (level.inFrom || !isWord(tokens[i - 1], ...dialect.combine, 'all', 'distinct', 'name'))) return fail('it has a second SELECT');
+      if (level.inFrom && !level.table && dialect.combine.includes(tok.v)) {
+        const next = combinedQuery(tokens, i, dialect.combine);
+        if (next === undefined) continue;
+        level.inFrom = false;
+        level.windows = false;
+        i = isOp(tokens[next], '(') ? next - 1 : next;
+        continue;
+      }
+      if (!level.table && tok.v === 'lateral' && isWord(tokens[i + 1], 'view')) {
+        if (!dialect.lateralView) return fail('it has LATERAL VIEW');
+        columnsUntil = lateralView(tokens, i);
+        continue;
+      }
+      if (level.inFrom && !level.table && tok.v === 'window' && isName(tokens[i + 1]) && isWord(tokens[i + 2], 'as') && isOp(tokens[i + 3], '(')) { level.windows = true; continue; }
+      if (level.table && tok.v === 'values' && isOp(tokens[i + 1], '(')) {
+        i = inlineRows(tokens, i, dialect);
+        level.table = false;
+        continue;
+      }
+      if (dialect.postgres && tok.v === 'only' && level.table && !isOp(tokens[i + 1], '.')) return fail('it has ONLY');
+      if (tok.v === 'apply' && isWord(tokens[i - 1], 'cross', 'outer')) { level.inFrom = true; level.table = true; continue; }
+      if (level.table && tok.v === 'lateral') {
+        if (isOp(tokens[i + 1], '(') || (isName(tokens[i + 1]) && isOp(tokens[i + 2], '('))) continue;
+        return fail('it has LATERAL without a query or a function');
+      }
       if (tok.v === 'from') {
         if (FROM_ARGUMENT.has(level.fn ?? '')) continue;
         level.inFrom = true;
@@ -197,12 +313,11 @@ function readQuery(tokens: Token[], outer: ReadonlySet<string>, reads: Set<strin
       }
       if (tok.v === 'join') { level.inFrom = true; level.table = true; continue; }
       if (tok.v === 'table') { level.table = true; continue; }
-      if (tok.v === 'select' || ENDS_FROM.includes(tok.v)) {
+      if (endsFrom(tokens, i)) {
         if (level.table) return fail('a table name is missing');
         level.inFrom = false;
         continue;
       }
-      if (level.table && (tok.v === 'lateral' || tok.v === 'only')) continue;
     }
     if (!level.table) continue;
     if (!isName(tok)) return fail('a table name is missing');
@@ -210,16 +325,20 @@ function readQuery(tokens: Token[], outer: ReadonlySet<string>, reads: Set<strin
     if (isOp(tokens[i + 1], '(')) {
       const args = closing(tokens, i + 1);
       if (tokens.slice(i + 2, args).some((x) => isWord(x, 'select', 'with', 'values', 'table'))) return fail(`${tok.v} contains a query`);
-      for (let at = i + 2; at < args; at += 1) if (isName(tokens[at]) && isOp(tokens[at + 1], '(')) checkCall(tokens, at);
-      if (tok.t === 'word' && WINDOW_FUNCTIONS.has(tok.v)) {
+      for (let k = i + 2; k < args; k += 1) {
+        if (isName(tokens[k]) && isOp(tokens[k + 1], '(')) dialect.checkCall(tokens, k, false);
+      }
+      if (tok.t === 'word' && dialect.windowFunctions.has(tok.v)) {
         const first = objectName(tokens, i + 2);
         if (!isOp(tokens[first.next], ',')) return fail(`${tok.v} has no table`);
         if (first.next !== i + 3 || !ctes.has(first.name)) reads.add(first.name);
-      } else if (tok.t !== 'word' || !TABLE_FUNCTIONS.has(tok.v)) return fail(`it reads from the function "${tok.v}"`);
+      } else if (tok.t !== 'word' || !dialect.tableFunctions.has(tok.v)) return fail(`it reads from the function "${tok.v}"`);
       i = args;
       continue;
     }
-    const object = objectName(tokens, i);
+    const object = dialect.objectName(tokens, i);
+    if (isOp(tokens[object.next], '(')) return fail(`it calls the function "${object.name}"`);
+    if (isName(tokens[object.next]) && isOp(tokens[object.next + 1], '.')) return fail(`it is not clear what follows "${object.name}"`);
     if (object.next !== i + 1 || !ctes.has(object.name)) reads.add(object.name);
     i = object.next - 1;
   }
@@ -257,7 +376,11 @@ function statementScope(tokens: Token[]): StreamingScope {
     if (checked) return fail('it has IF NOT EXISTS, so Loom cannot tell whether the view is new');
     const at = objectName(tokens, 3);
     let i = at.next;
-    if (isOp(tokens[i], '(')) i = closing(tokens, i) + 1;
+    if (isOp(tokens[i], '(')) {
+      const end = closing(tokens, i);
+      if (!tokens.slice(i + 1, end).every((t) => isName(t) || isOp(t, ','))) return fail('its list of columns has more than names');
+      i = end + 1;
+    }
     if (isWord(tokens[i], 'with') && isOp(tokens[i + 1], '(')) i = closing(tokens, i + 1) + 1;
     if (!isWord(tokens[i], 'as')) return fail('it has no AS');
     const reads = new Set<string>();

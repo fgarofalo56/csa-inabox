@@ -212,6 +212,8 @@ export async function createDatabricksObject<T>(
   if (denied) return { denied };
   const made = await create();
   const ref = refOf(kind, typeof name === 'string' ? name : name(made));
+  // A replaced object stays with the item that records it.
+  if (replaces && (await itemsRecording(ref)).length) return { made };
   if (item) await recordCreatedObject(item, ref);
   else if (!replaces) await forgetObject(ref);
   return { made };

@@ -35,6 +35,7 @@ import type { TokenCredential } from '@azure/identity';
 import { loomServerCredential } from '@/lib/azure/aca-managed-identity';
 import { armBase, armScope } from './cloud-endpoints';
 import { armCountedFetch } from './arm-counted-fetch';
+import type { ResourceGroupScope } from './loom-subscriptions';
 
 const RESOURCE_GRAPH_API = '2022-10-01';
 
@@ -134,8 +135,8 @@ export interface DiscoveredResource extends ResourceCoords {
 const firstOfTypeCache = new Map<string, DiscoveredResource>();
 
 /**
- * Discover the FIRST resource of a given ARM type anywhere the Console identity
- * can read, via Azure Resource Graph. The sibling of
+ * Discover the FIRST resource of a given ARM type in the named resource groups,
+ * via Azure Resource Graph. The sibling of
  * {@link discoverResourceCoordsByName} for the case where we do not yet know a
  * name to look for.
  *
@@ -157,13 +158,15 @@ const firstOfTypeCache = new Map<string, DiscoveredResource>();
  */
 export async function discoverFirstResourceOfType(opts: {
   resourceType: string;
+  /** The resource groups to look in. With none, nothing is found. */
+  within: readonly ResourceGroupScope[];
   armBase?: string;
   credential?: TokenCredential;
 }): Promise<DiscoveredResource | null> {
-  const { resourceType } = opts;
-  if (!resourceType) return null;
+  const { resourceType, within } = opts;
+  if (!resourceType || !within.length) return null;
 
-  const key = resourceType.toLowerCase();
+  const key = [resourceType, ...within.map((s) => `${s.sub}/${s.rg}`).sort()].join('|').toLowerCase();
   const cached = firstOfTypeCache.get(key);
   if (cached) return cached;
 
@@ -173,6 +176,7 @@ export async function discoverFirstResourceOfType(opts: {
   const query = [
     'Resources',
     `| where type =~ '${typeLit}'`,
+    `| where ${within.map((s) => `(subscriptionId =~ '${kqlEscapeSingle(s.sub)}' and resourceGroup =~ '${kqlEscapeSingle(s.rg)}')`).join(' or ')}`,
     '| project name, subscriptionId, resourceGroup',
     '| order by name asc',
     '| limit 1',

@@ -12,7 +12,8 @@ const listBasesMock = vi.fn();
 const retrieveMock = vi.fn();
 const getBaseMock = vi.fn();
 const listSourcesMock = vi.fn();
-const ADMIN = { userOid: 'admin' } as any;
+const asker = { tid: 't', groups: [], authVia: null };
+const ADMIN = { userOid: 'admin', asker } as any;
 
 vi.mock('../../azure/aisearch-knowledge', () => ({
   isSearchConfigured: () => isConfiguredMock(),
@@ -95,7 +96,7 @@ describe('who the knowledge tools serve', () => {
 
   // Breaks on: removing either admin check (the client is then called for this user).
   it('runs nothing for a user who is not a tenant admin, or for no user', async () => {
-    for (const ctx of [{ userOid: 'user' }, undefined]) {
+    for (const ctx of [{ userOid: 'user', asker }, { userOid: 'admin' }, undefined]) {
       expect((await ask(ctx)).grounded).toBe(false);
       expect((await tool('knowledge_base_list').handler({}, ctx)).available).toBe(false);
     }

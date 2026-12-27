@@ -266,6 +266,20 @@ export async function listTableTypes(server: string, database: string): Promise<
   return rows.map(shapeObject);
 }
 
+/** The columns of the table or view `schema`.`name`; none when the database does not have it. */
+export async function listColumnsOf(server: string, database: string, schema: string, name: string): Promise<SqlColumnRow[]> {
+  const [found] = await executeParameterized<{ objectId: number }>(
+    server,
+    database,
+    tsql`SELECT o.object_id AS objectId
+     FROM sys.objects o
+     JOIN sys.schemas s ON s.schema_id = o.schema_id
+     WHERE s.name = @p0 AND o.name = @p1 AND o.type IN ('U', 'V', 'ET');`,
+    [schema, name],
+  );
+  return found ? listColumns(server, database, Number(found.objectId)) : [];
+}
+
 /** Read-only column detail for a table/view, resolved by object_id (bound). */
 export async function listColumns(
   server: string,

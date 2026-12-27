@@ -1,45 +1,16 @@
 /**
  * GET /api/items/warehouse/[id]/schema
  *
- * Mirrors the Dedicated SQL pool schema endpoint — Warehouse is backed by
- * the same compute. Returns 409 with state info when Paused.
+ * Mirrors the Dedicated SQL pool schema endpoint: a warehouse has the same compute. Returns 409 with state info when the pool is not Online.
  *
  * ?table=<schema.table> → { ok, columns } (INFORMATION_SCHEMA.COLUMNS) for
- * editor IntelliSense. Otherwise returns { schemas, databases }.
+ * editor IntelliSense. Otherwise returns { schemas, databases, views, procedures,
+ * functions }, and `namesNote` when only a part is listed.
  *
- * SECURITY — GHSA-v2g8-gp3r-rg4r. `GET(req)` took no `ctx` and ran
- * `getSession()` alone, then enumerated every schema, table and row count in
- * the shared dedicated pool, every view/procedure/function in it, and every
- * database on the Synapse SQL server.
- *
- * Layer 1 now authorizes the caller against the warehouse item
- * (`allowReadRoles: true` — this handler issues no write).
- *
- * Layer 2 is applied to the `databases` list ONLY, and that is deliberate: the
- * picker it feeds drives `[id]/query`'s `body.database`, and #3614's own round-2
- * finding was that narrowing a CONSUMER while leaving its PICKER wide produces a
- * control that 403s on its own documented use. Picker and consumer now admit the
- * same set by construction — both call `workspaceSynapseScope`.
- *
- * HOW MUCH THAT NARROWS, stated at full strength because an earlier revision of
- * the ledger understated it as "out-of-band databases disappear". For the COMMON
- * item — `state: {}`, no provisioning record — `workspaceSynapseScope` is a
- * SINGLE entry: the env-pinned shared pool. Nothing in the platform writes a
- * second Synapse database onto an item today, so in practice **this dropdown
- * collapses to one option in every workspace**, which removes the cross-database
- * picker's documented purpose rather than merely trimming it.
- *
- * It does NOT become an error state — `workspaceSynapseScope` always contains at
- * least the item's own database, so the list is never empty and the editor's
- * `disabled={… || databases.length === 0}` never trips. That is read from
- * `lib/editors/synapse-sql-editors.tsx`, NOT observed in a browser: per
- * `ux-baseline.md` G1 a one-option dropdown still needs a live pass, and this PR
- * does not have one. Recorded as unverified.
- *
- * The schema/table enumeration inside the one shared pool database is NOT
- * narrowed, because nothing in the estate records which schema belongs to which
- * item. See `_lib/synapse-item-scope.ts` and the PR ledger — stated, not implied
- * fixed.
+ * ACCESS. The caller can open the item. All warehouse items share the pool, so a
+ * caller without the Scale role sees the tables and views that an item they can
+ * open created (`openPoolTables`). `databases` are those that `[id]/query` admits
+ * (`workspaceSynapseScope`).
  */
 
 import { NextRequest, NextResponse } from 'next/server';
@@ -48,6 +19,7 @@ import { getPoolState } from '@/lib/azure/synapse-pool-arm';
 import { enumerateSqlObjects } from '@/lib/azure/sql-object-scripting';
 import { escapeSqlLiteral } from '@/lib/sql/quoting';
 import { guardSynapseItemRequest, workspaceSynapseScope } from '../../../_lib/synapse-item-scope';
+import { denyPoolTable, openPoolTables, POOL_LIST_NOTE } from '@/lib/api/shared-pool-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -63,7 +35,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     allowReadRoles: true,
   });
   if (guard.res) return guard.res;
-  const { item } = guard.ctx;
+  const { item, session } = guard.ctx;
 
   // Distinguish a genuine non-Online pool (Paused/Resuming → 409, honest gate)
   // from a probe failure (ARM unreachable / scope wrong → 502, surfaced as an
@@ -110,6 +82,8 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
       const [schemaName, tableName] = tableParam.includes('.')
         ? tableParam.split('.', 2)
         : ['dbo', tableParam];
+      const denied = await denyPoolTable(session, dedicatedTarget().database, schemaName, tableName, 'read');
+      if (denied) return denied;
       const cols = await executeQuery(
         dedicatedTarget(),
         `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
@@ -122,7 +96,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
 
     const tablesP = executeQuery(
       dedicatedTarget(),
-      `SELECT TOP 200 s.name + '.' + t.name AS qualified, t.name AS table_name, s.name AS schema_name,
+      `SELECT TOP 2000 s.name + '.' + t.name AS qualified, t.name AS table_name, s.name AS schema_name,
               CAST(p.rows AS bigint) AS row_count
        FROM sys.tables t
        JOIN sys.schemas s ON s.schema_id = t.schema_id
@@ -132,8 +106,14 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     const objectsP = enumerateSqlObjects(dedicatedTarget());
     const [tables, objects] = await Promise.all([tablesP, objectsP]);
 
+    const { views, procedures, functions } = objects;
+    const open = await openPoolTables(session, dedicatedTarget().database, [
+      ...tables.rows.map((r) => ({ schema: String(r[2]), name: String(r[1]) })), ...views, ...procedures, ...functions,
+    ]);
+    const listed = (o: { schema: string; name: string }) => open.has(o.schema, o.name);
+
     const schemas: Record<string, { table: string; rows: number }[]> = {};
-    for (const row of tables.rows) {
+    for (const row of tables.rows.filter((r) => open.has(String(r[2]), String(r[1]))).slice(0, 200)) {
       const [, tableName, schemaName, rowCount] = row as [string, string, string, number];
       (schemas[schemaName] ||= []).push({ table: tableName, rows: Number(rowCount || 0) });
     }
@@ -153,9 +133,10 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
       warehouse: process.env.LOOM_SYNAPSE_DEDICATED_POOL,
       schemas,
       databases,
-      views: objects.views,
-      procedures: objects.procedures,
-      functions: objects.functions,
+      views: views.filter(listed),
+      procedures: procedures.filter(listed),
+      functions: functions.filter(listed),
+      ...(open.all ? {} : { namesNote: POOL_LIST_NOTE }),
       ...(objects.warnings.length ? { warnings: objects.warnings } : {}),
     });
   } catch (e: any) {

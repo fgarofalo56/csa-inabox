@@ -44,20 +44,21 @@
  */
 
 import { NextRequest } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import { loadOwnedItem } from '../../../_lib/item-crud';
 import { itemsContainer } from '@/lib/azure/cosmos-client';
-import { apiError, apiOk, apiUnauthorized } from '@/lib/api/respond';
+import { apiError, apiOk } from '@/lib/api/respond';
 import {
   resolvePbiSource,
   isPbiSourceGate,
   type PbiSourceBinding,
 } from '@/lib/azure/pbi-source-resolver';
+import { admitReportRead, sourceRead } from '@/lib/report/console-read';
 import { executeQuery, type SynapseTarget } from '@/lib/azure/synapse-sql-client';
 import { isSqlLoginFailure } from '@/lib/azure/sql-login-gate';
 import { bracket } from '@/lib/sql/quoting';
 import type { ReportDataSource } from '@/lib/editors/report/report-data-source';
 import type { WorkspaceItem } from '@/lib/types/workspace';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -108,9 +109,11 @@ function effectiveSelect(binding: PbiSourceBinding): string | null {
 async function synapsePreview(
   binding: PbiSourceBinding,
   select: string,
+  item: WorkspaceItem,
 ): Promise<{ columns: PreviewColumn[] } | { gate: string }> {
   const target = synapseTargetFor(binding);
   try {
+    await admitReportRead(target, sourceRead(select, binding.defaultTable), item);
     const res = await executeQuery(target, `SELECT TOP ${PREVIEW_ROWS} * FROM (\n${select}\n) AS loom_q`);
     const columns: PreviewColumn[] = res.columns.map((c: any) => ({
       name: String(c?.name ?? c ?? '').trim(),
@@ -141,12 +144,10 @@ function adxPreviewFromContent(src: WorkspaceItem): PreviewColumn[] {
     .filter((c) => c.name);
 }
 
-export async function GET(_req: NextRequest, ctx: { params: Promise<{ type: string; id: string }> }) {
-  const session = getSession();
-  if (!session) return apiUnauthorized();
+export const GET = withSession<{ type: string; id: string }>(async (_req: NextRequest, { session, params }) => {
   const oid = session.claims.oid;
 
-  const { type, id } = await ctx.params;
+  const { type, id } = params;
   if (!type || !id) return apiError('missing item type / id', 400);
 
   const src = await loadOwnedItem(id, type, oid).catch(() => null);
@@ -203,7 +204,7 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ type: stri
       // effective SELECT (identical shape to the analyze-in-powerbi report path).
       const base = binding.loomNativeDataSource as unknown as Record<string, unknown>;
       dataSource = { ...(base as any), sql: select } as ReportDataSource;
-      const pv = await synapsePreview(binding, select);
+      const pv = await synapsePreview(binding, select, src);
       if ('gate' in pv) previewGate = pv.gate;
       else if (pv.columns.length) preview = { columns: pv.columns };
     }
@@ -220,4 +221,4 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ type: stri
     ...(preview ? { preview } : {}),
     ...(previewGate ? { previewGate } : {}),
   });
-}
+});

@@ -23,20 +23,19 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { denyAdfRun, runAdfPipeline } from '@/lib/api/adf-definition-access';
 import { runPipeline, getPipelineParameters, adfConfigGate } from '@/lib/azure/adf-client';
 import { prewarmShirForPipeline } from '@/lib/azure/shir-autoscale';
 import { loadPipelineItem } from '@/lib/azure/pipeline-binding';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const GEO_PARAM_KEYS = ['enrichH3', 'reverseGeocode', 'bufferMeters'] as const;
 
-export async function POST(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { id } = await ctx.params;
+export const POST = withSession<{ id: string }>(async (_req: NextRequest, { session, params }) => {
+  const { id } = params;
 
   // Honest config gate before touching Cosmos — the editor renders a precise
   // MessageBar with the exact missing env var.
@@ -68,6 +67,7 @@ export async function POST(_req: NextRequest, ctx: { params: Promise<{ id: strin
   };
 
   try {
+    const denied = await denyAdfRun(session, 'pipeline', adfPipelineName); if (denied) return denied;
     // Inspect the pipeline's declared parameters; only pass the ones it declares
     // so the createRun body matches the pipeline contract. ADF would silently
     // ignore unknown params, but we want an honest receipt of what actually
@@ -83,10 +83,10 @@ export async function POST(_req: NextRequest, ctx: { params: Promise<{ id: strin
     }
 
     const shir = await prewarmShirForPipeline(adfPipelineName);
-    const res = await runPipeline(adfPipelineName, paramMap);
+    const r = await runAdfPipeline(session, adfPipelineName, () => runPipeline(adfPipelineName, paramMap)); if ('denied' in r) return r.denied;
     return NextResponse.json({
       ok: true,
-      runId: res.runId,
+      runId: r.run.runId,
       pipelineName: adfPipelineName,
       parametersUsed,
       parametersSkipped,
@@ -102,4 +102,4 @@ export async function POST(_req: NextRequest, ctx: { params: Promise<{ id: strin
       { status: notFound ? 404 : 502 },
     );
   }
-}
+});

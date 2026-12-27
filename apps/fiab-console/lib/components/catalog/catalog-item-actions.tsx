@@ -76,6 +76,7 @@ import {
   ChartMultipleRegular,
 } from '@fluentui/react-icons';
 import { itemVisual } from '@/lib/components/ui/item-type-visual';
+import { refusalText } from '@/lib/util/admin-refusal';
 
 /** The minimal catalog-hit shape these actions need (mirrors FederatedHit). */
 export interface CatalogActionHit {
@@ -196,7 +197,7 @@ export function CatalogItemActions({ hit }: { hit: CatalogActionHit }) {
         if (j?.ok) {
           setTableOptions(Array.isArray(j.options) ? j.options : []);
         } else {
-          setTablesError(j?.error || 'Could not list warehouse tables.');
+          setTablesError((j?.error && refusalText(j)) || 'Could not list warehouse tables.');
           setTablesGate(j?.gate ?? null);
         }
       })
@@ -274,7 +275,7 @@ export function CatalogItemActions({ hit }: { hit: CatalogActionHit }) {
       }
       setResult({
         ok: false,
-        error: j?.error || 'Could not build the report.',
+        error: (j?.error && refusalText(j)) || 'Could not build the report.',
         gate: j?.gate ?? null,
       });
     } catch (e) {

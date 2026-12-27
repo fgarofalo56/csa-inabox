@@ -33,6 +33,9 @@ import {
   type StoredMeasure,
   type LoomModelState,
 } from '@/app/api/items/_lib/model-store';
+import { admitPoolSql } from '@/lib/api/shared-pool-access';
+import { EndpointRefusedError } from '@/lib/azure/endpoint-host-policy';
+import { askerSession } from '@/lib/copilot/asker-session';
 import { buildTSqlProbe, stripFence } from '@/lib/copilot/dax-probe';
 import type { LoomToolRegistry, ToolContext } from '@/lib/azure/copilot-orchestrator';
 
@@ -156,6 +159,7 @@ ${schemaCtx}`;
   const { sql: probeSql, canEval } = buildTSqlProbe(daxExpression, tableName);
   let evaluation: { ok: boolean; value?: unknown; error?: string; note?: string };
   try {
+    await admitPoolSql(askerSession(ctx));
     const result = await executeQuery(dedicatedTarget(), probeSql, 15_000);
     evaluation = {
       ok: true,
@@ -168,7 +172,7 @@ ${schemaCtx}`;
     evaluation = {
       ok: false,
       error: e?.message || String(e),
-      note: 'Synapse Dedicated pool may be paused/offline, or the expression references an unknown column. Set LOOM_SYNAPSE_WORKSPACE + LOOM_SYNAPSE_DEDICATED_POOL and resume the pool to validate.',
+      note: e instanceof EndpointRefusedError ? 'The measure was written but not tested.' : 'Synapse Dedicated pool may be paused/offline, or the expression references an unknown column. Set LOOM_SYNAPSE_WORKSPACE + LOOM_SYNAPSE_DEDICATED_POOL and resume the pool to validate.',
     };
   }
 
@@ -291,9 +295,10 @@ async function handleSaveDescriptions(
 
 async function handleEvalProbe(
   { sql, timeoutMs }: { sql: string; timeoutMs?: number },
-  _ctx: ToolContext,
+  ctx: ToolContext,
 ) {
   if (!sql?.trim()) throw new Error('sql is required.');
+  await admitPoolSql(askerSession(ctx));
   const result = await executeQuery(dedicatedTarget(), sql, timeoutMs && timeoutMs > 0 ? timeoutMs : 15_000);
   return {
     ok: true,

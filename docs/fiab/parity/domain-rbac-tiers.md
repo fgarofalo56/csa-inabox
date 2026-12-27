@@ -63,12 +63,19 @@ may use them. "Scale role" is the DLZ pane rule above (tenant admin or domain ad
 |---|---|
 | Read the deployment's Data Factory (`/api/adf/*`, `/api/items/adf-*` lists and definitions) | any signed-in user |
 | Save, start, stop or delete a Data Factory object; preview change data; data flow debug | edit access to the pipeline or data integration item open in the editor |
+| What such a Data Factory object may consist of when it is saved, started or run, also from a trigger, a task flow, a schedule, a Copilot tool or the content of a new item | the activities, settings, datasets and linked services that Loom understands, on lake folders of a lakehouse you can open, or edit for a target. Everything else needs the Scale role: Web, webhook, Azure Function, Databricks, script, stored procedure and custom activities, tables of the dedicated SQL pool, key vault, HTTP and identity connections, custom event triggers. A copy that deletes its source files writes to that folder. A stored object is used by its name. Saves, runs and starts take turns in a factory or workspace, and one that lost its turn writes nothing. A schedule that finds the factory busy is tried once more |
+| Set up a linked service of Data Factory or Synapse | a database with exactly one complete login that its type can use (for Azure SQL: user and password, or a full service principal), or lake storage: only known settings, all in plain text. The connection string shows who signs in. The password or key is part of it; the forms of Loom ask for it in a masked field, add it when they send, and do not show it again. A connection string that is a secret as a whole counts only for PostgreSQL, MySQL, Oracle and Snowflake, which have no sign-in with an identity. Half a login, two logins, a login of another type, an expression, an unknown setting or a sign-in with an identity: the Scale role |
+| Change a dataset, linked service, data flow, pipeline or trigger of Data Factory or Synapse that a running schedule uses, also through another pipeline | the access above, and every schedule that uses it must still consist of parts that you may start; otherwise stop the schedule first, or the Scale role. The same goes for a linked service that a running change data capture uses |
+| Give a trigger of a data pipeline a parameter from the key vault or App Configuration | Scale role |
+| Create the ingestion pipeline or data flow of a SQL database (Get data), or the refresh pipeline of a materialized lake view | Scale role, because they sign in with the identity of the factory. The copy tool of Data Factory opens for everyone who can edit the database item |
+| Save, preview or start a change data capture | the same rule: its sources in lakehouses you can open, its targets in lakehouses you can edit |
+| Run a Dataflow or load a semantic model with a Power Query script; run a copy job | edit access to the item, a script that only computes on its own values, and a target in a lakehouse you can edit, or in the dataflow's own folder. A script that reads from a connector or an address: the Scale role |
 | Integration runtime keys, managed private endpoints, global parameters, new factory | tenant admin |
 | Use or mount a different Data Factory | tenant admin, who connects the item to it once; after that the item's own access applies |
 | Use the default AI Foundry account, or another one in the deployment inventory | any signed-in user |
 | Use any other AI Foundry account | tenant admin |
 | Run a Data Factory pipeline from a schedule or a Copilot tool | edit access to an item bound to that pipeline, or tenant admin |
-| Schedule Spark code or an ADX command | edit access to the schedule's item (for ADX: on a database of that item), or tenant admin; checked on save, on enable and on each run, for the person who last saved it |
+| Schedule Spark code or an ADX command | edit access to the schedule's item (for ADX: on a database of that item), or tenant admin; checked on save, on enable and on each run, for the person who last saved it. An ADX command runs with the access of the person who last saved it |
 | Delete a Data Factory object with a Copilot tool | edit access to the item named in the request, or else the open item; managed private endpoints need a tenant admin |
 | AI Foundry keys, network access, connections, model deployments, fine-tuning jobs, content filter policies, deleting an evaluation | tenant admin |
 | Cancel the fine-tuning job, or run the safety check of the deployment, that Loom recorded on an item | edit access to that item |
@@ -79,18 +86,21 @@ may use them. "Scale role" is the DLZ pane rule above (tenant admin or domain ad
 | Start a Defender for Cloud policy remediation | tenant admin, on this subscription or a resource in the inventory |
 | Change an API Management policy (service, API, product or operation scope) | tenant admin |
 | Change diagnostic settings; create, change or test action groups on `/api/monitor/*` | tenant admin |
+| Create, change or test the action group of a health check | edit access to the health check, for a new group, which it then owns, or one it owns; the Scale role or a tenant admin for any other group of the deployment |
 | Create an Event Hubs namespace, or add to one outside the deployment | tenant admin |
 | Change a Spark pool; create, delete or restore a dedicated pool restore point; resize a capacity | Scale role |
 | Pause or resume the dedicated SQL pool; start, stop or restart a compute target | Scale role |
 | Create a Synapse object (pipeline, dataset, data flow, linked service, trigger, integration runtime, script, Spark job) | edit access to the item open in the page, which then owns it |
 | Change, run or delete a Synapse object, or start it from a trigger or another pipeline | edit access to the item that owns it, otherwise tenant admin |
+| Save or run a Synapse pipeline that uses a pipeline, dataset, data flow, linked service or Spark job, also through another pipeline or dataset, or start its trigger | edit access to an item that owns the pipeline or trigger, or tenant admin; and for each object that it uses, edit access to an item that owns it, or the Scale role. The parts it may have are those of a Data Factory object, above; others need the Scale role. Objects the installer recorded as its own are for every pipeline. A folder of the lake is in a lakehouse you can open, or edit for a sink. A name or folder that is an expression, and an object that does not exist: the Scale role |
 | Test a linked service or run a notebook cell in Synapse | edit access to the item open in the page |
 | Synapse integration runtime keys | tenant admin |
 | Event Hubs network rules, private endpoints, geo-DR, Capture and schema groups; Event Hubs and Service Bus access policies and keys | tenant admin |
 | Create an event hub, queue or topic | edit access to the item open in the page, which then owns it |
 | Change, send to or peek an event hub, queue or topic | access to the item that owns it (edit to change or send, read to peek), otherwise tenant admin |
 | Use an event hub as an eventstream source or destination, or as the source of a KQL data connection | the item's own hub, its workspace's shared hub, or a hub of another item you can use; otherwise tenant admin |
-| Read a mirrored database's change feed in an eventstream | access to the mirrored database |
+| Read a mirrored database's change feed in an eventstream | access to the mirrored database; the changes go to a hub of the eventstream's own |
+| Preview the events of an eventstream from its KQL destination; run an alert rule on a KQL database | read access to a KQL item, on its own database, or tenant admin; a rule that names no database: tenant admin |
 | Copilot tools for Synapse, API Management, the lake, warehouses and Databricks | the same as the page that does the same work, in the open item or the item named to the tool; the general healer: tenant admin |
 | Change an API or product in API Management | edit access to the item that published it, otherwise tenant admin |
 | API Management tier, backends, subscriptions and developer portal on `/api/apim/*` | tenant admin |
@@ -106,12 +116,29 @@ may use them. "Scale role" is the DLZ pane rule above (tenant admin or domain ad
 | Run, change, tag or delete one | edit access to the item that owns it, or tenant admin |
 | Create a pipeline over an existing notebook or file, or load a file through a volume | edit access to the item that owns that notebook, file or volume, or tenant admin |
 | Clusters, cluster libraries, and serving endpoints on the Databricks page; create or delete a SQL warehouse from the workspace navigator | Scale role (tenant or domain admin) |
+| Run SQL, save a result as a table or clone a table on a SQL warehouse item | edit access to the item, a warehouse you may use, and access to the item that owns each table (edit access to write). A new table belongs to the open item. GRANT, a function Loom does not know, and any other statement whose tables Loom cannot tell: tenant admin |
+| Query a Databricks metric view | access to the item that owns the view; at most 1000 rows |
+| Create or replace a Databricks metric view | the same rule for its source, by its full name, and edit access to the item that owns the view or its schema, or a new name, which then belongs to the open item. An expression or filter that contains a query, or a function Loom does not know: tenant admin |
+| Compact, cluster, clean up or analyze a Databricks table; see or save the model of a SQL warehouse item | access to the item that owns the table (edit access to change it), or tenant admin |
+| Read the data classification or quality report of Databricks | the tables of items you can open, on a warehouse you may use; the monitor of one table needs access to the item that owns it; tenant admin: all tables |
+| Add AI columns to a table, or run an AI function on one | access to the item that owns the table to read it, edit access to write, or tenant admin |
+| Mount a Databricks catalog in a mirror item | the tables of items you can open; letting Loom read a new catalog: tenant admin |
+| Create a Databricks alert from a warehouse item | edit access to the item, a warehouse you may use, and one query of tables of items you can open, by their full names; anything else: tenant admin |
+| Create an Azure Monitor alert from a warehouse or dedicated SQL pool item | edit access to the item, with a template and a number; Loom writes the query for the pool behind the item. Your own query text: the Scale role. Editors of the item that created an alert can save it with the query it has |
+| Run your own log query (Monitor, a health check, an activator or operations agent rule) | the Scale role. The same for a health check, its preview, and an eventstream alert on another table than that of its source. A rule that Loom writes from typed conditions for the item's own source needs edit access to its item, and shows its rows to the Scale role |
+| Run SQL on the shared dedicated SQL pool, script an object, see its query history, import a database, change its row or column security | the Scale role, from any page, schedule or Copilot tool. A run as the signed-in user has that user's own rights in the pool and never continues with the Console's |
+| Use one table of the shared dedicated SQL pool with a statement that Loom writes (report, semantic model, statistics, visual query, profile, API) | access to an item that recorded the table: a clone, or a table its installation created; edit access to change it. Any other table: the Scale role |
+| See the names of tables and columns of the shared dedicated SQL pool (schema tree, table picker, data agent) | access to an item that recorded the object; the Scale role sees all of them |
+| Give the notebook assistant the names of the serverless databases | tenant admin; for anyone else it works without them |
+| Publish an API over your own SQL from a warehouse | the Scale role and edit access to the item. The view belongs to that item; a view that another item made, or that has no record, stays as it is |
+| Send rows of a warehouse, or a semantic model, to the Power BI service | the rules above for the rows, under the caller's own Power BI account. When user sign-in to Power BI is turned off, the Console's account sends them: tenant admin |
+| Clone a table of the shared dedicated SQL pool from a warehouse or dedicated pool item | edit access to the item, for a table that an item you can open recorded as its clone, or the Scale role; the copy belongs to the open item |
 | Edit, start, stop or delete a SQL warehouse from its item | edit access to the item linked to that warehouse, or the Scale role |
 | Catalogs, bindings, connections, clean rooms, external locations, storage credentials and tokens, policies, governed tags, functions, Git folders | tenant admin |
 | Choose a storage location; change the owner or name of a schema or table; delete a schema or folder with its contents | tenant admin |
 | Change the inputs, outputs or query of a Stream Analytics job, or test a query on it | edit access to the item that created it, or tenant admin |
 | Start or stop a Stream Analytics job | the same, or the Scale role |
-| Read or write an event hub from a Stream Analytics job | the hubs the open item may use, or tenant admin; an input or output with its own access key uses that key |
+| Read or write an event hub from a Stream Analytics job | the hubs the item that owns the job may use, in the namespace the request names, or tenant admin; an input or output with its own access key uses that key |
 | Read or write storage from a Stream Analytics job with the deployment's identity | a folder of a lakehouse you can open (edit access for an output), or tenant admin |
 | Write to a KQL database from a Stream Analytics job | a database of a KQL item you can edit, or tenant admin |
 | Connect a job to IoT Hub, Service Bus, SQL, Table storage or Power BI | anyone who may change the job, with the key, password or sign-in of that service; without one, tenant admin |
@@ -145,6 +172,13 @@ may use them. "Scale role" is the DLZ pane rule above (tenant admin or domain ad
 | Delete a shortcut whose table is in a warehouse | edit access to the lakehouse and use of that warehouse; without it the shortcut stays, with the reason |
 | Traces of the AI Foundry hub | Scale role |
 | Monitors and constraints of a table | access to the item that owns the table, edit access to change them. A new monitor also needs its output schema, and writes its dashboard to its own folder or one of an item you can edit |
+| Run SQL that a Slate app or scorecard holds | access to the item, for files of the lakehouses in its workspace that you can open, and the information schema; any other table or view: tenant admin |
+| Run a report, semantic model or code report over the SQL endpoint | files of the lakehouses you can open, and the tables of the model. Its own SQL beyond that: tenant admin. KQL in a code report runs on the database of the workspace |
+| Query governed metrics, on the page, in a report or through an embed token | tenant admin |
+| Create, preview or refresh a materialized lake view; list tables of the lake in Copilot or OneLake security; promote a SQL endpoint | folders of a lakehouse you can open (edit access to write) |
+| Create, change or drop a database, view, data source or credential of the serverless SQL pool | tenant admin |
+| See the databases and users of the Data Explorer cluster in an eventhouse | the item's own database; the others: the Scale role |
+| List the schemas a data loss prevention policy can name | tenant admin |
 | Clone, snapshot or read the history of a warehouse table in the lake | a folder of a lakehouse you can open (edit access for the target of a clone), or tenant admin |
 | The result cache of the dedicated SQL pool | Scale role |
 | Add, mount or remove a data share provider or its catalog; run your own SQL in the share explorer | tenant admin; reading a mounted share by table is open to any signed-in user |
@@ -158,14 +192,14 @@ may use them. "Scale role" is the DLZ pane rule above (tenant admin or domain ad
 | Copilot: list the tables of a KQL database or read a schema | read access to a KQL item, on its own database, or tenant admin |
 | Download the VPN client profile | tenant admin |
 | Preview a Data API, as `anonymous` | REST: read access to its item; GraphQL: edit access |
-| Preview a Data API under another role | REST: edit access to the item, for an entity that only this item defines and a role the entity grants; GraphQL, or anything else: tenant admin |
+| Preview a Data API under another role | REST: edit access to the item, for an entity that only this item defines and a role the entity grants, as last applied to the runtime by a tenant admin; GraphQL, or anything else: tenant admin |
 | Send a test call to an API | an active subscription of yours to the API or one of its products, edit access to the item that published it, or tenant admin. When versions share a path, this applies to the version the request asks for |
 | Subscribe again to a product or API after a tenant admin suspended, cancelled or rejected a subscription of yours to it | tenant admin approval |
 | Name an IoT hub, event hub, Service Bus namespace or resource group in a request | resources in the deployment inventory; any other: tenant admin |
 | Metrics, utilization, diagnostics and capacity size | only resources in the deployment inventory |
-| Load files into a warehouse (`COPY INTO`), or browse for them | edit access to the warehouse (read access to browse), and a folder of a lakehouse you can open; tenant admin: any path |
-| Save the roles of a semantic model | edit access to the model |
-| Put roles or row and column rules on the shared dedicated SQL pool, or test one there | Scale role. Saved rules apply in Loom without it |
+| Load files into a warehouse (`COPY INTO`), or browse for them | edit access to the warehouse and the Scale role to load, read access to browse; and a folder of a lakehouse you can open; tenant admin: any path |
+| Save the roles of a semantic model | edit access to the model, and what putting them in place needs, in the next rows. Without that nothing is saved |
+| Put roles or row and column rules on the shared dedicated SQL pool, or test one there | Scale role. Row and column rules of an item are saved, and apply in Loom, without it |
 | Apply those roles to Databricks tables, or test one there | edit access (read access to test) to an item that created each table, or tenant admin |
 | Change or test roles kept in Analysis Services or Power BI; refresh a model in Analysis Services or change its schedule; deploy from the model workspace pane to Analysis Services or Fabric; any other change of a live Analysis Services model | tenant admin. For others the change is saved in Loom where Loom keeps it, and the page says that the live model was not changed |
 | Read Analysis Services through fields that Loom puts into a query (report visuals, model lists) | access to the item, on the model that the deployment names (`LOOM_AAS_DATABASE`); any other model: tenant admin |
@@ -200,11 +234,25 @@ for a tenant admin; an installed pipeline or notebook then gets a name of its
 own. Deleting an item deletes the objects it recorded and keeps the others.
 Its alerts and serving endpoints also stay, for people with the Scale role.
 
+A pipeline item binds itself to a Data Factory only in the resource groups of the
+deployment. Copilot tools that the agent runtime calls get the tenant, the groups
+and the sign-in method of the user from the Console, and refuse without them.
+
 Objects from before Loom kept this record belong to no item:
 
+- A table of the shared dedicated SQL pool is for the Scale role.
+- A feature table is for a tenant admin. When one of them saves it, it becomes
+  that item's own.
 - An alert or a model serving endpoint can be used by a tenant admin or someone
   with the Scale role. When one of them saves the alert, or binds the endpoint
   to a model serving item, it becomes that item's own and its editors can use it.
+- An action group is changed or tested by a tenant admin or someone with the
+  Scale role. When one of them saves it on a health check, it becomes that
+  item's own.
+- A record of a serving endpoint without its resource group still counts, unless
+  two workspaces of that name are configured.
+- A Data API preview runs only as `anonymous` for editors until a tenant admin
+  applies the entities again.
 - An eventstream's dedicated hub keeps streaming, and its editors can still use
   it when the provisioning receipt names it. A tenant admin deletes it.
 - A Synapse pipeline or notebook named by the item's provisioning receipt stays

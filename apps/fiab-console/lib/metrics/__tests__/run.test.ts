@@ -66,7 +66,7 @@ vi.mock('@/lib/admin/audit-stream', () => ({ emitAuditEvent: (e: unknown) => emi
 
 import { runGovernedMetricQuery } from '../run';
 
-const ACTOR = { oid: 'oid-1', who: 'user@example.com', tenantId: 'tid-1' };
+const ACTOR = { oid: 'oid-1', who: 'user@example.com', tenantId: 'tid-1', tenantAdmin: true };
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -105,6 +105,12 @@ describe('runGovernedMetricQuery', () => {
     ]);
     expect(out.result.sql).toBe(sql);
     expect(out.result.cached).toBe(false);
+  });
+
+  it('needs a tenant admin', async () => {
+    const out = await runGovernedMetricQuery({ oid: 'oid-1', who: 'u', tenantId: 'tid-1', tenantAdmin: false }, { metric: 'net_revenue' });
+    expect(out).toMatchObject({ ok: false, status: 403, code: 'admin_only' });
+    expect(synapseExecuteQuery).not.toHaveBeenCalled();
   });
 
   it('writes an audited data-access row', async () => {

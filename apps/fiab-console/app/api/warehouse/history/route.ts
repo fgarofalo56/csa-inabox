@@ -7,21 +7,24 @@
  * (synapse-sql-client.executeQuery), with a pool-online check and an honest
  * config gate when Synapse isn't provisioned.
  *
+ * ACCESS: the Scale role: the list shows the text that everyone ran on the shared pool.
+ *
  * This is the SSMS / Fabric Warehouse "Query insights / recent runs" parity
  * for the /warehouse pane's History tab.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { denyPoolSql } from '@/lib/api/shared-pool-access';
 import { dedicatedTarget, executeQuery } from '@/lib/azure/synapse-sql-client';
 import { getPoolState } from '@/lib/azure/synapse-pool-arm';
 import { synapseRecentRequestsSql } from '@/lib/azure/warehouse-monitoring';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession(async (req: NextRequest, { session }) => {
+  const denied = await denyPoolSql(session);
+  if (denied) return denied;
 
   const url = new URL(req.url);
   const windowSecs = Number(url.searchParams.get('windowSecs') || '3600');
@@ -61,4 +64,4 @@ export async function GET(req: NextRequest) {
       { status: 502 },
     );
   }
-}
+});

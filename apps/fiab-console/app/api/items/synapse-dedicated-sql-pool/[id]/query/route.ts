@@ -4,23 +4,11 @@
  * 409 with { state: 'Paused' } so the UI can call /resume. After resume
  * completes the UI re-issues the query.
  *
- * Data-access mode (F10): when the item's state.accessMode is 'user', the
- * query runs under the signed-in user's own Azure identity via their cached
- * delegated SQL token; otherwise it runs as the Loom service identity (default).
- *
- * SECURITY — GHSA-v2g8-gp3r-rg4r (the "weak signal only" band). `getSession()`
- * was the only check; `[id]` was read solely to resolve `accessMode`, which
- * selects an identity and authorizes nobody. `body.database` re-pointed the TDS
- * connection at any other database on the shared Synapse SQL server.
- *
- * NOTE that the DEFAULT `accessMode` is the SERVICE identity, so the common path
- * runs as the Console UAMI with AAD-admin rights and no caller RBAC consulted.
- * The 'user' mode is a genuine OBO and is unaffected by this change — the guard
- * runs before either branch, so the identity choice is now made only for a
- * caller authorized against the item.
- *
- * Both layers, same contract as `warehouse/[id]/query` (its sibling over the
- * SAME pool — fixing one alone would only move the URL).
+ * ACCESS: write access to the item (`guardSynapseItemRequest`). When the item's
+ * state.accessMode is 'user', the query runs as the signed-in user with their own SQL
+ * token and their own rights; without a token it is refused, never run as the Console.
+ * Otherwise it runs as the Console identity, which needs the Scale role
+ * (`denyPoolSql`). `body.database` must be bound to an item in this item's workspace.
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { apiServerError } from '@/lib/api/respond';
@@ -28,6 +16,7 @@ import { enforceRateLimit } from '@/lib/azure/rate-limiter';
 import { dedicatedTarget, executeQuery, executeQueryAsUser, type SqlCancelKey, type SynapseQueryParam } from '@/lib/azure/synapse-sql-client';
 import { getPoolState } from '@/lib/azure/synapse-pool-arm';
 import { resolveAccessMode } from '@/lib/azure/sql-access-mode';
+import { denyPoolSql } from '@/lib/api/shared-pool-access';
 import { getUserSqlToken } from '@/lib/azure/sql-user-token-store';
 import {
   guardSynapseItemRequest,
@@ -54,13 +43,6 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   // `resolveAccessMode` and `dedicatedTarget()` all throw on a misconfigured
   // deployment; `dedicatedTarget()` in particular calls
   // `required('LOOM_SYNAPSE_DEDICATED_POOL')`.
-  //
-  // PRE-EXISTING, NOT A REGRESSION FROM THIS PR — recorded that way rather than
-  // folded in with its sibling. `warehouse/[id]/query` LOST this envelope when
-  // `withSession` was dropped here; this route never had one, because it was
-  // already a bare `getSession()` handler. Closed together because the failure
-  // mode is identical: an unconfigured pool returned Next's generic HTML 500,
-  // which the editor's `await r.json()` cannot parse.
   try {
     const limited = await enforceRateLimit(session, 'query');
     if (limited) return limited;
@@ -76,7 +58,13 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     if (!sqlText) return NextResponse.json({ error: 'sql is required' }, { status: 400 });
     if (sqlText.length > 65_536) return NextResponse.json({ error: 'sql too large (>64KB)' }, { status: 413 });
 
-    // LAYER 2 — the cross-database picker is bound to this item's workspace.
+    const accessMode = await resolveAccessMode(id, 'synapse-dedicated-sql-pool');
+    if (accessMode !== 'user') {
+      const denied = await denyPoolSql(session);
+      if (denied) return denied;
+    }
+
+    // The cross-database picker is bound to this item's workspace.
     const scopedDb = await scopeSynapseDatabase(item, body?.database);
     if (!scopedDb.ok) {
       return NextResponse.json({ ok: false, error: scopedDb.error }, { status: scopedDb.status });
@@ -94,8 +82,6 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
         { status: 409 },
       );
     }
-
-    const accessMode = await resolveAccessMode(id, 'synapse-dedicated-sql-pool');
 
     // Resolve the TDS target — default to the env-bound pool, or a selected
     // sibling database for cross-DB queries (keyed separately so its own pool

@@ -92,7 +92,8 @@ async function launchDataPipeline(item: WorkspaceItem, session: SessionPayload):
   }
   return withFactoryOverride(right.factory, async () => {
     await prewarmShirForPipeline(adfName).catch(() => undefined);
-    const res = await runPipeline(adfName, {});
+    const { runAdfPipelineOrThrow } = await import('@/lib/api/adf-definition-access');
+    const res = await runAdfPipelineOrThrow(session, adfName, () => runPipeline(adfName, {}));
     const runId = res.runId;
     return {
       runId: `adf:${runId}`,
@@ -106,17 +107,20 @@ async function launchDataPipeline(item: WorkspaceItem, session: SessionPayload):
   });
 }
 
-async function launchAdfPipeline(item: WorkspaceItem, { claims: { oid } }: SessionPayload): Promise<LaunchedRun> {
+async function launchAdfPipeline(item: WorkspaceItem, session: SessionPayload): Promise<LaunchedRun> {
   const { resolveBinding, bindingFactoryOverride } = await import('@/lib/azure/pipeline-binding');
   const { withFactoryOverride } = await import('@/lib/azure/adf-factory-context');
   const { runPipeline, listPipelineRuns } = await import('@/lib/azure/adf-client');
   const { prewarmShirForPipeline } = await import('@/lib/azure/shir-autoscale');
-  const binding = await resolveBinding(item.id, ['adf-pipeline', 'data-pipeline'], oid);
+  const binding = await resolveBinding(item.id, ['adf-pipeline', 'data-pipeline'], session.claims.oid);
   const override = bindingFactoryOverride(binding);
   const name = binding.pipelineName;
+  const { denyAdfRun, runAdfPipelineOrThrow } = await import('@/lib/api/adf-definition-access');
   return withFactoryOverride(override, async () => {
+    const denied = await denyAdfRun(session, 'pipeline', name);
+    if (denied) throw new Error(((await denied.json()) as { reason?: string }).reason ?? `You may not run pipeline "${name}".`);
     await prewarmShirForPipeline(name).catch(() => undefined);
-    const res = await runPipeline(name, {});
+    const res = await runAdfPipelineOrThrow(session, name, () => runPipeline(name, {}));
     const runId = res.runId;
     return {
       runId: `adf:${runId}`,
@@ -136,13 +140,13 @@ async function launchSynapsePipeline(item: WorkspaceItem, session: SessionPayloa
   const { runPipeline, getPipelineRun } = await import('@/lib/azure/synapse-dev-client');
   const binding = await resolveBinding(item.id, ['synapse-pipeline', 'data-pipeline'], session.claims.oid);
   const name = binding.pipelineName;
-  const { denySynapseObject } = await import('@/lib/api/synapse-access');
-  const denied = await denySynapseObject(session, 'pipeline', name);
-  if (denied) {
+  const { runSynapsePipeline } = await import('@/lib/api/synapse-access');
+  const r = await runSynapsePipeline(session, name, () => runPipeline(name, {}));
+  if ('denied' in r) {
+    if (r.denied.status === 409) throw new Error(((await r.denied.json()) as { error: string }).error);
     throw new Error(`Pipeline "${name}" does not belong to an item you can edit, so the flow did not run it. Ask a tenant admin to bind it to this item.`);
   }
-  const res = await runPipeline(name, {});
-  const runId = res.runId;
+  const { runId } = r.run;
   return {
     runId: `synapse:${runId}`,
     detail: name,

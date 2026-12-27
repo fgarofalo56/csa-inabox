@@ -167,7 +167,7 @@ function HealthCheckWizard({ id, def, onClose, onCreate }: {
   const [severity, setSeverity] = useState('3');
   const [email, setEmail] = useState('');
   const [busy, setBusy] = useState(false);
-  const [sample, setSample] = useState<{ busy?: boolean; fired?: boolean; count?: number; columns?: string[]; rows?: unknown[][]; gate?: { reason: string; remediation: string }; error?: string } | null>(null);
+  const [sample, setSample] = useState<{ busy?: boolean; fired?: boolean; count?: number; columns?: string[]; rows?: unknown[][]; rowsHidden?: boolean; gate?: { reason: string; remediation: string }; error?: string } | null>(null);
 
   // Seed field defaults + a friendly default name whenever the type changes.
   useEffect(() => {
@@ -190,7 +190,7 @@ function HealthCheckWizard({ id, def, onClose, onCreate }: {
       const j = await r.json().catch(() => ({}));
       if (!j?.ok) { setSample({ error: j?.error || `HTTP ${r.status}`, gate: j?.gate }); return; }
       if (j.runGate) { setSample({ gate: j.runGate }); return; }
-      setSample({ fired: j.run?.fired, count: j.run?.count, columns: j.run?.columns || [], rows: j.run?.rows || [] });
+      setSample({ fired: j.run?.fired, count: j.run?.count, columns: j.run?.columns || [], rows: j.run?.rows || [], rowsHidden: !!j.run?.rowsHidden });
     } catch (e: any) { setSample({ error: e?.message || String(e) }); }
   }, [id, def, params]);
 
@@ -245,6 +245,7 @@ function HealthCheckWizard({ id, def, onClose, onCreate }: {
                       <Badge appearance="tint" color={sample.fired ? 'danger' : 'success'}>{sample.fired ? 'Would fire' : 'Pass'} · {sample.count ?? 0} row(s)</Badge>
                     )}
                   </div>
+                  {sample?.rowsHidden && <Caption1 className={s.hint}>The rows are shown to people with the Scale role.</Caption1>}
                   {sample?.gate && <MessageBar intent="warning"><MessageBarBody><MessageBarTitle>Live sample unavailable</MessageBarTitle>{sample.gate.reason} {sample.gate.remediation}</MessageBarBody></MessageBar>}
                   {sample?.error && !sample.gate && <MessageBar intent="error"><MessageBarBody>{sample.error}</MessageBarBody></MessageBar>}
                   {sample && !sample.busy && (sample.columns?.length || 0) > 0 && (sample.rows?.length || 0) > 0 && (

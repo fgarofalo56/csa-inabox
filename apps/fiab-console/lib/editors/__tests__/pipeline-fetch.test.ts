@@ -38,6 +38,12 @@ describe('safePipelineJson', () => {
     expect(out.error).toBe('not bound');
   });
 
+  // Breaking input: reading `error`, which is only the word "forbidden" here.
+  it('gives the reason and the way forward of a refusal', async () => {
+    const res = Response.json({ ok: false, code: 'admin_only', error: 'forbidden', reason: 'Needs the Scale role.', remediation: 'Ask a domain admin.' }, { status: 403 });
+    expect((await safePipelineJson(res)).error).toBe('Needs the Scale role. Ask a domain admin.');
+  });
+
   it('does not throw on malformed JSON with a json content-type', async () => {
     const res = new Response('{ not valid json', {
       status: 200, headers: { 'content-type': 'application/json' },

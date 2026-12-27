@@ -15,21 +15,18 @@
  * Executed over TDS (synapse-sql-client.executeQuery) against the env-bound
  * Dedicated pool. recordsAffected reports the rows materialized.
  *
- * SECURITY — GHSA-v2g8-gp3r-rg4r. `POST(req)` took no `ctx`, so `[id]` was never
- * read; behind `getSession()` alone this issued `SELECT * INTO <caller target>
- * FROM <caller source>` on the ONE shared dedicated pool as the Console UAMI.
- * Sibling of `warehouse/[id]/clone` over the SAME backend — fixing one and not
- * the other only relocates which URL carries the primitive, which is the
- * advisory's own recorded lesson about the graph-model / gql-graph pair.
- *
- * Layer 1 (`guardSynapseItemRequest`) authorizes the caller against the pool
- * item. Per `_lib/synapse-item-scope.ts`, that is a FLOOR and not a BOUND here:
- * the shared pool has no item→schema.table ownership to bind the source and
- * target against. Recorded in the PR ledger, not implied fixed.
+ * Access: write access to the pool item. Every pool item shares the pool, so this
+ * copies a table that an item the caller can open recorded creating there, or any
+ * table for the Scale role. The copy is a new table (SELECT INTO fails on a name in
+ * use) and is recorded on this item.
  */
 import { NextRequest, NextResponse } from 'next/server';
+import { apiServerError } from '@/lib/api/respond';
+import { denyPoolTable, poolTableRef } from '@/lib/api/shared-pool-access';
+import { recordCreatedObject } from '@/lib/azure/created-objects';
 import { dedicatedTarget, executeQuery } from '@/lib/azure/synapse-sql-client';
 import { getPoolState } from '@/lib/azure/synapse-pool-arm';
+import { plainSqlName } from '@/lib/sql/quoting';
 import { guardSynapseItemRequest } from '../../../_lib/synapse-item-scope';
 
 export const runtime = 'nodejs';
@@ -52,7 +49,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     notFound: POOL_NOT_FOUND,
   });
   if (guard.res) return guard.res;
-  const { session } = guard.ctx;
+  const { session, item } = guard.ctx;
 
   const body = await req.json().catch(() => ({}));
   const sourceSchema = (body?.sourceSchema || 'dbo').toString().trim();
@@ -62,6 +59,14 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
 
   if (!sourceTable) return NextResponse.json({ error: 'sourceTable is required' }, { status: 400 });
   if (!targetTable) return NextResponse.json({ error: 'targetTable is required' }, { status: 400 });
+
+  if (![sourceSchema, sourceTable, targetSchema, targetTable].every(plainSqlName)) {
+    return NextResponse.json({ ok: false, error: 'A schema or table name has letters, digits, spaces and _ . $ # @ - only, and at most 128 characters.' }, { status: 400 });
+  }
+
+  let pool: ReturnType<typeof dedicatedTarget>;
+  try { pool = dedicatedTarget(); } catch (e) { return apiServerError(e, 'The Synapse Dedicated SQL pool is not configured', 'pool_not_configured'); }
+  const denied = await denyPoolTable(session, pool.database, sourceSchema, sourceTable, 'read'); if (denied) return denied;
 
   // Bail fast with 409 if the pool isn't Online so the UI can prompt Resume.
   const state = await getPoolState().catch(() => null);
@@ -78,7 +83,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     `FROM   [${esc(sourceSchema)}].[${esc(sourceTable)}];`;
 
   try {
-    const result = await executeQuery(dedicatedTarget(), sql);
+    const result = await executeQuery(pool, sql);
+    const recorded = await recordCreatedObject(item, poolTableRef(pool.database, targetSchema, targetTable)).then(() => true, () => false);
     return NextResponse.json({
       ok: true,
       source: `${sourceSchema}.${sourceTable}`,
@@ -87,6 +93,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       recordsAffected: result.recordsAffected,
       executionMs: result.executionMs,
       executedBy: session.claims?.upn,
+      ...(recorded ? {} : { ownerRecorded: false, message: 'The table was cloned, but Loom did not record that this item owns it.' }),
     });
   } catch (e: any) {
     return NextResponse.json(

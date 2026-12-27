@@ -45,6 +45,12 @@ describe('mintEmbedToken — short-lived, scoped, signed', () => {
     expect(verified?.rls).toEqual({ region: 'West' });
   });
 
+  it('carries whether the owner was a tenant admin', () => {
+    const adm = (tenantAdmin?: boolean) =>
+      verifyEmbedToken(mintEmbedToken({ reportId: 'r', owner: { ...OWNER, tenantAdmin }, identity: { sub: 's', rls: { adm: true } } }).token)?.adm;
+    expect([adm(true), adm(false), adm()]).toEqual([true, undefined, undefined]);
+  });
+
   it('is SCOPED to a single audience — a token is only the embed audience', () => {
     const { claims } = mintEmbedToken({ reportId: 'r', owner: OWNER, identity: { sub: 's', rls: {} } });
     expect(claims.aud).toBe(EMBED_AUDIENCE);

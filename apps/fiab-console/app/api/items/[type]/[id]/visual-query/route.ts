@@ -43,42 +43,22 @@
  *     Sink's `INTO` / `CREATE` is the compiler's, so they name the Sink and the
  *     targets that run one, with no hint to bracket `INTO`.
  *
- * ITEM SCOPE FOR `warehouse` / `synapse-dedicated-sql-pool` — the same guard
- * their own query and cancel routes run (`guardSynapseItemRequest` in
- * `../../_lib/synapse-item-scope.ts`): the caller is authorized on the route
- * ITEM (owner, tenant admin, or shared-ACL member of its workspace) before the
- * body is read, 404 for an id naming no item of that type. Write-scoped — no
- * `allowReadRoles` — because the compiled graph can end in a Sink
- * (`SELECT … INTO` / `CREATE OR ALTER VIEW`), so this is not a read-only path
- * even though most graphs compile to a SELECT, and there is no classifier here
- * to confine a non-admin to read-only text the way the serverless path does.
- * Before this, the route ran these two engines on `withSession` alone: any
- * signed-in caller could run a Sink-capable generated statement against ANY
- * warehouse / dedicated-pool id on the one shared dedicated pool — the same
- * GHSA-v2g8-gp3r-rg4r shape the sibling query/cancel routes close, left open
- * here. This closes the same floor they do (not a per-table bound — see
- * `../../_lib/synapse-item-scope.ts` for what remains open on the shared pool).
- * The `database` this route reads is never used on the dedicated path (unlike
- * the query route's Layer 2), so no re-point exists here to bind.
+ * ACCESS FOR `warehouse` / `synapse-dedicated-sql-pool`: write access to the item
+ * (`guardSynapseItemRequest`, 404 for an id naming no item of that type). All items
+ * share one pool, so running a graph needs the Scale role, and listing the columns
+ * of a table needs a table that an item the caller can open recorded creating.
+ * `database` is not used on this path.
  *
- * ITEM SCOPE FOR `databricks-sql-warehouse` — the same guard its own query
- * route runs (`databricks-sql-warehouse/[id]/query/route.ts`):
- * `guardSynapseItemRequest`, write-scoped, 404 for an id naming no item of
- * that type. Before this, this engine ran on `withSession` alone with a
- * caller-chosen `warehouseId` in the body — the same GHSA-v2g8-gp3r-rg4r shape
- * as the dedicated-pool gap above, in the SAME route, found in a second round
- * of review. `resolveItemSynapseDatabase` returns null for this item type (it
- * is not Synapse-backed), which is fine: this route never reads `guard.ctx`
- * for any engine, only `guard.res`.
- *
- * ALL FOUR ENGINE TYPES THIS ROUTE ACCEPTS ARE NOW ITEM-SCOPED. There is no
- * fifth; `SYNAPSE_TSQL_ENGINES` plus the explicit `databricks-sql-warehouse`
- * check above is the complete population this handler admits (anything else
- * is the 400 just above).
+ * ACCESS FOR `databricks-sql-warehouse`: write access to the item, and the rule of
+ * the query route for the generated text (`admitDatabricksSql`): a warehouse the
+ * caller may use, and tables of items they can open, or edit for a Sink. A new
+ * table belongs to this item.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
 import { withSession } from '@/lib/api/route-toolkit';
+import { admitDatabricksSql, recordDatabricksSql } from '@/lib/api/databricks-sql-access';
+import { denyPoolSql, denyPoolTable } from '@/lib/api/shared-pool-access';
 import { pdpCheck } from '@/lib/auth/pdp/enforce';
 import {
   dedicatedTarget,
@@ -169,6 +149,7 @@ export const POST = withSession<{ type: string; id: string }>(async (req: NextRe
   // `allowReadRoles`) — the compiled graph can end in a Sink, and the
   // Databricks branch's `sql` is unrestricted DDL/DML the same way its own
   // query route treats it.
+  let guardedItem: WorkspaceItem | null = null;
   if (SYNAPSE_GUARD_ENGINES.has(type)) {
     const notFound = type === 'warehouse'
       ? 'warehouse not found'
@@ -177,6 +158,7 @@ export const POST = withSession<{ type: string; id: string }>(async (req: NextRe
         : DATABRICKS_WAREHOUSE_ITEM_UNREACHABLE;
     const guard = await guardSynapseItemRequest({ itemId: id, itemType: type, notFound });
     if (guard.res) return guard.res;
+    guardedItem = guard.ctx.item;
   }
 
   const body = await req.json().catch(() => ({} as any));
@@ -195,6 +177,9 @@ export const POST = withSession<{ type: string; id: string }>(async (req: NextRe
   if (isDescribe) {
     const tbl = (body.describe.table || '').toString().trim();
     if (!tbl) return NextResponse.json({ ok: false, error: 'describe.table is required' }, { status: 400 });
+    if (/[[\]]/.test(`${body.describe.schema ?? ''}${tbl}`)) {
+      return NextResponse.json({ ok: false, error: 'A schema or table name with a square bracket cannot be described.' }, { status: 400 });
+    }
     sql = describeSql(body.describe.schema?.toString(), tbl, dialect);
   } else {
     const graph = body?.graph as VqGraph | undefined;
@@ -231,6 +216,8 @@ export const POST = withSession<{ type: string; id: string }>(async (req: NextRe
       if (!warehouseId) {
         return NextResponse.json({ ok: false, error: 'warehouseId is required' }, { status: 400 });
       }
+      const admitted = await admitDatabricksSql(session, warehouseId, sql, { catalog, schema: ucSchema });
+      if ('denied' in admitted) return admitted.denied;
       const w = await getWarehouse(warehouseId).catch(() => null);
       if (w && w.state !== 'RUNNING') {
         return NextResponse.json(
@@ -239,9 +226,15 @@ export const POST = withSession<{ type: string; id: string }>(async (req: NextRe
         );
       }
       const dbx = await executeStatement(warehouseId, sql, catalog, ucSchema);
+      if (guardedItem) await recordDatabricksSql(guardedItem, admitted.scope);
       // Databricks QueryResult has no messages/recordsAffected — normalize.
       result = { ...dbx, messages: [], recordsAffected: 0 } as QueryResult;
     } else if (DEDICATED_ENGINES.has(type)) {
+      const pool = dedicatedTarget();
+      const denied = isDescribe
+        ? await denyPoolTable(session, pool.database, String(body.describe.schema || 'dbo').trim(), String(body.describe.table).trim(), 'read')
+        : await denyPoolSql(session);
+      if (denied) return denied;
       const state = await getPoolState().catch(() => null);
       if (state && state.state !== 'Online') {
         return NextResponse.json(
@@ -249,7 +242,7 @@ export const POST = withSession<{ type: string; id: string }>(async (req: NextRe
           { status: 409 },
         );
       }
-      result = await executeQuery(dedicatedTarget(), sql);
+      result = await executeQuery(pool, sql);
     } else {
       // synapse-serverless-sql-pool — honor the F10 data-access mode. A tenant
       // admin runs in the requested database; anyone else in master on the SQL

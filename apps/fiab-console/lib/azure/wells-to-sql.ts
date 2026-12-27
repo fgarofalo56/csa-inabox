@@ -67,6 +67,8 @@ export interface SqlSourceTable {
 export interface SqlSourceDerived {
   kind: 'derived';
   sql: string;
+  /** Loom wrote this relation: it reads the materialized copy of the report's own table. */
+  cache?: true;
 }
 
 export type SqlSourceFrom = SqlSourceTable | SqlSourceDerived;

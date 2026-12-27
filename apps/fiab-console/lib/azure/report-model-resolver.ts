@@ -85,6 +85,7 @@ import { executeStatement, databricksConfigGate } from '@/lib/azure/databricks-c
 import { withResolvedWarehouse } from '@/lib/azure/databricks-sql-warehouse';
 import { executePostgresQuery, postgresQueryGate } from '@/lib/azure/postgres-flex-client';
 import { assertCosmosReadTarget, queryItems } from '@/lib/azure/cosmos-data-client';
+import { admitConnectionRead, admitDatabricksRead, reportSelectColumns, type ConnectionRead } from '@/lib/report/console-read';
 import { LoomOwnStoreError } from '@/lib/azure/loom-own-store';
 import { EndpointRefusedError } from '@/lib/azure/endpoint-host-policy';
 import { admitStorageRead } from '@/app/api/lakehouse/_lib/storage-read';
@@ -771,7 +772,7 @@ function buildTableCacheRelation(
   }
   const url = escapeSqlLiteral(deltaUrl);
   return {
-    from: { kind: 'derived', sql: `SELECT * FROM OPENROWSET(BULK N'${url}', FORMAT='DELTA') AS r` },
+    from: { kind: 'derived', cache: true, sql: `SELECT * FROM OPENROWSET(BULK N'${url}', FORMAT='DELTA') AS r` },
     target,
     deltaUrl,
   };
@@ -1020,13 +1021,9 @@ async function resolveDirectQuery(
   // zero-row projection of the wrapped SELECT.
   let columns: string[];
   try {
-    const probe = await executeQuery(
-      built.target,
-      `SELECT TOP 0 * FROM (\n${guarded.sql}\n) AS _loom_rpt`,
-      30_000,
-    );
-    columns = probe.columns;
+    columns = await reportSelectColumns(built.target, guarded.sql, reportItem);
   } catch (e: any) {
+    if (e instanceof EndpointRefusedError) throw e;
     return unbound(
       `The report's SQL data source could not be introspected against Synapse: ${
         e?.message || String(e)
@@ -1204,7 +1201,7 @@ interface SqlExecutorWiring {
 function makeSqlExecutor(w: SqlExecutorWiring): ConnectionExecutor {
   const { connType, dialect, run, runAsUser, objectRef, tableName, canParam } = w;
 
-  async function introspectColumns(): Promise<Array<{ name: string; dataType?: string }>> {
+  async function introspectColumns(run: SqlRunner = w.run): Promise<Array<{ name: string; dataType?: string }>> {
     if (objectRef.mode === 'table') {
       // Real schema via INFORMATION_SCHEMA (gives column types for summarizeBy).
       try {
@@ -1235,7 +1232,8 @@ function makeSqlExecutor(w: SqlExecutorWiring): ConnectionExecutor {
       return fieldTableFromColumns(tableName, cols);
     },
     async runVisual(visual, filters, user): Promise<ConnectionVisualResult> {
-      const cols = await introspectColumns();
+      // With the user's identity, the columns are read with it too.
+      const cols = await introspectColumns(user && runAsUser ? (sql, params) => runAsUser(sql, user, params) : run);
       const whitelist: SqlSourceColumn[] = cols.map((c) => ({
         table: tableName,
         name: c.name,
@@ -1626,6 +1624,12 @@ function toPositionalParams(params: SynapseQueryParam[]): string[] {
   return out;
 }
 
+/** One access check for all the statements of an executor, which is built per request. */
+function once(check: () => Promise<void>): () => Promise<void> {
+  let done: Promise<void> | undefined;
+  return () => (done ??= check());
+}
+
 /**
  * Build the per-engine SQL runner for an Azure-SQL-family connection
  * (azure-sql | generic-sql). entra-mi binds `@p<n>` via executeParameterized;
@@ -1640,12 +1644,14 @@ function toPositionalParams(params: SynapseQueryParam[]): string[] {
  * custom `SELECT` (`ReportObjectRef.mode === 'query'`), which this surface
  * executes on purpose. Nothing here proves containment and nothing pretends to.
  */
-async function azureSqlRunner(conn: LoomConnection): Promise<SqlRunner> {
+async function azureSqlRunner(conn: LoomConnection, ref: ConnectionRead, item?: WorkspaceItem): Promise<SqlRunner> {
   const host = conn.host || '';
   const db = conn.database || '';
   if (conn.authMethod === 'entra-mi') {
+    const admit = once(() => admitConnectionRead({ server: host, database: db, cacheKey: '' }, ref, item));
     return async (sql, params) => {
       assertConnectionAllowed(conn);
+      await admit();
       if (params && params.length) {
         // executeParameterized binds the array by index as @p0,@p1,… — re-key the
         // bag by each marker's own index so the bound inputs always line up with
@@ -1677,15 +1683,17 @@ async function azureSqlRunner(conn: LoomConnection): Promise<SqlRunner> {
 }
 
 /** Synapse (dedicated/serverless) runner over the CONNECTION's coordinates. */
-async function synapseConnRunner(conn: LoomConnection): Promise<SqlRunner> {
+async function synapseConnRunner(conn: LoomConnection, ref: ConnectionRead, item?: WorkspaceItem): Promise<SqlRunner> {
   if (conn.authMethod === 'entra-mi') {
     const target: SynapseTarget = {
       server: conn.host || '',
       database: conn.database || 'master',
       cacheKey: `conn:synapse:${conn.id}`,
     };
+    const admit = once(() => admitConnectionRead(target, ref, item));
     return async (sql, params) => {
       assertConnectionAllowed(conn);
+      await admit();
       const r = await executeQuery(target, sql, 60_000, params);
       return { columns: r.columns, rows: rowsToRecords(r.columns, r.rows) };
     };
@@ -1722,7 +1730,7 @@ function connGate(error: string, missing?: string): { backend: 'unbound'; gate: 
 export async function buildConnectionExecutor(
   source: ConnectionDataSource | FileUploadDataSource | AdlsFileDataSource,
   tenantId: string,
-  item?: Pick<WorkspaceItem, 'state'>, // the report that reads it, for its Azure Data Explorer records
+  item?: WorkspaceItem, // the report that reads it
 ): Promise<
   | { backend: 'connection'; connType: ReportConnType; executor: ConnectionExecutor; source: ReportDataSource }
   | { backend: 'unbound'; gate: ReportModelGate }
@@ -1783,7 +1791,7 @@ export async function buildConnectionExecutor(
         if (ref.mode === 'file' || ref.mode === 'kql') {
           return connGate('A SQL connection reads a table or a custom SELECT, not a file/KQL object.', 'objectRef');
         }
-        const run = await azureSqlRunner(conn);
+        const run = await azureSqlRunner(conn, ref, item);
         const dialect: ReportSqlDialect = conn.type === 'generic-sql' ? 'generic-sql' : 'tsql';
         const tableName = ref.mode === 'table' ? ref.table : 'Query';
         return {
@@ -1798,7 +1806,7 @@ export async function buildConnectionExecutor(
         if (ref.mode === 'file' || ref.mode === 'kql') {
           return connGate('A Synapse connection reads a table or a custom SELECT, not a file/KQL object.', 'objectRef');
         }
-        const run = await synapseConnRunner(conn);
+        const run = await synapseConnRunner(conn, ref, item);
         const tableName = ref.mode === 'table' ? ref.table : 'Query';
         // EH-P1-OBO (#1800): entra-mi Synapse speaks TDS with the Azure-SQL
         // audience — the same delegated token the user-pool-registry `sql` kind
@@ -1861,9 +1869,18 @@ export async function buildConnectionExecutor(
         // conn.database carries an optional `catalog` or `catalog.schema` default namespace.
         const [catalog, schemaPart] = (conn.database || '').split('.');
         const schema = ref.mode === 'table' ? (ref.schema || schemaPart) : schemaPart;
+        const admitted = new Map<string, Promise<void>>();
+        const admit = (id: string): Promise<void> => {
+          const check = admitted.get(id) ?? admitDatabricksRead(id, ref, catalog || undefined, schema || undefined);
+          admitted.set(id, check);
+          return check;
+        };
         const run: SqlRunner = async (sql) => {
           // #4776 — a warehouse deleted out-of-band is invalidated and re-resolved once.
-          const r = await withResolvedWarehouse((id) => executeStatement(id, sql, catalog || undefined, schema || undefined));
+          const r = await withResolvedWarehouse(async (id) => {
+            await admit(id);
+            return executeStatement(id, sql, catalog || undefined, schema || undefined);
+          });
           return { columns: r.columns, rows: rowsToRecords(r.columns, r.rows) };
         };
         const tableName = ref.mode === 'table' ? ref.table : 'Query';

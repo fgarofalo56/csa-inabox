@@ -29,6 +29,8 @@ import {
   type DataAgentConfig, type DataAgentSource,
 } from '@/lib/azure/data-agent-client';
 import { dedicatedTarget, executeQuery, type SynapseQueryParam } from '@/lib/azure/synapse-sql-client';
+import { admitPoolTable } from '@/lib/api/shared-pool-access';
+import { requestSession } from '@/lib/azure/endpoint-host-policy';
 import {
   safeSqlIdent, buildInsertSql, buildUpdateSql, buildDeleteSql,
   type OntologyEntityBinding, type AtelierColumnValue,
@@ -300,6 +302,7 @@ async function readObjectProperty(
   try { target = dedicatedTarget(); } catch (e) { return { ok: false, gate: { ...SYNAPSE_GATE, reason: `${SYNAPSE_GATE.reason} (${e instanceof Error ? e.message : String(e)})` } }; }
   const sql = `SELECT TOP (1) [${col}] AS [value] FROM [${table}] WHERE [${keyColumn}] = @k`;
   try {
+    await admitPoolTable(requestSession(), target.database, 'dbo', table, 'read');
     const result = await executeQuery(target, sql, 60_000, [{ name: 'k', value: keyValue } as SynapseQueryParam]);
     const value = result.rows?.[0]?.[0];
     return { ok: true, value, sql };
@@ -360,6 +363,7 @@ async function runApplyAction(
   let target;
   try { target = dedicatedTarget(); } catch (e) { return { ...base, gate: `${SYNAPSE_GATE.remediation} (${e instanceof Error ? e.message : String(e)})` }; }
   try {
+    await admitPoolTable(requestSession(), target.database, 'dbo', table, 'write');
     const result = await executeQuery(target, built.sql, 60_000, built.params as SynapseQueryParam[]);
     return { ...base, committed: true, sql: built.sql, recordsAffected: result.recordsAffected };
   } catch (e) {

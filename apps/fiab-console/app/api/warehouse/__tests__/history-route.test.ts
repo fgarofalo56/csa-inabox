@@ -11,7 +11,9 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const getSessionMock = vi.fn(() => ({ claims: { oid: 'oid-test', upn: 'u@t.com' }, exp: Date.now() / 1000 + 3600 }) as any);
-vi.mock('@/lib/auth/session', () => ({ getSession: () => getSessionMock() }));
+vi.mock('@/lib/auth/session', () => ({ getSession: () => getSessionMock(), tenantScopeId: () => 'tid-1' }));
+const scale = vi.hoisted(() => ({ held: true }));
+vi.mock('@/lib/auth/dlz-gate', () => ({ denyIfNoDlzAccess: async () => (scale.held ? null : Response.json({}, { status: 403 })) }));
 
 const dedicatedTargetMock = vi.fn();
 const executeQueryMock = vi.fn();
@@ -49,6 +51,16 @@ describe('GET /api/warehouse/history', () => {
     const { GET } = await import('@/app/api/warehouse/history/route');
     const r = await GET(reqWith('https://console/api/warehouse/history'));
     expect(r.status).toBe(401);
+  });
+
+  it('403 without the Scale role, and nothing runs (breaks if the check is gone)', async () => {
+    scale.held = false;
+    const { GET } = await import('@/app/api/warehouse/history/route');
+    const r = await GET(reqWith('https://console/api/warehouse/history'));
+    scale.held = true;
+    expect(r.status).toBe(403);
+    expect((await r.json()).reason).toContain('needs the Scale role');
+    expect(executeQueryMock).not.toHaveBeenCalled();
   });
 
   it('200 + DMV result, running synapseRecentRequestsSql with the default 1h window', async () => {

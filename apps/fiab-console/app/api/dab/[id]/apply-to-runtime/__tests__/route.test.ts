@@ -36,6 +36,7 @@ vi.mock('@/app/api/items/_lib/item-crud', () => ({
   listOwnedItemsBounded: async (...a: any[]) => { const items = await listOwnedItemsMock(...a); return { items, truncated: false, scanned: items.length }; },
 }));
 
+vi.mock('@/lib/azure/kusto-client', async (orig) => ({ ...(await orig<object>()), saveItemState: async (i: any, s: any) => ({ ...i, state: { ...i.state, ...s } }) }));
 const updateContainerAppEnvMock = vi.fn(async (..._a: any[]) => ({ name: 'dab-loom-xyz', provisioningState: 'Updating', changed: [], secretsChanged: ['DAB_CONFIG_B64'] }));
 vi.mock('@/lib/azure/container-apps-arm-client', () => {
   class AcaNotConfiguredError extends Error { constructor(public missing: string[]) { super('not configured'); this.name = 'AcaNotConfiguredError'; } }

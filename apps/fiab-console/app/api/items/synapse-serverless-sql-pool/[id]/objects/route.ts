@@ -10,6 +10,9 @@
  *   - External tables     (sys.external_tables + sys.external_data_sources)
  *   - Columns             (sys.columns, keyed by [schema].[object]) → IntelliSense
  *
+ * ACCESS: a role on the item. The text of a definition and the location of a table
+ * are filled in for a tenant admin.
+ *
  * Every query runs against the real TDS endpoint via the shared
  * synapse-sql-client (AAD MI). Each catalog query is independently
  * try/caught so one empty/failed catalog (e.g. no external tables) does not
@@ -18,7 +21,10 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+import { guardSqlPoolQueryItem } from '../../_lib/query-scope';
+import { UNSAVED_ITEM_ID } from '../../../_lib/synapse-item-scope';
 import { getSession } from '@/lib/auth/session';
+import { isTenantAdmin } from '@/lib/auth/feature-gate';
 import { serverlessTarget, serverlessEndpoint, executeQuery } from '@/lib/azure/synapse-sql-client';
 
 export const runtime = 'nodejs';
@@ -70,9 +76,16 @@ function rowsToObjects(columns: string[], rows: unknown[][]): Record<string, unk
   return rows.map((r) => Object.fromEntries(columns.map((c, i) => [c, r[i]])));
 }
 
-export async function GET(req: NextRequest, _ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
+  if (!getSession()) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+  const { id } = await ctx.params;
+  if (id === UNSAVED_ITEM_ID && process.env.LOOM_SYNAPSE_WORKSPACE) {
+    return NextResponse.json({ ok: true, endpoint: serverlessEndpoint(), views: [], procedures: [], functions: [], externalTables: [], columns: {} });
+  }
+  const guard = await guardSqlPoolQueryItem(id);
+  if (guard.res) return guard.res;
+  // The endpoint is shared: names are listed, and definitions and locations need a tenant admin.
+  const seesText = isTenantAdmin(guard.ctx.session);
 
   // Honest infra gate — no Fabric required; Azure-native Synapse Serverless is
   // the default backend. If the workspace env var is unset, the editor shows a
@@ -107,19 +120,19 @@ export async function GET(req: NextRequest, _ctx: { params: Promise<{ id: string
     ]);
 
     const views = rowsToObjects(viewsR.columns, viewsR.rows).map((r) => ({
-      schema: String(r.schema), name: String(r.name), definition: r.definition ? String(r.definition) : '',
+      schema: String(r.schema), name: String(r.name), definition: seesText && r.definition ? String(r.definition) : '',
     }));
     const procedures = rowsToObjects(procsR.columns, procsR.rows).map((r) => ({
-      schema: String(r.schema), name: String(r.name), definition: r.definition ? String(r.definition) : '',
+      schema: String(r.schema), name: String(r.name), definition: seesText && r.definition ? String(r.definition) : '',
     }));
     const functions = rowsToObjects(funcsR.columns, funcsR.rows).map((r) => ({
-      schema: String(r.schema), name: String(r.name), definition: r.definition ? String(r.definition) : '',
+      schema: String(r.schema), name: String(r.name), definition: seesText && r.definition ? String(r.definition) : '',
       type: (String(r.type).trim() === 'IF' ? 'IF' : 'TF') as 'IF' | 'TF',
     }));
     const externalTables = rowsToObjects(extR.columns, extR.rows).map((r) => ({
       schema: String(r.schema), name: String(r.name),
       dataSource: r.data_source_name ? String(r.data_source_name) : '',
-      location: r.location ? String(r.location) : '',
+      location: seesText && r.location ? String(r.location) : '',
     }));
 
     const columns: Record<string, { name: string; dataType: string }[]> = {};

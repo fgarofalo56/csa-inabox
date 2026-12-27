@@ -10,6 +10,8 @@
  */
 
 import { NextResponse } from 'next/server';
+import { guardSqlPoolQueryItem } from '../../_lib/query-scope';
+import { UNSAVED_ITEM_ID } from '../../../_lib/synapse-item-scope';
 import { withSession } from '@/lib/api/route-toolkit';
 import { serverlessTarget, serverlessEndpoint, executeQuery } from '@/lib/azure/synapse-sql-client';
 import { escapeSqlLiteral } from '@/lib/sql/quoting';
@@ -17,11 +19,18 @@ import { escapeSqlLiteral } from '@/lib/sql/quoting';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export const GET = withSession(async (req) => {
+export const GET = withSession<{ id: string }>(async (req, { params }) => {
+  // An unsaved item has no owner yet: it gets the endpoint and the samples, and no names.
+  const unsaved = params.id === UNSAVED_ITEM_ID;
+  if (!unsaved) {
+    const guard = await guardSqlPoolQueryItem(params.id);
+    if (guard.res) return guard.res;
+  }
   const tableParam = req.nextUrl.searchParams.get('table') || '';
   const dbParam = req.nextUrl.searchParams.get('database') || 'master';
 
   // Column-completion request → INFORMATION_SCHEMA.COLUMNS in the selected DB.
+  if (unsaved && tableParam) return NextResponse.json({ ok: true, columns: [] });
   if (tableParam) {
     const [schemaName, tableName] = tableParam.includes('.') ? tableParam.split('.', 2) : ['dbo', tableParam];
     try {
@@ -39,7 +48,7 @@ export const GET = withSession(async (req) => {
   }
 
   let databases: string[] = [];
-  try {
+  if (!unsaved) try {
     const r = await executeQuery(
       serverlessTarget('master'),
       `SELECT name FROM sys.databases WHERE database_id > 4 ORDER BY name`,

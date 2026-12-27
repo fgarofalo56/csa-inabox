@@ -17,74 +17,23 @@
  * num_copied_files, …). We surface numCopiedFiles + sourceSizeBytes so the UI
  * can prove SHALLOW is zero-copy (num_copied_files == 0).
  *
- * ═══════════════════════════════════════════════════════════════════════════
- * GHSA-v2g8-gp3r-rg4r — THE HOLE THIS FILE USED TO BE
- * ═══════════════════════════════════════════════════════════════════════════
- *
- * `export async function POST(req: NextRequest)` took NO `ctx`, so `[id]` was
- * never read. `getSession()` was the entire authorization, and `warehouseId`,
- * `source` and `target` all came off the body into
- *
- *     CREATE [OR REPLACE] TABLE <caller target> <TYPE> CLONE <caller source>
- *
- * executed on the shared Databricks workspace as the Console identity.
- *
- * THIS IS THE ADVISORY'S HEADLINE SHAPE — MATERIALIZE-THEN-READ — on Unity
- * Catalog, and it is the reason this route is rated with the mutations rather
- * than the reads. The pair is: CLONE any table you can name into a table you
- * can read, then read it back through the sibling `[id]/query`. A **SHALLOW**
- * clone makes that essentially free: it copies no data files, so exfiltrating a
- * large victim table costs one metadata operation.
- *
- * It is also DESTRUCTIVE in one direction that is easy to miss: `replace: true`
- * emits `CREATE OR REPLACE TABLE <caller target>`, which OVERWRITES an existing
- * table the caller names. So the same unauthenticated-by-item route both reads
- * arbitrary tables and destroys arbitrary tables.
- *
- * ── WHAT IS AND IS NOT CLOSED ───────────────────────────────────────────────
- *
- * LAYER 0 — AUTHENTICATION via the route-toolkit `withSession` wrapper, placed
- *   ABOVE the `id === 'new'` gate — the ordering defect review MEASURED on
- *   #3655 (`guardSynapseItemRequest` reads the session itself, so a gate above
- *   it answers 200 to a caller with no cookie). `apps/fiab-console` has NO
- *   `middleware.ts` (verified), so this handler is the only enforcement point.
- *
- * LAYER 1 — OWN THE ROUTE ITEM. `guardSynapseItemRequest` against the SQL
- *   warehouse item, WRITE-SCOPED — the same guard the sibling `[id]/ctas`
- *   already runs, and this route is `ctas`'s twin (both emit CREATE TABLE on a
- *   caller-named UC coordinate). The config gate now sits BELOW the guard,
- *   matching `ctas`, so a caller who cannot reach the item no longer learns the
- *   deployment's Databricks configuration state.
- *
- * LAYER 3 — NOT PRESENT, and named. `warehouseId`, `source` and `target` all
- *   remain caller-supplied. Binding `warehouseId` needs a server-attested owner
- *   marker on the warehouse (the `loom_item_id` pattern
- *   `_lib/databricks-resource-binding.ts` applies to Jobs and DLT pipelines) —
- *   SQL warehouses are never stamped today. Binding `catalog.schema.table`
- *   needs a UC three-level scoping helper that does not exist, and a
- *   state-anchored one could not work anyway:
- *   `_lib/databricks-resource-binding.ts:12-27` records that `PATCH
- *   /api/cosmos-items/[type]/[id]` replaces `state` WHOLESALE from the request
- *   body, so the caller would write the value the bound reads. Both are design
- *   work with a brownfield migration, not a mechanical adoption.
- *
- *   RESIDUAL: the materialize-then-read primitive SURVIVES for a caller who can
- *   write any `databricks-sql-warehouse` item, and creating one is
- *   SELF-SERVICE (`createOwnedItem`, `_lib/item-crud.ts:423`). LAYER 1 IS A
- *   FLOOR, NOT A BOUND — it moves the reachable population from "any
- *   authenticated session" to "any authenticated session, plus one POST".
- *   Everything is bounded by construction to this deployment's own Databricks
- *   workspace, so nothing cross-subscription survives.
+ * ACCESS. The caller needs write access to the warehouse item, may use the
+ * warehouse, can open the item that owns the source, and for `replace` can edit
+ * the item that owns the target. Without `replace` a target that exists is an
+ * error. The clone belongs to this item.
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { withSession } from '@/lib/api/route-toolkit';
 import { guardSynapseItemRequest, UNSAVED_ITEM_ID } from '../../../_lib/synapse-item-scope';
 import { executeStatement, getWarehouse, databricksConfigGate } from '@/lib/azure/databricks-client';
+import { admitDatabricksSql, recordDatabricksSql } from '@/lib/api/databricks-sql-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const ITEM_TYPE = 'databricks-sql-warehouse';
+/** One table name of up to three parts, each plain or in backquotes. */
+const TABLE_NAME = /^(?:`[^`]+`|[^\s`'"(),;.]+)(?:\.(?:`[^`]+`|[^\s`'"(),;.]+)){0,2}$/;
 
 /** 404 body naming BOTH causes and asserting neither (`deploy-integrity.md` R7). */
 const ITEM_UNREACHABLE =
@@ -121,14 +70,14 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { param
   const { id: itemId } = params;
   if (itemId === UNSAVED_ITEM_ID) return unsavedItemGate();
 
-  // LAYER 1. WRITE-SCOPED — CLONE creates a table, and `replace` overwrites one.
+  // Write access: CLONE creates a table, and `replace` overwrites one.
   const guard = await guardSynapseItemRequest({
     itemId,
     itemType: ITEM_TYPE,
     notFound: ITEM_UNREACHABLE,
   });
   if (guard.res) return guard.res;
-  const { session } = guard.ctx;
+  const { session, item } = guard.ctx;
 
   const gate = databricksConfigGate();
   if (gate) {
@@ -149,6 +98,16 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { param
   if (!source) return NextResponse.json({ ok: false, error: 'source is required' }, { status: 400 });
   if (!target) return NextResponse.json({ ok: false, error: 'target is required' }, { status: 400 });
 
+  const notNames = () => NextResponse.json({ ok: false, error: 'source and target must each be one table name, for example catalog.schema.table.' }, { status: 400 });
+  if (!TABLE_NAME.test(source) || !TABLE_NAME.test(target)) return notNames();
+
+  const createClause = replace ? 'CREATE OR REPLACE TABLE' : 'CREATE TABLE';
+  // A clone reads and writes the same tables as this copy.
+  const admitted = await admitDatabricksSql(session, warehouseId, `${createClause} ${target} AS SELECT * FROM ${source}`);
+  if ('denied' in admitted) return admitted.denied;
+  const { scope } = admitted;
+  if (scope.problem || scope.reads.length !== 1) return notNames();
+
   // Bail fast with 409 if the warehouse isn't RUNNING so the UI can prompt Start.
   const w = await getWarehouse(warehouseId).catch(() => null);
   if (w && w.state !== 'RUNNING') {
@@ -158,11 +117,12 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { param
     );
   }
 
-  const createClause = replace ? 'CREATE OR REPLACE TABLE' : 'CREATE TABLE IF NOT EXISTS';
-  const cloneSql = `${createClause} ${target} ${cloneType} CLONE ${source}`;
+  const quoted = (name: string) => name.split('.').map((p) => `\`${p}\``).join('.');
+  const cloneSql = `${createClause} ${quoted(scope.target!)} ${cloneType} CLONE ${quoted(scope.reads[0])}`;
 
   try {
     const result = await executeStatement(warehouseId, cloneSql);
+    await recordDatabricksSql(item, scope);
     // CLONE returns a single metrics row keyed by column name.
     const idx = (name: string) => result.columns.findIndex((c) => c === name);
     const row = result.rows?.[0] ?? [];

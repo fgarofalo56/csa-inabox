@@ -31,6 +31,8 @@ import { renderCodeReport, DEFAULT_CODE_REPORT_ENGINE } from '@/lib/code-report/
 import { CodeReportParseError, CODE_REPORT_ENGINES, type CodeReportEngine } from '@/lib/code-report/parse';
 import type { MetricActor } from '@/lib/metrics/run';
 
+import { isTenantAdmin } from '@/lib/auth/feature-gate';
+
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
@@ -100,10 +102,11 @@ export const POST = withWorkspaceOwner(ITEM_TYPE, async (_req: NextRequest, { se
     oid: session.claims.oid,
     who: session.claims.upn || session.claims.oid,
     tenantId: session.claims.tid || session.claims.oid,
+    tenantAdmin: isTenantAdmin(session),
   };
 
   try {
-    const rendered = await renderCodeReport({ actor, source, engine });
+    const rendered = await renderCodeReport({ actor, source, engine, read: { session, item } });
     void auditRender(actor, item.id, { ...rendered.counts, engine });
     return apiOk({ ...rendered });
   } catch (e) {

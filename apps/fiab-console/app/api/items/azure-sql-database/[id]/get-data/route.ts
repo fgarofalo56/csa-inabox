@@ -53,6 +53,7 @@ import {
   upsertLinkedService, upsertDataset, upsertPipeline, upsertDataFlow,
 } from '@/lib/azure/adf-client';
 import { adfStudioBase, getSqlSuffix } from '@/lib/azure/cloud-endpoints';
+import { saveAdfObject } from '@/lib/api/adf-definition-access';
 import { withBoundSqlServer } from '@/app/api/items/_lib/sql-server-scope';
 
 export const runtime = 'nodejs';
@@ -87,7 +88,7 @@ function factoryParam(): string {
 
 export const POST = withBoundSqlServer(
   { provider: 'sql', requireDatabase: true },
-  async (_req, { server, database, body }) => {
+  async (_req, { session, server, database, body }) => {
   // Honest config gate — names the exact missing env var.
   const g = adfConfigGate();
   if (g) {
@@ -160,35 +161,34 @@ export const POST = withBoundSqlServer(
 
     // 1) AzureSqlDatabase linked service — SystemAssignedManagedIdentity auth
     //    (no secret on disk; the factory MI authenticates to the DB).
-    await upsertLinkedService(lsName, {
-      name: lsName,
-      properties: {
-        type: 'AzureSqlDatabase',
-        description: `Loom Get-data sink for ${fqdn} / ${database}`,
-        annotations: ['loom', 'get-data-sink'],
-        typeProperties: {
-          connectionString:
-            `Integrated Security=False;Encrypt=True;Connection Timeout=30;` +
-            `Data Source=tcp:${fqdn},1433;Initial Catalog=${database}`,
-          authenticationType: 'SystemAssignedManagedIdentity',
-        },
+    //    Such a sign-in needs the Scale role, so nothing is written without it.
+    const service = {
+      type: 'AzureSqlDatabase',
+      description: `Loom Get-data sink for ${fqdn} / ${database}`,
+      annotations: ['loom', 'get-data-sink'],
+      typeProperties: {
+        connectionString:
+          `Integrated Security=False;Encrypt=True;Connection Timeout=30;` +
+          `Data Source=tcp:${fqdn},1433;Initial Catalog=${database}`,
+        authenticationType: 'SystemAssignedManagedIdentity',
       },
-    });
+    };
+    const ls = await saveAdfObject(session, 'linkedservice', lsName, service, () => upsertLinkedService(lsName, { name: lsName, properties: service }));
+    if ('denied' in ls) return ls.denied;
 
     // 2) AzureSqlTable dataset bound to that linked service. The target table
     //    is selected in the designer (real ADF flow), so it carries an
     //    optional `tableName` parameter rather than a hard-coded table.
-    await upsertDataset(dsName, {
-      name: dsName,
-      properties: {
-        type: 'AzureSqlTable',
-        description: `Loom Get-data sink table on ${database}`,
-        annotations: ['loom', 'get-data-sink'],
-        linkedServiceName: { referenceName: lsName, type: 'LinkedServiceReference' },
-        parameters: { tableName: { type: 'string', defaultValue: '' } },
-        typeProperties: { tableName: { value: "@dataset().tableName", type: 'Expression' } },
-      },
-    });
+    const table = {
+      type: 'AzureSqlTable',
+      description: `Loom Get-data sink table on ${database}`,
+      annotations: ['loom', 'get-data-sink'],
+      linkedServiceName: { referenceName: lsName, type: 'LinkedServiceReference' as const },
+      parameters: { tableName: { type: 'string', defaultValue: '' } },
+      typeProperties: { tableName: { value: "@dataset().tableName", type: 'Expression' } },
+    };
+    const ds = await saveAdfObject(session, 'dataset', dsName, table, () => upsertDataset(dsName, { name: dsName, properties: table }));
+    if ('denied' in ds) return ds.denied;
 
     const ts = new Date().toISOString().replace(/[^0-9]/g, '').slice(0, 14);
 
@@ -197,7 +197,7 @@ export const POST = withBoundSqlServer(
       // One Copy activity: sink = our AzureSqlTable dataset (AzureSqlSink). The
       // SOURCE is left for the user to drop on the canvas — this matches the
       // real ADF "blank pipeline with a Copy activity" starting point.
-      await upsertPipeline(pipelineName, {
+      const ingest = {
         name: pipelineName,
         properties: {
           description: `Loom Get-data ingestion into ${database} (sink pre-wired). Add a source on the canvas, then Debug/Run.`,
@@ -218,7 +218,9 @@ export const POST = withBoundSqlServer(
             },
           ],
         },
-      });
+      };
+      const r = await saveAdfObject(session, 'pipeline', pipelineName, ingest.properties, () => upsertPipeline(pipelineName, ingest));
+      if ('denied' in r) return r.denied;
       const url = `${adfStudioBase()}/authoring/pipeline/${encodeURIComponent(pipelineName)}?${factoryParam()}`;
       return NextResponse.json({
         ok: true, action, url, factoryName, privateNetworkGate, factoryMiPrincipalHint,
@@ -228,7 +230,7 @@ export const POST = withBoundSqlServer(
 
     // action === 'new-dataflow'
     const dataflowName = safeName(`loom_df_${database}_${ts}`);
-    await upsertDataFlow(dataflowName, {
+    const flow = {
       name: dataflowName,
       properties: {
         type: 'MappingDataFlow',
@@ -252,7 +254,9 @@ export const POST = withBoundSqlServer(
           ],
         },
       },
-    });
+    };
+    const r = await saveAdfObject(session, 'dataflow', dataflowName, flow.properties, () => upsertDataFlow(dataflowName, flow));
+    if ('denied' in r) return r.denied;
     const url = `${adfStudioBase()}/authoring/dataflow/${encodeURIComponent(dataflowName)}?${factoryParam()}`;
     return NextResponse.json({
       ok: true, action, url, factoryName, privateNetworkGate, factoryMiPrincipalHint,

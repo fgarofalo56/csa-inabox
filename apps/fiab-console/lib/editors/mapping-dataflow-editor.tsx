@@ -67,6 +67,7 @@ import { clientFetch } from '@/lib/client-fetch';
 import type { FabricItemType } from '@/lib/catalog/fabric-item-types';
 import type { RibbonTab } from '@/lib/components/ribbon';
 import type { AdfDataset, AdfDataFlow } from '@/lib/azure/adf-client';
+import { refusalText } from '@/lib/util/admin-refusal';
 
 const useStyles = makeStyles({
   pad: {
@@ -364,11 +365,11 @@ export function MappingDataFlowEditor({ item, id }: EditorProps) {
       const r = await clientFetch('/api/adf/datasets', { cache: 'no-store' });
       const j = await r.json().catch(() => ({}));
       if (r.status === 503 && j?.code === 'not_configured') {
-        setDatasetGate(String(j.error || 'Data Factory not configured.'));
+        setDatasetGate(refusalText(j, 'Data Factory not configured.'));
         setDatasets([]);
         return;
       }
-      if (!r.ok || !j?.ok) { setDatasetGate(String(j?.error || `HTTP ${r.status}`)); setDatasets([]); return; }
+      if (!r.ok || !j?.ok) { setDatasetGate(refusalText(j, r.status)); setDatasets([]); return; }
       setDatasets(Array.isArray(j.datasets) ? j.datasets : []);
     } catch (e: any) {
       setDatasetGate(e?.message || String(e));
@@ -384,7 +385,7 @@ export function MappingDataFlowEditor({ item, id }: EditorProps) {
       const r = await clientFetch(`/api/adf/dataflows/${encodeURIComponent(flowName)}`, { cache: 'no-store' });
       const j = await r.json().catch(() => ({}));
       if (r.status === 503 && j?.code === 'not_configured') {
-        setLoadGate(String(j.error || 'Data Factory not configured.'));
+        setLoadGate(refusalText(j, 'Data Factory not configured.'));
         return;
       }
       if (!r.ok || !j?.ok) {
@@ -393,7 +394,7 @@ export function MappingDataFlowEditor({ item, id }: EditorProps) {
           setInitial(undefined);
           return;
         }
-        setLoadError(String(j?.error || `HTTP ${r.status}`));
+        setLoadError(refusalText(j, r.status));
         return;
       }
       setInitial((j.dataflow as AdfDataFlow)?.properties);
@@ -465,12 +466,12 @@ export function MappingDataFlowEditor({ item, id }: EditorProps) {
       if (r.status === 503) {
         // Honest infra-gate: the route names the missing ADF / IR requirement.
         setDebugAvailable(false);
-        setPreviewGate(String(j?.error || 'A data-flow debug session is not available in this deployment.'));
+        setPreviewGate(refusalText(j, 'A data-flow debug session is not available in this deployment.'));
         setPreview(null);
         return;
       }
       if (!r.ok || j?.ok === false) {
-        setPreviewError(String(j?.error || `HTTP ${r.status}`));
+        setPreviewError(refusalText(j, r.status));
         setPreview(null);
         return;
       }

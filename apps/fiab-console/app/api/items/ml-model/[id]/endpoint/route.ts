@@ -79,7 +79,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     const body = await req.json().catch(() => ({}));
     if (body?.endpointName && body?.deploymentName) {
       const existing = String(body.endpointName);
-      const denied = await denyServingEndpoint(session, existing, amlEndpointRef(existing, binding.workspaceName)); if (denied) return denied;
+      const denied = await denyServingEndpoint(session, existing, await amlEndpointRef(existing, binding.workspaceName)); if (denied) return denied;
     }
     const model = await getModel(binding.modelName, binding.workspaceName);
     if (!model) return NextResponse.json({ ok: false, error: `model ${binding.modelName} not found` }, { status: 404 });
@@ -120,7 +120,7 @@ export const PATCH = withSession<{ id: string }>(async (req: NextRequest, { sess
     const body = await req.json().catch(() => ({}));
     if (!body?.endpointName || !body?.traffic) return NextResponse.json({ ok: false, error: 'endpointName + traffic required' }, { status: 400 });
     const name = String(body.endpointName);
-    const denied = await denyServingEndpoint(session, name, amlEndpointRef(name, binding.workspaceName)); if (denied) return denied;
+    const denied = await denyServingEndpoint(session, name, await amlEndpointRef(name, binding.workspaceName)); if (denied) return denied;
     const endpoint = await setEndpointTraffic(name, body.traffic as Record<string, number>, binding.workspaceName);
     return NextResponse.json({ ok: true, endpoint, message: 'Traffic split updated.' });
   } catch (e: any) {
@@ -138,7 +138,7 @@ export const DELETE = withSession<{ id: string }>(async (req: NextRequest, { ses
   const name = req.nextUrl.searchParams.get('endpoint');
   if (!name) return NextResponse.json({ ok: false, error: 'endpoint query param required' }, { status: 400 });
   try {
-    const ref = amlEndpointRef(name, binding.workspaceName);
+    const ref = await amlEndpointRef(name, binding.workspaceName);
     const denied = await denyServingEndpoint(session, name, ref); if (denied) return denied;
     await deleteEndpointAndRecord(ref, () => deleteOnlineEndpoint(name, binding.workspaceName));
     return NextResponse.json({ ok: true, message: `Endpoint "${name}" deletion started.` });

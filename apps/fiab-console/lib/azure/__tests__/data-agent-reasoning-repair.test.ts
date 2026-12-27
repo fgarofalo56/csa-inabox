@@ -28,6 +28,12 @@ vi.mock('@/lib/copilot/sql-tools', () => ({
   summarizeExplainXml: (...a: any[]) => summarizeExplainXml(...a),
 }));
 
+// Who may use the shared pool: lib/api/__tests__/shared-object-use-rules.test.ts.
+const pool = vi.hoisted(() => ({ open: true }));
+vi.mock('@/lib/api/shared-pool-access', async (orig) => ({
+  ...(await orig<object>()), mayRunPoolSql: async () => pool.open, mayRunAnySqlAt: async () => true,
+  denyPoolSql: async () => null, admitPoolSql: async () => { if (!pool.open) throw new Error('needs the Scale role'); }, denyPoolTable: async () => null, admitPoolTable: async () => undefined,
+}));
 const explainQuery = vi.fn().mockResolvedValue('<dsql_operations total_cost="1" />');
 const dedicatedTarget = vi.fn().mockReturnValue({ server: 's', database: 'd' });
 vi.mock('../synapse-sql-client', () => ({
@@ -88,6 +94,7 @@ function wireAoai() {
 const SAVED_MAX = process.env.LOOM_NL2SQL_REPAIR_MAX_ATTEMPTS;
 
 beforeEach(() => {
+  pool.open = true;
   groundedMock.mockReset();
   aoaiMock.mockReset();
   matchMetric.mockReset().mockResolvedValue(null);
@@ -204,6 +211,15 @@ describe('runReasoningAgent — N12 repair sub-loop', () => {
     expect(out.repairs![1].outcome).toBe('abandoned');
     // Honest outcome: the step is still gated, nothing is fabricated.
     expect(out.steps[0].status).toBe('gated');
+  });
+
+  it('without the Scale role a repair neither lists nor compiles against the shared pool', async () => {
+    wireAoai();
+    pool.open = false;
+    groundedMock.mockResolvedValue(STALE_SCHEMA_FAILURE);
+    const out = await runReasoningAgent(cfg, [], 'revenue by region', { tenantId: 'oid-1', maxRepairAttempts: 1 });
+    expect(out.repairs![0].explainError).toMatch(/Scale role/);
+    expect([fetchSynapseSchemaContext.mock.calls, explainQuery.mock.calls]).toEqual([[], []]);
   });
 
   it('maxRepairAttempts 0 keeps the pre-N12 behaviour exactly', async () => {

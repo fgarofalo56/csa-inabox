@@ -18,6 +18,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { withFactoryFromRequest } from '@/lib/azure/adf-factory-context';
 import { apiHonestGateError } from '@/lib/api/gate-envelope';
 import { withAdfAccess } from '@/lib/api/adf-access';
+import { saveAdfObject, startAdfTrigger } from '@/lib/api/adf-definition-access';
 import {
   adfConfigGate, listTriggers, upsertTrigger, deleteTrigger, startTrigger, stopTrigger,
   type AdfTrigger,
@@ -55,7 +56,7 @@ export const GET = withAdfAccess('read', (req: NextRequest) => withFactoryFromRe
   }
 }));
 
-export const POST = withAdfAccess('write', async (req: NextRequest) => {
+export const POST = withAdfAccess('write', async (req: NextRequest, { session }) => {
   const body = await req.json().catch(() => ({}));
   return withFactoryFromRequest(req, async () => {
     const g = gate(); if (g) return g;
@@ -63,7 +64,9 @@ export const POST = withAdfAccess('write', async (req: NextRequest) => {
     if (!name) return NextResponse.json({ ok: false, error: 'name is required' }, { status: 400 });
     if (!NAME_RE.test(name)) return NextResponse.json({ ok: false, error: 'name must be 1-260 chars: letters, digits, _ or -' }, { status: 400 });
     try {
-      if (body.action === 'start') { await startTrigger(name); return NextResponse.json({ ok: true, action: 'start' }); }
+      if (body.action === 'start') {
+        const denied = await startAdfTrigger(session, name, () => startTrigger(name)); if (denied) return denied;
+        return NextResponse.json({ ok: true, action: 'start' }); }
       if (body.action === 'stop')  { await stopTrigger(name);  return NextResponse.json({ ok: true, action: 'stop' }); }
       if (body.action === 'delete'){ await deleteTrigger(name); return NextResponse.json({ ok: true, action: 'delete' }); }
 
@@ -77,7 +80,8 @@ export const POST = withAdfAccess('write', async (req: NextRequest) => {
           recurrence: { frequency: 'Day', interval: 1, startTime: new Date().toISOString(), timeZone: 'UTC' },
         },
       };
-      const saved = await upsertTrigger(name, { name, properties });
+      const r = await saveAdfObject(session, 'trigger', name, properties, () => upsertTrigger(name, { name, properties })); if ('denied' in r) return r.denied;
+      const saved = r.saved;
       return NextResponse.json({
         ok: true,
         trigger: { name: saved.name, type: saved.properties?.type, runtimeState: saved.properties?.runtimeState },

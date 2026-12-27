@@ -77,6 +77,7 @@ import {
 import { CreateFactoryForm } from './pipeline-create-factory-form';
 /** The ADF-Studio-parity toolbar definition — its own module (see its header). */
 import { buildPipelineRibbon } from './pipeline-editor-ribbon';
+import { refusalText } from '@/lib/util/admin-refusal';
 
 const useStyles = makeStyles({
   // `flex: '1 0 auto'` (G3): the editor column FILLS the chrome's mainPanel
@@ -357,7 +358,7 @@ export function PipelineEditorCore({
         const r = await clientFetch('/api/loom/workspaces');
         const j = await r.json();
         if (cancelled) return;
-        if (!j.ok) { setCreateWsError(j.error || `HTTP ${r.status}`); setCreateWorkspaces([]); }
+        if (!j.ok) { setCreateWsError(refusalText(j, r.status)); setCreateWorkspaces([]); }
         else { setCreateWorkspaces(Array.isArray(j.workspaces) ? j.workspaces : []); }
       } catch (e: any) {
         if (!cancelled) { setCreateWsError(e?.message || String(e)); setCreateWorkspaces([]); }
@@ -438,7 +439,7 @@ export function PipelineEditorCore({
         }),
       });
       const { ok, data, error: e } = await safePipelineJson(res);
-      if (!ok || !data?.factory) { setFactoryCreateError(e || data?.error || 'factory create failed'); return; }
+      if (!ok || !data?.factory) { setFactoryCreateError(e || refusalText(data, 'factory create failed')); return; }
       const f = data.factory as { id: string; name: string; subscriptionId: string; resourceGroup: string };
       setFactory({ id: f.id, name: f.name, subscriptionId: f.subscriptionId, resourceGroup: f.resourceGroup });
       setFactoryMode('existing');
@@ -597,7 +598,7 @@ export function PipelineEditorCore({
         body: JSON.stringify(parsed ? { definition: parsed } : {}),
       });
       const { data } = await safePipelineJson(res);
-      if (!data || data.ok === false) { setValidation({ ok: false, message: data?.error || 'validation failed' }); return; }
+      if (!data || data.ok === false) { setValidation({ ok: false, message: refusalText(data, 'validation failed') }); return; }
       const n = data.validation?.activities?.length ?? 0;
       setValidation({ ok: true, message: `Validation passed — accepts ${n} activit${n === 1 ? 'y' : 'ies'}.` });
     } catch (e: any) { setValidation({ ok: false, message: e?.message || String(e) }); }

@@ -17,12 +17,16 @@
  *             start_time, end_time, total_elapsed_time_ms, resource_class,
  *             label }], dataProcessed? }
  *
+ * ACCESS: a role on the item's workspace and the Scale role. The list shows the text of
+ * everyone's queries on the shared engine.
+ *
  * Real TDS via the wired service identity (executeQuery / dedicatedTarget /
  * serverlessTarget) — no new auth primitives, no mocks. Azure-native; no
  * Fabric dependency.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { guardSynapseItemRequest } from '@/app/api/items/_lib/synapse-item-scope';
+import { denyPoolSql } from '@/lib/api/shared-pool-access';
 import {
   dedicatedTarget,
   serverlessTarget,
@@ -75,9 +79,14 @@ function rowsToObjects(columns: string[], rows: unknown[][]): Record<string, unk
   return rows.map((r) => Object.fromEntries(columns.map((c, i) => [c, r[i]])));
 }
 
-export async function GET(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export async function GET(req: NextRequest, props: { params: Promise<{ id: string }> }) {
+  const { id } = await props.params;
+  const guard = await guardSynapseItemRequest({
+    itemId: id, itemType: 'synapse-dedicated-sql-pool', notFound: 'item not found', allowReadRoles: true,
+  });
+  if (guard.res) return guard.res;
+  const denied = await denyPoolSql(guard.ctx.session);
+  if (denied) return denied;
 
   const pool = req.nextUrl.searchParams.get('pool') || 'dedicated';
 

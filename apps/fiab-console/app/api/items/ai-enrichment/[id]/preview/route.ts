@@ -13,10 +13,12 @@
  *
  * Returns per-row before/after, measured avg tokens/row, and a full-run cost
  * estimate grounded in that measured average (rel-T85 token metering). Owner-
- * scoped via loadOwnedItem.
+ * scoped via loadOwnedItem. The source table belongs to an item the caller can open,
+ * and the warehouse is one they may use (`admitDatabricksSql`), else a tenant admin.
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth/session';
+import { admitDatabricksSql } from '@/lib/api/databricks-sql-access';
 import { databricksConfigGate, executeStatement, getWarehouse } from '@/lib/azure/databricks-client';
 import { NoAoaiDeploymentError, type AiFnOptions } from '@/lib/azure/ai-functions-client';
 import { loadTenantCopilotConfig } from '@/lib/azure/copilot-config-store';
@@ -75,12 +77,16 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       );
     }
     const fq = catalog && schema ? `\`${catalog}\`.\`${schema}\`.\`${table}\`` : table;
+    let sample: string;
+    try { sample = buildSampleSelect(fq, sourceColumn, sampleSize); } catch (e) { return NextResponse.json({ ok: false, error: (e as Error).message }, { status: 400 }); }
+    const admitted = await admitDatabricksSql(session, warehouseId, sample, { catalog, schema, readOnly: true });
+    if ('denied' in admitted) return admitted.denied;
     const w = await getWarehouse(warehouseId).catch(() => null);
     if (!w || w.state !== 'RUNNING') {
       return NextResponse.json({ ok: false, state: w?.state || 'UNKNOWN', error: 'Warehouse not RUNNING — start it to read sample rows.' }, { status: 409 });
     }
     try {
-      const res = await executeStatement(warehouseId, buildSampleSelect(fq, sourceColumn, sampleSize), catalog || undefined, schema || undefined);
+      const res = await executeStatement(warehouseId, sample, catalog || undefined, schema || undefined);
       inputs = res.rows.map((r) => String(r[0] ?? '')).filter((s) => s.trim());
     } catch (e: any) {
       return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });

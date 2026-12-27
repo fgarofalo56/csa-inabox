@@ -234,7 +234,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
       truncated: out.truncated,
     });
   } catch (e: any) {
-    const refused = sqlPolicyResponse(e); if (refused) return refused;
+    const refused = sqlPolicyResponse(e) ?? ownStoreResponse(e); if (refused) return refused;
     return NextResponse.json(
       { ok: false, error: e?.message || String(e), status: 502 },
       { status: 502 },

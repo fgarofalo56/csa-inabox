@@ -17,6 +17,7 @@ import { withFactoryFromRequest } from '@/lib/azure/adf-factory-context';
 import { apiOk, apiError } from '@/lib/api/respond';
 import { apiHonestGateError } from '@/lib/api/gate-envelope';
 import { withAdfAccess } from '@/lib/api/adf-access';
+import { saveAdfObject } from '@/lib/api/adf-definition-access';
 import {
   adfConfigGate, listDatasets, upsertDataset, deleteDataset,
   type AdfDataset,
@@ -56,7 +57,7 @@ export const GET = withAdfAccess('read', (req: NextRequest) => withFactoryFromRe
   }
 }));
 
-export const POST = withAdfAccess('write', async (req: NextRequest) => {
+export const POST = withAdfAccess('write', async (req: NextRequest, { session }) => {
   const body = await req.json().catch(() => ({}));
   return withFactoryFromRequest(req, async () => {
     const g = gate(); if (g) return g;
@@ -77,7 +78,8 @@ export const POST = withAdfAccess('write', async (req: NextRequest) => {
       ...(properties.linkedServiceName.parameters ? { parameters: properties.linkedServiceName.parameters } : {}),
     };
     try {
-      const saved = await upsertDataset(name, { name, properties });
+      const r = await saveAdfObject(session, 'dataset', name, properties, () => upsertDataset(name, { name, properties })); if ('denied' in r) return r.denied;
+      const saved = r.saved;
       return apiOk({ dataset: saved });
     } catch (e: any) {
       return apiError(e?.message || String(e), 502);

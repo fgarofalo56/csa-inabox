@@ -14,10 +14,11 @@
  * `COPY INTO` data-ingestion statement.
  *   https://learn.microsoft.com/sql/t-sql/statements/copy-into-transact-sql?view=azure-sqldw-latest
  *
- * Access: the picker needs read access to the warehouse item, the load write
- * access. The source is a folder or file in the storage of a lakehouse the
- * caller can open; a tenant admin may name any path in a known container.
- * Above such a folder the picker lists only what leads to one.
+ * Access: the picker needs read access to the warehouse item. The load needs write
+ * access and the Scale role, because it loads into the pool that every warehouse
+ * item shares (`denyPoolSql`). The source is a folder or file in the storage of a
+ * lakehouse the caller can open; a tenant admin may name any path in a known
+ * container. Above such a folder the picker lists only what leads to one.
  */
 
 import { trimSlashes } from '@/lib/util/trim';
@@ -33,6 +34,7 @@ import { KNOWN_CONTAINERS, listPaths, getAccountName } from '@/lib/azure/adls-cl
 import { toHttps } from '@/lib/azure/delta-source-uri';
 import { cleanTablePath, isKnownContainer } from '@/lib/azure/delta-history';
 import { bracket, escapeSqlLiteral } from '@/lib/sql/quoting';
+import { denyPoolSql } from '@/lib/api/shared-pool-access';
 import { guardSynapseItemRequest } from '../../../_lib/synapse-item-scope';
 
 export const runtime = 'nodejs';
@@ -118,6 +120,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   });
   if (guard.res) return guard.res;
   const { session } = guard.ctx;
+  const denied = await denyPoolSql(session);
+  if (denied) return denied;
 
   const body = await req.json().catch(() => ({}));
   const tgtSchema = safeIdent(body?.targetSchema ?? 'dbo');

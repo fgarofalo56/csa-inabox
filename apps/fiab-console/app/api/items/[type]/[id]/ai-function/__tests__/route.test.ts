@@ -59,6 +59,8 @@ vi.mock('@/app/api/items/_lib/warehouse-item-binding', () => ({
  * deny. `n1` is a notebook in ws-1.
  */
 const authorizeItemWorkspace = vi.fn(async (..._a: unknown[]): Promise<Response | null> => null);
+// The tables of the statement have their own rule and tests.
+vi.mock('@/lib/api/databricks-sql-access', () => ({ admitDatabricksSql: async () => ({ scope: {} }) }));
 vi.mock('@/lib/auth/workspace-guard', () => ({ authorizeItemWorkspace: (...a: unknown[]) => authorizeItemWorkspace(...a) }));
 const ITEMS = [{ id: 'n1', itemType: 'notebook', workspaceId: 'ws-1', state: {} }];
 vi.mock('@/lib/azure/cosmos-client', () => ({

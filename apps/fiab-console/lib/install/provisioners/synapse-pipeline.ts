@@ -38,6 +38,7 @@ import {
 import type { Provisioner, ProvisionResult } from './types';
 import { upsertAndRunDevPipeline, nullOn404, type DevPipelineAdapter } from './_seed-dev-pipeline';
 import { safePipelineName } from '@/lib/azure/backing-name';
+import { installerMayReplace, recordSharedSynapseObject } from '@/lib/azure/shared-synapse-objects';
 
 /** synapse-dev-client throws `Missing env var: <K>` for the three workspace
  * vars; surface that as a structured config gate instead of a bare failure. */
@@ -85,6 +86,7 @@ const adapter: DevPipelineAdapter = {
   async getDataset(name) {
     return nullOn404(() => getDataset(name));
   },
+  shared: { mayReplace: installerMayReplace, record: recordSharedSynapseObject },
 };
 
 const authorGate = (denied: { status: number; message: string }) => ({

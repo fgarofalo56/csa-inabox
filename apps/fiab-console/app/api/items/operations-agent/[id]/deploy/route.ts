@@ -106,7 +106,7 @@ export const POST = withSession<{ id: string }>(async (_req: NextRequest, { sess
         rangeMax: rule.rangeMax,
         noDataMinutes: rule.noDataMinutes,
         timestampColumn: rule.timestampColumn,
-      });
+      }, { session, item });
       // Preserve the operations-agent approval channel across the re-upsert.
       const merged: MonitorRuleRecord = { ...fresh, requireApproval: rule.requireApproval };
       nextRules.push(merged);

@@ -24,6 +24,7 @@
  * can serve the run, the caller's existing honest gate
  * (FoundryAgentNotConfiguredError → 501) still fires.
  */
+import { signedAsker } from '@/lib/copilot/asker-token';
 import { isGovCloud } from './cloud-endpoints';
 import { fetchWithTimeout, LLM_FETCH_TIMEOUT_MS } from './fetch-with-timeout';
 import {
@@ -133,6 +134,7 @@ async function runViaMaf(opts: RunAgentInspectTieredOptions): Promise<AgentRunIn
         model: opts.model,
         question: opts.question,
         enableTools: opts.enableTools !== false,
+        asker: signedAsker(opts.userOid),
       }),
     },
     LLM_FETCH_TIMEOUT_MS,

@@ -14,7 +14,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { debugPipeline, getPipeline } from '@/lib/azure/synapse-dev-client';
 import { resolveBinding, bindingErrorResponse } from '@/lib/azure/pipeline-binding';
 import { withSession } from '@/lib/api/route-toolkit';
-import { denySynapseObject } from '@/lib/api/synapse-access';
+import { runSynapsePipeline } from '@/lib/api/synapse-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -55,17 +55,16 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     }
     // Other errors (auth/network) fall through to the debug attempt below.
   }
-  const denied = await denySynapseObject(session, 'pipeline', pipelineName);
-  if (denied) return denied;
   try {
-    const res = await debugPipeline(pipelineName, body?.params || {}, {
+    const r = await runSynapsePipeline(session, pipelineName, () => debugPipeline(pipelineName, body?.params || {}, {
       // U13 — recovery reruns from the in-canvas overlay ("Rerun from
       // failed" / "Rerun from this activity"): createRun isRecovery.
       referencePipelineRunId: body?.referencePipelineRunId,
       startActivityName: body?.startActivityName,
       startFromFailure: body?.startFromFailure === true,
-    });
-    return NextResponse.json({ ok: true, boundTo: pipelineName, ...res });
+    }));
+    if ('denied' in r) return r.denied;
+    return NextResponse.json({ ok: true, boundTo: pipelineName, ...r.run });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }

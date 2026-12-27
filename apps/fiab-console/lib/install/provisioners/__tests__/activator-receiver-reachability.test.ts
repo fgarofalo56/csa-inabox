@@ -650,7 +650,7 @@ describe('#4354 finding 5 — an unreadable group on the CREATE path is reported
       // Azure Monitor derivation can turn into a receiver.
       action: { kind: 'teams', config: { channel: 'Floor Ops', webhookSecretName: 'teams-hook' } },
       fallbackEmails: ['operator@contoso.com'],
-    } as any);
+    } as any, { builtQuery: true });
 
     // The scheduled rule was still PUT — the pre-#4113 behaviour, restored.
     expect(upsertScheduledQueryRule).toHaveBeenCalledTimes(1);

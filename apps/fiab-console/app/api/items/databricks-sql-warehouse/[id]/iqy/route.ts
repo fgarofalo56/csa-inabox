@@ -4,9 +4,7 @@
  *
  * Generates an Excel web-query (.iqy) file pointed at the Loom Databricks
  * query route. The .iqy carries the SQL + warehouseId (and optional
- * catalog/schema) so Excel re-executes the same statement on refresh via
- * the BFF, which calls the Databricks Statement Execution API using the
- * Container App MI. Azure-native — no Fabric / Power BI dependency.
+ * catalog/schema) so Excel re-executes the same statement on refresh.
  *
  * The .iqy WEB format is 4 lines:
  *   WEB
@@ -15,39 +13,9 @@
  *   <JSON POST body>
  * Modern Excel honours POST data when line 4 carries the JSON body.
  *
- * ═══════════════════════════════════════════════════════════════════════════
- * GHSA-v2g8-gp3r-rg4r — THE HOLE THIS FILE USED TO BE
- * ═══════════════════════════════════════════════════════════════════════════
- *
- * This route DID take a `ctx` and DID read `[id]` — the one member of the
- * unguarded remainder that does — but only to INTERPOLATE it into the callback
- * URL and the filename. `getSession()` was the entire authorization; nothing
- * ever checked that the caller could reach that item.
- *
- * RATED HONESTLY, because overstating it would be the mirror of the defect this
- * advisory is about. This handler makes NO data-plane call: it formats a string
- * out of values the caller already supplied, so it discloses nothing the caller
- * did not already have. What it produces is a DURABLE CREDENTIAL-SHAPED
- * ARTEFACT — a file that re-POSTs `{sql, warehouseId}` to `[id]/query` on every
- * Excel refresh, carrying the caller's cookie. Left unguarded it would mint
- * those against any `[id]`, including one the caller cannot reach, and each
- * refresh would then be refused by the now-guarded `[id]/query` — a file that
- * silently stops working. Guarding here keeps the artefact and its target
- * consistent.
- *
- * ── WHAT IS AND IS NOT CLOSED ───────────────────────────────────────────────
- *
- * LAYER 0 — AUTHENTICATION via `withSession`, ABOVE the `id === 'new'` gate
- *   (ordering defect MEASURED on #3655).
- *
- * LAYER 1 — OWN THE ROUTE ITEM, READ-SCOPED (`allowReadRoles: true`). Read is
- *   the correct scope on this route's own evidence, not by analogy: the handler
- *   reaches no backend at all, and the artefact it emits targets `[id]/query`,
- *   which enforces its own WRITE scope when Excel actually refreshes. A shared
- *   Viewer exporting a SELECT to Excel is the normal case.
- *
- * LAYER 3 — NOT PRESENT, and named: `warehouseId` and `sql` stay
- *   caller-supplied. FLOOR, NOT BOUND — see #3669.
+ * ACCESS: a role on the item. This route formats text and calls no backend; the
+ * query route checks the person who refreshes the file, the warehouse and the
+ * tables on every refresh.
  */
 
 import { NextRequest, NextResponse } from 'next/server';

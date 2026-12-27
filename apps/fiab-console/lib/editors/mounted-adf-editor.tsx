@@ -55,6 +55,7 @@ import { DetailsPanel, type DetailsSection } from '@/lib/components/shared/detai
 import type { FabricItemType } from '@/lib/catalog/fabric-item-types';
 import type { RibbonTab } from '@/lib/components/ribbon';
 import { useSharedEditorStyles } from './shared-styles';
+import { refusalText } from '@/lib/util/admin-refusal';
 
 const useLocalStyles = makeStyles({
   pad: { padding: tokens.spacingVerticalL, display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalM, flex: 1, minHeight: 0 },
@@ -91,7 +92,7 @@ function useWorkspaces() {
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     clientFetch('/api/loom/workspaces').then(r => r.json()).then(j => {
-      if (!j.ok) { setError(j.error || 'failed'); setWorkspaces([]); }
+      if (!j.ok) { setError(refusalText(j, 'failed')); setWorkspaces([]); }
       else setWorkspaces(j.workspaces || []);
     }).catch(e => { setError(e?.message || String(e)); setWorkspaces([]); });
   }, []);
@@ -170,7 +171,7 @@ export function MountedAdfEditor({ item, id }: Props) {
       const r = await clientFetch(`/api/items/mounted-adf/${encodeURIComponent(mid)}?workspaceId=${encodeURIComponent(wsId)}`);
       const j = await r.json();
       if (!j.ok) {
-        setDetailErr(j.error || 'failed');
+        setDetailErr(refusalText(j, 'failed'));
         setPipelines([]); setTriggers([]); setRuns([]);
         return;
       }
@@ -218,7 +219,7 @@ export function MountedAdfEditor({ item, id }: Props) {
         }),
       });
       const j = await r.json();
-      if (!j.ok) { setCErr(j.error || 'create failed'); return; }
+      if (!j.ok) { setCErr(refusalText(j, 'create failed')); return; }
       setCreateOpen(false); setCName(''); setCSub(''); setCRg(''); setCFactory(''); setCFactoryId('');
       await loadList(workspaceId);
       if (j.mount?.id) setMountId(j.mount.id);
@@ -234,7 +235,7 @@ export function MountedAdfEditor({ item, id }: Props) {
         body: JSON.stringify({ pipelineName }),
       });
       const j = await r.json();
-      if (!j.ok) setRunMsg(`Run failed: ${j.error}`);
+      if (!j.ok) setRunMsg(`Run failed: ${refusalText(j)}`);
       else {
         setRunMsg(`Run started: ${j.runId}`);
         // refresh runs after a short tick
@@ -568,7 +569,7 @@ function DataFlowsTab() {
       const j = await r.json();
       if (!j.ok) {
         if (j.code === 'not_configured') { setGate({ missing: j.missing }); setFlows([]); return; }
-        setErr(j.error || 'list failed'); setFlows([]); return;
+        setErr(refusalText(j, 'list failed')); setFlows([]); return;
       }
       setFlows(j.dataflows || []);
       if (!selected && (j.dataflows || []).length) setSelected(j.dataflows[0].name);
@@ -594,7 +595,7 @@ function DataFlowsTab() {
         body: JSON.stringify({ name: newName.trim() }),
       });
       const j = await r.json();
-      if (!j.ok) { setCreateErr(j.error || 'create failed'); return; }
+      if (!j.ok) { setCreateErr(refusalText(j, 'create failed')); return; }
       setCreateOpen(false);
       const created = newName.trim(); setNewName('');
       await loadFlows();
@@ -912,7 +913,7 @@ function InnerDesigner({ name, datasets, reloadKey }: DesignerProps) {
     try {
       const r = await clientFetch(`/api/adf/dataflows/${encodeURIComponent(flowName)}`);
       const j = await r.json();
-      if (!j.ok) { setErr(j.error || 'load failed'); setModel({ streams: [] }); return; }
+      if (!j.ok) { setErr(refusalText(j, 'load failed')); setModel({ streams: [] }); return; }
       const next = definitionToModel(j.dataflow?.properties);
       positions.current = {};
       setModel(next);
@@ -1039,7 +1040,7 @@ function InnerDesigner({ name, datasets, reloadKey }: DesignerProps) {
         body: JSON.stringify({ properties: { type: 'MappingDataFlow', typeProperties } }),
       });
       const j = await r.json();
-      if (!j.ok) { setErr(j.error || 'save failed'); setMsg(`Save failed: ${j.error || 'unknown'}`); return; }
+      if (!j.ok) { setErr(refusalText(j, 'save failed')); setMsg(`Save failed: ${refusalText(j, 'unknown')}`); return; }
       setDirty(false);
       setMsg(`Saved ${model.streams.length} stream(s) to ADF at ${new Date().toLocaleTimeString()}`);
     } catch (e: any) { setErr(e?.message || String(e)); setMsg(`Save failed: ${e?.message || e}`); }

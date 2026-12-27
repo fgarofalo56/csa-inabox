@@ -448,6 +448,8 @@ interface EhOverviewData {
   }>;
   topQueriedDbs?: Array<{ database: string; queryCount: number }>;
   topUsers?: Array<{ user: string; queryCount: number }>;
+  /** Why the lists hold only this item's database. */
+  namesNote?: string;
   monitor?: {
     ingestionLatencyAvgSec: number | null;
     queryDurationAvgMs: number | null;
@@ -670,6 +672,7 @@ function EventhouseOverviewPanel({
             />
           </div>
 
+          {overview.namesNote && <Caption1>{overview.namesNote}</Caption1>}
           {/* top queried dbs + top users */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: tokens.spacingVerticalM }}>
             <div className={s.card}>
@@ -713,7 +716,7 @@ function EventhouseOverviewPanel({
                         <TableCell className={s.cell}>{r.queryCount.toLocaleString()}</TableCell>
                       </TableRow>
                     ))}
-                    {(overview.topUsers || []).length === 0 && (
+                    {(overview.topUsers || []).length === 0 && !overview.namesNote && (
                       <TableRow><TableCell className={s.cell}>No queries in this window.</TableCell><TableCell /></TableRow>
                     )}
                   </TableBody>

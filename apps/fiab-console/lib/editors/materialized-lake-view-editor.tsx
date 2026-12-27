@@ -57,6 +57,7 @@ import {
   type MlvSpec, type MlvLanguage, type MlvContainer, type MlvConstraint,
 } from '@/lib/azure/materialized-lake-view-model';
 import { useSharedEditorStyles } from './shared-styles';
+import { refusalText } from '@/lib/util/admin-refusal';
 
 const useLocalStyles = makeStyles({
   tabBody: { padding: tokens.spacingVerticalXXL, display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalM, maxWidth: '1000px', minWidth: 0 },
@@ -303,7 +304,7 @@ export function MaterializedLakeViewEditor({ item, id }: { item: FabricItemType;
           windowComplete: j.windowComplete,
         });
       } else if (j.gate) setGate({ error: j.error, remediation: j.remediation });
-      else if (j.error) setErr(j.error);
+      else if (j.error) setErr(refusalText(j));
     } catch (e: any) { setErr(e?.message || String(e)); }
   }, [id]);
 
@@ -339,7 +340,7 @@ export function MaterializedLakeViewEditor({ item, id }: { item: FabricItemType;
       const j = await r.json();
       if (!j.ok) {
         if (j.gate) { setGate({ error: j.error, remediation: j.remediation, link: j.link }); setRefreshMsg(null); }
-        else throw new Error(j.error || `HTTP ${r.status}`);
+        else throw new Error(refusalText(j, r.status));
         return;
       }
       setDirty(false);
@@ -358,7 +359,7 @@ export function MaterializedLakeViewEditor({ item, id }: { item: FabricItemType;
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ spec: buildSpec() }),
       });
       const j = await r.json();
-      if (!j.ok) throw new Error(j.error || 'failed');
+      if (!j.ok) throw new Error(refusalText(j, 'failed'));
       setLineageNodes(j.nodes || []); setLineageEdges(j.edges || []);
     } catch (e: any) { setErr(e?.message || String(e)); }
     finally { setBusy(false); }
@@ -373,7 +374,7 @@ export function MaterializedLakeViewEditor({ item, id }: { item: FabricItemType;
       const j = await r.json();
       if (!j.ok) {
         if (j.gate) { setGate({ error: j.error, remediation: j.remediation, link: j.link }); setAdfStatus(null); }
-        else throw new Error(j.error || `HTTP ${r.status}`);
+        else throw new Error(refusalText(j, r.status));
         return;
       }
       setAdfStatus(`Pipeline '${j.pipelineName}' upserted (activity ${j.activity})${j.runId ? ` · run ${j.runId}` : ''}.`);
@@ -390,7 +391,7 @@ export function MaterializedLakeViewEditor({ item, id }: { item: FabricItemType;
       const j = await r.json();
       if (!j.ok) {
         if (j.gate) setGate({ error: j.error, remediation: j.remediation });
-        else throw new Error(j.error || `HTTP ${r.status}`);
+        else throw new Error(refusalText(j, r.status));
         return;
       }
       setPreview({ columns: j.columns, rows: j.rows });

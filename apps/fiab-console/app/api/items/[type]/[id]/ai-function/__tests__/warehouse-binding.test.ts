@@ -26,6 +26,8 @@ vi.mock('@/lib/auth/session', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/auth/session')>()),
   getSession: vi.fn(),
 }));
+// The tables of the statement have their own rule and tests.
+vi.mock('@/lib/api/databricks-sql-access', () => ({ admitDatabricksSql: async () => ({ scope: {} }) }));
 vi.mock('@/lib/auth/workspace-guard', () => ({ authorizeItemWorkspace: vi.fn() }));
 vi.mock('@/lib/auth/item-access', () => ({ resolveItemAccessByOid: vi.fn(async () => null) }));
 

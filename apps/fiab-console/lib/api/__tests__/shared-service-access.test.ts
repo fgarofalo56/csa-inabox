@@ -54,10 +54,12 @@ vi.mock('@/lib/auth/item-access', () => ({
 }));
 vi.mock('@/lib/auth/domain-role', async (orig) => ({ ...(await orig<object>()), canAccessDlzPanes: async () => h.dlz }));
 vi.mock('@/lib/auth/load-domains', () => ({ loadTenantDomains: async () => [] }));
+vi.mock('@/lib/azure/object-claims', async (orig) => ({ ...(await orig<object>()), withObjectClaim: async (_ref: string, work: (held: () => Promise<void>) => Promise<unknown>) => ({ busy: false, value: await work(async () => undefined) }) }));
 vi.mock('@/lib/azure/rate-limiter', () => ({ enforceRateLimit: async () => null }));
 /** The item store: finds items by a recorded entity, reads and replaces one. */
 vi.mock('@/lib/azure/cosmos-client', async (orig) => ({
   ...(await orig<object>()),
+  tenantSettingsContainer: async () => ({ item: () => ({ delete: async () => ({}), read: async () => ({ resource: undefined }) }) }),
   workspacesContainer: async () => ({ items: { query: () => ({ fetchAll: async () => ({ resources: [] }) }) }, item: (_id: string, tenantId: string) => ({ read: async () => ({ resource: ['other', 'viewer'].includes(tenantId) ? undefined : { tenantId } }) }) }),
   itemsContainer: async () => ({
     items: {
@@ -120,6 +122,9 @@ const answer = async (url: unknown, init?: RequestInit) => {
   if (/\/clusters\/list$/.test(u.pathname)) return Response.json({ clusters: [{ cluster_id: 'c-1', cluster_source: 'UI', state: 'RUNNING' }] });
   if (init?.method === 'POST' && /\/api\/2\.\d\/jobs\//.test(u.pathname)) bodies[u.pathname.split('/').pop()!] = JSON.parse(String(init.body));
   const named = /\/(eventhubs|queues|topics|notebooks|pipelines|datasets|dataflows|linkedservices|triggers|sqlScripts|kqlScripts|sparkJobDefinitions|integrationRuntimes)\/([^/]+)(\/getStatus)?$/.exec(u.pathname);
+  if (isGet && named && ['pipelines', 'triggers'].includes(named[1]) && h.exists.has(named[2].toLowerCase())) {
+    return Response.json({ name: named[2], properties: named[1] === 'pipelines' ? { activities: [] } : { type: 'ScheduleTrigger' } });
+  }
   if (((init?.method ?? 'GET') === 'GET' || named?.[3]) && named && !h.exists.has(named[2].toLowerCase())) {
     return Response.json({ error: { code: 'NotFound' } }, { status: h.exists.has('*error*') ? 500 : 404 });
   }
@@ -131,7 +136,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock);
   h.reply = undefined;
   sent = []; bodies = {}; h.sub = {}; h.apiPath = 'dab/d1'; h.oid = 'user'; h.dlz = false; h.tokens = 0; listed = 0;
-  h.exists = new Set(['taken', 'orders', 'es-own', 'theirs', 'j1', 'p1', 'ls1']);
+  h.exists = new Set(['taken', 'orders', 'es-own', 'theirs', 'j1', 'p1', 'p0', 't1', 'ls1']);
   const synapse = ['pipeline:p1', 'dataset:d1', 'dataflow:f1', 'linkedservice:ls1', 'trigger:t1', 'sqlscript:s1', 'kqlscript:k1', 'sparkjob:j1', 'runtime:ir'];
   const receipt = (hub: string) => ({ provisioning: { secondaryIds: { eventHub: hub, ehId: `${rid('rg-dlz', 'Microsoft.EventHub/namespaces', 'eh-a')}/eventhubs/${hub}` } } });
   h.items = {
@@ -334,8 +339,10 @@ describe('Synapse workspace objects', () => {
       mod: PIPELINES, verb: 'POST', item: 'data-pipeline/etl',
       body: { name: 'p9', properties: { activities: [{ name: 'a', type: 'ExecutePipeline', typeProperties: { pipeline: { referenceName: name, type: 'PipelineReference' } } }] } },
     });
-    await refused(trigger('theirs'));
-    await refused(parent('theirs'));
+    for (const c of [trigger('theirs'), parent('theirs')]) {
+      expect((await run(c)).status).toBe(403);
+      expect(sent.filter((s) => !s.startsWith('GET'))).toEqual([]);
+    }
     await reaches(trigger('p1'), 'PUT /triggers/t9');
     await reaches(parent('p1'), 'PUT /pipelines/p9');
   });
@@ -1029,6 +1036,7 @@ describe('objects in the shared Databricks workspace', () => {
     h.reply = (method, path) => {
       if (path === '/api/2.0/sql/statements') return { statement_id: 's', status: { state: 'SUCCEEDED' }, manifest: { schema: { columns: [] } }, result: { data_array: [] } };
       if (path === '/api/2.0/sql/warehouses') return { warehouses: [{ id: 'w1', name: 'loom-default', state: 'RUNNING' }] };
+      if (path === '/api/2.0/sql/warehouses/w1') return { id: 'w1', name: 'loom-default', state: 'RUNNING' };
       if (path === '/api/2.0/workspace/get-status') return { path: 'x', object_type: 'NOTEBOOK' };
       if (method === 'GET' && /^\/api\/2\.0\/pipelines\//.test(path)) return { pipeline_id: 'p', spec: { name: 'x' } };
       if (method === 'POST' && path === '/api/2.0/pipelines') return { pipeline_id: 'pl9' };
@@ -1079,7 +1087,7 @@ describe('objects in the shared Databricks workspace', () => {
     ['table', { mod: UC('tables'), verb: 'POST', body: { name: 'n', catalog_name: 'main', schema_name: 's', columns: COLS } }, 'dbx-table:main.s.n'],
     ['table by DDL', { mod: UC('tables'), verb: 'POST', body: { mode: 'ddl', warehouse_id: 'w1', name: 'n', catalog_name: 'main', schema_name: 's', columns: COLS } }, 'dbx-table:main.s.n'],
     ['volume', { mod: UC('volumes'), verb: 'POST', body: { name: 'n', catalog_name: 'main', schema_name: 's' } }, 'dbx-volume:main.s.n'],
-    ['metric view', { mod: UC('metric-views'), verb: 'POST', body: { action: 'create', params: { catalog: 'main', schema: 's', name: 'mv', spec: { source: 'main.s.own', dimensions: [], measures: [{ name: 'n', aggregation: 'COUNT' }] } } } }, 'dbx-table:main.s.mv'],
+    ['metric view', { mod: UC('metric-views'), verb: 'POST', body: { action: 'create', params: { catalog: 'main', schema: 'own', name: 'mv', spec: { source: 'main.s.own', dimensions: [], measures: [{ name: 'n', aggregation: 'COUNT' }] } } } }, 'dbx-table:main.own.mv'],
   ];
   it.each(CREATES)('a new %s needs a Databricks item, which then owns it', async (_n, call, ref) => {
     h.dlz = true;
@@ -1094,15 +1102,16 @@ describe('objects in the shared Databricks workspace', () => {
   });
   it('a metric view is also built, previewed and queried from a semantic model', async () => {
     // Breaking inputs: leave the type out; accept it on every Databricks route.
-    h.items['semantic-model/sm'] = { canWrite: true, state: {} };
-    h.items['semantic-model/shown'] = { canWrite: false, state: {} };
+    const model = ['dbx-table:main.s.own', 'dbx-schema:main.own'];
+    h.items['semantic-model/sm'] = { canWrite: true, state: { sharedObjectsCreated: model } };
+    h.items['semantic-model/shown'] = { canWrite: false, state: { sharedObjectsCreated: model } };
     const params = (CREATES[9][1].body as any).params;
     const call = (body: object, item = 'semantic-model/sm'): Call => ({ mod: UC('metric-views'), verb: 'POST', body, item });
-    const query = { action: 'query', catalog: 'main', schema: 's', name: 'mv', measures: ['n'] };
+    const query = { action: 'query', catalog: 'main', schema: 'own', name: 'mv', measures: ['n'] };
     for (const body of [{ action: 'create', params }, query]) await denied(call(body, 'semantic-model/shown'));
     expect((await run(call({ action: 'create', preview: true, params }))).status).toBe(200);
     await works(call({ action: 'create', params }));
-    expect(h.items['semantic-model/sm'].state.sharedObjectsCreated).toEqual(['dbx-table:main.s.mv']);
+    expect(h.items['semantic-model/sm'].state.sharedObjectsCreated).toEqual([...model, 'dbx-table:main.own.mv']);
     await works(call(query));
     for (const [name, c] of CREATES) if (name !== 'metric view') await denied({ ...c, item: 'semantic-model/sm' });
   });
@@ -1151,7 +1160,8 @@ describe('objects in the shared Databricks workspace', () => {
     try {
       const create = (name: string): Call => ({ ...CREATES[9][1], item: 'databricks-notebook/work', body: { action: 'create', params: { ...(CREATES[9][1].body as any).params, name, orReplace: true } } });
       await run(create('x'));
-      await run(create('own'));
+      h.items['databricks-notebook/work'].state.sharedObjectsCreated = [...OWN, 'dbx-table:main.own.mine'];
+      await run(create('mine'));
     } finally { fetchMock.mockImplementation(answer); }
     expect(statements.map((s) => s.startsWith('CREATE OR REPLACE'))).toEqual([false, true]);
     // Breaking input: drop the owner's record when a tenant admin replaces the view.

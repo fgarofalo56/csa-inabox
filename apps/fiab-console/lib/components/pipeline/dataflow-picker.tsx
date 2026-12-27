@@ -23,6 +23,7 @@ import {
 } from '@fluentui/react-components';
 import { ArrowClockwise16Regular } from '@fluentui/react-icons';
 import { clientFetch } from '@/lib/client-fetch';
+import { refusalText } from '@/lib/util/admin-refusal';
 
 /** ADF (default Data Factory) vs Synapse workspace dev plane. */
 export type DataFlowProvider = 'adf' | 'synapse';
@@ -64,10 +65,10 @@ export function DataFlowPicker({
       const r = await clientFetch(route, { cache: 'no-store' });
       const j = await r.json().catch(() => ({}));
       if (r.status === 503 && j?.code === 'not_configured') {
-        setGateError(String(j.error || 'Not configured.'));
+        setGateError(refusalText(j, 'Not configured.'));
         return;
       }
-      if (!r.ok || !j?.ok) { setGateError(String(j?.error || `HTTP ${r.status}`)); return; }
+      if (!r.ok || !j?.ok) { setGateError(refusalText(j, r.status)); return; }
       const list: DataFlowLite[] = Array.isArray(j.dataflows)
         ? j.dataflows.map((d: any) => ({
             name: d.name,

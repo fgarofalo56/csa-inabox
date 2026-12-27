@@ -5,7 +5,7 @@
  * export). Accepts multipart/form-data with a single `file` field.
  *
  * Steps:
- *   1. Verify the workspace belongs to this tenant.
+ *   1. Check that the caller may edit the workspace.
  *   2. Parse the ZIP, locate pipeline-content.json (or the first .json
  *      file matching { properties: { activities: [] } }).
  *   3. Validate: must be a valid pipeline spec.
@@ -18,12 +18,15 @@
  * exact missing env var, so the editor surfaces a precise MessageBar.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
-import { itemsContainer, workspacesContainer } from '@/lib/azure/cosmos-client';
+import { withSession } from '@/lib/api/route-toolkit';
+import { authorizeWorkspace } from '@/lib/auth/workspace-guard';
+import { itemsContainer } from '@/lib/azure/cosmos-client';
 import { upsertPipeline, adfConfigGate } from '@/lib/azure/adf-client';
+import { itemAdfPipelineName } from '@/lib/azure/backing-name';
 import { readZip } from '@/lib/azure/zip';
-import type { Workspace, WorkspaceItem } from '@/lib/types/workspace';
-import { apiServerError, apiError } from '@/lib/api/respond';
+import type { WorkspaceItem } from '@/lib/types/workspace';
+import { apiError } from '@/lib/api/respond';
+import { saveAdfObject } from '@/lib/api/adf-definition-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -39,22 +42,12 @@ function isPipelineSpec(v: unknown): v is { name?: string; properties: { activit
   return !!p && typeof p === 'object' && Array.isArray(p.activities);
 }
 
-export async function POST(req: NextRequest) {
-  const s = getSession();
-  if (!s) return err('unauthenticated', 401);
-
+export const POST = withSession(async (req: NextRequest, { session: s }) => {
   const workspaceId = req.nextUrl.searchParams.get('workspaceId');
   if (!workspaceId) return err('workspaceId required', 400);
 
-  // Verify the workspace belongs to this tenant before touching anything.
-  const wsContainer = await workspacesContainer();
-  try {
-    const { resource: ws } = await wsContainer.item(workspaceId, s.claims.oid).read<Workspace>();
-    if (!ws || ws.tenantId !== s.claims.oid) return err('workspace not found', 404);
-  } catch (e: any) {
-    if (e?.code === 404) return err('workspace not found', 404);
-    return apiServerError(e);
-  }
+  const denied = await authorizeWorkspace(s, workspaceId);
+  if (denied) return denied;
 
   // Parse multipart/form-data
   let form: FormData;
@@ -115,14 +108,15 @@ export async function POST(req: NextRequest) {
 
   // Mint an ADF pipeline name
   const itemId = crypto.randomUUID();
-  const adfName = `${displayName.replace(/[^A-Za-z0-9 _()-]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200)}_${itemId.replace(/[^A-Za-z0-9]/g, '').slice(-6)}`;
+  const adfName = itemAdfPipelineName(displayName, itemId);
 
   // Push to ADF if configured (honest gate)
   const gate = adfConfigGate();
   let adfPublished = false;
   if (!gate) {
+    const { properties } = pipelineJson;
     try {
-      await upsertPipeline(adfName, { name: adfName, properties: pipelineJson.properties as any });
+      const r = await saveAdfObject(s, 'pipeline', adfName, properties, () => upsertPipeline(adfName, { name: adfName, properties: properties as any })); if ('denied' in r) return r.denied;
       adfPublished = true;
     } catch (e: any) {
       return err(`ADF write failed: ${e?.message || e}`, 502);
@@ -158,4 +152,4 @@ export async function POST(req: NextRequest) {
       },
     } : {}),
   });
-}
+});

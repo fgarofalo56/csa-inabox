@@ -12,13 +12,14 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { saveAdfObject, startAdfTrigger } from '@/lib/api/adf-definition-access';
 import {
   listTriggers, upsertTrigger, deleteTrigger, startTrigger, stopTrigger,
   type AdfTrigger,
 } from '@/lib/azure/adf-client';
 import { withFactoryOverride } from '@/lib/azure/adf-factory-context';
 import { resolveBinding, bindingErrorResponse, bindingFactoryOverride } from '@/lib/azure/pipeline-binding';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -27,10 +28,8 @@ export const dynamic = 'force-dynamic';
 // see pipeline-binding.ts loadPipelineItem for why.
 const ACCEPTED_TYPES = ['adf-pipeline', 'data-pipeline'];
 
-export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { id } = await ctx.params;
+export const GET = withSession<{ id: string }>(async (_req: NextRequest, { session, params }) => {
+  const { id } = params;
   let binding: Awaited<ReturnType<typeof resolveBinding>>;
   try {
     binding = await resolveBinding(id, ACCEPTED_TYPES, session.claims.oid);
@@ -58,12 +57,10 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
       return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
     }
   });
-}
+});
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const { id } = await ctx.params;
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params }) => {
+  const { id } = params;
   let binding: Awaited<ReturnType<typeof resolveBinding>>;
   try {
     binding = await resolveBinding(id, ACCEPTED_TYPES, session.claims.oid);
@@ -78,7 +75,9 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
 
   return withFactoryOverride(bindingFactoryOverride(binding), async () => {
     try {
-      if (body.action === 'start') { await startTrigger(name); return NextResponse.json({ ok: true, action: 'start' }); }
+      if (body.action === 'start') {
+        const denied = await startAdfTrigger(session, name, () => startTrigger(name)); if (denied) return denied;
+        return NextResponse.json({ ok: true, action: 'start' }); }
       if (body.action === 'stop')  { await stopTrigger(name);  return NextResponse.json({ ok: true, action: 'stop' }); }
       if (body.action === 'delete'){ await deleteTrigger(name); return NextResponse.json({ ok: true, action: 'delete' }); }
 
@@ -94,10 +93,11 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       };
       // Always force the pipeline reference so the trigger fires the BOUND pipeline.
       properties.pipelines = [{ pipelineReference: { referenceName: pipelineName, type: 'PipelineReference' }, parameters: (properties.pipelines?.[0]?.parameters) || {} }];
-      const saved = await upsertTrigger(name, { name, properties });
+      const r = await saveAdfObject(session, 'trigger', name, properties, () => upsertTrigger(name, { name, properties })); if ('denied' in r) return r.denied;
+      const saved = r.saved;
       return NextResponse.json({ ok: true, trigger: { name: saved.name, type: saved.properties?.type, runtimeState: saved.properties?.runtimeState } });
     } catch (e: any) {
       return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
     }
   });
-}
+});

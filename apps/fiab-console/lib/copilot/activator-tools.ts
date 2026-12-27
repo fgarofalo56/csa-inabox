@@ -23,7 +23,7 @@
  * infra-gate (surfaces the exact env var to set) — never a Fabric gate.
  */
 
-import { withReadableQueries } from '@/lib/api/alert-queries';
+import { maySeeLogs, withReadableQueries } from '@/lib/api/alert-queries';
 import { queryLogs, listScheduledQueryRules } from '../azure/monitor-client';
 import {
   createMonitorActivatorRule,
@@ -349,9 +349,10 @@ export function buildActivatorTools(): ToolDef[] {
       lookbackDays: S_NUMBER,
       percentile: S_NUMBER,
     }, ['sourceTable']),
-    handler: async (args) => {
+    handler: async (args, ctx) => {
       const sourceTable = String(args.sourceTable || '').trim();
       if (!sourceTable) throw new Error('sourceTable is required');
+      if (!(await maySeeLogs(askerSession(ctx)))) throw new Error('Reading the Log Analytics workspace needs the Scale role. Ask the user for a threshold instead.');
       const summarizeExpr = String(args.summarizeExpr || 'count()').trim() || 'count()';
       const whereClause = args.whereClause !== undefined ? String(args.whereClause) : undefined;
       const binMinutes = Math.max(1, num(args.binMinutes, 5));
@@ -495,7 +496,7 @@ export function buildActivatorTools(): ToolDef[] {
       // The RESOLVED display name, not the model's rendering of it: the ARM rule
       // name is derived from it, and `expectedAzureRuleName(displayName, ruleName)`
       // is the reconcile's second join key for any rule created before the tag.
-      const record = await createMonitorActivatorRule(owner.item.displayName || name, input);
+      const record = await createMonitorActivatorRule(owner.item.displayName || name, input, { session: askerSession(ctx) });
       // Deep-link to the rule's Azure Portal overview. The ARM resource id is
       // /subscriptions/{sub}/resourceGroups/{rg}/providers/Microsoft.Insights/
       // scheduledQueryRules/{name}; fall back to the Alerts blade if env unset.

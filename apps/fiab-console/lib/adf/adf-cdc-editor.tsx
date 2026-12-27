@@ -33,6 +33,7 @@ import {
   DatabaseArrowRight20Regular, DatabaseLink20Regular, ArrowRepeatAll20Regular,
   Eye16Regular, TableSimple20Regular,
 } from '@fluentui/react-icons';
+import { refusalText } from '@/lib/util/admin-refusal';
 
 const ROUTE = '/api/adf/cdc';
 const POLL_MS = 5000;
@@ -218,7 +219,7 @@ export function AdfCdcEditor({ name, onClose }: AdfCdcEditorProps) {
       const body = await readJson(res);
       if (body?.code === 'not_configured' && body?.missing) { setGate({ missing: body.missing }); setLoading(false); return; }
       setGate(null);
-      if (!body.ok) { setError(body.error || 'failed to load CDC resource'); setLoading(false); return; }
+      if (!body.ok) { setError(refusalText(body, 'failed to load CDC resource')); setLoading(false); return; }
       setDetail(body.cdc as CdcDetail);
     } catch (e: any) {
       setError(e?.message || String(e));
@@ -262,7 +263,7 @@ export function AdfCdcEditor({ name, onClose }: AdfCdcEditorProps) {
       });
       const body = await readJson(res);
       if (body?.code === 'not_configured' && body?.missing) { setGate({ missing: body.missing }); setBusy(false); return; }
-      if (!body.ok) { setError(body.error || `${action} failed`); setBusy(false); return; }
+      if (!body.ok) { setError(refusalText(body, `${action} failed`)); setBusy(false); return; }
       setChanged(true);
       if (action === 'delete') { setBusy(false); onClose(true); return; }
       await load(name);
@@ -285,7 +286,7 @@ export function AdfCdcEditor({ name, onClose }: AdfCdcEditorProps) {
       const res = await clientFetch(`${ROUTE}?${qs.toString()}`);
       const body = await readJson(res);
       if (body?.code === 'not_configured' && body?.missing) { setGate({ missing: body.missing }); setPreviewLoading(false); return; }
-      if (!body.ok || !body.preview) { setPreviewError(body.error || 'failed to read change-data preview'); setPreviewLoading(false); return; }
+      if (!body.ok || !body.preview) { setPreviewError(refusalText(body, 'failed to read change-data preview')); setPreviewLoading(false); return; }
       const p = body.preview as CdcPreview;
       setPreview(p);
       setPreviewEntity(p.entity?.name || '');

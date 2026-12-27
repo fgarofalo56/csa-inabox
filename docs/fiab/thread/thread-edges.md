@@ -13,7 +13,7 @@ BFF route that calls a real Azure / Power BI backend (or shows an honest gate).
 | Build a Power BI model | Visualize | warehouse, synapse-dedicated-sql-pool | Power BI **Push Datasets** REST (`createPushDataset` + `postPushRows`) over a real read-only SELECT on the Azure-native warehouse (Synapse dedicated SQL) | `/api/thread/build-powerbi-model` |
 | Publish as an API | Publish | warehouse, synapse-dedicated-sql-pool | Creates a real `data-api-builder` item (REST + GraphQL) whose entity is built from the table's catalog schema; `dwsql` source = Azure-native Synapse dedicated pool | `/api/thread/publish-as-api` |
 
-Warehouse table pickers share one discovery route: `GET /api/thread/warehouse-tables?fromType=&fromId=` (lists the Synapse dedicated pool's tables; honest gate if unconfigured).
+Warehouse table pickers share one discovery route: `GET /api/thread/warehouse-tables?fromType=&fromId=` (lists the Synapse dedicated pool's tables that an item you can open recorded, or all of them with the Scale role; honest gate if unconfigured).
 
 ## The edge graph + Lineage view (PR4 spine)
 
@@ -41,7 +41,7 @@ string:
 
 1. **Workspace picker** — `GET /api/powerbi/workspaces` (real `listWorkspaces`).
    Honest gate if the Console service principal isn't authorized for Power BI.
-2. **Table picker** — `GET /api/thread/powerbi-model/tables?fromType=&fromId=`
+2. **Table picker** — `GET /api/thread/warehouse-tables?fromType=&fromId=`
    lists the warehouse's tables from the catalog (`sql-objects-client.listTables`
    over the Synapse dedicated pool). Honest gate if
    `LOOM_SYNAPSE_WORKSPACE` / `LOOM_SYNAPSE_DEDICATED_POOL` are unset.

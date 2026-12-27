@@ -37,6 +37,7 @@ import {
 } from '@fluentui/react-icons';
 import { MonacoTextarea } from '@/lib/components/editor/monaco-textarea';
 import { OBJECT_PERMISSIONS, type ObjectPermission } from '@/lib/sql/tsql-builders';
+import { refusalText } from '@/lib/util/admin-refusal';
 
 const useStyles = makeStyles({
   root: { display: 'flex', flexDirection: 'column', gap: tokens.spacingHorizontalM, padding: tokens.spacingHorizontalXS, minHeight: 0 },
@@ -124,7 +125,7 @@ export function SqlSecurityPanel({ itemType, itemId, server, database }: SqlSecu
       const r = await fetch(`${base}${qs}`);
       const j = await r.json();
       if (j.gated) { setGate(j.error); setSec(null); }
-      else if (!j.ok) { setLoadError(j.error || 'failed to load security state'); setSec(null); }
+      else if (!j.ok) { setLoadError((j.error && refusalText(j)) || 'failed to load security state'); setSec(null); }
       else setSec(j as SecState);
     } catch (e: any) {
       setLoadError(e?.message || String(e));

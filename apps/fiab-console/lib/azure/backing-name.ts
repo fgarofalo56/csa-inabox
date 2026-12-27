@@ -526,6 +526,12 @@ export function safePipelineName(displayName: string, fallback: string): string 
   return sanitizeBackingName(displayName, { ...PIPELINE_NAME_RULES, fallback }).name;
 }
 
+/** The Data Factory pipeline of a `data-pipeline` item. The end of the item id keeps two items with one display name apart. */
+export function itemAdfPipelineName(displayName: string, itemId: string): string {
+  const base = displayName.replace(/[^A-Za-z0-9 _()-]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200) || 'pipeline';
+  return `${base}_${itemId.replace(/[^A-Za-z0-9]/g, '').slice(-6) || 'loom'}`;
+}
+
 /** The name an item's object gets when another object has the plain one. */
 export function suffixedArtifactName(name: string, itemId: string, maxLength = 140): string {
   return `${name.slice(0, maxLength - 9)}-${itemId.replace(/[^A-Za-z0-9]/g, '').slice(0, 8)}`;

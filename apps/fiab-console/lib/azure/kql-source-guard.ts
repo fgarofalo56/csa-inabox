@@ -20,9 +20,12 @@ async function admitAddresses(addresses: string[], session: SessionPayload | nul
 
 /**
  * Refuse KQL that reads outside the cluster, except storage the caller may read,
- * and KQL that `tokeniseKql` does not accept. Returns the text to send.
+ * and KQL that `tokeniseKql` does not accept. `session` is the signed-in user,
+ * unless the text runs for someone else. Returns the text to send.
  */
-export async function assertKqlSources(kql: string, endpoint: 'query' | 'mgmt'): Promise<string> {
+export async function assertKqlSources(
+  kql: string, endpoint: 'query' | 'mgmt', session: SessionPayload | null = requestSession(),
+): Promise<string> {
   const read = readExternalSources(kql);
   if (read.message) throw new EndpointRefusedError(read.message, 400);
   if (read.refused) {
@@ -34,7 +37,7 @@ export async function assertKqlSources(kql: string, endpoint: 'query' | 'mgmt'):
       throw new EndpointRefusedError('This is a management command, so it was not run as a query. Run it in a KQL database item.');
     }
   }
-  if (read.addresses.length) await admitAddresses(read.addresses, requestSession());
+  if (read.addresses.length) await admitAddresses(read.addresses, session);
   return tokeniseKql(kql).text;
 }
 

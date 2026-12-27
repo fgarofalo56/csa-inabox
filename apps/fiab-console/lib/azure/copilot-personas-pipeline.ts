@@ -22,7 +22,7 @@ import * as adf from './adf-client';
 import * as synapseDev from './synapse-dev-client';
 import { FACTORY_OBJECT_KINDS, normalizeFactoryObjectKind } from './adf-resource-ops';
 import type { PipelineSpec } from '../components/pipeline/types';
-import { withSynapseObject } from '../copilot/data-service-tools';
+import { withSynapseObject, withSynapseRun } from '../copilot/data-service-tools';
 import { askerSession, refuseTool, toolRefusal } from '../copilot/asker-session';
 import type { SynapseKind } from '@/lib/api/synapse-access';
 import { forgetObject, objectRef, type OwnerItem } from './created-objects';
@@ -159,7 +159,11 @@ export function buildPipelineRegistry(
       // not the model-suggested name — so apply mutates this pipeline's canvas.
       const upsertSpec: PipelineSpec = { name: pipelineName, properties };
       if (backend === 'adf') {
-        await adf.upsertPipeline(pipelineName, upsertSpec as any);
+        const asker = askerSession(ctx);
+        if (!asker) return refuseTool('Sign in to use this tool.', 'unauthenticated');
+        const { saveAdfObject } = await import('@/lib/api/adf-definition-access');
+        const r = await saveAdfObject(asker, 'pipeline', pipelineName, properties, () => adf.upsertPipeline(pipelineName, upsertSpec as any));
+        if ('denied' in r) return toolRefusal(r.denied);
       } else {
         const asker = askerSession(ctx);
         if (!asker) return refuseTool('Sign in to use this tool.', 'unauthenticated');
@@ -183,8 +187,15 @@ export function buildPipelineRegistry(
       required: [],
       additionalProperties: false,
     },
-    handler: async (args, ctx) => ifMine(ctx, 'pipeline', pipelineName,
-      () => tools.handlePipelineRun({ pipelineName, backend, params: args.params })),
+    handler: async (args, ctx) => {
+      const run = () => tools.handlePipelineRun({ pipelineName, backend, params: args.params });
+      if (backend === 'synapse') return withSynapseRun(ctx, pipelineName, run);
+      const asker = askerSession(ctx);
+      if (!asker) return refuseTool('Sign in to use this tool.', 'unauthenticated');
+      const { runAdfPipeline } = await import('@/lib/api/adf-definition-access');
+      const r = await runAdfPipeline(asker, pipelineName, run);
+      return 'denied' in r ? toolRefusal(r.denied) : r.run;
+    },
   });
 
   r.register({

@@ -68,6 +68,7 @@ import { itemsContainer } from '@/lib/azure/cosmos-client';
 import { cosmosIdFromLoomId } from '../../../_lib/loom-content-id';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import { withSession } from '@/lib/api/route-toolkit';
+import { refusedPowerQuery } from '@/lib/api/adf-definition-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -198,6 +199,8 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
   if (queries.length === 0) {
     return NextResponse.json({ ok: false, error: 'No shared queries found in the Power Query (M) script. Author at least one query.' }, { status: 400 });
   }
+  const refused = await refusedPowerQuery(session, m);
+  if (refused) return NextResponse.json({ ok: false, error: refused }, { status: 403 });
   const outputQuery = body.sourceName && queries.some((q) => q.name === body.sourceName)
     ? body.sourceName
     : queries[queries.length - 1].name;

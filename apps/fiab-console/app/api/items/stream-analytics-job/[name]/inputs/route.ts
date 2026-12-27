@@ -60,7 +60,7 @@ export const PUT = withSession<{ name: string }>(async (req: NextRequest, { sess
   if (refusal) return NextResponse.json({ ok: false, ...refusal }, { status: 409 });
 
   try {
-    const denied = (await denyAsaJob(session, jobName)) ?? (await denyAsaTarget(req, session, spec, 'read'));
+    const denied = (await denyAsaJob(session, jobName)) ?? (await denyAsaTarget(session, jobName, spec, 'read'));
     if (denied) return denied;
     const created = await createOrUpdateInput(jobName, spec);
     return NextResponse.json({ ok: true, input: created });

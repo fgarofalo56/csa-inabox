@@ -49,6 +49,7 @@ import {
   Dismiss16Regular, ArrowCounterclockwise16Regular, Glasses20Regular,
 } from '@fluentui/react-icons';
 import type { CanvasNodeStatus } from '@/lib/components/canvas/canvas-node-kit';
+import { refusalText } from '@/lib/util/admin-refusal';
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
@@ -313,7 +314,7 @@ export function streamDataPipelineRun(opts: {
       notify?.(`Recovery run started · ${String(j.runId).slice(0, 8)}`, 'success');
       start(String(j.runId));
     } else {
-      notify?.(`Rerun failed: ${j?.gate?.remediation || j?.error || 'unknown error'}`, 'error');
+      notify?.(`Rerun failed: ${j?.gate?.remediation || refusalText(j, 'unknown error')}`, 'error');
     }
   }
   function start(rid: string) {

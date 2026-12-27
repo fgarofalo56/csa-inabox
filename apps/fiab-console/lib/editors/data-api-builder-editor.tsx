@@ -1167,7 +1167,7 @@ function RuntimeStage({ cfg, mutate }: { cfg: DabConfig; mutate: (fn: (c: DabCon
 
 function PreviewStage({ cfg, id, mutate }: { cfg: DabConfig; id: string; mutate: (fn: (c: DabConfig) => DabConfig) => void }) {
   const s = useStyles();
-  const [probe, setProbe] = useState<{ ok: boolean; gate?: { missing: string }; error?: string; baseUrl?: string; probe?: any } | null>(null);
+  const [probe, setProbe] = useState<{ ok: boolean; gate?: { missing: string }; error?: string; baseUrl?: string; probe?: any; needsApply?: boolean } | null>(null);
   const [probing, setProbing] = useState(false);
 
   // REST tester state.
@@ -1306,6 +1306,15 @@ function PreviewStage({ cfg, id, mutate }: { cfg: DabConfig; id: string; mutate:
             from <code>platform/fiab/bicep/modules/admin-plane/dab-runtime.bicep</code>. The full builder above still
             saves your config and emits the real dab-config.json regardless.
           </Caption1>
+        </MessageBarBody></MessageBar>
+      )}
+
+      {probe?.ok && probe.needsApply && (
+        <MessageBar intent="info"><MessageBarBody>
+          <MessageBarTitle>A tenant admin applies the roles once</MessageBarTitle>
+          The testers below run as <code>anonymous</code>. To send another role with the REST tester, save the entities
+          and ask a tenant admin to select <strong>Apply to runtime</strong> on this page. Ask again when you change the
+          entities or their roles.
         </MessageBarBody></MessageBar>
       )}
 

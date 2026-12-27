@@ -57,6 +57,7 @@ import {
   CONNECTORS, connectorByType,
   type ConnectorDef, type ConnectorAuthOption, type ConfigField,
 } from '@/lib/pipeline/connector-catalog';
+import { typePropertiesOf } from '@/lib/pipeline/linked-service-fields';
 import { ExpressionField } from './expression-field';
 
 // ---------------------------------------------------------------------------
@@ -343,16 +344,9 @@ function buildProperties(
   values: Record<string, FieldValue>,
   description: string,
 ): { type: string; description?: string; typeProperties: Record<string, unknown> } {
-  const typeProperties: Record<string, unknown> = {};
-  for (const f of visibleFields(def, auth, values)) {
-    const v = values[f.key];
-    if (v === undefined || v === null || (typeof v === 'string' && v.trim() === '')) continue;
-    // Secret fields go to the ARM secureString shape so the credential is never
-    // round-tripped as plaintext in the saved resource.
-    typeProperties[f.key] = f.secret
-      ? { type: 'SecureString', value: String(v) }
-      : v;
-  }
+  const typeProperties = typePropertiesOf(def.type, visibleFields(def, auth, values)
+    .map((f) => ({ key: f.key, secret: f.secret, value: values[f.key] }))
+    .filter(({ value: v }) => v !== undefined && v !== null && (typeof v !== 'string' || v.trim() !== '')));
   return {
     type: def.type,
     ...(description.trim() ? { description: description.trim() } : {}),

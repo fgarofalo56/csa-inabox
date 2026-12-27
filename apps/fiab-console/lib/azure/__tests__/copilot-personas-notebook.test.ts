@@ -10,6 +10,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 // ---- Mock the Azure backends the tools read from ----
+vi.mock('@/app/api/lakehouse/_lib/storage-read', () => ({ readableTables: async (t: { name: string }[]) => t.filter((x) => x.name !== 'hidden') }));
 vi.mock('@/lib/azure/synapse-catalog-client', () => ({
   scanLakehouseTables: vi.fn(),
 }));
@@ -123,10 +124,14 @@ describe('notebook-tools', () => {
   it('profile returns an honest error listing known tables when not found', async () => {
     (scanLakehouseTables as any).mockResolvedValue([
       { schema: 'silver', name: 'orders', adlsPath: 'p', bulkUrl: 'u', format: 'delta', status: 'ok', latestVersion: 1, rowCount: 1, sizeBytes: 1, lastModified: null },
+      { schema: 'silver', name: 'hidden', adlsPath: 'p', bulkUrl: 'u', format: 'delta', status: 'ok', latestVersion: 1, rowCount: 9, sizeBytes: 1, lastModified: null },
     ]);
     const r: any = await notebookProfileTableTool.handler({ tableName: 'nope' }, TOOL_CTX);
     expect(r.ok).toBe(false);
     expect(r.error).toContain('orders');
+    // A table in the storage of a lakehouse that the caller cannot open is not found.
+    const hidden: any = await notebookProfileTableTool.handler({ tableName: 'hidden' }, TOOL_CTX);
+    expect([hidden.ok, hidden.error.includes('Known tables: orders'), hidden.error.includes('orders, hidden')]).toEqual([false, true, false]);
   });
 
   it('generate reads the real schema (no mock schema in the tool itself)', async () => {

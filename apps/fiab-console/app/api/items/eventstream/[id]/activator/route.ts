@@ -37,6 +37,7 @@ import { MonitorNotConfiguredError, MonitorError } from '@/lib/azure/monitor-cli
 import { monitorGate, type MonitorGateBodies } from '@/lib/azure/monitor-gate';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import { apiError } from '@/lib/api/respond';
+import { denyNewQueryText, maySeeLogs } from '@/lib/api/alert-queries';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -84,7 +85,6 @@ function firstSource(item: WorkspaceItem): { kind: string; name: string } | null
  * property/operator/threshold via the dialog.
  */
 function buildStreamAlertQuery(
-  streamName: string,
   source: { kind: string; name: string } | null,
   cond: { property?: string; operator?: string; threshold?: number | string; sourceTable?: string },
 ): string {
@@ -112,8 +112,7 @@ function buildStreamAlertQuery(
     return `column_ifexists("${ec}", tostring(parse_json(tostring(column_ifexists("Properties", dynamic({}))))["${ec}"]))`;
   };
   const lines = [
-    `// Loom Eventstream alert — stream "${kqlEscapeDouble(streamName)}"`,
-    `// pre-seeded source: ${source ? `${source.kind} "${source.name}"`.replace(/[\r\n]+/g, ' ') : '(no source yet)'}`,
+    '// Loom Eventstream alert',
     // table is user-overridable (cond.sourceTable): a bare identifier passes
     // through; anything else is bracket-quoted so it stays a TABLE REF, not KQL.
     /^[A-Za-z_][A-Za-z0-9_]*$/.test(table) ? table : `["${kqlEscapeDouble(table)}"]`,
@@ -204,6 +203,16 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     ? body.ruleName.trim()
     : `${streamName}-alert`.slice(0, 60);
 
+  // The rule looks for the events of this stream only. A rule on every stream, or
+  // a new one on another table, needs the Scale role. Checked before any write.
+  if (!source && !(await maySeeLogs(session))) {
+    return err('This eventstream has no source. Add a source first, save it, then add the alert.', 422, 'no_source');
+  }
+  if (sourceTable && !state.activatorId) {
+    const refusal = await denyNewQueryText(session, '', sourceTable);
+    if (refusal) return refusal;
+  }
+
   // 1. Lazily create the backing Azure-native (Cosmos) activator item and link
   //    it onto the eventstream (state.activatorId). Pre-seed it with the stream
   //    source so the linked Activator records what stream it watches.
@@ -232,7 +241,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   //    stream source's KQL.
   const act = await loadOwnedItem(activatorId, 'activator', session.claims.oid);
   if (!act) return err('backing activator not found', 404, 'activator_not_found');
-  const query = buildStreamAlertQuery(streamName, source, { property, operator, threshold, sourceTable });
+  const query = buildStreamAlertQuery(source, { property, operator, threshold, sourceTable });
   let rule: MonitorRuleRecord;
   try {
     rule = await createMonitorActivatorRule(act.displayName, {
@@ -243,7 +252,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       windowSize,
       severity,
       action,
-    });
+    }, { session, item: act, builtQuery: !!source && !sourceTable });
   } catch (e: any) {
     return monitorGate(e, monitorGateBodies) || NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }

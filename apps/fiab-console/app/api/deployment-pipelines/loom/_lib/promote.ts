@@ -26,6 +26,7 @@
 import crypto from 'node:crypto';
 import { listAllOwnedItems, createOwnedItem, updateOwnedItem, carryServerDerivedScope } from '@/app/api/items/_lib/item-crud';
 import { PROVISIONERS, resolveTarget, runProvisioner } from '@/lib/install/provisioning-engine';
+import { PROMOTED } from '@/lib/install/provisioners/synapse-serverless-sql-pool';
 import { applyStageRules } from '@/lib/install/pipeline-deploy';
 import { computePipelineDiff, pairKey } from '@/lib/install/pipeline-compare';
 import {
@@ -251,7 +252,7 @@ export async function runPromotion(input: PromotionInput): Promise<PromotionResu
           workspaceId: tgtWs,
           displayName: src.displayName,
           content,
-          appId: 'loom-pipeline-deploy',
+          appId: PROMOTED,
         });
       } catch (e: any) {
         result = { status: 'failed', error: e?.message || String(e), steps: ['provisioner threw'] };

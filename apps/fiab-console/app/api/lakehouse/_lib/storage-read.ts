@@ -216,6 +216,15 @@ export async function admitStorageRead(
   };
 }
 
+/** The tables of a scan that are in the storage of a lakehouse the caller can open. */
+export async function readableTables<T extends { adlsPath: string }>(tables: T[], session: SessionPayload | null = requestSession()): Promise<T[]> {
+  const ok = await Promise.all(tables.map((t) => admitStorageRead(t.adlsPath, session).then(() => true, (e) => {
+    if (e instanceof EndpointRefusedError) return false;
+    throw e;
+  })));
+  return tables.filter((_, i) => ok[i]);
+}
+
 /** The href of a storage URL that carries a SAS signature, or null when it carries none. */
 export function admitSasUrl(raw: string): string | null {
   const host = endpointHost(raw);

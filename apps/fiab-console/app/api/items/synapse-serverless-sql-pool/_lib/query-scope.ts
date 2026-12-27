@@ -51,14 +51,13 @@
  * Because four editors share the handler, the refusal wording says "This
  * editor" rather than naming one of them.
  *
- * WHAT THIS DOES NOT COVER, stated rather than implied: views and external
- * tables already defined in `master` read what they were defined to read,
- * although the files of a Delta table behind one are checked
- * (`lib/azure/delta-log-check.ts`), and built-in functions are not restricted. A per-item serverless database
- * with an external data source rooted at the item root (#4821) is the durable
- * form of this boundary and lifts these restrictions.
+ * VIEWS AND EXTERNAL TABLES that exist in `master` can be named in a query. The
+ * files of a Delta table that a query reads are checked
+ * (`lib/azure/delta-log-check.ts`).
  */
 import { NextResponse } from 'next/server';
+import type { SessionPayload } from '@/lib/auth/session';
+import { resolveItemAccessByOid } from '@/lib/auth/item-access';
 import { itemsContainer } from '@/lib/azure/cosmos-client';
 import { resolveLakehouseStorage } from '@/lib/azure/lakehouse-abfss';
 import { apiServerError } from '@/lib/api/respond';
@@ -172,9 +171,10 @@ export interface WorkspaceLakehouseRoots {
 /**
  * Resolve the storage root of every lakehouse in `workspaceId`. A lakehouse
  * whose root cannot be confirmed contributes NO root: a failure never widens
- * what a query may read. Throws only when the listing itself fails.
+ * what a query may read. With `reader`, only lakehouses that they can open count.
+ * Throws only when the listing itself fails.
  */
-export async function workspaceLakehouseRoots(workspaceId: string): Promise<WorkspaceLakehouseRoots> {
+export async function workspaceLakehouseRoots(workspaceId: string, reader?: SessionPayload): Promise<WorkspaceLakehouseRoots> {
   const items = await itemsContainer();
   const { resources } = await items.items
     .query<{ id: string }>(
@@ -191,6 +191,7 @@ export async function workspaceLakehouseRoots(workspaceId: string): Promise<Work
   const chosen = ids.slice(0, MAX_LAKEHOUSES);
   const resolved = await mapWithConcurrency(chosen, RESOLVE_CONCURRENCY, async (id) => {
     try {
+      if (reader && !(await resolveItemAccessByOid(reader, id, 'lakehouse'))) return null;
       return await resolveLakehouseStorage(id, workspaceId);
     } catch {
       return null;
@@ -236,12 +237,14 @@ function outsideReason(roots: WorkspaceLakehouseRoots, surface: QueryScopeSurfac
  * Roots are resolved only when the query names a location, so a metadata
  * query never waits on them. `surface` words the refusals; the Direct Lake
  * raw-SQL path (`app/api/items/semantic-model/_lib/direct-lake-scope.ts`)
- * passes its own, and the rules are the same.
+ * passes its own, and the rules are the same. With `reader`, only the lakehouses
+ * that they can open count.
  */
 export async function confineToWorkspaceLakehouses(
   sqlText: string,
   item: WorkspaceItem,
   surface: QueryScopeSurface = SQL_POOL_EDITOR,
+  reader?: SessionPayload,
 ): Promise<NextResponse | null> {
   const analysis = analyzeLakehouseQuery(sqlText, { database: 'master', surface });
   if (!analysis.ok) return refusalResponse(analysis);
@@ -249,7 +252,7 @@ export async function confineToWorkspaceLakehouses(
 
   let roots: WorkspaceLakehouseRoots;
   try {
-    roots = await workspaceLakehouseRoots(item.workspaceId);
+    roots = await workspaceLakehouseRoots(item.workspaceId, reader);
   } catch (e) {
     // Fail closed with a structured body: an unread listing confirms nothing.
     return apiServerError(e);

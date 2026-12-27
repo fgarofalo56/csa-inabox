@@ -71,11 +71,11 @@ vi.mock('@/lib/auth/domain-role', async (orig) => ({ ...(await orig<object>()), 
 vi.mock('@/lib/auth/load-domains', () => ({ loadTenantDomains: async () => [] }));
 vi.mock('@/lib/azure/rate-limiter', () => ({ enforceRateLimit: async () => null }));
 /** Like Cosmos: one document for each id, and a write under an old etag fails. It does not expire documents. */
-const claims = vi.hoisted(() => new Map<string, { etag: string; ts: number }>());
+const claims = vi.hoisted(() => new Map<string, { etag: string; ts: number; owner?: string }>());
 let etags = 0;
-const writeClaim = (id: string) => {
+const writeClaim = (id: string, owner?: string) => {
   const etag = `e${etags += 1}`;
-  claims.set(id, { etag, ts: Math.floor(Date.now() / 1000) });
+  claims.set(id, { etag, ts: Math.floor(Date.now() / 1000), owner });
   return etag;
 };
 const sameEtag = (id: string, o?: { accessCondition?: { condition: string } }) => {
@@ -85,17 +85,17 @@ vi.mock('@/lib/azure/cosmos-client', async (orig) => ({
   ...(await orig<object>()),
   rateLimitsContainer: async () => ({
     items: {
-      create: async (d: { id: string }) => {
+      create: async (d: { id: string; owner?: string }) => {
         if (claims.has(d.id)) throw Object.assign(new Error('conflict'), { code: 409 });
-        return { resource: { ...d, _etag: writeClaim(d.id) } };
+        return { resource: { ...d, _etag: writeClaim(d.id, d.owner) } };
       },
     },
     item: (id: string) => ({
       read: async () => {
         const c = claims.get(id);
-        return { resource: c && { id, key: id, _etag: c.etag, _ts: c.ts } };
+        return { resource: c && { id, key: id, owner: c.owner, _etag: c.etag, _ts: c.ts } };
       },
-      replace: async (d: object, o?: any) => { sameEtag(id, o); return { resource: { ...d, _etag: writeClaim(id) } }; },
+      replace: async (d: { owner?: string }, o?: any) => { sameEtag(id, o); sent.push('GET claim'); return { resource: { ...d, _etag: writeClaim(id, d.owner) } }; },
       delete: async (o?: any) => { sameEtag(id, o); claims.delete(id); },
     }),
   }),
@@ -173,6 +173,8 @@ const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
   return Response.json({ value: [], name: 'n', id: 'i1', state: 'idle', properties: { gatewayUrl: 'https://gw.example', properties: {} } });
 });
 const changes = () => sent.filter((s) => !s.startsWith('GET'));
+/** True when the request asked for its claim again before its first change. Creating an object can look something up in between. */
+const askedBeforeChange = () => sent.slice(0, sent.findIndex((s) => !s.startsWith('GET'))).includes('GET claim');
 
 beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock);
@@ -672,6 +674,7 @@ describe('machine learning and AI objects', () => {
     const busy = await withObjectClaim(ref, () => run(c));
     expect({ status: (busy as { value: Response }).value.status, changes: changes() }).toEqual({ status: 409, changes: [] });
     await works(c);
+    expect(askedBeforeChange()).toBe(true);
   });
 
   it('two jobs sent in the same millisecond have different names', async () => {
@@ -1593,7 +1596,9 @@ describe('alerts, monitoring and column security use the caller\'s warehouse and
     await denied({ ...group('rg-other'), verb: 'PATCH', query: 'alertId=fresh' }, 400);
     own('databricks-sql-warehouse/sw');
     h.reply = (m, p) => (m === 'GET' && /scheduledQueryRules\/fresh$/i.test(p) ? missing() : undefined);
+    as('user', true);
     expect((await works(group('rg-dlz'))).status).toBe(200);
+    as('user');
 
     const rule = (name: string) => ({ name, id: `/x/${name}`, properties: { enabled: true, severity: 3, evaluationFrequency: 'PT5M', windowSize: 'PT5M', criteria: { allOf: [{ query: `Q-${name}`, operator: 'GreaterThan', threshold: 1 }] } } });
     h.reply = () => ({ value: [rule('late'), rule('mine')] });
@@ -1631,7 +1636,9 @@ describe('alerts, monitoring and column security use the caller\'s warehouse and
     }
     // Breaking input: take the session of the tool context, which has no group claims. The request has them.
     as('other');
-    expect((await tool.handler({}, { userOid: 'admin', session: getSession() } as any) as any[]).map((r) => r.query)).toEqual([undefined, 'Q-Mine']);
+    expect((await tool.handler({}, { userOid: 'admin', session: getSession(), asker: { tid: 't', groups: [], authVia: null } } as any) as any[]).map((r) => r.query)).toEqual([undefined, 'Q-Mine']);
+    // Without the claims of that user, or without a user, nothing is shown.
+    expect((await tool.handler({}, { userOid: 'admin', session: getSession() } as any) as any[]).map((r) => r.query)).toEqual([undefined, undefined]);
     expect((await tool.handler({}, {} as any) as any[]).map((r) => r.query)).toEqual([undefined, undefined]);
   });
   it('an alert with the tag of an activator shows its query to readers of that item', async () => {
@@ -1661,6 +1668,8 @@ describe('files loaded into a warehouse', () => {
   });
 
   it('come from a lakehouse the caller can open', async () => {
+    await denied(load(lakeFolder('mine')));
+    as('user', true); // the pool is shared, so a load needs the Scale role as well
     // Breaking inputs: a lakehouse the caller cannot open, no lakehouse at all, the whole container, a sibling name.
     for (const path of [lakeFolder('theirs'), 'landing/x.csv', '', 'lakehouses/ws/mine2/x.csv', 'lakehouses/ws']) await denied(load(path));
     await denied(load(lakeFolder('mine'), 'silver'));
@@ -1669,7 +1678,7 @@ describe('files loaded into a warehouse', () => {
       expect((await r.json()).source).toBe(`https://lake.blob.core.windows.net/bronze/${lakeFolder(id)}`);
       expect(sent).toContain('POST tds');
     }
-    as('admin');
+    as('admin', true);
     await works(load('landing/x.csv'));
   });
 
@@ -1704,6 +1713,7 @@ describe('feature tables', () => {
   const publish: Call = { ...p, mod: () => import('@/app/api/items/feature-table/[id]/online/route'), verb: 'POST' };
   const join = (spine: string): Call => ({ ...p, mod: () => import('@/app/api/items/feature-table/[id]/pit-join/route'), verb: 'POST', body: { spine: { fullName: spine, entityKeys: ['k'], timestampKey: 'ts' } } });
   const serve: Call = { ...p, mod: () => import('@/app/api/items/feature-table/[id]/serve/route'), verb: 'POST', body: { endpoint: 'ep', entityKeys: { k: '1' }, payload: '{}' } };
+  const lookup: Call = { params: { id: 'm' }, mod: () => import('@/app/api/items/model-serving-endpoint/[id]/invoke/route'), verb: 'POST', body: { endpoint: 'ep', payload: '{"a":1}', featureLookup: { featureTableItemId: 'ft', entityKeys: { k: '1' } } } };
   /** What ran on the offline or the online engine. */
   const ran = () => [...bodies.filter((b) => b?.statement).map((b) => String(b.statement)), ...pgSql];
   const refused = async (c: Call, status = 403) => {
@@ -1726,10 +1736,10 @@ describe('feature tables', () => {
   it('on Databricks: tables of items the caller can open, and edit for a change', async () => {
     // The specification is saved through the general item route, so it names any table. Breaking input: check only the create.
     saved(spec('c.other.x'));
-    for (const c of [publish, drop, join('c.s.spine'), serve]) expect(await refused(c)).toMatch(/c\.other\.x/);
+    for (const c of [publish, drop, join('c.s.spine'), serve, lookup]) expect(await refused(c)).toMatch(/c\.other\.x/);
     saved(spec('c.s.ft'));
     expect(await refused(join('c.other.spine'))).toMatch(/c\.other\.spine/);
-    for (const c of [join('c.s.spine'), publish, serve]) await works(c);
+    for (const c of [join('c.s.spine'), publish, serve, lookup]) await works(c);
     // Read access reads, and does not change.
     saved(spec('hr.pay.x'));
     await works(join('hr.pay.spine'));
@@ -1739,6 +1749,13 @@ describe('feature tables', () => {
     for (const name of ['x', 's.x']) { saved(spec(name)); expect(await refused(publish, 400)).toMatch(/full name/); }
   });
 
+  it('a create and a drop ask for the claim on the table again right before the statement', async () => {
+    saved(spec('c.s.ft'));
+    for (const c of [create(spec('c.s.ft')), drop]) {
+      await works(c);
+      expect({ verb: c.verb, asked: askedBeforeChange(), sent }).toMatchObject({ verb: c.verb, asked: true });
+    }
+  });
   it('a new table belongs to the item, and a name in use is refused', async () => {
     const table = spec('c.new.ft');
     let taken = false;
@@ -2149,17 +2166,17 @@ describe('SQL on the shared pool, and the traces of the deployment', () => {
     h.items['semantic-model/sm'] = { state };
   });
 
-  it('the roles of a model: saved for its editors, put on the pool by the Scale role', async () => {
+  it('the roles of a model: saved and put on the pool by the Scale role', async () => {
     const put: Call = { mod: roles, verb: 'PUT', params: { id: 'sm' }, body: { roles: [role] } };
     const no = await run(put);
     const body = await no.json();
-    // Breaking input: a deploy for everyone who can edit the model.
-    expect({ status: no.status, persisted: body.persisted, sql: tdsSql }).toEqual({ status: 403, persisted: true, sql: [] });
-    expect(h.items['semantic-model/sm'].state.model.securityRoles).toHaveLength(1);
+    // Breaking inputs: a deploy for everyone who can edit the model, and a save before the refusal.
+    expect({ status: no.status, saved: h.items['semantic-model/sm'].state.model.securityRoles, sql: tdsSql }).toEqual({ status: 403, saved: undefined, sql: [] });
     expect(body.error).toMatch(/Scale role/);
     as('user', true);
     await run(put);
     expect(tdsSql.length).toBeGreaterThan(0);
+    expect(h.items['semantic-model/sm'].state.model.securityRoles).toHaveLength(1);
   });
 
   it('a test of a role runs SQL on the pool: the Scale role', async () => {

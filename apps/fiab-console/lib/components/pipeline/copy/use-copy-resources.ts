@@ -20,6 +20,7 @@
  */
 
 import { clientFetch } from '@/lib/client-fetch';
+import { refusalText } from '@/lib/util/admin-refusal';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AdfDataset, AdfLinkedService } from '@/lib/azure/adf-client';
 
@@ -57,12 +58,12 @@ export function useCopyResources(): CopyResources {
       if (dsRes?.ok && Array.isArray(dsRes.datasets)) {
         setDatasets(dsRes.datasets);
       } else if (dsRes?.error) {
-        nextGate = String(dsRes.error);
+        nextGate = refusalText(dsRes);
       }
       if (lsRes?.ok && Array.isArray(lsRes.linkedServices)) {
         setLinkedServices(lsRes.linkedServices);
       } else if (lsRes?.error && !dsRes?.error) {
-        nextGate = String(lsRes.error);
+        nextGate = refusalText(lsRes);
       }
       setGateError(nextGate);
     } catch {

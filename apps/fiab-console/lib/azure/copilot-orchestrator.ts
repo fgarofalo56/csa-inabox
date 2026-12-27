@@ -81,6 +81,7 @@ import * as synapsePool from './synapse-pool-arm';
 import { isEstatePausedError } from '@/lib/estate/estate-wake-guard';
 import { registerWarehouseTools } from '../copilot/sql-tools';
 import * as dataTools from '../copilot/data-service-tools';
+import { mayRunAnySqlAt } from '@/lib/api/shared-pool-access';
 import * as databricks from './databricks-client';
 import * as apim from './apim-client';
 import * as adf from './adf-client';
@@ -149,6 +150,8 @@ import { extractCitationsFromToolResult, mergeCitations } from '@/lib/copilot/to
 // the persisted doc id is threaded back onto the final step as `receiptId`.
 import { assembleAndPersistReceipt } from '@/lib/azure/answer-receipts-store';
 import { hostOfUrl, hostHasSuffix } from '@/lib/util/host-match';
+import { askerClaims, askerSession, type AskerClaims } from '@/lib/copilot/asker-session';
+import { signedAsker } from '@/lib/copilot/asker-token';
 
 // ---------- item-type slug normalization (build-assist robustness) ----------
 // The model often guesses item-type slugs with underscores or marketing names
@@ -386,6 +389,8 @@ export interface ToolContext {
   userOid: string;
   /** Minimal session shape the item-crud helpers consume (claims.oid = tenant). */
   session: { claims: { oid: string; upn?: string; email?: string } };
+  /** The user's other claims, for a tool that runs outside their own request. */
+  asker?: AskerClaims;
 }
 
 export interface ToolDef {
@@ -1188,9 +1193,9 @@ export function buildDefaultRegistry(): LoomToolRegistry {
     description:
       'Explain a T-SQL or Spark SQL query in plain language, grounded in the live warehouse schema. Use when the user asks what a query does. Returns { explanation }.',
     parameters: obj({ sql: S_STRING, engine: S_STRING, db: S_STRING }, ['sql']),
-    handler: async ({ sql, engine, db }) => {
+    handler: async ({ sql, engine, db }, ctx) => {
       const dialect = dialectForToolEngine(engine);
-      const schema = await toolSqlSchemaContext(engine, db);
+      const schema = await toolSqlSchemaContext(ctx, engine, db);
       const schemaSection = schema ? `\n\nWarehouse schema:\n${schema}` : '';
       const explanation = await aoaiCompleteText([
         {
@@ -1212,9 +1217,9 @@ export function buildDefaultRegistry(): LoomToolRegistry {
     description:
       'Fix a T-SQL or Spark SQL query that produced an error, using the real error text. Returns { sql } with the corrected query.',
     parameters: obj({ sql: S_STRING, errorText: S_STRING, engine: S_STRING, db: S_STRING }, ['sql', 'errorText']),
-    handler: async ({ sql, errorText, engine, db }) => {
+    handler: async ({ sql, errorText, engine, db }, ctx) => {
       const dialect = dialectForToolEngine(engine);
-      const schema = await toolSqlSchemaContext(engine, db);
+      const schema = await toolSqlSchemaContext(ctx, engine, db);
       const schemaSection = schema ? `\n\nWarehouse schema:\n${schema}` : '';
       const raw = await aoaiCompleteText([
         {
@@ -1235,9 +1240,9 @@ export function buildDefaultRegistry(): LoomToolRegistry {
     description:
       'Add inline comments to a T-SQL or Spark SQL query, preserving the exact table/column names and logic. Returns { sql } with the commented query.',
     parameters: obj({ sql: S_STRING, engine: S_STRING, db: S_STRING }, ['sql']),
-    handler: async ({ sql, engine, db }) => {
+    handler: async ({ sql, engine, db }, ctx) => {
       const dialect = dialectForToolEngine(engine);
-      const schema = await toolSqlSchemaContext(engine, db);
+      const schema = await toolSqlSchemaContext(ctx, engine, db);
       const schemaSection = schema ? `\n\nWarehouse schema:\n${schema}` : '';
       const raw = await aoaiCompleteText([
         {
@@ -1259,9 +1264,9 @@ export function buildDefaultRegistry(): LoomToolRegistry {
     description:
       'Rewrite a T-SQL or Spark SQL query for better performance with engine-specific hints (Synapse OPTION()/columnstore, Databricks AQE/Z-ordering/broadcast). Pass explainPlan when a real query plan is available. Returns { sql } with the optimized query.',
     parameters: obj({ sql: S_STRING, engine: S_STRING, db: S_STRING, explainPlan: S_STRING }, ['sql']),
-    handler: async ({ sql, engine, db, explainPlan }) => {
+    handler: async ({ sql, engine, db, explainPlan }, ctx) => {
       const dialect = dialectForToolEngine(engine);
-      const schema = await toolSqlSchemaContext(engine, db);
+      const schema = await toolSqlSchemaContext(ctx, engine, db);
       const schemaSection = schema ? `\n\nWarehouse schema:\n${schema}` : '';
       const planSection = String(explainPlan || '').trim()
         ? `\n\nActual query plan (target these operators):\n${String(explainPlan).slice(0, 4000)}`
@@ -1817,11 +1822,13 @@ JOIN sys.types tp ON tp.user_type_id = c.user_type_id
 WHERE t.is_ms_shipped = 0
 ORDER BY s.name, t.name, c.column_id`;
 
-async function toolSqlSchemaContext(engine?: string, db?: string): Promise<string> {
+/** The schema of a shared engine, for a caller who may run SQL there; '' for everyone else. */
+async function toolSqlSchemaContext(ctx: ToolContext | undefined, engine?: string, db?: string): Promise<string> {
   const e = String(engine || '').toLowerCase();
   try {
     if (e.includes('databricks') || e.includes('spark')) return '';
     const serverless = e.includes('serverless');
+    if (!(await mayRunAnySqlAt(serverless ? 'serverless' : 'pool', askerSession(ctx)))) return '';
     const target = serverless ? serverlessTarget(db || 'master') : dedicatedTarget();
     const res = await synapseExecute(target, TOOL_SCHEMA_SQL, 20_000);
     if (!res.rows.length) return '';
@@ -2002,12 +2009,10 @@ export async function emitCopilotUsage(
  * `LOOM_MAF_ENDPOINT` is set.
  *
  * The MAF app is VNet-internal (Container Apps internal ingress). The Console
- * passes the signed-in user's `oid` as the trusted `x-user-oid` header — the MAF
- * app uses that to call the Console's token-gated internal tool endpoints
- * (`/api/internal/copilot/tools/*`), so tool dispatch + OBO + per-user ownership
- * remain in the Console. The MAF app authenticates that callback with the shared
- * `LOOM_INTERNAL_TOKEN`; the AOAI completion itself is done by the MAF app's UAMI
- * against Gov AOAI (`*.openai.azure.us`).
+ * passes the signed-in user's `oid` as the trusted `x-user-oid` header, and the
+ * signed claims access checks need (`asker`) in the body — the MAF app uses them to call the Console's token-gated internal tool endpoints
+ * (`/api/internal/copilot/tools/*`), so tool dispatch + OBO + per-user ownership remain in the Console. The MAF app authenticates that callback with the shared
+ * `LOOM_INTERNAL_TOKEN`; the AOAI completion itself is done by the MAF app's UAMI against Gov AOAI (`*.openai.azure.us`).
  */
 async function* orchestrateViaMaf(
   opts: OrchestrateOptions,
@@ -2025,7 +2030,7 @@ async function* orchestrateViaMaf(
     res = await fetchWithTimeout(url, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-user-oid': userOid },
-      body: JSON.stringify({ prompt, sessionId, maxIterations: opts.maxIterations }),
+      body: JSON.stringify({ prompt, sessionId, maxIterations: opts.maxIterations, asker: signedAsker(userOid) }),
     }, LLM_FETCH_TIMEOUT_MS);
   } catch (e: any) {
     const step: OrchestratorStep = {
@@ -2169,7 +2174,7 @@ export async function* orchestrate(opts: OrchestrateOptions): AsyncIterable<Orch
   const maxIter = opts.maxIterations ?? 10;
   // Identity passed to every tool handler so build-assist tools create/configure
   // items OWNED by this user (not the broken tenantId:'default' shells).
-  const toolCtx: ToolContext = { userOid, session: { claims: { oid: userOid, upn: userOid } } };
+  const toolCtx: ToolContext = { userOid, session: { claims: { oid: userOid, upn: userOid } }, asker: askerClaims(userOid) };
 
   // ── MAF orchestration tier (GCC-High / IL5) ────────────────────────────────
   // When the active cloud is an Azure Government boundary (isGovCloud()) AND

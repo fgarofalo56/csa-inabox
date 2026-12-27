@@ -21,29 +21,17 @@
  * and the SQL is built server-side by lib/azure/statistics-client.ts
  * (IDENT_RE-validated + bracket/backtick-quoted), so there is no injection path.
  *
- * SECURITY — GHSA-v2g8-gp3r-rg4r. "No injection path" is not "authorized", and
- * that distinction is the whole advisory. Both handlers ran `getSession()` alone
- * and read `[id]` only to pick an ENGINE — never to authorize. POST then issued
- * `CREATE`/`UPDATE`/`DROP STATISTICS` against a caller-named `schema.table` in
- * the shared Synapse dedicated pool, or `ANALYZE TABLE` against a caller-named
- * `catalog.schema.table` on the shared Databricks workspace + Unity Catalog, as
- * the Console identity. DROP STATISTICS on another tenant's fact table is a
- * silent query-plan regression they cannot attribute.
- *
- * Layer 1 (`guardSynapseItemRequest`) now authorizes the caller against the
- * route item — write-scoped on POST, read-scoped on GET. The guard is
- * backend-agnostic (session → `authorizeItemWorkspace` ladder → fail-closed item
- * load); only its `database` field is Synapse-specific and these handlers do not
- * use it, so it serves the Databricks branch identically.
- *
- * NOT closed: neither shared backend records which `schema.table` (Synapse) or
- * `catalog.schema.table` (Unity Catalog) belongs to which Loom item, so the
- * coordinate stays caller-named. Layer 1 is a FLOOR here, not a BOUND — see
- * `_lib/synapse-item-scope.ts` and the PR ledger.
+ * ACCESS. GET needs a role on the item's workspace, POST write access to the item.
+ * All Synapse items share one pool: the table is one that an item the caller can
+ * open (GET) or edit (POST) recorded creating there, or any for the Scale role. On
+ * Databricks, ANALYZE needs a warehouse the caller may use and a table of an item
+ * they can edit, else a tenant admin.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
 import { dedicatedTarget, executeQuery as synapseExecute } from '@/lib/azure/synapse-sql-client';
+import { denyTables, denyWarehouseUse } from '@/lib/api/databricks-access';
+import { denyPoolTable } from '@/lib/api/shared-pool-access';
 import { databricksConfigGate, executeStatement, getWarehouse } from '@/lib/azure/databricks-client';
 import {
   buildSynapseListStatisticsSQL,
@@ -120,6 +108,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ type: strin
     }
     try {
       const target = dedicatedTarget();
+      const denied = await denyPoolTable(guard.ctx.session, target.database, schema, table, 'read'); if (denied) return denied;
       const [statsRes, colsRes] = await Promise.all([
         synapseExecute(target, listSql),
         synapseExecute(target, colsSql),
@@ -210,7 +199,9 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ type: stri
     }
 
     try {
-      const res = await synapseExecute(dedicatedTarget(), sql);
+      const target = dedicatedTarget();
+      const denied = await denyPoolTable(session, target.database, schema, table, 'write'); if (denied) return denied;
+      const res = await synapseExecute(target, sql);
       return NextResponse.json({
         ok: true,
         engine: 'synapse-dedicated',
@@ -254,6 +245,9 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ type: stri
     } catch (e: any) {
       return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: e?.httpStatus || 400 });
     }
+
+    const denied = (await denyWarehouseUse(session, warehouseId)) ?? (await denyTables(session, [`${catalog}.${schema}.${table}`], 'write'));
+    if (denied) return denied;
 
     // State pre-check — bail fast with 409 so the UI can prompt Start.
     const w = await getWarehouse(warehouseId).catch(() => null);

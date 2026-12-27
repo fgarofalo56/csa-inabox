@@ -46,7 +46,7 @@ actually deploys, so the route never engages a tier that isn't running.
 | Usage accounting (tokens, calls)          | yes                     | yes                                                            | ✅ |
 | Reasoning-model temperature retry         | yes                     | yes (`aoai.ts` `isUnsupportedSamplingParam`)                   | ✅ |
 | Tool set (25+ tools)                      | in-process registry     | fetched from Console internal `/tools` (same registry)         | ✅ |
-| Tool dispatch + OBO + per-user ownership  | in-process handler      | delegated to Console internal invoke (same handler + `x-user-oid`) | ✅ |
+| Tool dispatch + OBO + per-user ownership  | in-process handler      | delegated to Console internal invoke (same handler + `x-user-oid` + `asker`: the user's tenant, groups and sign-in method) | ✅ |
 | Cosmos session persistence                | `persistStep`           | same — `orchestrateViaMaf` persists each re-yielded step       | ✅ |
 | AOAI completion                           | hub-discovered endpoint | `LOOM_AOAI_ENDPOINT` (Gov AOAI direct)                         | ✅ |
 | AOAI not provisioned                      | `NoAoaiDeploymentError` | honest error step naming `LOOM_AOAI_ENDPOINT`/`LOOM_AOAI_DEPLOYMENT` | ⚠️ |
@@ -62,7 +62,7 @@ rather than fabricating a completion).
 | `POST /orchestrate`       | `loom-copilot-maf` Container App (`apps/copilot-maf`)                          |
 | AOAI completion           | `https://<acct>.openai.azure.us/openai/deployments/<dep>/chat/completions`, token aud `cognitiveservices.azure.us` |
 | Tool schemas              | Console `GET /api/internal/copilot/tools` (token-gated)                        |
-| Tool execution            | Console `POST /api/internal/copilot/tools/<name>/invoke` (token-gated, `x-user-oid`) → the real Azure/Cosmos handler |
+| Tool execution            | Console `POST /api/internal/copilot/tools/<name>/invoke` (token-gated, `x-user-oid`, `asker` in the body) → the real Azure/Cosmos handler |
 | Session persistence       | shared Cosmos `copilot-sessions` container (PK `/sessionId`)                   |
 
 ## No-Fabric / no-vaporware compliance

@@ -42,7 +42,7 @@ vi.mock('@/lib/azure/kusto-client', async (o) => ({ ...(await o<object>()), exec
 vi.mock('@/lib/azure/fabric-client', async (o) => ({ ...(await mix(o as any, 'createNotebook', 'getOperationState', 'listFabricWorkspaces')), runNotebook: h.clients.runFabricNotebook }));
 vi.mock('@/lib/azure/activator-client', async (o) => mix(o as any, 'triggerRule'));
 vi.mock('@/lib/azure/powerbi-client', async (o) => mix(o as any, 'refreshDataset', 'listWorkspaces', 'listReports'));
-vi.mock('@/lib/azure/synapse-artifacts-client', async (o) => ({ ...(await o<object>()), synapseArtifactExists: async () => true }));
+vi.mock('@/lib/azure/synapse-artifacts-client', async (o) => ({ ...(await o<object>()), synapseArtifactExists: async () => true, listWholeCollection: async () => [], getSynapseArtifact: async (_c: string, name: string) => ({ name, properties: { activities: [] } }) }));
 vi.mock('@/lib/azure/sql-access-mode', async (o) => ({ ...(await o<object>()), resolveAccessMode: async () => h.mode }));
 vi.mock('next/headers', () => ({ cookies: () => ({ get: () => undefined }), headers: () => new Headers(h.item ? { 'x-loom-item': h.item } : {}) }));
 vi.mock('@/lib/auth/session', async (o) => ({ ...(await o<object>()), getSession: () => ({ claims: { oid: h.oid, tid: 't', groups: h.groups }, exp: 9e9 }) }));
@@ -63,6 +63,7 @@ vi.mock('@/lib/auth/workspace-guard', async (o) => {
       (s.claims.oid === 'user' && h.items[`${a.itemType}/${a.itemId}`] && (!h.readOnly || opts?.allowReadRoles || a.allowReadRoles) ? null : NextResponse.json({ ok: false, error: 'item not found' }, { status: 404 })),
   };
 });
+vi.mock('@/lib/azure/object-claims', () => ({ withObjectClaim: async (_ref: string, work: (held: () => Promise<void>) => Promise<unknown>) => ({ busy: false, value: await work(async () => undefined) }) }));
 vi.mock('@/lib/azure/cosmos-client', async (o) => ({
   ...(await o<object>()),
   itemsContainer: async () => ({
@@ -155,7 +156,11 @@ describe('the caller\'s own work', () => {
     await invoke('apim_publish_api', { apiId: 'api1', displayName: 'x', path: 'x' });
     expect(called()).toEqual(['runPipeline', 'upsertApi']);
   });
-  it('dedicated SQL runs in the database of the warehouse item, named or open', async () => {
+  it('dedicated SQL runs in the database of the warehouse item, for the Scale role', async () => {
+    // Breaking input: run it for an editor of the item.
+    expect(await invoke('warehouse_run_query', { sql: 'SELECT 1', item: 'warehouse/wh' })).toMatchObject({ ok: false });
+    expect(called()).toEqual([]);
+    h.dlz = true;
     await invoke('warehouse_run_query', { sql: 'SELECT 1', item: 'warehouse/wh' });
     h.item = 'warehouse/wh';
     await invoke('synapse_dedicated_query', { sql: 'SELECT 1' });
@@ -172,6 +177,7 @@ describe('the caller\'s own work', () => {
   });
   it('an item that runs queries as its user is left to the editor', async () => {
     h.mode = 'user';
+    h.dlz = true;
     expect(await invoke('warehouse_run_query', { sql: 'SELECT 1', item: 'warehouse/wh' })).toMatchObject({ code: 'user_identity_mode' });
     expect(called()).toEqual([]);
   });

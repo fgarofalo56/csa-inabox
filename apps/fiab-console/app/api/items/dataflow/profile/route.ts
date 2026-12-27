@@ -62,6 +62,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { bracket } from '@/lib/sql/quoting';
 import { getSession } from '@/lib/auth/session';
+import { denyPoolSql, denyPoolTable, synapseEndpoint } from '@/lib/api/shared-pool-access';
+import { requireTenantAdmin } from '@/lib/auth/feature-gate';
 import {
   executeQuery,
   dedicatedTarget,
@@ -287,6 +289,8 @@ function nonSqlSourceReason(expr: string): string | null {
 /** The resolved base relation + the Synapse pool it runs on. */
 interface ResolvedSource {
   baseSelect: string;
+  /** The table that baseSelect reads; undefined for a query of one's own. */
+  table?: { schema: string; name: string };
   target: SynapseTarget;
   /** Count of leading source/navigation steps (the foldable transforms follow). */
   prefixLen: number;
@@ -408,7 +412,7 @@ function resolveSource(steps: Array<{ name: string; expr: string }>):
     ? stripSemicolons(nativeQuery)
     : `SELECT * FROM ${q(schema)}.${q(item as string)}`;
 
-  return { ok: true, resolved: { baseSelect, target, prefixLen } };
+  return { ok: true, resolved: { baseSelect, target, prefixLen, ...(nativeQuery ? {} : { table: { schema, name: item as string } }) } };
 }
 
 // ── Aggregate profiling (identical SQL/contract to the report profile route) ────
@@ -515,7 +519,18 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   // ── Resolve the base relation + Synapse pool from the source prefix ──────────
   const src = resolveSource(steps);
   if (!src.ok) return err(src.status, src.payload);
-  const { baseSelect, target, prefixLen } = src.resolved;
+  const { baseSelect, target, prefixLen, table } = src.resolved;
+  // Loom writes the SQL of the steps that follow, so the source decides.
+  if (synapseEndpoint(target.server) === 'pool') {
+    const denied = table ? await denyPoolTable(session, target.database, table.schema, table.name, 'read') : await denyPoolSql(session);
+    if (denied) return denied;
+  } else if (!table) {
+    const denied = requireTenantAdmin(session, {
+      reason: 'Profiling a query of your own on the serverless endpoint needs a tenant admin.',
+      remediation: 'Point the source at a table, or ask a tenant admin.',
+    });
+    if (denied) return denied;
+  }
 
   // ── Fold the remaining applied steps onto the base (DirectQuery) ─────────────
   // Rebuild a synthetic `let` whose step[0] is the opaque source (substituted by

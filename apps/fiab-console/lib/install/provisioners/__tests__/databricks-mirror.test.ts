@@ -8,6 +8,13 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
+const mayUseRecordedObject = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/api/recorded-object-access', async (original) => ({ ...(await original<object>()), mayUseRecordedObject }));
+const admitStorageRead = vi.hoisted(() => vi.fn());
+vi.mock('@/app/api/lakehouse/_lib/storage-read', () => ({ admitStorageRead }));
+const synapseExec = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/azure/synapse-sql-client', async (original) => ({ ...(await original<object>()), executeQuery: synapseExec }));
+
 const resolveUcMirrorTables = vi.fn();
 const selfGrantUcMirrorPrivileges = vi.fn();
 
@@ -20,9 +27,36 @@ vi.mock('@/lib/azure/databricks-uc-mirror', () => ({
   UC_MIRROR_PRIVILEGES: ['USE_CATALOG', 'USE_SCHEMA', 'SELECT'],
 }));
 
-import { splitAbfss } from '../synapse-serverless-sql-pool';
+import { EndpointRefusedError } from '@/lib/azure/endpoint-host-policy';
+import { PROMOTED, splitAbfss, synapseSqlPoolProvisioner } from '../synapse-serverless-sql-pool';
 import { ITEM_PAIRING_RULES } from '@/lib/items/registry';
 import { mirroredDatabricksProvisioner } from '../mirrored-databricks';
+
+describe('a promoted SQL endpoint', () => {
+  const at = (appId: string) => synapseSqlPoolProvisioner({
+    appId, displayName: 'x', session: { claims: { oid: 'editor-1' } },
+    content: { databricksMirrorItemId: 'm', ucTables: [{ schema: 's', table: 't', storageLocation: 'abfss://hr@a.dfs.core.windows.net/pay' }] },
+  } as never);
+
+  beforeEach(() => {
+    vi.stubEnv('LOOM_SYNAPSE_WORKSPACE', 'syn');
+    synapseExec.mockReset().mockResolvedValue({ columns: [], rows: [[1]], rowCount: 1, executionMs: 1 });
+    admitStorageRead.mockReset();
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('reads only folders that the caller can open', async () => {
+    admitStorageRead.mockRejectedValueOnce(new EndpointRefusedError('hr/pay is not in the storage of a lakehouse you can open', 403));
+    const refused = await at(PROMOTED);
+    expect(refused.status).toBe('remediation');
+    expect(refused.gate?.reason).toContain('hr/pay');
+    expect(synapseExec).not.toHaveBeenCalled();
+
+    expect((await at(PROMOTED)).status).toBe('created');
+    expect(admitStorageRead).toHaveBeenLastCalledWith('abfss://hr@a.dfs.core.windows.net/pay', { claims: { oid: 'editor-1' } });
+    expect(synapseExec).toHaveBeenCalled();
+  });
+});
 
 describe('splitAbfss', () => {
   it('parses an abfss:// Delta location into root + relative', () => {
@@ -106,14 +140,16 @@ describe('mirroredDatabricksProvisioner self-grant (#3509)', () => {
   const okRes = { ok: true, catalogName: 'main', tables: TABLES, skipped: 0 };
   const noTables = { ok: false, code: 'NO_TABLES', error: 'no queryable Delta tables', catalogName: 'main', tables: [], skipped: 3 };
 
-  const run = () =>
-    mirroredDatabricksProvisioner({ displayName: 'Unity main', content: { catalogName: 'main' } } as never);
+  const run = (oid = 'admin-1') =>
+    mirroredDatabricksProvisioner({ displayName: 'Unity main', content: { catalogName: 'main' }, session: { claims: { oid } } } as never);
 
   let savedClientId: string | undefined;
 
   beforeEach(() => {
     savedClientId = process.env.LOOM_UAMI_CLIENT_ID;
     process.env.LOOM_UAMI_CLIENT_ID = 'uami-app-id';
+    vi.stubEnv('LOOM_TENANT_ADMIN_OID', 'admin-1');
+    mayUseRecordedObject.mockReset().mockResolvedValue(false);
     resolveUcMirrorTables.mockReset();
     selfGrantUcMirrorPrivileges.mockReset();
     selfGrantUcMirrorPrivileges.mockResolvedValue({ granted: true, principal: 'uami-app-id' });
@@ -122,6 +158,23 @@ describe('mirroredDatabricksProvisioner self-grant (#3509)', () => {
   afterEach(() => {
     if (savedClientId === undefined) delete process.env.LOOM_UAMI_CLIENT_ID;
     else process.env.LOOM_UAMI_CLIENT_ID = savedClientId;
+  });
+
+  it('lets only a tenant admin have Loom read another catalog', async () => {
+    resolveUcMirrorTables.mockResolvedValue(noTables);
+    const r = await run('editor-1');
+    expect(r.status).toBe('remediation');
+    expect(r.gate?.remediation).toMatch(/tenant admin/);
+    expect(selfGrantUcMirrorPrivileges).not.toHaveBeenCalled();
+  });
+
+  it('mounts for an editor only tables that an item of theirs created', async () => {
+    resolveUcMirrorTables.mockResolvedValue(okRes);
+    const refused = await run('editor-1');
+    expect(refused.status).toBe('remediation');
+    expect(refused.gate?.reason).toContain('main.sales.orders');
+    mayUseRecordedObject.mockResolvedValue(true);
+    expect((await run('editor-1')).status).toBe('created');
   });
 
   it('grants and retries when the catalog resolves NO_TABLES — the shape a missing SELECT takes', async () => {

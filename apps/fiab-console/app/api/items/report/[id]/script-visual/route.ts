@@ -92,6 +92,7 @@ import {
 } from '../../../_lib/pbi-content-fallback';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import { ownStoreResponse } from '@/lib/api/loom-own-store-response';
+import { admitReportRead } from '@/lib/report/console-read';
 import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
@@ -380,6 +381,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
         // pool for a live (DirectQuery / Dual-live) relation. Single-source reports
         // set no override and keep the resolver-pinned target, byte-for-byte.
         const runTarget = projected.target ?? resolved.sqlSource.target;
+        await admitReportRead(runTarget, projected.source.from, item);
         const result = await executeQuery(
           runTarget,
           compiled.sql,
@@ -389,6 +391,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
         orderedNames = result.columns;
         objRows = objectRows(result.columns, result.rows);
       } catch (e: any) {
+        const own = ownStoreResponse(e); if (own) return own;
         return NextResponse.json(
           { ok: false, error: e?.message || String(e), status: 502 },
           { status: 502 },

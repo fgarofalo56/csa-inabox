@@ -41,6 +41,9 @@ import {
   isPbiSourceGate,
   type PbiSourceBinding,
 } from '@/lib/azure/pbi-source-resolver';
+import { ownStoreResponse } from '@/lib/api/loom-own-store-response';
+import { admitReportRead, sourceRead } from '@/lib/report/console-read';
+import { ownAccount, refusedOwnAccount } from '@/lib/auth/own-account';
 import { executeQuery, type SynapseTarget } from '@/lib/azure/synapse-sql-client';
 import { readOnlySelect } from '@/lib/thread/sql-guard';
 import { inferPushColumnsFromResult, coerceRow, bracket } from '@/lib/thread/sql-to-pushdataset';
@@ -145,14 +148,17 @@ function effectiveRead(
 async function introspectSynapseColumns(
   binding: PbiSourceBinding,
   select: string,
+  src: WorkspaceItem,
 ): Promise<{ columns: { name: string; dataType: string }[] } | { gate: NextResponse }> {
   const target = synapseTargetFor(binding);
   try {
+    await admitReportRead(target, sourceRead(select, binding.defaultTable), src);
     const res = await executeQuery(target, `SELECT TOP ${SAMPLE_ROWS} * FROM (\n${select}\n) AS loom_q`);
     if (!res.columns.length) return { gate: apiError('The source query returned no columns.', 400) };
     const { pushColumns } = inferPushColumnsFromResult(res.columns, res.rows);
     return { columns: pushColumns };
   } catch (e: any) {
+    const own = ownStoreResponse(e); if (own) return { gate: own };
     if (isSqlLoginFailure(e)) {
       return { gate: NextResponse.json(sqlLoginGateBody({ target: `${target.server} / ${target.database}`, detail: e?.message }), { status: 503 }) };
     }
@@ -190,7 +196,7 @@ async function mintSemanticModel(
       return { gate: apiError('This eventhouse has no readable table schema to model. Open it and create a table first.', 400) };
     }
   } else {
-    const introspected = await introspectSynapseColumns(binding, read.select);
+    const introspected = await introspectSynapseColumns(binding, read.select, src);
     if ('gate' in introspected) return introspected;
     columns = introspected.columns;
   }
@@ -214,7 +220,7 @@ async function mintSemanticModel(
   return { modelId: model.item.id, tableName: read.tableName };
 }
 
-export const POST = withSession(async (req: NextRequest, { session }) => {
+export const POST = withSession(ownAccount(async (req: NextRequest, { session }) => {
   const oid = session.claims.oid;
 
   const body = await req.json().catch(() => ({} as any));
@@ -318,7 +324,7 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
     }
     const read = effectiveRead(binding, values);
     if ('gate' in read) return read.gate;
-    const introspected = await introspectSynapseColumns(binding, read.select);
+    const introspected = await introspectSynapseColumns(binding, read.select, src);
     if ('gate' in introspected) return introspected.gate;
     const fieldNames = introspected.columns.map((c) => c.name);
     const rdlFields: RdlField[] = introspected.columns.map((c) => ({ name: c.name, type: PUSH_TO_RDL[c.dataType] || 'String' }));
@@ -436,7 +442,7 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
   }
 
   return apiError('unsupported target type', 400);
-});
+}));
 
 // ═══════════════════════════════════════════════════════════════════════════
 // W5 — REAL Power BI Service destination (opt-in, D1/D3).
@@ -467,6 +473,7 @@ function adxTypeToPush(t: string): PushColumnType {
  * missing (app registration) OR the signed-in user isn't a workspace member.
  */
 function pbiAuthGate(e: PowerBiError): string {
+  if (refusedOwnAccount(e)) return e.message;
   return (
     `${e.message} — Power BI authenticates as your signed-in identity (user passthrough). ` +
     'Ensure (1) the Loom app registration has the delegated Power BI permissions ' +
@@ -506,8 +513,10 @@ async function buildPbiPushModel(
     const target = synapseTargetFor(binding);
     let res: Awaited<ReturnType<typeof executeQuery>>;
     try {
+      await admitReportRead(target, sourceRead(read.select, binding.defaultTable), src);
       res = await executeQuery(target, `SELECT TOP ${PBI_SVC_SAMPLE_ROWS} * FROM (\n${read.select}\n) AS loom_q`);
     } catch (e: any) {
+      const own = ownStoreResponse(e); if (own) return { gate: own };
       if (isSqlLoginFailure(e)) {
         return { gate: NextResponse.json(sqlLoginGateBody({ target: `${target.server} / ${target.database}`, detail: e?.message }), { status: 503 }) };
       }

@@ -1,4 +1,6 @@
 import { NextResponse } from 'next/server';
+import { apiError } from '@/lib/api/respond';
+import { EndpointRefusedError } from '@/lib/azure/endpoint-host-policy';
 import { MonitorNotConfiguredError, MonitorError } from '@/lib/azure/monitor-client';
 
 /**
@@ -13,6 +15,7 @@ import { MonitorNotConfiguredError, MonitorError } from '@/lib/azure/monitor-cli
  *
  *   MonitorNotConfiguredError  → 503 { ok:false, ...bodies.notConfigured(e.missing) }
  *   MonitorError (401|403)     → 403 { ok:false, ...bodies.unauthorized(e.status) }
+ *   EndpointRefusedError       → its own status and message (Loom refused the request)
  *   anything else              → null  (caller falls through to its own 502)
  */
 export interface MonitorGateBodies {
@@ -29,5 +32,6 @@ export function monitorGate(e: unknown, bodies: MonitorGateBodies): NextResponse
   if (e instanceof MonitorError && (e.status === 401 || e.status === 403)) {
     return NextResponse.json({ ok: false, ...bodies.unauthorized(e.status) }, { status: 403 });
   }
+  if (e instanceof EndpointRefusedError) return apiError(e.message, e.status, { code: e.code });
   return null;
 }

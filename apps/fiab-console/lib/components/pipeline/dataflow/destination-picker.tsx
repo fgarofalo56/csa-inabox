@@ -18,6 +18,7 @@ import {
   makeStyles, tokens,
 } from '@fluentui/react-components';
 import type { DataflowSink } from './m-script';
+import { refusalText } from '@/lib/util/admin-refusal';
 
 const useStyles = makeStyles({
   root: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalM, maxWidth: '560px' },
@@ -54,7 +55,7 @@ export function DestinationPicker({ sink, queries, onChange, readOnly = false }:
         const r = await clientFetch('/api/adf/linked-services');
         const j = await r.json();
         if (cancelled) return;
-        if (!j.ok) { setLsError(j.error || 'failed'); setLinkedServices([]); return; }
+        if (!j.ok) { setLsError(refusalText(j, 'failed')); setLinkedServices([]); return; }
         const sqlOnly = (j.linkedServices || [])
           .filter((l: any) => /sql/i.test(l?.properties?.type || ''))
           .map((l: any) => l.name);

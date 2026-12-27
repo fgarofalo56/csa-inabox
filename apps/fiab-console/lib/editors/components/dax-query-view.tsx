@@ -32,6 +32,7 @@ import { MonacoTextarea } from '@/lib/components/editor/monaco-textarea';
 import { clientFetch } from '@/lib/client-fetch';
 import { daxQueryTemplate, looksLikeDaxQuery, type DaxTemplateKind } from '@/lib/semantic-model/semantic-link';
 import { ResultVisualize } from './result-visualize';
+import { refusalText } from '@/lib/util/admin-refusal';
 
 export interface DaxQueryViewTable {
   name: string;
@@ -128,7 +129,7 @@ export function DaxQueryView({ id, tables }: { id: string; tables: DaxQueryViewT
         body: JSON.stringify({ op: 'run', dax: q }),
       });
       const j = await r.json();
-      if (!j.ok) { setRunErr({ text: j.error || `HTTP ${r.status}`, hint: j.hint }); return; }
+      if (!j.ok) { setRunErr({ text: refusalText(j, r.status), hint: j.hint }); return; }
       setResult({ columns: j.columns || [], rows: j.rows || [], backend: j.backend, sql: j.sql });
       // Pre-fill the save-as-measure expression from a scalar EVALUATE ROW query.
       const scalar = extractScalarExpression(q);
@@ -192,7 +193,7 @@ export function DaxQueryView({ id, tables }: { id: string; tables: DaxQueryViewT
         body: JSON.stringify({ op: 'save-measure', name, expression }),
       });
       const j = await r.json();
-      if (!j.ok) { setSaveMsg({ ok: false, text: j.error || `HTTP ${r.status}` }); return; }
+      if (!j.ok) { setSaveMsg({ ok: false, text: refusalText(j, r.status) }); return; }
       setSaveMsg({ ok: true, text: j.note || `Saved measure [${name}].` });
     } catch (e: any) { setSaveMsg({ ok: false, text: e?.message || String(e) }); }
     finally { setSaveBusy(false); }

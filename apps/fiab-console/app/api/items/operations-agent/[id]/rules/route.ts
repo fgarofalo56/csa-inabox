@@ -99,7 +99,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
       return NextResponse.json({ ok: false, error: `rule '${triggerId}' has no query to run` }, { status: 400 });
     }
     try {
-      const out = await triggerMonitorActivatorRule(rule, item);
+      const out = await triggerMonitorActivatorRule(rule, { session, item });
       return NextResponse.json({ ok: true, ...out });
     } catch (e: any) {
       return kustoGate(e) || monitorGate(e, monitorGateBodies) || NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
@@ -122,7 +122,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
       sourceKind: body?.sourceKind === 'adx' ? 'adx' : (body?.sourceKind === 'log-analytics' ? 'log-analytics' : undefined),
       adxDatabase: typeof body?.adxDatabase === 'string' ? body.adxDatabase : undefined,
       adxClusterUri: typeof body?.adxClusterUri === 'string' ? body.adxClusterUri : undefined,
-    });
+    }, { session, item });
     // Operations-agent approval channel (G3): persist whether a fired trigger
     // must route through a human approval (Teams adaptive-card via the bound
     // Logic App) before the autonomous action runs. The ops-agent evaluator

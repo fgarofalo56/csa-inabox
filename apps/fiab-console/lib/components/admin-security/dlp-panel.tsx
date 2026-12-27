@@ -472,6 +472,7 @@ function RestrictSection() {
         return;
       }
       setSchemas(j?.ok ? (j.schemas || []) : []);
+      if (!j?.ok) setSchemaGate(refusalText(j, r.status));
     }).catch((e: any) => { setSchemas([]); setSchemaGate(e?.message || String(e)); })
       .finally(() => setSchemasLoading(false));
   }, [scope]);

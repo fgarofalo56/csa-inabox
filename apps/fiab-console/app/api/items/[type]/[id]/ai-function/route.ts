@@ -31,6 +31,9 @@
  *        Databricks path  → { ok, engine:'databricks', sql, columns, rows, rowCount, executionMs }
  *        AOAI path        → { ok, engine:'aoai', fn, column, input, result, model, usage }
  *
+ * TABLE ACCESS. On the Databricks path the table belongs to an item the caller can
+ * open (`admitDatabricksSql`), or the caller is a tenant admin.
+ *
  * WAREHOUSE ACCESS (#3669). On the Databricks path the caller names
  * `warehouseId`. The route runs on it only when its live `loom_item_id` tag links
  * it to a SQL warehouse item in a workspace the caller can read (any workspace
@@ -67,6 +70,7 @@ import {
 } from '@/lib/azure/ai-functions-client';
 import { loadTenantCopilotConfig } from '@/lib/azure/copilot-config-store';
 import { buildAiSqlExpr, isEnrichmentOp, opHasDbxBuiltin } from '@/lib/azure/ai-enrichment-client';
+import { admitDatabricksSql } from '@/lib/api/databricks-sql-access';
 import { withSession } from '@/lib/api/route-toolkit';
 import { guardSynapseItemRequest, UNSAVED_ITEM_ID } from '@/app/api/items/_lib/synapse-item-scope';
 import { authorizeWarehouseTarget } from '../../../_lib/warehouse-item-binding';
@@ -263,6 +267,8 @@ export const POST = withSession<{ type: string; id: string }>(async (req: NextRe
     // Labels / fields / target language become Databricks string literals
     // (Spark SQL grammar), escaped inside buildAiSqlExpr.
     const sql = `SELECT ${colExpr}, ${dbxExpr(fn, colExpr, opts)} AS ai_result FROM ${tableExpr} LIMIT ${limit}`;
+    const admitted = await admitDatabricksSql(session, warehouseId, sql, { catalog, schema, readOnly: true });
+    if ('denied' in admitted) return admitted.denied;
     try {
       const result = await executeStatement(warehouseId, sql, catalog, schema);
       return NextResponse.json({ ok: true, engine: 'databricks', fn, column, sql, ...result });

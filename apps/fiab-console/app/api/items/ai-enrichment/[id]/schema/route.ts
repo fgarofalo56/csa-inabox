@@ -14,6 +14,7 @@
  * the shared deployment-default Databricks workspace resolved by env.
  */
 import { NextRequest, NextResponse } from 'next/server';
+import { denyTables, denyWarehouseUse } from '@/lib/api/databricks-access';
 import { getSession } from '@/lib/auth/session';
 import { isGovCloud } from '@/lib/azure/cloud-endpoints';
 import {
@@ -80,6 +81,10 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
       const warehouses = (await listWarehouses()).map((w) => ({ id: w.id, name: w.name, state: w.state }));
       return NextResponse.json({ ok: true, warehouses });
     }
+
+    const denied = (await denyWarehouseUse(session, warehouseId))
+      ?? (catalog && schema && table ? await denyTables(session, [`${catalog}.${schema}.${table}`], 'read') : null);
+    if (denied) return denied;
 
     const w = await getWarehouse(warehouseId).catch(() => null);
     if (!w || w.state !== 'RUNNING') {

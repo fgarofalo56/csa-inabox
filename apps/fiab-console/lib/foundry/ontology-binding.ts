@@ -386,7 +386,7 @@ const FORBIDDEN_SQL_SCHEMAS: ReadonlySet<string> = new Set([
  *  character set, and a security check should not rest on another check's
  *  alphabet. Trimming here costs nothing and makes the schema test true on its
  *  own terms. */
-function sqlRefParts(ref: string): string[] {
+export function sqlRefParts(ref: string): string[] {
   return (ref || '').trim().split('.').map((p) => p.replace(/[[\]]/g, '').trim());
 }
 

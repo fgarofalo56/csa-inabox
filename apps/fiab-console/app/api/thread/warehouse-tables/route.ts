@@ -7,6 +7,9 @@
  * no-fabric-dependency) so the wizard's table picker is a real dropdown — never
  * a typed name (loom-no-freeform-config).
  *
+ * The caller can open the warehouse. Without the Scale role the list has the tables
+ * that an item they can open created, because all warehouse items share the pool.
+ *
  * Each option's value encodes `objectId|schema|name` so the executor route can
  * read the column schema by object_id and build a bracketed FROM clause from
  * catalog-verified identifiers (no string injection).
@@ -14,8 +17,9 @@
  * Returns { ok, options:[{value,label}] } or an honest { ok:false, gate, error }.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { guardSynapseItemRequest } from '@/app/api/items/_lib/synapse-item-scope';
 import { dedicatedTarget } from '@/lib/azure/synapse-sql-client';
+import { openPoolTables } from '@/lib/api/shared-pool-access';
 import { listTables } from '@/lib/azure/sql-objects-client';
 import { isSqlLoginFailure, sqlLoginGateBody } from '@/lib/azure/sql-login-gate';
 
@@ -26,9 +30,6 @@ export const dynamic = 'force-dynamic';
 const WAREHOUSE_TYPES = new Set(['warehouse', 'synapse-dedicated-sql-pool']);
 
 export async function GET(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-
   const fromType = req.nextUrl.searchParams.get('fromType') || '';
   if (!WAREHOUSE_TYPES.has(fromType)) {
     return NextResponse.json(
@@ -36,6 +37,11 @@ export async function GET(req: NextRequest) {
       { status: 400 },
     );
   }
+
+  const guard = await guardSynapseItemRequest({
+    itemId: req.nextUrl.searchParams.get('fromId') || '', itemType: fromType, notFound: 'Open the warehouse first, then start from there.', allowReadRoles: true,
+  });
+  if (guard.res) return guard.res;
 
   let target;
   try {
@@ -55,10 +61,17 @@ export async function GET(req: NextRequest) {
 
   try {
     const tables = await listTables(target.server, target.database);
-    const options = tables.map((t) => ({
+    const open = await openPoolTables(guard.ctx.session, target.database, tables);
+    const options = tables.filter((t) => open.has(t.schema, t.name)).map((t) => ({
       value: `${t.objectId}|${t.schema}|${t.name}`,
       label: t.rowCount != null ? `${t.fullName} · ${t.rowCount.toLocaleString()} rows` : t.fullName,
     }));
+    if (tables.length && !options.length) {
+      return NextResponse.json({
+        ok: false, code: 'admin_only',
+        error: 'No table of the shared SQL pool was created by an item you can open. Someone with the Scale role can pick from all of them.',
+      }, { status: 403 });
+    }
     return NextResponse.json({ ok: true, options });
   } catch (e: any) {
     // Honest SQL-login gate (audit B3): a "Login failed for user" / ELOGIN means

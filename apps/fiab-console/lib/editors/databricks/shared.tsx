@@ -9,6 +9,7 @@
  * (behavior-preserving split — zero logic change).
  */
 
+import { refusalText } from '@/lib/util/admin-refusal';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { shorthands,
   Subtitle2, Body1, Caption1, Badge, Button, Spinner, Dropdown, Option,
@@ -159,6 +160,9 @@ interface QueryResponse {
   error?: string;
   state?: string;
   code?: string;
+  /** Why a request was refused, and what to do. */
+  reason?: string;
+  remediation?: string;
   canceled?: boolean;
 }
 
@@ -256,7 +260,7 @@ function ResultsPanel({
         <MessageBar intent={result.canceled ? 'warning' : 'error'}>
           <MessageBarBody>
             <MessageBarTitle>{result.canceled ? 'Query canceled' : 'Query failed'}</MessageBarTitle>
-            {result.error || 'Unknown error'} {result.code && <Caption1>· {result.code}</Caption1>}
+            {refusalText(result)} {result.code && <Caption1>· {result.code}</Caption1>}
           </MessageBarBody>
         </MessageBar>
       </div>
@@ -502,4 +506,4 @@ export type {
   WorkspaceObject, RunRow, CellResult,
 };
 
-export { refusalText } from '@/lib/util/admin-refusal';
+export { refusalText };

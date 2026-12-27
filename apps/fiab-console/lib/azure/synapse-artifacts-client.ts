@@ -126,8 +126,9 @@ async function jsonOrThrow<T>(r: Response, label: string): Promise<T> {
 // a request path) — the shared PagingBudget adds the wall clock (#2557), and
 // `runPage` absorbs a deadline that lands INSIDE the fetch so the breach
 // truncates (rows kept) instead of throwing.
-async function listAll<T>(collection: string, label: string): Promise<T[]> {
+async function listAll<T>(collection: string, label: string, whole = false): Promise<T[]> {
   const out: T[] = [];
+  let left = true;
   const budget = new PagingBudget(`synapse-artifacts ${label}`);
   let path: string | null = `/${collection}?api-version=${DEV_API}`;
   while (path && budget.claimPage()) {
@@ -147,25 +148,34 @@ async function listAll<T>(collection: string, label: string): Promise<T[]> {
       // the walk with the rows already collected, like every sibling walker.
       const checked = sameOriginUrlOrNull(body.nextLink, devBase());
       if (!checked) {
-        path = null;
+        path = null; // `left` stays: the rest of the list was not read
       } else {
         const u = new URL(checked);
         path = `${u.pathname}${u.search}`;
       }
     } else {
       path = null;
+      left = false;
     }
   }
   budget.warnIfTruncated(out.length);
+  if (whole && left) throw new Error(`${label}: the list is not complete`);
   return out;
+}
+
+/** Every artifact of a collection. Throws when the list is cut short. */
+export const listWholeCollection = (collection: string): Promise<SynapseArtifact[]> => listAll(collection, `Listing ${collection}`, true);
+
+/** An artifact's definition, or null when it does not exist. Any other answer throws. */
+export async function getSynapseArtifact(collection: string, name: string): Promise<SynapseArtifact | null> {
+  const r = await callDev(`/${collection}/${encodeURIComponent(name)}?api-version=${DEV_API}`);
+  if (r.status === 404) return null;
+  return jsonOrThrow<SynapseArtifact>(r, `Looking up ${collection}/${name}`);
 }
 
 /** Whether an artifact exists. Any answer but found or 404 throws. */
 export async function synapseArtifactExists(collection: string, name: string): Promise<boolean> {
-  const r = await callDev(`/${collection}/${encodeURIComponent(name)}?api-version=${DEV_API}`);
-  if (r.status === 404) return false;
-  await jsonOrThrow(r, `Looking up ${collection}/${name}`);
-  return true;
+  return !!(await getSynapseArtifact(collection, name));
 }
 
 // ============================================================

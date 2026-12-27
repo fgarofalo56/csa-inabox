@@ -6,53 +6,19 @@
  * Returns a runnable Databricks SQL script for the object:
  *   - create → real DDL via SHOW CREATE TABLE (views/tables) or
  *              SHOW CREATE FUNCTION (Unity Catalog UDFs)
- *   - drop   → DROP VIEW|FUNCTION|TABLE IF EXISTS `c`.`s`.`n`;
+ *   - drop   → the text DROP VIEW|FUNCTION|TABLE IF EXISTS `c`.`s`.`n`, not run
  *
- * Identifiers come from the Explorer's SHOW enumeration; each is
- * backtick-escaped before it is interpolated. Returns 409 when the warehouse
- * is not RUNNING (no compute to read DDL from).
+ * Each identifier is backtick-escaped before it is interpolated. Returns 409 when
+ * the warehouse is not RUNNING (no compute to read DDL from).
  *
- * ═══════════════════════════════════════════════════════════════════════════
- * GHSA-v2g8-gp3r-rg4r — THE HOLE THIS FILE USED TO BE
- * ═══════════════════════════════════════════════════════════════════════════
- *
- * `GET(req: NextRequest)` took NO `ctx`, so `[id]` was never read. `getSession()`
- * was the entire authorization, and `warehouseId`, `catalog`, `schema` and
- * `name` all came off the query string into
- *
- *     SHOW CREATE TABLE `caller catalog`.`caller schema`.`caller name`
- *
- * run on the shared Databricks workspace as the Console identity. `SHOW CREATE`
- * returns the FULL DEFINITION of the object — a view's entire SELECT body,
- * a UDF's source, a table's DDL including location and properties. So this is a
- * SOURCE-DISCLOSURE primitive over any Unity Catalog object the Console identity
- * can name, and it pairs with `[id]/schema`, which supplies the names.
- *
- * NOTE the header note above ("identifiers come from the Explorer's SHOW
- * enumeration") describes the UI's habit, not a control. Nothing in the handler
- * required that, which is exactly the gap.
- *
- * ── WHAT IS AND IS NOT CLOSED ───────────────────────────────────────────────
- *
- * LAYER 0 — AUTHENTICATION via the route-toolkit `withSession` wrapper, ABOVE
- *   the `id === 'new'` gate (the ordering defect MEASURED on #3655; no
- *   `middleware.ts` exists in `apps/fiab-console`, verified).
- *
- * LAYER 1 — OWN THE ROUTE ITEM, READ-SCOPED (`allowReadRoles: true`), and the
- *   scope is asserted rather than assumed. Both branches are reads: `drop`
- *   FORMATS a `DROP … IF EXISTS` string and returns it WITHOUT EXECUTING IT —
- *   the caller pastes it into the editor and runs it through `[id]/query`,
- *   which is write-scoped — and `create` executes only `SHOW CREATE
- *   TABLE|FUNCTION`. Nothing here mutates. Recorded because "it emits DROP" is
- *   the natural and wrong reason to make this write-scoped.
- *
- * LAYER 3 — NOT PRESENT, and named: `warehouseId` and the three-part object
- *   name stay caller-supplied. FLOOR, NOT BOUND — see #3669.
+ * ACCESS: a role on the item. `create` also needs a warehouse the caller may use
+ * and an object that an item they can open recorded, or a tenant admin.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
 import { withSession } from '@/lib/api/route-toolkit';
 import { guardSynapseItemRequest, UNSAVED_ITEM_ID } from '../../../_lib/synapse-item-scope';
+import { denyTables, denyWarehouseUse } from '@/lib/api/databricks-access';
 import { executeStatement, getWarehouse } from '@/lib/azure/databricks-client';
 
 export const runtime = 'nodejs';
@@ -129,6 +95,10 @@ export const GET = withSession<{ id: string }>(async (req: NextRequest, { params
     const keyword = type === 'function' ? 'FUNCTION' : type === 'table' ? 'TABLE' : 'VIEW';
     return NextResponse.json({ ok: true, script: `DROP ${keyword} IF EXISTS ${fqn};` });
   }
+
+  const denied = (await denyWarehouseUse(guard.ctx.session, warehouseId))
+    ?? (await denyTables(guard.ctx.session, [`${catalog}.${schema}.${name}`], 'read'));
+  if (denied) return denied;
 
   // create — needs a running warehouse to execute SHOW CREATE …
   const w = await getWarehouse(warehouseId).catch(() => null);

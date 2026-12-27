@@ -1440,6 +1440,12 @@ function actionGroupCoordinates(nameOrId: string): { sub: string; rg: string; na
   return { sub: subscriptionId, rg: alertResourceGroup(), name: nameOrId };
 }
 
+/** `<subscription>/<resource group>/<name>` of an action group, which its owner record uses. */
+export function actionGroupKey(nameOrId: string): string {
+  const c = actionGroupCoordinates(nameOrId);
+  return `${c.sub}/${c.rg}/${c.name}`;
+}
+
 /** Throws a 400 unless a name or id supplied by a request is in a resource group of this deployment. */
 export function assertDeploymentActionGroup(nameOrId: string): void {
   const c = actionGroupCoordinates(nameOrId);

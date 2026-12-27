@@ -16,16 +16,24 @@
  *  - no-fabric-dependency: the backend is Azure-native Synapse dedicated SQL.
  *  - loom-no-freeform-config: every wizard field is a dropdown/toggle.
  *
+ * Access: the caller can edit the source item, and the API lands in its workspace.
+ * A SELECT of one's own needs the Scale role and becomes a view that the source
+ * item records. A view of that name that another item made, or that has no record,
+ * is not replaced.
+ *
  * Body: { from:{id,type,name}, values:{ table:"objId|schema|name", apiName,
  *         requireAuth? } }
  * Returns: { ok, message, link, linkLabel } | { ok:false, error }
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { bracket } from '@/lib/sql/quoting';
-import { getSession } from '@/lib/auth/session';
-import { createOwnedItem, loadOwnedItem, listOwnedWorkspaces } from '../../items/_lib/item-crud';
+import { bracket, escapeSqlLiteral } from '@/lib/sql/quoting';
+import { createOwnedItem } from '../../items/_lib/item-crud';
+import { guardSynapseItemRequest } from '../../items/_lib/synapse-item-scope';
+import { createForItem } from '@/lib/api/recorded-object-access';
+import { itemsRecording, NameInUseError } from '@/lib/azure/created-objects';
 import { dedicatedTarget, executeQuery } from '@/lib/azure/synapse-sql-client';
-import { listColumns } from '@/lib/azure/sql-objects-client';
+import { denyPoolSql, denyPoolTable, poolTableRef } from '@/lib/api/shared-pool-access';
+import { listColumnsOf } from '@/lib/azure/sql-objects-client';
 import {
   emptyDabConfig, emitDabConfigJson, validateDabConfig,
   type DabConfig, type DabEntity, type DabField,
@@ -33,6 +41,7 @@ import {
 import { recordThreadEdge } from '@/lib/thread/thread-edges';
 import { readOnlySelect } from '@/lib/thread/sql-guard';
 import { apiServerError } from '@/lib/api/respond';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -47,11 +56,7 @@ function gqlNames(name: string): { singular: string; plural: string } {
   return { singular, plural: `${singular}s` };
 }
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const oid = session.claims.oid;
-
+export const POST = withSession(async (req: NextRequest, { session }) => {
   const body = await req.json().catch(() => ({} as any));
   const from = body?.from || {};
   const sourceMode = String(body?.values?.sourceMode || 'table').trim();
@@ -66,24 +71,11 @@ export async function POST(req: NextRequest) {
   }
   if (!apiName) return NextResponse.json({ ok: false, error: 'name the API' }, { status: 400 });
 
-  // The API is built from the Azure-native warehouse BACKEND (the env-configured
-  // Synapse dedicated pool resolved below), not from the specific source item —
-  // so a brand-new/unsaved pool, or one surfaced by the resource navigator
-  // rather than saved as a Loom item, must still work. Use the source item's
-  // workspace when we can load it; otherwise place the new DAB item in the
-  // caller's first workspace. Only fail if the tenant has no workspace at all.
-  const src = await loadOwnedItem(from.id, from.type, oid).catch(() => null);
-  let targetWorkspaceId = src?.workspaceId;
-  if (!targetWorkspaceId) {
-    const wss = await listOwnedWorkspaces(oid).catch(() => []);
-    targetWorkspaceId = wss[0]?.id;
-  }
-  if (!targetWorkspaceId) {
-    return NextResponse.json(
-      { ok: false, error: 'No workspace is available to place the API in. Create a workspace first, then retry.' },
-      { status: 400 },
-    );
-  }
+  const guarded = await guardSynapseItemRequest({
+    itemId: String(from.id), itemType: from.type, notFound: 'Open a warehouse that you can edit, then start from there.',
+  });
+  if (guarded.res) return guarded.res;
+  const src = guarded.ctx.item;
 
   let target;
   try {
@@ -108,32 +100,49 @@ export async function POST(req: NextRequest) {
     if (!queryText) return NextResponse.json({ ok: false, error: 'enter a SQL query' }, { status: 400 });
     const guard = readOnlySelect(queryText);
     if (!guard.ok) return NextResponse.json({ ok: false, error: guard.error }, { status: 400 });
+    const denied = await denyPoolSql(session);
+    if (denied) return denied;
     schema = 'dbo';
     // Deterministic, identifier-safe view name from the API name.
     const base = apiName.replace(/[^_0-9A-Za-z]/g, '_').replace(/^([0-9])/, '_$1').slice(0, 80) || 'Api';
     name = `loom_api_${base}`;
     objectType = 'view';
-    // Create (or replace) the view from the user's query — real DDL on the
-    // Azure-native warehouse, the deliberate step that makes the query a stable
-    // API-addressable object.
+    // Create the view from the user's query, or change the one that this warehouse
+    // made: the API needs an object with a name.
+    const ref = poolTableRef(target.database, schema, name);
+    let taken = false;
     try {
-      await executeQuery(target, `CREATE OR ALTER VIEW [${schema}].${bracket(name)} AS\n${guard.sql}`);
+      await createForItem(
+        session, src, ref, 'view', `${schema}.${name}`,
+        async () => {
+          const found = await executeQuery(
+            target, `SELECT TOP 1 o.name FROM sys.objects o JOIN sys.schemas s ON s.schema_id = o.schema_id WHERE s.name = N'${schema}' AND o.name = N'${escapeSqlLiteral(name)}'`,
+          );
+          return (taken = found.rows.length > 0);
+        },
+        async () => {
+          if (taken && !(await itemsRecording(ref)).some((i) => i.id === src.id)) throw new NameInUseError('view', `${schema}.${name}`);
+          await executeQuery(target, `${taken ? 'ALTER' : 'CREATE'} VIEW [${schema}].${bracket(name)} AS\n${guard.sql}`);
+        },
+      );
     } catch (e: any) {
+      if (e?.status === 409) return NextResponse.json({ ok: false, error: `${e.message} The view gets its name from the name of the API.`, code: e.code }, { status: 409 });
       return NextResponse.json({ ok: false, error: `Could not create the view from your query: ${e?.message || String(e)}` }, { status: 400 });
     }
     fields = []; // views have no declared PK; DAB exposes read over all columns
     sourceDescr = `a custom SQL query (view ${schema}.${name})`;
   } else {
     if (!tableValue) return NextResponse.json({ ok: false, error: 'pick a table' }, { status: 400 });
-    const [objIdStr, sch, nm] = tableValue.split('|');
-    const objectId = Number(objIdStr);
-    if (!Number.isInteger(objectId) || !sch || !nm) {
+    const [, sch, nm] = tableValue.split('|');
+    if (!sch || !nm) {
       return NextResponse.json({ ok: false, error: 'invalid table selection' }, { status: 400 });
     }
+    const denied = await denyPoolTable(session, target.database, sch, nm, 'read');
+    if (denied) return denied;
     schema = sch; name = nm; objectType = 'table';
     // Read the table's real columns → derive primary-key fields for the entity.
     try {
-      const cols = await listColumns(target.server, target.database, objectId);
+      const cols = await listColumnsOf(target.server, target.database, sch, nm);
       if (!cols.length) return NextResponse.json({ ok: false, error: `Table ${schema}.${name} has no readable columns.` }, { status: 400 });
       // DAB auto-discovers columns; we only need to declare the primary key(s).
       fields = cols.filter((c) => c.isPrimaryKey).map((c) => ({ name: c.name, primaryKey: true }));
@@ -172,7 +181,7 @@ export async function POST(req: NextRequest) {
   }
 
   const res = await createOwnedItem(session, 'data-api-builder', {
-    workspaceId: targetWorkspaceId,
+    workspaceId: src.workspaceId,
     displayName: apiName,
     description: `REST + GraphQL API over ${schema}.${name}, created via Thread.`,
     state: { dabConfig: cfg, dabConfigJson: emitDabConfigJson(cfg) },
@@ -193,4 +202,4 @@ export async function POST(req: NextRequest) {
     link: `/items/data-api-builder/${res.item.id}`,
     linkLabel: 'Open the API in the editor',
   });
-}
+});

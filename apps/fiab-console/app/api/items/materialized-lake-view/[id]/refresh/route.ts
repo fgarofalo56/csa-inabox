@@ -18,6 +18,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth/session';
 import { itemsContainer } from '@/lib/azure/cosmos-client';
 import type { WorkspaceItem } from '@/lib/types/workspace';
+import { adoptUnowned } from '@/lib/api/recorded-object-access';
+import { denyMlvFolder, mlvRef } from '../../_lib/access';
 import { loadMlvItem, specFromItem } from '../../_lib/load';
 import { refreshMaterializedLakeView } from '@/lib/azure/materialized-lake-view-engine';
 import { setMlvLineage, type MlvLineageEdgeInput } from '@/lib/thread/mlv-lineage';
@@ -52,6 +54,9 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
   if (problems.length) {
     return NextResponse.json({ ok: false, error: `Invalid MLV definition: ${problems.join(' ')}` }, { status: 400 });
   }
+
+  const denied = await denyMlvFolder(session, item.id, spec, 'write');
+  if (denied) return denied;
 
   // Persist an incoming spec before refresh so the run + stored state agree.
   if (incoming) {
@@ -95,6 +100,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
     return NextResponse.json({ ok: false, error: outcome.error }, { status: 502 });
   }
 
+  await adoptUnowned(item, mlvRef(spec));
   return NextResponse.json({
     ok: true,
     batch: { id: outcome.batch.id, state: outcome.batch.state, result: outcome.batch.result },

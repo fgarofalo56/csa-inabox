@@ -26,6 +26,8 @@ import { executeQuery, serverlessTarget } from './synapse-sql-client';
 import { discoverResourceCoordsByName } from './resource-graph-coords';
 import { currentFactoryOverride } from './adf-factory-context';
 import { assertArmRequestUrl } from './arm-request-guard';
+import { walkPagedListResult } from './paging-budget';
+import { assertSameOrigin } from '@/lib/util/same-origin-url';
 import { armScopeSegment } from './arm-scope-segment';
 import { escapeKqlLiteral, escapeSqlLiteral } from '@/lib/sql/quoting';
 import { trimSlashes } from '@/lib/util/trim';
@@ -267,11 +269,19 @@ export interface AdfPipeline {
   };
 }
 
-export async function listPipelines(): Promise<AdfPipeline[]> {
-  const r = await call(`${base()}/pipelines?api-version=${API}`);
-  const body = await jsonOrThrow<{ value: AdfPipeline[] }>(r, 'listPipelines');
-  return body.value || [];
+/** Every object of a collection of the factory. `whole`: throws when the list is cut short. */
+export async function listFactoryObjects<T = { name: string; properties?: unknown }>(collection: string, label: string, whole = false): Promise<T[]> {
+  let more: string | undefined;
+  const { rows, truncatedBy } = await walkPagedListResult<T>(`adf ${label}`, async (next) => {
+    const page = await jsonOrThrow<{ value?: T[]; nextLink?: string }>(await call(next ?? `${base()}/${collection}?api-version=${API}`), label);
+    more = page.nextLink;
+    return page;
+  }, { sameOriginAs: ARM_BASE });
+  if (whole && (truncatedBy || more)) throw new Error(`${label}: the list is not complete`);
+  return rows;
 }
+
+export async function listPipelines(): Promise<AdfPipeline[]> { return listFactoryObjects('pipelines', 'listPipelines'); }
 
 export async function getPipeline(name: string): Promise<AdfPipeline> {
   const r = await call(`${base()}/pipelines/${encodeURIComponent(name)}?api-version=${API}`);
@@ -638,11 +648,7 @@ export interface AdfDataset {
   };
 }
 
-export async function listDatasets(): Promise<AdfDataset[]> {
-  const r = await call(`${base()}/datasets?api-version=${API}`);
-  const body = await jsonOrThrow<{ value: AdfDataset[] }>(r, 'listDatasets');
-  return body.value || [];
-}
+export async function listDatasets(): Promise<AdfDataset[]> { return listFactoryObjects('datasets', 'listDatasets'); }
 
 export async function getDataset(name: string): Promise<AdfDataset> {
   const r = await call(`${base()}/datasets/${encodeURIComponent(name)}?api-version=${API}`);
@@ -691,11 +697,7 @@ export interface AdfDataFlow {
   };
 }
 
-export async function listDataFlows(): Promise<AdfDataFlow[]> {
-  const r = await call(`${base()}/dataflows?api-version=${API}`);
-  const body = await jsonOrThrow<{ value: AdfDataFlow[] }>(r, 'listDataFlows');
-  return body.value || [];
-}
+export async function listDataFlows(): Promise<AdfDataFlow[]> { return listFactoryObjects('dataflows', 'listDataFlows'); }
 
 export async function getDataFlow(name: string): Promise<AdfDataFlow> {
   const r = await call(`${base()}/dataflows/${encodeURIComponent(name)}?api-version=${API}`);
@@ -777,7 +779,7 @@ async function pollAdfLro(res: Response): Promise<Response> {
       15,
     );
     await new Promise((r) => setTimeout(r, waitSec * 1000));
-    current = await callRaw(pollUrl, { method: 'GET' });
+    current = await callRaw(assertSameOrigin(pollUrl, base(), 'the Azure Resource Manager token'), { method: 'GET' });
   }
   return current;
 }
@@ -1050,11 +1052,7 @@ export interface AdfTrigger {
   };
 }
 
-export async function listTriggers(): Promise<AdfTrigger[]> {
-  const r = await call(`${base()}/triggers?api-version=${API}`);
-  const body = await jsonOrThrow<{ value: AdfTrigger[] }>(r, 'listTriggers');
-  return body.value || [];
-}
+export async function listTriggers(): Promise<AdfTrigger[]> { return listFactoryObjects('triggers', 'listTriggers'); }
 
 export async function getTrigger(name: string): Promise<AdfTrigger> {
   const r = await call(`${base()}/triggers/${encodeURIComponent(name)}?api-version=${API}`);
@@ -1110,11 +1108,7 @@ export interface AdfLinkedService {
   };
 }
 
-export async function listLinkedServices(): Promise<AdfLinkedService[]> {
-  const r = await call(`${base()}/linkedservices?api-version=${API}`);
-  const body = await jsonOrThrow<{ value: AdfLinkedService[] }>(r, 'listLinkedServices');
-  return body.value || [];
-}
+export async function listLinkedServices(): Promise<AdfLinkedService[]> { return listFactoryObjects('linkedservices', 'listLinkedServices'); }
 
 export async function getLinkedService(name: string): Promise<AdfLinkedService> {
   const r = await call(`${base()}/linkedservices/${encodeURIComponent(name)}?api-version=${API}`);
@@ -1635,6 +1629,7 @@ function escapeSqlSingleQuotes(s: string): string {
  * Preview the real change data a CDC resource landed in its Delta target.
  *
  *  - `name`     CDC (adfcdcs) resource name.
+ *  - `admit`    gets the folder (abfss://) and returns its address, or throws.
  *  - `entity`   optional `schema.table` to preview; defaults to the first
  *               Delta target entity on the resource.
  *  - `rowLimit` clamped to 1..1000 (ADF Studio's data-preview row cap).
@@ -1646,6 +1641,7 @@ function escapeSqlSingleQuotes(s: string): string {
  */
 export async function previewAdfCdcTarget(
   name: string,
+  admit: (folder: string) => Promise<string>,
   entity?: string,
   rowLimit = 100,
 ): Promise<AdfCdcPreviewResult> {
@@ -1657,9 +1653,7 @@ export async function previewAdfCdcTarget(
       `CDC resource "${name}" has no Delta target folder to preview. The resource must define a target entity with fileSystem + folderPath (Delta format) — re-create it via the mirror wizard, or Start it so it lands data.`,
     );
   }
-  const target = entity
-    ? entities.find((e) => e.name === entity)
-    : entities[0];
+  const target = entity ? entities.find((e) => e.name === entity) : entities[0];
   if (!target) {
     throw new Error(`CDC resource "${name}" has no target entity named "${entity}".`);
   }
@@ -1669,7 +1663,7 @@ export async function previewAdfCdcTarget(
     throw new Error(`CDC target container "${target.container}" is not a known DLZ container.`);
   }
 
-  const deltaUrl = pathToHttpsUrl(target.container, target.folderPath);
+  const deltaUrl = await admit(`abfss://${target.container}@${new URL(pathToHttpsUrl(target.container, '')).host}/${target.folderPath}`);
   const safeUrl = escapeSqlSingleQuotes(deltaUrl);
   // limit is an integer 1..1000 (clamped above) — safe to inline.
   const sqlText = `SELECT TOP ${limit} * FROM OPENROWSET(BULK N'${safeUrl}', FORMAT = 'DELTA') AS r;`;

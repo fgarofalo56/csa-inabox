@@ -37,6 +37,8 @@
  *     it is genuinely empty. Said in exactly those words, because "grant these
  *     privileges" would now be false (deploy-integrity.md R7).
  */
+import { denyTables } from '@/lib/api/databricks-access';
+import { isTenantAdmin } from '@/lib/auth/feature-gate';
 import type { Provisioner, ProvisionResult } from './types';
 import {
   resolveUcMirrorTables,
@@ -76,6 +78,17 @@ export const mirroredDatabricksProvisioner: Provisioner = async (input): Promise
           'Set LOOM_DATABRICKS_HOSTNAME (e.g. adb-…azuredatabricks.net) on the Console container app and grant the ' +
           'Console UAMI workspace-user + USE CATALOG on the metastore (see docs/fiab/v3-tenant-bootstrap.md). No Fabric required.',
         link: 'https://learn.microsoft.com/azure/databricks/dev-tools/api/',
+      },
+      steps,
+    };
+  }
+
+  if (!resolved.ok && !isTenantAdmin(input.session)) {
+    return {
+      status: 'remediation',
+      gate: {
+        reason: resolved.error || `Catalog "${catalogName}" shows Loom no Delta tables.`,
+        remediation: 'Ask a tenant admin to install this mirror: only a tenant admin can let Loom read a catalog.',
       },
       steps,
     };
@@ -134,6 +147,16 @@ export const mirroredDatabricksProvisioner: Provisioner = async (input): Promise
     `Validated Unity Catalog "${catalogName}": ${resolved.tables.length} queryable Delta table(s) ` +
       `(${resolved.skipped} skipped, no resolvable storage location).`,
   );
+
+  // The paired endpoint reads the files with the identity of the workspace.
+  const denied = await denyTables(input.session, resolved.tables.map((t) => `${catalogName}.${t.schema}.${t.table}`), 'read');
+  if (denied) {
+    return {
+      status: 'remediation',
+      gate: { reason: (await denied.json()).reason, remediation: 'Mirror tables that your items created, or ask a tenant admin to install the mirror.' },
+      steps,
+    };
+  }
 
   return {
     status: 'created',

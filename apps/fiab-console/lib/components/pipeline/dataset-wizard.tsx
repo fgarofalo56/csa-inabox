@@ -60,6 +60,7 @@ import {
   CONNECTORS, connectorByType,
   type ConnectorDef, type ConnectorAuthOption, type ConfigField,
 } from '@/lib/pipeline/connector-catalog';
+import { typePropertiesOf, type FilledField } from '@/lib/pipeline/linked-service-fields';
 import { ExpressionField } from './expression-field';
 import type { AdfDataset } from '@/lib/azure/adf-client';
 
@@ -351,25 +352,25 @@ function FieldList({
 }
 
 /** Build a linked-service `typeProperties` payload from the connector's common
- *  fields + the chosen auth option's fields. Secrets become ADF AzureKeyVault-less
- *  secureStrings; the BFF/ARM persists them. */
+ *  fields + the chosen auth option's fields. */
 function buildLinkedServiceProperties(
   connector: ConnectorDef, auth: ConnectorAuthOption, values: Record<string, string>,
 ): Record<string, unknown> {
-  const typeProperties: Record<string, unknown> = {};
+  const filled: FilledField[] = [];
   const emit = (f: ConfigField) => {
     if (!isFieldVisible(f, values)) return;
     const raw = (values[f.key] || '').trim();
     if (!raw) return;
     if (f.secret) {
-      typeProperties[f.key] = { type: 'SecureString', value: raw };
+      // A password may start or end with a space.
+      filled.push({ key: f.key, secret: true, value: f.key === 'password' ? values[f.key] : raw });
     } else if (f.kind === 'number') {
       const n = Number(raw);
-      typeProperties[f.key] = Number.isFinite(n) ? n : raw;
+      filled.push({ key: f.key, value: Number.isFinite(n) ? n : raw });
     } else if (f.kind === 'boolean') {
-      typeProperties[f.key] = raw === 'true';
+      filled.push({ key: f.key, value: raw === 'true' });
     } else {
-      typeProperties[f.key] = raw;
+      filled.push({ key: f.key, value: raw });
     }
   };
   connector.commonFields.forEach(emit);
@@ -377,7 +378,7 @@ function buildLinkedServiceProperties(
   // The auth kind drives the connector's authenticationType discriminator where
   // the ADF schema uses one. We carry the catalog auth value so SQL-family /
   // storage connectors land on the right typeProperties.authenticationType.
-  return typeProperties;
+  return typePropertiesOf(connector.type, filled);
 }
 
 // ===========================================================================

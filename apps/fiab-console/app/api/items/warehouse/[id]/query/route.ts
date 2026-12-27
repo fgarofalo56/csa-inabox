@@ -1,46 +1,15 @@
 /**
  * POST /api/items/warehouse/[id]/query
  *
- * Fabric "Warehouse" is implemented in Loom-Gov by the Synapse Dedicated
- * SQL pool. This handler is a thin wrapper around the dedicated pool
- * query path so the WarehouseEditor UI works identically.
+ * Runs the caller's SQL on the Synapse dedicated SQL pool that backs every
+ * warehouse item, as the Console identity.
  *
- * SECURITY — GHSA-v2g8-gp3r-rg4r (the "weak signal only" band). `withSession`
- * resolved a session and `params.id` was read ONLY to tag a FinOps receipt —
- * nothing authorized the caller against the item. `body.database` then
- * RE-POINTED the TDS connection at any other database on the shared Synapse SQL
- * server, and the statement is arbitrary caller-authored T-SQL executed as the
- * Console UAMI (AAD admin on the workspace; no OBO on this path).
+ * ACCESS: write access to the item (`guardSynapseItemRequest`), then the Scale
+ * role, because the pool is shared (`denyPoolSql`). `body.database` must be bound to
+ * an item in this item's workspace (`scopeSynapseDatabase`); blank is the item's own.
  *
- * BOTH LAYERS now, and here Layer 2 is a real bound rather than a floor:
- *   LAYER 1 — `guardSynapseItemRequest` authorizes the caller against the
- *     warehouse item. Write-scoped: this endpoint executes arbitrary T-SQL, so
- *     it is NOT read-only even though the editor's common case is a SELECT.
- *   LAYER 2 — `scopeSynapseDatabase` admits `body.database` only when it is
- *     bound to an item in this item's OWN workspace. Blank still resolves to the
- *     item's own database, which is what the editor sends by default, so the
- *     working path is unchanged.
- *
- * NOT closed by this: the statement runs INSIDE the admitted database, and the
- * shared dedicated pool has no item→schema.table ownership, so a caller can
- * still address any table in the one shared pool. See
- * `_lib/synapse-item-scope.ts` and the PR ledger.
- *
- * THE OUTER ENVELOPE IS LOAD-BEARING — and its absence was a REGRESSION this
- * change introduced, caught in review. Dropping `withSession` also dropped
- * `route-toolkit`'s `try { … } catch (e) { return apiServerError(e) }`, which
- * left `enforceRateLimit(session, 'query')` and `dedicatedTarget()` outside any
- * try. `dedicatedTarget()` calls `required('LOOM_SYNAPSE_DEDICATED_POOL')` and
- * THROWS when it is unset — a state `_lib/synapse-item-scope.ts::envPoolDatabase`
- * exists precisely to accommodate — so an unconfigured pool returned Next's
- * generic HTML 500 that the editor's `await r.json()` cannot parse.
- *
- * That is the M22/M23 failure the guard's own fail-safe envelope was added for,
- * reintroduced one line below the guard. It is restored here as an explicit
- * outer try, and it is WATCHED: a test unsets the pool env var and asserts a
- * structured `{ok:false}` 500, which is a path the INNER catch (around
- * `executeQuery`) never runs. Two overlapping controls can hide each other's
- * absence; only a test that exercises what the inner one does not can tell.
+ * The outer try returns a structured 500 when the deployment has no pool:
+ * `enforceRateLimit` and `dedicatedTarget()` both throw there.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
@@ -49,6 +18,7 @@ import { apiServerError } from '@/lib/api/respond';
 import { enforceRateLimit } from '@/lib/azure/rate-limiter';
 import { dedicatedTarget, executeQuery, type SqlCancelKey, type SynapseQueryParam } from '@/lib/azure/synapse-sql-client';
 import { getPoolState } from '@/lib/azure/synapse-pool-arm';
+import { denyPoolSql } from '@/lib/api/shared-pool-access';
 import { recordQueryRun } from '@/lib/finops/query-run';
 import {
   guardSynapseItemRequest,
@@ -87,8 +57,10 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       : undefined;
     if (!sqlText) return NextResponse.json({ error: 'sql is required' }, { status: 400 });
     if (sqlText.length > 65_536) return NextResponse.json({ error: 'sql too large (>64KB)' }, { status: 413 });
+    const denied = await denyPoolSql(session);
+    if (denied) return denied;
 
-    // LAYER 2 — the database is bound to the item's workspace BEFORE any TDS work.
+    // The database is bound to the item's workspace before any TDS work.
     const scopedDb = await scopeSynapseDatabase(item, body?.database);
     if (!scopedDb.ok) {
       return NextResponse.json({ ok: false, error: scopedDb.error }, { status: scopedDb.status });

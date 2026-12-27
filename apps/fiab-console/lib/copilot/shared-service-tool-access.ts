@@ -4,29 +4,16 @@
  * rule is the one of the matching route.
  */
 import type { ToolContext } from '@/lib/azure/copilot-orchestrator';
-import { getSession, type SessionPayload } from '@/lib/auth/session';
+import { runAdfPipeline } from '@/lib/api/adf-definition-access';
 import { requireTenantAdmin } from '@/lib/auth/feature-gate';
 import { adfItemAccess, pipelineRunAccess, type PipelineRunAccess } from '@/lib/auth/pipeline-access';
-import { toolItem } from './asker-session';
+import { askerSession, toolItem } from './asker-session';
 import { withFactoryOverride } from '@/lib/azure/adf-factory-context';
 import { normalizeFactoryObjectKind } from '@/lib/azure/adf-resource-ops';
 import * as adf from '@/lib/azure/adf-client';
 
 export interface ToolRefusal { ok: false; code: 'forbidden'; error: string }
 const refuse = (error: string): ToolRefusal => ({ ok: false, code: 'forbidden', error });
-
-/**
- * The request session when it is this user's (it carries the group claims);
- * otherwise only the oid the tool context names.
- */
-function askerSession(ctx: ToolContext | undefined): SessionPayload | null {
-  if (!ctx?.userOid) return null;
-  let session: SessionPayload | null = null;
-  try { session = getSession(); } catch { /* no request scope */ }
-  return session?.claims.oid === ctx.userOid
-    ? session
-    : ({ claims: { oid: ctx.userOid }, exp: 0 } as unknown as SessionPayload);
-}
 
 export function askerIsTenantAdmin(ctx: ToolContext | undefined): boolean {
   const asker = askerSession(ctx);
@@ -64,5 +51,8 @@ export async function runPipelineTool(
   const asker = askerSession(ctx);
   const right: PipelineRunAccess = asker ? await pipelineRunAccess(asker, toolItem(item), pipeline) : { allowed: false };
   if (!right.allowed) return refuse(`Running pipeline "${pipeline}" needs edit access to an item bound to it. ${ITEM_HINT}`);
-  return withFactoryOverride(right.factory, () => adf.runPipeline(pipeline, parameters));
+  const r = await withFactoryOverride(right.factory, () => runAdfPipeline(asker!, pipeline, () => adf.runPipeline(pipeline, parameters)));
+  if ('run' in r) return r.run;
+  const { reason, error } = (await r.denied.json()) as { reason?: string; error?: string };
+  return refuse(reason ?? error ?? `Running pipeline "${pipeline}" was refused.`);
 }

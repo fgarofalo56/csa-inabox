@@ -38,6 +38,7 @@ vi.mock('@/lib/auth/item-access', () => ({
 vi.mock('@/lib/auth/dlz-gate', () => ({ denyIfNoDlzAccess: async () => (h.dlz ? null : NextResponse.json({ ok: false }, { status: 403 })) }));
 vi.mock('@/lib/auth/load-domains', () => ({ loadTenantDomains: async () => [] }));
 vi.mock('@/lib/auth/domain-role', async (orig) => ({ ...(await orig<object>()), canAccessDlzPanes: async () => h.dlz }));
+vi.mock('@/lib/azure/object-claims', async (orig) => ({ ...(await orig<object>()), withObjectClaim: async (_ref: string, work: (held: () => Promise<void>) => Promise<unknown>) => ({ busy: false, value: await work(async () => undefined) }) }));
 vi.mock('@/lib/azure/rate-limiter', () => ({ enforceRateLimit: async () => null }));
 
 const SUB = process.env.LOOM_SUBSCRIPTION_ID!;
@@ -63,7 +64,8 @@ const fetchMock = vi.fn(async (url: unknown, init?: RequestInit) => {
   }
   if (u.includes('/policyAssignments?') && (init?.method ?? 'GET') === 'GET') return Response.json({ value: [{ id: '/a', properties: { policyDefinitionId: '/p' } }] });
   sent.push(`${init?.method ?? 'GET'} ${new URL(u).pathname}`);
-  return Response.json({ value: [], properties: {}, name: 'n' });
+  const type = /\/triggers\/[^/]+$/.test(new URL(u).pathname) ? { type: 'ScheduleTrigger' } : /\/dataflows\/[^/]+$/.test(new URL(u).pathname) ? { type: 'MappingDataFlow' } : {};
+  return Response.json({ value: [], properties: type, name: 'n' });
 });
 beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock); sent = []; h.oid = 'user'; h.dlz = false; cutShort = false;
@@ -108,12 +110,12 @@ const ADF_WRITES: [string, Call][] = [
   ['trigger start', { mod: () => import('@/app/api/adf/triggers/route'), verb: 'POST', body: { name: 't1', action: 'start' } }],
   ['CDC row preview', { mod: () => import('@/app/api/adf/cdc/route'), verb: 'GET', query: 'name=c1&preview=1' }],
   ['CDC delete', { mod: () => import('@/app/api/adf/cdc/route'), verb: 'DELETE', query: 'name=c1' }],
-  ['trigger item create', { mod: () => import('@/app/api/items/adf-trigger/route'), verb: 'POST', body: { name: 't1', properties: {} } }],
-  ['trigger item save', { mod: () => import('@/app/api/items/adf-trigger/[id]/route'), verb: 'PUT', body: { properties: {} }, params: { id: 't1' } }],
+  ['trigger item create', { mod: () => import('@/app/api/items/adf-trigger/route'), verb: 'POST', body: { name: 't1', properties: { type: 'ScheduleTrigger' } } }],
+  ['trigger item save', { mod: () => import('@/app/api/items/adf-trigger/[id]/route'), verb: 'PUT', body: { properties: { type: 'ScheduleTrigger' } }, params: { id: 't1' } }],
   ['trigger item delete', { mod: () => import('@/app/api/items/adf-trigger/[id]/route'), verb: 'DELETE', params: { id: 't1' } }],
   ['trigger item start', { mod: () => import('@/app/api/items/adf-trigger/[id]/state/route'), verb: 'POST', body: { action: 'start' }, params: { id: 't1' } }],
-  ['dataset item create', { mod: () => import('@/app/api/items/adf-dataset/route'), verb: 'POST', body: { name: 'd1', properties: {} } }],
-  ['dataset item save', { mod: () => import('@/app/api/items/adf-dataset/[id]/route'), verb: 'PUT', body: { properties: {} }, params: { id: 'd1' } }],
+  ['dataset item create', { mod: () => import('@/app/api/items/adf-dataset/route'), verb: 'POST', body: { name: 'd1', properties: { type: 'Parquet' } } }],
+  ['dataset item save', { mod: () => import('@/app/api/items/adf-dataset/[id]/route'), verb: 'PUT', body: { properties: { type: 'Parquet' } }, params: { id: 'd1' } }],
   ['dataset item delete', { mod: () => import('@/app/api/items/adf-dataset/[id]/route'), verb: 'DELETE', params: { id: 'd1' } }],
   ['pipeline item create', { mod: () => import('@/app/api/items/adf-pipeline/route'), verb: 'POST', body: { name: 'p1', properties: {} } }],
   ['data flow debug session', { mod: () => import('@/app/api/items/mapping-dataflow/[id]/debug/session/route'), verb: 'POST', body: { action: 'acquire' }, params: { id: 'f1' } }],

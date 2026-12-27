@@ -393,26 +393,27 @@ describe('matchClassesToTables', () => {
 
 describe('buildEntityChangeQuery', () => {
   it('produces column-safe KQL with the entityType filter + the operation filter', () => {
-    const q = buildEntityChangeQuery('Customer', 'lakehouse', 'item-123', 'MyEvents_CL');
+    const q = buildEntityChangeQuery('Customer', 'MyEvents_CL');
     expect(q).toContain('MyEvents_CL');
     // column-safe predicate: literal column resolved via column_ifexists, then filtered.
     expect(q).toContain('column_ifexists("entityType"');
     expect(q).toContain('where _entityType == "Customer"');
     expect(q).toContain('_operation in ("INSERT","UPDATE","DELETE")');
-    expect(q).toContain('// Loom ontology entity-change trigger — lakehouse item-123');
+    // Breaking input: a name in the comment. A line break in it would end the comment.
+    expect(q.split('\n')[0]).toBe('// Loom ontology entity-change trigger');
   });
   it('defaults the table to the real AppEvents table (not the phantom AppEvents_CL) when none is provided', () => {
     const prev = process.env.LOOM_ACTIVATOR_DEFAULT_TABLE;
     delete process.env.LOOM_ACTIVATOR_DEFAULT_TABLE;
-    const q = buildEntityChangeQuery('Order', 'warehouse', 'w1');
+    const q = buildEntityChangeQuery('Order');
     expect(q).toContain('AppEvents');
     expect(q).not.toContain('AppEvents_CL');
     if (prev !== undefined) process.env.LOOM_ACTIVATOR_DEFAULT_TABLE = prev;
   });
   it('escapes embedded quotes in the entity type and does not throw on odd input', () => {
-    const q = buildEntityChangeQuery('Wei"rd', 'lakehouse', 'x\n y', 'T');
+    const q = buildEntityChangeQuery('Wei"rd', 'T');
     expect(q).toContain('Wei\\"rd');
-    expect(() => buildEntityChangeQuery('', 'lakehouse', '')).not.toThrow();
+    expect(() => buildEntityChangeQuery('')).not.toThrow();
   });
 });
 

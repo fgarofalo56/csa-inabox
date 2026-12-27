@@ -28,6 +28,7 @@
  * `{ ok:false, error }` naming the tables that DO exist.
  */
 import { scanLakehouseTables, type CatalogTable } from '@/lib/azure/synapse-catalog-client';
+import { readableTables } from '@/app/api/lakehouse/_lib/storage-read';
 import { buildDatastoreSchema } from '@/lib/azure/delta-schema';
 import type { ToolDef } from '@/lib/azure/copilot-orchestrator';
 import type { NotebookCell } from '@/lib/types/notebook-cell';
@@ -155,6 +156,7 @@ export const notebookProfileTableTool: ToolDef = {
       tables = await scanLakehouseTables({ containers, rowCounts: false }).catch(() => []);
     }
 
+    tables = await readableTables(tables);
     const t = tables.find((r) => r.name.toLowerCase() === tableName.toLowerCase());
     if (!t) {
       const known = tables.map((r) => r.name).slice(0, 25).join(', ');

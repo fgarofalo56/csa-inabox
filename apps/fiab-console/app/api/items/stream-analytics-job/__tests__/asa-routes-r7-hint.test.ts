@@ -147,6 +147,7 @@ const { AsaNotConfiguredError, AsaJobNotFoundError } = H;
 const client = vi.hoisted(() => ({
   listJobs: vi.fn(),
   getJob: vi.fn(),
+  getJobTags: vi.fn(async () => null),
   saveTransformation: vi.fn(),
   createOrUpdateInput: vi.fn(),
   deleteInput: vi.fn(),
@@ -164,6 +165,8 @@ vi.mock('@/lib/azure/stream-analytics-client', () => ({
   AsaJobNotFoundError: H.AsaJobNotFoundError,
   AsaTestNotAvailableError: H.AsaTestNotAvailableError,
 }));
+// Who owns a job is covered by lib/api/__tests__/shared-object-use-rules.test.ts; here no item records one.
+vi.mock('@/lib/azure/created-objects', async (orig) => ({ ...(await orig<object>()), itemsRecording: async () => [] }));
 vi.mock('@/lib/azure/monitor-client', () => ({ fetchMetrics: vi.fn(async () => []) }));
 // #5614 - `[name]/query` reads the job's inputs (shared-hub check) before its
 // PUT. Return no inputs so the row reaches `saveTransformation`, the call it
