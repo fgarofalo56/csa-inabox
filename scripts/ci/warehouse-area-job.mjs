@@ -92,9 +92,11 @@ export function jobSpec(env, probeSource) {
  * the end line or any number is not a result.
  */
 export function readResult(text, runId) {
+  const head = `LOOMPROBE|${runId}|`;
   const bySeq = new Map();
   for (const raw of String(text).split(/\r?\n/)) {
-    const m = new RegExp(`^LOOMPROBE\\|${runId}\\|(\\d+)\\|(.*)$`).exec(raw.trim());
+    const line = raw.trim();
+    const m = line.startsWith(head) ? /^(\d+)\|(.*)$/.exec(line.slice(head.length)) : null;
     if (m) bySeq.set(Number(m[1]), m[2]);
   }
   const lines = [...bySeq.keys()].sort((a, b) => a - b).map((k) => bySeq.get(k));
