@@ -12,27 +12,30 @@ import { itemsContainer } from './cosmos-client';
 import { eventstreamRecordedNamespace, sharedWorkspaceHubOrdinal, suffixedArtifactName } from './backing-name';
 import { ensureEventHubReport, eventhubsConfigGate, readEventHubsConfig, type CreateEventHubSpec, type EventHubsConfig } from './eventhubs-client';
 import { isNameBoundToItem } from '@/lib/notebook/synapse-notebook-binding';
+import { CREATED_OBJECTS_KEY } from './item-state-update';
 import { saveItemState } from './kusto-client';
+import type { StillHeld } from './object-claims';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 
 /** Queues and topics share one set of names, so they are one kind. */
 export type ObjectKind =
   | 'hub' | 'bus' | 'api'
+  | 'adf-pipeline' | 'adf-dataset' | 'adf-dataflow' | 'adf-linkedservice' | 'adf-trigger' | 'adf-cdc' | 'adf-runtime'
   | 'synapse-pipeline' | 'synapse-dataset' | 'synapse-dataflow' | 'synapse-linkedservice' | 'synapse-trigger'
   | 'synapse-notebook' | 'synapse-runtime' | 'synapse-sqlscript' | 'synapse-kqlscript' | 'synapse-sparkjob'
-  | 'asa' | 'alert' | 'action-group' | 'dbx-alert' | 'aml-endpoint' | 'dbx-endpoint'
+  | 'asa' | 'stream-source' | 'alert' | 'action-group' | 'dbx-alert' | 'aml-endpoint' | 'dbx-endpoint'
   | 'aml-job' | 'aml-model' | 'aml-data' | 'aml-env' | 'foundry-agent' | 'prompt-flow' | 'stream'
   | 'pool-table' | 'mlv-table' | 'pp-agent' | 'pp-table' | 'fabric-object'
   | 'dbx-job' | 'dbx-pipeline' | 'dbx-path' | 'dbx-experiment' | 'dbx-model' | 'dbx-schema' | 'dbx-table' | 'dbx-volume';
 
 /** Names that differ only in case are different objects for these kinds. */
 const CASE_SENSITIVE: ReadonlySet<ObjectKind> = new Set([
-  'dbx-path', 'dbx-experiment', 'dbx-model', 'aml-job', 'aml-model', 'aml-data', 'aml-env', 'foundry-agent', 'prompt-flow', 'stream',
+  'dbx-path', 'dbx-experiment', 'dbx-model', 'aml-job', 'aml-model', 'aml-data', 'aml-env', 'foundry-agent', 'prompt-flow', 'stream', 'stream-source',
 ]);
 const nameKey = (kind: ObjectKind, name: string) => (CASE_SENSITIVE.has(kind) ? name.trim() : name.trim().toLowerCase());
 
 /** Server-owned item state holding the record. */
-export const CREATED_OBJECTS_KEY = 'sharedObjectsCreated';
+export { CREATED_OBJECTS_KEY };
 
 export type OwnerItem = Pick<WorkspaceItem, 'id' | 'workspaceId'> & { state?: Record<string, any> | null };
 
@@ -99,9 +102,10 @@ export async function loadOwner(id: string, workspaceId: string): Promise<OwnerI
   return resource ?? { id, workspaceId };
 }
 
-/** Drop `ref` from every item that records it. */
-export async function forgetObject(ref: string): Promise<void> {
+/** Drop `ref` from every item that records it, or from `only` this one. */
+export async function forgetObject(ref: string, only?: Pick<OwnerItem, 'id'>): Promise<void> {
   for (const item of await itemsRecording(ref)) {
+    if (only && item.id !== only.id) continue;
     await saveItemState(item as any, { [CREATED_OBJECTS_KEY]: createdBy(item).filter((e) => e !== ref) });
   }
 }
@@ -120,6 +124,28 @@ export async function recordCreatedObject(item: OwnerItem, ref: string): Promise
   await saveItemState(item as any, next);
   // In place: the caller may still save the state object it holds.
   Object.assign((item.state ??= {}), next);
+}
+
+/**
+ * Create the object with `put` and record it for `item`. The record comes first,
+ * so a new object is never without its owner. `held` renews the turn before both
+ * writes, so a request that lost its turn takes no record of another item. When
+ * `put` fails, the item's record goes only when `exists` says that there is no object.
+ */
+export async function createRecorded<T>(
+  item: OwnerItem, ref: string, exists: () => Promise<boolean>, held: StillHeld, put: () => Promise<T>,
+): Promise<T> {
+  await held();
+  await recordCreatedObject(item, ref);
+  try {
+    await held();
+    return await put();
+  } catch (e) {
+    try {
+      if (!(await exists())) await forgetObject(ref, item);
+    } catch { /* Unknown: the record stays, and the item can create the object again. */ }
+    throw e;
+  }
 }
 
 /** Hub names Loom derives from the whole item id, so they can only be this item's. */

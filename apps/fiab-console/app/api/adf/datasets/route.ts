@@ -17,7 +17,7 @@ import { withFactoryFromRequest } from '@/lib/azure/adf-factory-context';
 import { apiOk, apiError } from '@/lib/api/respond';
 import { apiHonestGateError } from '@/lib/api/gate-envelope';
 import { withAdfAccess } from '@/lib/api/adf-access';
-import { saveAdfObject } from '@/lib/api/adf-definition-access';
+import { deleteAdfObject, saveAdfObject } from '@/lib/api/adf-definition-access';
 import {
   adfConfigGate, listDatasets, upsertDataset, deleteDataset,
   type AdfDataset,
@@ -57,7 +57,7 @@ export const GET = withAdfAccess('read', (req: NextRequest) => withFactoryFromRe
   }
 }));
 
-export const POST = withAdfAccess('write', async (req: NextRequest, { session }) => {
+export const POST = withAdfAccess('write', async (req: NextRequest, { session, item }) => {
   const body = await req.json().catch(() => ({}));
   return withFactoryFromRequest(req, async () => {
     const g = gate(); if (g) return g;
@@ -78,7 +78,7 @@ export const POST = withAdfAccess('write', async (req: NextRequest, { session })
       ...(properties.linkedServiceName.parameters ? { parameters: properties.linkedServiceName.parameters } : {}),
     };
     try {
-      const r = await saveAdfObject(session, 'dataset', name, properties, () => upsertDataset(name, { name, properties })); if ('denied' in r) return r.denied;
+      const r = await saveAdfObject(session, await item(), 'dataset', name, properties, () => upsertDataset(name, { name, properties })); if ('denied' in r) return r.denied;
       const saved = r.saved;
       return apiOk({ dataset: saved });
     } catch (e: any) {
@@ -87,12 +87,12 @@ export const POST = withAdfAccess('write', async (req: NextRequest, { session })
   });
 });
 
-export const DELETE = withAdfAccess('write', (req: NextRequest) => withFactoryFromRequest(req, async () => {
+export const DELETE = withAdfAccess('write', (req: NextRequest, { session }) => withFactoryFromRequest(req, async () => {
   const g = gate(); if (g) return g;
   const name = req.nextUrl.searchParams.get('name')?.trim();
   if (!name) return apiError('name query param is required', 400);
   try {
-    await deleteDataset(name);
+    const denied = await deleteAdfObject(session, 'dataset', name, () => deleteDataset(name)); if (denied) return denied;
     return apiOk();
   } catch (e: any) {
     return apiError(e?.message || String(e), 502);

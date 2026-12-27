@@ -16,6 +16,7 @@
  *   action=status           → refresh the last Livy batch job state (getSparkBatchJob)
  *   action=sas              → honest gate explaining the producer-credential options
  */
+import { replaceItem } from '@/lib/azure/item-state-update';
 import { NextRequest, NextResponse } from 'next/server';
 import { apiError, apiServerError } from '@/lib/api/respond';
 import { getSession } from '@/lib/auth/session';
@@ -112,7 +113,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
         // Persist the refreshed terminal/running status back to Cosmos.
         if (liveStatus !== om.lastMergeStatus) {
           const nextState = { ...state, openMirror: { ...om, lastMergeStatus: liveStatus } };
-          await items.item(mirrorId, workspaceId).replace({ ...resource, state: nextState, updatedAt: new Date().toISOString() });
+          await replaceItem({ ...resource, state: nextState, updatedAt: new Date().toISOString() });
         }
         return NextResponse.json({ ok: true, jobId, status: liveStatus, state: job.state, result: job.result, log: (job.log || []).slice(-12) });
       } catch (e: any) {
@@ -191,7 +192,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       lastMergeError: run.error || null,
     };
     const next: WorkspaceItem = { ...existing, state: { ...state, openMirror: nextOm }, updatedAt: new Date().toISOString() };
-    await items.item(existing.id, workspaceId).replace(next);
+    await replaceItem(next);
 
     if (run.status === 'Gated') {
       return NextResponse.json({ ok: false, status: run.status, gate: run.gate, note: run.note, landingPath: run.landingPath, deltaPath: run.deltaPath });

@@ -21,9 +21,9 @@
  * route always uses the Azure-native path (it persists rules on the Cosmos
  * activator item, identical to the activator/[id]/rules default branch).
  */
+import { replaceItem } from '@/lib/azure/item-state-update';
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth/session';
-import { itemsContainer } from '@/lib/azure/cosmos-client';
 import { loadOwnedItem, updateOwnedItem, createOwnedItem } from '../../../_lib/item-crud';
 import {
   createMonitorActivatorRule, type MonitorRuleRecord,
@@ -139,9 +139,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   // as-is). Cast keeps the object an open record for the extra keys.
   const stampedRule = { ...rule, entityType, sourceItemId, sourceOntologyId: onto.id } as MonitorRuleRecord & Record<string, unknown>;
   const nextRules = [...rules.filter((r) => r.id !== rule.id), stampedRule];
-  const items = await itemsContainer();
   const nextItem: WorkspaceItem = { ...act, state: { ...(act.state || {}), rules: nextRules }, updatedAt: new Date().toISOString() };
-  await items.item(act.id, act.workspaceId).replace(nextItem);
+  await replaceItem(nextItem);
 
   return NextResponse.json({ ok: true, activatorId, ruleId: rule.id, rule, backend: 'azure-monitor' });
 }

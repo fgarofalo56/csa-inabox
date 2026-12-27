@@ -11,6 +11,7 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { getApiSession } from '@/lib/auth/api-session';
+import { externalOrigin } from '@/lib/auth/auth-breaker';
 import { tenantScopeId } from '@/lib/auth/session';
 import { loadOwnedItem } from '../../../_lib/item-crud';
 import { NoAoaiDeploymentError } from '@/lib/azure/data-agent-client';
@@ -25,10 +26,9 @@ export const dynamic = 'force-dynamic';
 
 const ITEM_TYPE = 'agent-flow';
 
+/** The card is for external callers, so its URLs have the external origin. */
 function endpointFor(req: NextRequest, id: string): string {
-  let origin = '';
-  try { origin = new URL(req.url).origin; } catch { origin = process.env.LOOM_PUBLIC_BASE_URL || ''; }
-  return `${origin.replace(/\/+$/, '')}/api/items/agent-flow/${encodeURIComponent(id)}/a2a`;
+  return new URL(`/api/items/agent-flow/${encodeURIComponent(id)}/a2a`, externalOrigin(req.headers)).toString();
 }
 
 /**
@@ -37,9 +37,7 @@ function endpointFor(req: NextRequest, id: string): string {
  * client that only knows `/api/a2a` can still address this agent.
  */
 function platformEndpointFor(req: NextRequest): string {
-  let origin = '';
-  try { origin = new URL(req.url).origin; } catch { origin = process.env.LOOM_PUBLIC_BASE_URL || ''; }
-  return `${origin.replace(/\/+$/, '')}/api/a2a`;
+  return new URL('/api/a2a', externalOrigin(req.headers)).toString();
 }
 
 async function loadPublished(req: NextRequest, id: string) {
@@ -82,7 +80,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
 
   const ask = async (question: string): Promise<string> => {
     try {
-      const turn = await runAgentFlowTurn(state, oid, question, []);
+      const turn = await runAgentFlowTurn(state, oid, question, [], session);
       return turn.answer || '(the flow returned no answer)';
     } catch (e: any) {
       if (e instanceof NoAoaiDeploymentError) throw new Error(`${e.message} — deploy a model, or set LOOM_AOAI_ENDPOINT + LOOM_AOAI_DEPLOYMENT.`);

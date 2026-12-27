@@ -109,6 +109,8 @@ export interface ItemStorageLocation {
  * serverless SQL pool editor does not talk about "this lakehouse".
  */
 export interface QueryScopeSurface {
+  /** Who can run a query that this one refuses; a tenant admin when absent. */
+  who?: string;
   /** The sentence every refusal opens with, ending in a space. */
   lead: string;
   /** The surface as a subject: "the SQL tab". */

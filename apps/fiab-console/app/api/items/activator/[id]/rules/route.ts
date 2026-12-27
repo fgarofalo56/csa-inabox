@@ -23,6 +23,7 @@
  * re-authorizes on the Owner/Admin/Member ladder and a read-only Viewer gets the
  * live rules un-persisted rather than mutating the item through a GET.
  */
+import { replaceItem } from '@/lib/azure/item-state-update';
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth/session';
 import { authorizeItemWorkspace } from '@/lib/auth/workspace-guard';
@@ -615,9 +616,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
           backend: out.backend,
         };
         const runHistory = appendRunHistory(item.state, run);
-        const items = await itemsContainer();
         const next: WorkspaceItem = { ...item, state: { ...(item.state || {}), runHistory }, updatedAt: new Date().toISOString() };
-        await items.item(item.id, item.workspaceId).replace(next);
+        await replaceItem(next);
         historyRecorded = true;
       } catch { /* run result still returned below */ }
       return NextResponse.json({ ok: true, ...out, historyRecorded });
@@ -666,7 +666,6 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     // a previously deleted rule lifts its tombstone, so a later reconcile is not
     // shadowed by the old deletion.
     const nextRules = [...rules.filter((r) => r.id !== rule.id), rule];
-    const items = await itemsContainer();
     const next: WorkspaceItem = {
       ...item,
       state: {
@@ -676,7 +675,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       },
       updatedAt: new Date().toISOString(),
     };
-    await items.item(item.id, item.workspaceId).replace(next);
+    await replaceItem(next);
     return NextResponse.json({ ok: true, rule, backend: 'azure-monitor' });
   } catch (e: any) {
     return kustoGate(e) || monitorGate(e, monitorGateBodies) || NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
@@ -746,9 +745,8 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
     // Persist the new state on the Cosmos item.
     const updatedRule: MonitorRuleRecord = { ...rule, state: enabled ? 'Active' : 'Disabled', updatedAt: new Date().toISOString() };
     const nextRules = rules.map((r) => (r.id === rule.id ? updatedRule : r));
-    const items = await itemsContainer();
     const next: WorkspaceItem = { ...item, state: { ...(item.state || {}), rules: nextRules }, updatedAt: new Date().toISOString() };
-    await items.item(item.id, item.workspaceId).replace(next);
+    await replaceItem(next);
     return NextResponse.json({
       ok: true, rule: updatedRule, backend: 'azure-monitor',
       ...(onDemand ? {
@@ -806,7 +804,6 @@ export async function DELETE(req: NextRequest, ctx: { params: Promise<{ id: stri
   try {
     if (rule.azureRuleName) await deleteMonitorActivatorRule(rule.azureRuleName);
     const nextRules = rules.filter((r) => r.id !== rule.id);
-    const items = await itemsContainer();
     // Record the deleted ARM name. The scheduledQueryRules listing is eventually
     // consistent, so a reopen right after this can still see the rule; without
     // the tombstone the #3551 reconcile would write it back into state.rules and
@@ -817,7 +814,7 @@ export async function DELETE(req: NextRequest, ctx: { params: Promise<{ id: stri
       state: { ...(item.state || {}), rules: nextRules, rulesDeleted: withTombstone(item.state, rule.azureRuleName) },
       updatedAt: new Date().toISOString(),
     };
-    await items.item(item.id, item.workspaceId).replace(next);
+    await replaceItem(next);
     return NextResponse.json({ ok: true, backend: 'azure-monitor' });
   } catch (e: any) {
     return monitorGate(e, monitorGateBodies) || NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
@@ -945,7 +942,6 @@ export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string 
     rec.createdAt = old.createdAt || rec.createdAt;
     rec.updatedAt = new Date().toISOString();
     const nextRules = rules.map((r) => (r.id === old.id ? rec : r));
-    const items = await itemsContainer();
     // A rename deletes the ARM rule under the OLD name — tombstone it (and lift
     // the new name's tombstone) so a later reconcile cannot resurrect the orphan.
     const rulesDeleted = withoutTombstone({ rulesDeleted: withTombstone(item.state, renamedFrom) }, rec.azureRuleName);
@@ -954,7 +950,7 @@ export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string 
       state: { ...(item.state || {}), rules: nextRules, ...tombstoneField(rulesDeleted, tombstonesOf(item)) },
       updatedAt: new Date().toISOString(),
     };
-    await items.item(item.id, item.workspaceId).replace(next);
+    await replaceItem(next);
     return NextResponse.json({ ok: true, rule: rec, backend: 'azure-monitor' });
   } catch (e: any) {
     return kustoGate(e) || monitorGate(e, monitorGateBodies) || NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });

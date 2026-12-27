@@ -16,7 +16,7 @@
 
 import { LoomToolRegistry, type AoaiTarget } from './copilot-orchestrator';
 import * as tools from '../copilot/pipeline-tools';
-import { managedEndpointRefusal } from '@/lib/copilot/shared-service-tool-access';
+import { deleteOwnFactoryObject, managedEndpointRefusal } from '@/lib/copilot/shared-service-tool-access';
 import type { PipelineBackend } from '../copilot/pipeline-tools';
 import * as adf from './adf-client';
 import * as synapseDev from './synapse-dev-client';
@@ -66,12 +66,12 @@ export function buildPipelineRegistry(
    * existing caller (and the delete-flow unit test) compiles unchanged.
    */
   tenantId?: string,
-  /** The item the editor is on: it owns a Synapse pipeline first created here. */
+  /** The item the editor is on: it owns a pipeline first created here. */
   item?: OwnerItem,
 ): LoomToolRegistry {
   const r = new LoomToolRegistry();
   const backendLabel = backend === 'adf' ? 'Azure Data Factory' : 'Synapse';
-  /** A Synapse object follows the rule of its route; Data Factory tools have their own. */
+  /** A Synapse object follows the rule of its route. */
   const ifMine = <T>(ctx: ToolContext, kind: SynapseKind, name: string, run: () => Promise<T>) =>
     (backend === 'synapse' ? withSynapseObject(ctx, kind, name, run) : run());
   /** Drops the record of a Synapse object that `remove` deleted. */
@@ -162,7 +162,7 @@ export function buildPipelineRegistry(
         const asker = askerSession(ctx);
         if (!asker) return refuseTool('Sign in to use this tool.', 'unauthenticated');
         const { saveAdfObject } = await import('@/lib/api/adf-definition-access');
-        const r = await saveAdfObject(asker, 'pipeline', pipelineName, properties, () => adf.upsertPipeline(pipelineName, upsertSpec as any));
+        const r = await saveAdfObject(asker, item ?? null, 'pipeline', pipelineName, properties, () => adf.upsertPipeline(pipelineName, upsertSpec as any));
         if ('denied' in r) return toolRefusal(r.denied);
       } else {
         const asker = askerSession(ctx);
@@ -266,6 +266,7 @@ export function buildPipelineRegistry(
         confirm: args.confirm === true,
         boundPipeline: pipelineName,
       });
+      if (backend === 'adf') return deleteOwnFactoryObject(ctx, 'pipeline', args.name, args.confirm === true, del);
       return args.confirm === true ? ifMine(ctx, 'pipeline', args.name, () => andForget('pipeline', args.name, del)) : del();
     },
   });
@@ -304,6 +305,7 @@ export function buildPipelineRegistry(
         backend,
         confirm: args.confirm === true,
       });
+      if (backend === 'adf') return deleteOwnFactoryObject(ctx, args.objectType, args.name, args.confirm === true, remove);
       const kind = SYNAPSE_REMOVABLE[normalizeFactoryObjectKind(args.objectType) ?? ''];
       return args.confirm === true && kind ? ifMine(ctx, kind, args.name, () => andForget(kind, args.name, remove)) : remove();
     },

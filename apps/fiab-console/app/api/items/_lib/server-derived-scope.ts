@@ -310,6 +310,11 @@ export const SERVER_DERIVED_SCOPE_KEYS: readonly string[] = [
   'projectSavedBy',
   // The same for the definition (RDL) of a paginated report: `recordReportSave`.
   'rdlSavedBy',
+  // The same for the query of a report, code report or dataflow: `recordQuerySave`.
+  'querySavedBy',
+  // The Data Factory pipeline a data pipeline item publishes to: written only by
+  // its create, save, publish and import routes, direct writes.
+  'adfPipelineName',
 ];
 
 /** Own-property probe that refuses arrays and non-objects — never walks a proto chain. */
@@ -409,6 +414,13 @@ const SCOPE_REFUSAL_REASON: Record<string, string> = {
   rdlSavedBy:
     'It records who last saved this report\'s definition, which running its SQL is checked against, so Loom writes it when '
     + 'the definition is saved. If it changed while you were editing this item, reload it and reapply your change.',
+  querySavedBy:
+    'It records who last saved this item\'s query, which running it is checked against, so Loom writes it when '
+    + 'the query is saved in its editor. If it changed while you were editing this item, reload it and reapply your change.',
+  adfPipelineName:
+    'It names the Data Factory pipeline that Loom made for this item, which saving, running and deleting the item act on, '
+    + 'so Loom writes it when the pipeline is saved or published. If it changed while you were editing this item, reload it '
+    + 'and reapply your change.',
   healthTenant:
     'It records which health tenant this item is bound to, which editing and deleting the item act on, '
     + 'so it is recorded by the server and cannot be set from a request body. If the binding was updated '
@@ -482,6 +494,12 @@ const SCOPE_REFUSAL_ON_CREATE: Record<string, string> = {
     + 'Create the item without it.',
   rdlSavedBy:
     'It records who last saved a report\'s definition, and Loom records it when that happens. '
+    + 'Create the item without it.',
+  querySavedBy:
+    'It records who last saved an item\'s query, and Loom records it when that happens. '
+    + 'Create the item without it.',
+  adfPipelineName:
+    'It names the Data Factory pipeline of a data pipeline item, and Loom records it when the pipeline is saved. '
     + 'Create the item without it.',
   healthTenant:
     'It records which health tenant an item is bound to, and Loom records it when it provisions the '

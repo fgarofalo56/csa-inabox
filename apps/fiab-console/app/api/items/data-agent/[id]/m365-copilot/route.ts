@@ -18,9 +18,9 @@
  * environment is not configured, the route returns an honest infra-gate
  * (HTTP 501/503 with the exact env var to set) per .claude/rules/no-vaporware.md.
  */
+import { replaceItem } from '@/lib/azure/item-state-update';
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
-import { itemsContainer } from '@/lib/azure/cosmos-client';
+import { withSession } from '@/lib/api/route-toolkit';
 import { loadOwnedItem } from '../../../_lib/item-crud';
 import {
   listEnvironments,
@@ -128,11 +128,7 @@ function notConfigured(extra?: string) {
   );
 }
 
-export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-
-  const { id } = await ctx.params;
+export const GET = withSession<{ id: string }>(async (_req: NextRequest, { session, params: { id } }) => {
   let item: WorkspaceItem | null = null;
   if (id && id !== 'new') {
     try {
@@ -170,13 +166,9 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
         }
       : null,
   });
-}
+});
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-
-  const { id } = await ctx.params;
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params: { id } }) => {
   const body = await req.json().catch(() => ({} as any));
 
   let item: WorkspaceItem | null;
@@ -291,8 +283,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       },
     };
     try {
-      const items = await itemsContainer();
-      await items.item(item.id, item.workspaceId).replace<WorkspaceItem>({ ...item, state: nextState, updatedAt: now });
+      await replaceItem({ ...item, state: nextState, updatedAt: now });
     } catch {
       /* receipt persistence is non-fatal — the agent is published either way */
     }
@@ -322,4 +313,4 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     }
     return apiServerError(e);
   }
-}
+});

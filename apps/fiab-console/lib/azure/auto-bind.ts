@@ -712,13 +712,19 @@ export async function ensureAutoBinding(
 
   // ---- 5. Probe the target, then create ----------------------------------
   try {
+    /** True when the object was there. `create` can also find that the name was taken since the probe. */
+    const attachOrCreate = async (): Promise<boolean> => {
+      if (await provider.probe(target.name, coords, ctx)) return true;
+      await provider.create(target.name, coords, ctx);
+      return false;
+    };
     let exists: boolean;
     try {
-      exists = await provider.probe(target.name, coords, ctx);
+      exists = await attachOrCreate();
     } catch (e) {
       if ((e as { code?: unknown })?.code !== 'name_in_use' || !provider.alternateNameFor) throw e;
       target = provider.alternateNameFor(ctx);
-      exists = await provider.probe(target.name, coords, ctx);
+      exists = await attachOrCreate();
     }
     if (exists) {
       // Same repair as the candidate path: an object we ATTACH to can equally
@@ -726,7 +732,6 @@ export async function ensureAutoBinding(
       const repair = await maybeRepairSeed(provider, target.name, coords, ctx, record);
       return finish(target.name, 'attached', target.sanitized, repair);
     }
-    await provider.create(target.name, coords, ctx);
     // ---- 5b. SEED the object we just made with the item's own content -----
     //
     // #3549. `create` deliberately makes an EMPTY object — that is right for a
@@ -1051,10 +1056,11 @@ export function stripLakehouseCreateState(state: Record<string, unknown> | null 
  * `adfFactoryBinding`, the Data Factory a tenant admin connected the item to,
  * `sharedObjectsCreated`, the event hubs, queues and topics the item created,
  * `fineTuningJob` and `fineTuningDeployment`, the job Loom started for it and
- * the deployment of its model, and `projectSavedBy` and `rdlSavedBy`, who last
- * saved its project or its report definition.
+ * the deployment of its model, `projectSavedBy`, `rdlSavedBy` and
+ * `querySavedBy`, who last saved its project, its report definition or its query,
+ * and `adfPipelineName`, the Data Factory pipeline it publishes to.
  */
-export const CREATE_CLEARED_STATE_KEYS = ['provisioning', 'storageAccount', 'adxCreatedDatabases', 'adxBinding', 'healthTenant', 'lakebase', 'sqlBinding', 'postgresBinding', 'sourceAuthorization', 'adfFactoryBinding', 'sharedObjectsCreated', 'predictRuns', 'fineTuningJob', 'fineTuningDeployment', 'dabApplied', 'projectSavedBy', 'rdlSavedBy'] as const;
+export const CREATE_CLEARED_STATE_KEYS = ['provisioning', 'storageAccount', 'adxCreatedDatabases', 'adxBinding', 'healthTenant', 'lakebase', 'sqlBinding', 'postgresBinding', 'sourceAuthorization', 'adfFactoryBinding', 'sharedObjectsCreated', 'predictRuns', 'fineTuningJob', 'fineTuningDeployment', 'dabApplied', 'projectSavedBy', 'rdlSavedBy', 'querySavedBy', 'adfPipelineName'] as const;
 
 /**
  * `state` as a NEW item of `itemType` may start with: a lakehouse loses every

@@ -20,7 +20,7 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { apiError } from '@/lib/api/respond';
-import { saveAdfObject, startAdfTrigger } from '@/lib/api/adf-definition-access';
+import { changeAdfObject, deleteAdfObject, saveAdfObject, startAdfTrigger } from '@/lib/api/adf-definition-access';
 import { getSession } from '@/lib/auth/session';
 import { authorizeItemWorkspace } from '@/lib/auth/workspace-guard';
 import { itemsContainer } from '@/lib/azure/cosmos-client';
@@ -40,12 +40,12 @@ export const dynamic = 'force-dynamic';
 
 
 
-async function getAdfName(id: string, workspaceId: string): Promise<string | null> {
-  const items = await itemsContainer();
-  const { resource } = await items.item(id, workspaceId).read<WorkspaceItem>();
-  if (!resource || resource.itemType !== 'data-pipeline') return null;
-  return (resource.state as any)?.adfPipelineName || null;
+async function loadPipeline(id: string, workspaceId: string): Promise<WorkspaceItem | null> {
+  const { resource } = await (await itemsContainer()).item(id, workspaceId).read<WorkspaceItem>();
+  return resource?.itemType === 'data-pipeline' ? resource : null;
 }
+const adfNameOf = (item: WorkspaceItem | null): string | null => (item?.state as any)?.adfPipelineName || null;
+const getAdfName = async (id: string, workspaceId: string) => adfNameOf(await loadPipeline(id, workspaceId));
 
 export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
   const s = getSession();
@@ -108,7 +108,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     if (denied) return denied;
   }
   try {
-    const adfName = await getAdfName(id, workspaceId);
+    const item = await loadPipeline(id, workspaceId);
+    const adfName = adfNameOf(item);
     if (!adfName) return apiError('Pipeline has no ADF backing — save first', 409);
     const type = body.properties.type || 'ScheduleTrigger';
     const pipelineRef = { referenceName: adfName, type: 'PipelineReference' as const };
@@ -147,7 +148,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     }
     const wired: AdfTrigger = { name: body.name, properties: props };
     const { name } = body;
-    const r = await saveAdfObject(s, 'trigger', name, props, () => upsertTrigger(name, wired)); if ('denied' in r) return r.denied;
+    const r = await saveAdfObject(s, item, 'trigger', name, props, () => upsertTrigger(name, wired)); if ('denied' in r) return r.denied;
     const trigger = r.saved;
     return NextResponse.json({ ok: true, trigger });
   } catch (e: any) {
@@ -179,7 +180,9 @@ export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string 
     if (!adfName) return apiError('Pipeline has no ADF backing', 409);
     if (action === 'start') {
       const refusal = await startAdfTrigger(s, triggerName, () => startTrigger(triggerName)); if (refusal) return refusal;
-    } else await stopTrigger(triggerName);
+    } else {
+      const refusal = await changeAdfObject(s, 'trigger', triggerName, () => stopTrigger(triggerName)); if (refusal) return refusal;
+    }
     return NextResponse.json({ ok: true, triggerName, action });
   } catch (e: any) {
     return apiError(e?.message || String(e), e?.status || 502);
@@ -206,7 +209,7 @@ export async function DELETE(req: NextRequest, ctx: { params: Promise<{ id: stri
   try {
     const adfName = await getAdfName(id, workspaceId);
     if (!adfName) return apiError('Pipeline has no ADF backing', 409);
-    await deleteTrigger(triggerName);
+    const refusal = await deleteAdfObject(s, 'trigger', triggerName, () => deleteTrigger(triggerName)); if (refusal) return refusal;
     return NextResponse.json({ ok: true });
   } catch (e: any) {
     return apiError(e?.message || String(e), e?.status || 502);

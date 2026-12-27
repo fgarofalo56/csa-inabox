@@ -202,7 +202,8 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
   const getData = source as ConnectionDataSource | FileUploadDataSource | AdlsFileDataSource;
   let resolved: Awaited<ReturnType<typeof buildConnectionExecutor>>;
   try {
-    resolved = await buildConnectionExecutor(getData, session.claims.oid, item);
+    // The stored query of the report is one that its last saver answers for; a source from the request is not.
+    resolved = await buildConnectionExecutor(getData, session.claims.oid, { ...item, state: { ...item.state, dataSource: getData } } as WorkspaceItem);
   } catch (e: any) {
     const own = ownStoreResponse(e); if (own) return own;
     return NextResponse.json(

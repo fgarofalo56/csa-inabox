@@ -12,7 +12,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { deleteSynapseObject, denySynapseObject, saveSynapseObjectFor, startSynapseTrigger } from '@/lib/api/synapse-access';
+import { changeSynapseObject, deleteSynapseObject, saveSynapseObjectFor, startSynapseTrigger } from '@/lib/api/synapse-access';
 import {
   listTriggersForPipeline,
   upsertTrigger,
@@ -65,20 +65,16 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
 
   const action = typeof body?.action === 'string' ? body.action : undefined;
   try {
-    if (action === 'stop' || action === 'delete') {
-      const denied = await denySynapseObject(session, 'trigger', name);
-      if (denied) return denied;
-    }
     if (action === 'start') {
       const denied = await startSynapseTrigger(session, name, () => startTrigger(name)); if (denied) return denied;
       return NextResponse.json({ ok: true, action: 'started', name });
     }
     if (action === 'stop') {
-      await stopTrigger(name);
+      const denied = await changeSynapseObject(session, 'trigger', name, () => stopTrigger(name)); if (denied) return denied;
       return NextResponse.json({ ok: true, action: 'stopped', name });
     }
     if (action === 'delete') {
-      await deleteSynapseObject('trigger', name, () => deleteTrigger(name));
+      const denied = await deleteSynapseObject(session, 'trigger', name, () => deleteTrigger(name)); if (denied) return denied;
       return NextResponse.json({ ok: true, action: 'deleted', name });
     }
     // Upsert path — requires properties.type + typeProperties; we wire the

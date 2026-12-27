@@ -12,7 +12,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { deleteSynapseObject, denySynapseObject, saveSynapseObject } from '@/lib/api/synapse-access';
+import { deleteSynapseObject, saveSynapseObject } from '@/lib/api/synapse-access';
 import {
   synapseConfigGate, listDatasets, upsertDataset, deleteDataset,
   type SynapseDataset,
@@ -77,9 +77,8 @@ export const DELETE = withSession(async (req: NextRequest, { session }) => {
   const g = gate(); if (g) return g;
   const name = req.nextUrl.searchParams.get('name')?.trim();
   if (!name) return NextResponse.json({ ok: false, error: 'name query param is required' }, { status: 400 });
-  const denied = await denySynapseObject(session, 'dataset', name); if (denied) return denied;
   try {
-    await deleteSynapseObject('dataset', name, () => deleteDataset(name));
+    const denied = await deleteSynapseObject(session, 'dataset', name, () => deleteDataset(name)); if (denied) return denied;
     return NextResponse.json({ ok: true });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });

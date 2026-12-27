@@ -86,7 +86,7 @@ import * as databricks from './databricks-client';
 import * as apim from './apim-client';
 import * as adf from './adf-client';
 import { FACTORY_OBJECT_KINDS } from './adf-resource-ops';
-import { adminToolRefusal, factoryChangeRefusal, runPipelineTool } from '../copilot/shared-service-tool-access';
+import { adminToolRefusal, deleteOwnFactoryObject, factoryChangeRefusal, runPipelineTool } from '../copilot/shared-service-tool-access';
 import * as pipelineTools from '../copilot/pipeline-tools';
 import * as kusto from './kusto-client';
 import * as adls from './adls-client';
@@ -705,7 +705,7 @@ export function buildDefaultRegistry(): LoomToolRegistry {
       'user explicitly confirms.',
     parameters: obj({ name: S_STRING, item: ITEM_PARAM, confirm: { type: 'boolean' } }, ['name']),
     handler: async ({ name, item, confirm }, ctx) =>
-      (await factoryChangeRefusal(ctx, item)) ?? pipelineTools.handlePipelineDeletePipeline({ name, backend: 'adf', confirm: confirm === true }),
+      (await factoryChangeRefusal(ctx, item)) ?? deleteOwnFactoryObject(ctx, 'pipeline', name, confirm === true, () => pipelineTools.handlePipelineDeletePipeline({ name, backend: 'adf', confirm: confirm === true })),
   });
   r.register({
     name: 'adf_remove_factory_object',
@@ -719,7 +719,7 @@ export function buildDefaultRegistry(): LoomToolRegistry {
       ['objectType', 'name'],
     ),
     handler: async ({ objectType, name, item, confirm }, ctx) =>
-      (await factoryChangeRefusal(ctx, item, objectType)) ?? pipelineTools.handlePipelineRemoveFactoryObject({ objectType, name, backend: 'adf', confirm: confirm === true }),
+      (await factoryChangeRefusal(ctx, item, objectType)) ?? deleteOwnFactoryObject(ctx, objectType, name, confirm === true, () => pipelineTools.handlePipelineRemoveFactoryObject({ objectType, name, backend: 'adf', confirm: confirm === true })),
   });
 
   // -------- Power BI --------

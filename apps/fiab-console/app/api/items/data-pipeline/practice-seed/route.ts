@@ -19,6 +19,7 @@
  * never fakes success. This is an Azure-native path: it does NOT require a
  * Microsoft Fabric workspace (per .claude/rules/no-fabric-dependency.md).
  */
+import { replaceItem } from '@/lib/azure/item-state-update';
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth/session';
 import { authorizeWorkspace } from '@/lib/auth/workspace-guard';
@@ -26,7 +27,10 @@ import { itemsContainer } from '@/lib/azure/cosmos-client';
 import { getServiceClientFor } from '@/lib/azure/adls-client';
 import {
   upsertLinkedService, upsertDataset, upsertPipeline, runPipeline, adfConfigGate,
+  type AdfPipeline,
 } from '@/lib/azure/adf-client';
+import { adfRecord, writeAdfObjectOrThrow } from '@/lib/api/adf-definition-access';
+import { itemAdfPipelineName } from '@/lib/azure/backing-name';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import { apiError } from '@/lib/api/respond';
 
@@ -77,7 +81,8 @@ const SAMPLE_CSV = [
 const LS_NAME = 'LS_Loom_ADLS_Sample';
 const SRC_DS = 'DS_Loom_Sample_CSV';
 const SINK_DS = 'DS_Loom_Sample_Bronze';
-const ADF_PIPELINE = 'loom_practice_copy';
+/** Start of the name of each workspace's own practice pipeline; the end is from the item id. */
+const PRACTICE = 'loom_practice_copy';
 
 const COPY_ACTIVITY = {
   name: 'CopySampleCsvToBronze',
@@ -170,104 +175,100 @@ export async function POST(req: NextRequest) {
     });
 
     // 2. Linked service — AzureBlobFS, factory MSI auth (no accountKey).
-    await upsertLinkedService(LS_NAME, {
-      name: LS_NAME,
-      properties: {
-        type: 'AzureBlobFS',
-        typeProperties: { url: dfsUrl },
-        annotations: ['loom-practice-seed'],
-        description: 'Auto-created by CSA Loom "Practice with sample data". Factory MSI auth.',
-      },
-    });
+    const byLoom = { parts: false, shared: true } as const;
+    const service = {
+      type: 'AzureBlobFS',
+      typeProperties: { url: dfsUrl },
+      annotations: ['loom-practice-seed'],
+      description: 'Auto-created by CSA Loom "Practice with sample data". Factory MSI auth.',
+    };
+    await writeAdfObjectOrThrow(s, null, 'linkedservice', LS_NAME, service, () => upsertLinkedService(LS_NAME, { name: LS_NAME, properties: service }), byLoom);
 
     // 3. Source dataset — DelimitedText over landing/samples/loom-sales-2026.csv.
-    await upsertDataset(SRC_DS, {
-      name: SRC_DS,
-      properties: {
-        type: 'DelimitedText',
-        linkedServiceName: { referenceName: LS_NAME, type: 'LinkedServiceReference' },
-        typeProperties: {
-          location: {
-            type: 'AzureBlobFSLocation',
-            fileSystem: 'landing',
-            folderPath: 'samples',
-            fileName: 'loom-sales-2026.csv',
-          },
-          columnDelimiter: ',',
-          firstRowAsHeader: true,
-          encodingName: 'UTF-8',
+    const source = {
+      type: 'DelimitedText',
+      linkedServiceName: { referenceName: LS_NAME, type: 'LinkedServiceReference' as const },
+      typeProperties: {
+        location: {
+          type: 'AzureBlobFSLocation',
+          fileSystem: 'landing',
+          folderPath: 'samples',
+          fileName: 'loom-sales-2026.csv',
         },
-        annotations: ['loom-practice-seed'],
+        columnDelimiter: ',',
+        firstRowAsHeader: true,
+        encodingName: 'UTF-8',
       },
-    });
+      annotations: ['loom-practice-seed'],
+    };
+    await writeAdfObjectOrThrow(s, null, 'dataset', SRC_DS, source, () => upsertDataset(SRC_DS, { name: SRC_DS, properties: source }), byLoom);
 
     // 4. Sink dataset — Parquet (snappy) into bronze/samples.
-    await upsertDataset(SINK_DS, {
-      name: SINK_DS,
-      properties: {
-        type: 'Parquet',
-        linkedServiceName: { referenceName: LS_NAME, type: 'LinkedServiceReference' },
-        typeProperties: {
-          location: {
-            type: 'AzureBlobFSLocation',
-            fileSystem: 'bronze',
-            folderPath: 'samples',
-          },
-          compressionCodec: 'snappy',
+    const sink = {
+      type: 'Parquet',
+      linkedServiceName: { referenceName: LS_NAME, type: 'LinkedServiceReference' as const },
+      typeProperties: {
+        location: {
+          type: 'AzureBlobFSLocation',
+          fileSystem: 'bronze',
+          folderPath: 'samples',
         },
-        annotations: ['loom-practice-seed'],
+        compressionCodec: 'snappy',
       },
-    });
+      annotations: ['loom-practice-seed'],
+    };
+    await writeAdfObjectOrThrow(s, null, 'dataset', SINK_DS, sink, () => upsertDataset(SINK_DS, { name: SINK_DS, properties: sink }), byLoom);
 
-    // 5. Copy pipeline — idempotent upsert.
-    await upsertPipeline(ADF_PIPELINE, {
-      name: ADF_PIPELINE,
-      properties: {
-        description:
-          'CSA Loom practice pipeline — copies the sample sales CSV from ' +
-          'landing/samples to bronze/samples (Parquet, snappy). Auto-generated.',
-        activities: [COPY_ACTIVITY],
-        parameters: {},
-        variables: {},
-        annotations: ['loom-practice-seed'],
-      },
-    });
-
-    // 6. Run it (real ADF run GUID).
-    const runRes = await runPipeline(ADF_PIPELINE, {});
-
-    // 7. Upsert the Cosmos workspace item (find-or-create by adfPipelineName) so
-    //    the editor can navigate to it and the Output pane queries the run.
+    // 5. The practice item of this workspace, when there is one, and its own copy pipeline.
     const items = await itemsContainer();
     const { resources } = await items.items.query<WorkspaceItem>({
-      query: `SELECT * FROM c WHERE c.workspaceId = @w AND c.itemType = @t AND c.state.adfPipelineName = @n`,
+      query: `SELECT * FROM c WHERE c.workspaceId = @w AND c.itemType = @t AND STARTSWITH(c.state.adfPipelineName, @n)`,
       parameters: [
         { name: '@w', value: workspaceId },
         { name: '@t', value: 'data-pipeline' },
-        { name: '@n', value: ADF_PIPELINE },
+        { name: '@n', value: PRACTICE },
       ],
     }, { partitionKey: workspaceId }).fetchAll();
+    const item = resources[0] ?? { id: crypto.randomUUID(), workspaceId };
+    const pipelineName = itemAdfPipelineName(PRACTICE, item.id);
+    const pipeline: AdfPipeline['properties'] = {
+      description:
+        'CSA Loom practice pipeline — copies the sample sales CSV from ' +
+        'landing/samples to bronze/samples (Parquet, snappy). Auto-generated.',
+      activities: [COPY_ACTIVITY],
+      parameters: {},
+      variables: {},
+      annotations: ['loom-practice-seed'],
+    };
+    await writeAdfObjectOrThrow(s, item, 'pipeline', pipelineName, pipeline, () => upsertPipeline(pipelineName, { name: pipelineName, properties: pipeline }),
+      { parts: false, ...(resources[0] ? {} : { unsaved: true }) });
+
+    // 6. Run it (real ADF run GUID).
+    const runRes = await runPipeline(pipelineName, {});
+
+    // 7. Upsert the Cosmos workspace item so the editor can navigate to it and
+    //    the Output pane queries the run.
 
     const now = new Date().toISOString();
-    const definition = { name: ADF_PIPELINE, properties: { activities: [COPY_ACTIVITY] } };
+    const definition = { name: pipelineName, properties: { activities: [COPY_ACTIVITY] } };
     let pipelineItemId: string;
 
     if (resources.length > 0) {
       const ex = resources[0];
-      await items.item(ex.id, workspaceId).replace<WorkspaceItem>({
+      await replaceItem({
         ...ex,
         updatedAt: now,
-        state: { ...(ex.state || {}), adfPipelineName: ADF_PIPELINE, definition },
+        state: { ...(ex.state || {}), adfPipelineName: pipelineName, definition },
       });
       pipelineItemId = ex.id;
     } else {
       const { resource } = await items.items.create<WorkspaceItem>({
-        id: crypto.randomUUID(),
+        id: item.id,
         workspaceId,
         itemType: 'data-pipeline',
         displayName: 'Practice: Sales CSV → Bronze (Parquet)',
         description: 'Auto-generated by the CSA Loom "Practice with sample data" card.',
-        state: { adfPipelineName: ADF_PIPELINE, definition },
+        state: { adfPipelineName: pipelineName, definition, ...adfRecord(pipelineName) },
         createdBy: s.claims.upn || s.claims.email || s.claims.oid,
         createdAt: now,
         updatedAt: now,
@@ -278,7 +279,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       ok: true,
       pipelineId: pipelineItemId,
-      adfPipelineName: ADF_PIPELINE,
+      adfPipelineName: pipelineName,
       runId: runRes.runId,
       adlsPath: `${dfsUrl}/landing/samples/loom-sales-2026.csv`,
       bytesWritten: buf.length,

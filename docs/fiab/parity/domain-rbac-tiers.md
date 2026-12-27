@@ -62,21 +62,23 @@ may use them. "Scale role" is the DLZ pane rule above (tenant admin or domain ad
 | Action | Who |
 |---|---|
 | Read the deployment's Data Factory (`/api/adf/*`, `/api/items/adf-*` lists and definitions) | any signed-in user |
-| Save, start, stop or delete a Data Factory object; preview change data; data flow debug | edit access to the pipeline or data integration item open in the editor |
+| Create a Data Factory object: pipeline, dataset, linked service, data flow, trigger, change data capture or integration runtime | edit access to the pipeline or data integration item open in the editor, under a name that is free. The object then belongs to that item. Names that start with `loom-`, `loom_`, `LS_Loom_` or `DS_Loom_` are for the objects that Loom makes itself |
+| Overwrite, start, stop or delete a Data Factory object, also with a Copilot tool | edit access to the open item and to the item that the object belongs to, or the Scale role. When such a person saves an object without a record, it belongs to the open item from then on. A Synapse object without a record needs a tenant admin instead |
+| Preview change data; data flow debug | edit access to the pipeline or data integration item open in the editor |
 | What such a Data Factory object may consist of when it is saved, started or run, also from a trigger, a task flow, a schedule, a Copilot tool or the content of a new item | the activities, settings, datasets and linked services that Loom understands, on lake folders of a lakehouse you can open, or edit for a target. Everything else needs the Scale role: Web, webhook, Azure Function, Databricks, script, stored procedure and custom activities, tables of the dedicated SQL pool, key vault, HTTP and identity connections, custom event triggers. A copy that deletes its source files writes to that folder. A stored object is used by its name. Saves, runs and starts take turns in a factory or workspace, and one that lost its turn writes nothing. A schedule that finds the factory busy is tried once more |
 | Set up a linked service of Data Factory or Synapse | a database with exactly one complete login that its type can use (for Azure SQL: user and password, or a full service principal), or lake storage: only known settings, all in plain text. The connection string shows who signs in. The password or key is part of it; the forms of Loom ask for it in a masked field, add it when they send, and do not show it again. A connection string that is a secret as a whole counts only for PostgreSQL, MySQL, Oracle and Snowflake, which have no sign-in with an identity. Half a login, two logins, a login of another type, an expression, an unknown setting or a sign-in with an identity: the Scale role |
 | Change a dataset, linked service, data flow, pipeline or trigger of Data Factory or Synapse that a running schedule uses, also through another pipeline | the access above, and every schedule that uses it must still consist of parts that you may start; otherwise stop the schedule first, or the Scale role. The same goes for a linked service that a running change data capture uses |
 | Give a trigger of a data pipeline a parameter from the key vault or App Configuration | Scale role |
 | Create the ingestion pipeline or data flow of a SQL database (Get data), or the refresh pipeline of a materialized lake view | Scale role, because they sign in with the identity of the factory. The copy tool of Data Factory opens for everyone who can edit the database item |
 | Save, preview or start a change data capture | the same rule: its sources in lakehouses you can open, its targets in lakehouses you can edit |
-| Run a Dataflow or load a semantic model with a Power Query script; run a copy job | edit access to the item, a script that only computes on its own values, and a target in a lakehouse you can edit, or in the dataflow's own folder. A script that reads from a connector or an address: the Scale role |
+| Run a Dataflow or load a semantic model with a Power Query script; run a copy job | edit access to the item, a script that only computes on its own values, and a target in a lakehouse you can edit, or in the dataflow's own folder. A script that reads from a connector or an address needs the Scale role: in a dataflow, of the person who last saved its script and destination (one without that record is saved once by someone who has it); in a semantic model or a copy job, of the person who starts it |
 | Integration runtime keys, managed private endpoints, global parameters, new factory | tenant admin |
 | Use or mount a different Data Factory | tenant admin, who connects the item to it once; after that the item's own access applies |
 | Use the default AI Foundry account, or another one in the deployment inventory | any signed-in user |
 | Use any other AI Foundry account | tenant admin |
 | Run a Data Factory pipeline from a schedule or a Copilot tool | edit access to an item bound to that pipeline, or tenant admin |
 | Schedule Spark code or an ADX command | edit access to the schedule's item (for ADX: on a database of that item), or tenant admin; checked on save, on enable and on each run, for the person who last saved it. An ADX command runs with the access of the person who last saved it |
-| Delete a Data Factory object with a Copilot tool | edit access to the item named in the request, or else the open item; managed private endpoints need a tenant admin |
+| Delete a Data Factory object with a Copilot tool | the rule for deleting it, above; managed private endpoints need a tenant admin |
 | AI Foundry keys, network access, connections, model deployments, fine-tuning jobs, content filter policies, deleting an evaluation | tenant admin |
 | Cancel the fine-tuning job, or run the safety check of the deployment, that Loom recorded on an item | edit access to that item |
 | Upload, create, run or cancel AI Foundry batch jobs; upload, create or run evaluations | Scale role |
@@ -125,8 +127,8 @@ may use them. "Scale role" is the DLZ pane rule above (tenant admin or domain ad
 | Mount a Databricks catalog in a mirror item | the tables of items you can open; letting Loom read a new catalog: tenant admin |
 | Create a Databricks alert from a warehouse item | edit access to the item, a warehouse you may use, and one query of tables of items you can open, by their full names; anything else: tenant admin |
 | Create an Azure Monitor alert from a warehouse or dedicated SQL pool item | edit access to the item, with a template and a number; Loom writes the query for the pool behind the item. Your own query text: the Scale role. Editors of the item that created an alert can save it with the query it has |
-| Run your own log query (Monitor, a health check, an activator or operations agent rule) | the Scale role. The same for a health check, its preview, and an eventstream alert on another table than that of its source. A rule that Loom writes from typed conditions for the item's own source needs edit access to its item, and shows its rows to the Scale role |
-| Run SQL on the shared dedicated SQL pool, script an object, see its query history, import a database, change its row or column security | the Scale role, from any page, schedule or Copilot tool. A run as the signed-in user has that user's own rights in the pool and never continues with the Console's |
+| Run your own log query (Monitor, a health check, an activator or operations agent rule) | the Scale role. The same for a health check, its preview, and an eventstream alert on another table than that of its source. A rule that Loom writes from typed conditions for the item's own source needs edit access to its item, and shows its rows to the Scale role. The events table keeps events under the name of their source, so an alert on a source name that an eventstream you cannot open uses, or has an alert on, needs another name or the Scale role |
+| Run SQL on the shared dedicated SQL pool, script an object, see its query history, import a database, change its row or column security | the Scale role, from any page, schedule or Copilot tool; for the stored query of a report, see "Run a report" and "Render a paginated report". A run as the signed-in user has that user's own rights in the pool and never continues with the Console's |
 | Use one table of the shared dedicated SQL pool with a statement that Loom writes (report, semantic model, statistics, visual query, profile, API) | access to an item that recorded the table: a clone, or a table its installation created; edit access to change it. Any other table: the Scale role |
 | See the names of tables and columns of the shared dedicated SQL pool (schema tree, table picker, data agent) | access to an item that recorded the object; the Scale role sees all of them |
 | Give the notebook assistant the names of the serverless databases | tenant admin; for anyone else it works without them |
@@ -173,7 +175,7 @@ may use them. "Scale role" is the DLZ pane rule above (tenant admin or domain ad
 | Traces of the AI Foundry hub | Scale role |
 | Monitors and constraints of a table | access to the item that owns the table, edit access to change them. A new monitor also needs its output schema, and writes its dashboard to its own folder or one of an item you can edit |
 | Run SQL that a Slate app or scorecard holds | access to the item, for files of the lakehouses in its workspace that you can open, and the information schema; any other table or view: tenant admin |
-| Run a report, semantic model or code report over the SQL endpoint | files of the lakehouses you can open, and the tables of the model. Its own SQL beyond that: tenant admin. KQL in a code report runs on the database of the workspace |
+| Run a report, semantic model or code report over the SQL endpoint | files of the lakehouses you can open, and the tables of the model. Other SQL of its own: in a semantic model, a tenant admin; in a report or code report, the Scale role, of the person who opens it or of the one who last saved its query. A query without that record is saved once by someone who has the role. Refreshing the imported copy of a report's own query always goes by who last saved it. Building a report from such a query, or profiling one in a dataflow: the Scale role. KQL in a code report runs on the database of the workspace |
 | Query governed metrics, on the page, in a report or through an embed token | tenant admin |
 | Create, preview or refresh a materialized lake view; list tables of the lake in Copilot or OneLake security; promote a SQL endpoint | folders of a lakehouse you can open (edit access to write) |
 | Create, change or drop a database, view, data source or credential of the serverless SQL pool | tenant admin |
@@ -207,6 +209,7 @@ may use them. "Scale role" is the DLZ pane rule above (tenant admin or domain ad
 | Open a dashboard tile with a DAX query on that model | access to the dashboard, when the person who wrote the query has the Scale role. A tile without that record runs for people with the Scale role; it gets a record when one of them saves the query with a change |
 | Set the incremental refresh policy of a model in Analysis Services | edit access to the model and tenant admin |
 | Open or change the model page of a semantic model, or the Loom tiles of a dashboard | access to the item (edit access to change it), or a Power BI object that your own account can open |
+| Ask a data agent about a warehouse, a metric view or a lakehouse | the Scale role, of the person who asks; without it, a query over the lakehouses in the workspace of the source that you can open: their Delta tables by name (the name must fit exactly one table, without a schema, and no part of a WITH clause may have it too) and their files by path. A view that someone recorded in the serverless pool is for the Scale role |
 | Render a paginated report | access to the report. Its SQL runs when the person who last saved the definition (RDL) has the Scale role; a report without that record is saved once by someone who has it. A changed definition in the request: edit access and the Scale role. An `asazure://` source: tenant admin |
 | Preview a data set of a paginated report on the SQL servers of the deployment | edit access to the report and the Scale role |
 | Fabric items and workspaces | your own Fabric account. Loom's account acts for a tenant admin, in the workspace that the deployment names for its installers, and in a workspace that a tenant admin approved. In the installers' workspace, Loom changes an existing object only for the item that recorded it |
@@ -229,10 +232,27 @@ after a tenant admin selects the factory and binds it, or mounts it again.
 
 Loom records on an item each event hub, queue, topic, Synapse object, installed
 notebook, alert and serving endpoint that the item creates. That record is what "owns" means
-above. Creating one under a name that is in use is refused with a 409, except
+above. A new object of Data Factory or Synapse is recorded right before Loom creates it. For the
+pipeline of a new data pipeline or practice item, Loom creates the pipeline first and then
+stores the item with its record; the name of that pipeline ends with the id of the item. Creating one under a name that is in use is refused with a 409, except
 for a tenant admin; an installed pipeline or notebook then gets a name of its
 own. Deleting an item deletes the objects it recorded and keeps the others.
-Its alerts and serving endpoints also stay, for people with the Scale role.
+Its alerts and serving endpoints also stay, for people with the Scale role, and so do
+its Data Factory objects other than the pipeline of a pipeline item. That pipeline is
+deleted only in the factory of the receipt and only when the item owns it there.
+
+The delete in the editor of a data pipeline looks in the factory that the item publishes to
+and in the factory of this deployment. It keeps the item when Data Factory does not delete
+the pipeline, for example because a trigger uses it: stop and delete the trigger first.
+`DELETE /api/items/{type}/{id}` and the delete of a workspace remove their items even when an
+object stays, and their answers list what stayed. The first also has a `warning` for an object
+that could not be deleted, and for a pipeline that stayed because the item has no install
+receipt for it or did not create it.
+
+A Data Factory object also belongs to an item without that record when its name has the
+whole id of the item. A pipeline belongs to a data pipeline item that publishes under a
+name ending with its id, and to an item whose provisioning receipt names it. A pipeline
+that someone only bound an item to belongs to no item.
 
 A pipeline item binds itself to a Data Factory only in the resource groups of the
 deployment. Copilot tools that the agent runtime calls get the tenant, the groups

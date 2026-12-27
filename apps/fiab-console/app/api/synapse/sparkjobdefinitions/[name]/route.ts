@@ -16,7 +16,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { deleteSynapseObject, denySynapseObject, saveSynapseObject } from '@/lib/api/synapse-access';
+import { deleteSynapseObject, saveSynapseObject } from '@/lib/api/synapse-access';
 import {
   synapseConfigGate, getSparkJobDefinition, upsertSparkJobDefinition, deleteSparkJobDefinition,
   type SynapseSparkJobDefinition,
@@ -84,9 +84,8 @@ export const DELETE = withSession<{ name: string }>(async (req: NextRequest, { s
   const g = gate(); if (g) return g;
   const name = decodeURIComponent(params.name).trim();
   if (!NAME_RE.test(name)) return NextResponse.json({ ok: false, error: 'invalid Spark job definition name' }, { status: 400 });
-  const denied = await denySynapseObject(session, 'sparkjob', name); if (denied) return denied;
   try {
-    await deleteSynapseObject('sparkjob', name, () => deleteSparkJobDefinition(name));
+    const denied = await deleteSynapseObject(session, 'sparkjob', name, () => deleteSparkJobDefinition(name)); if (denied) return denied;
     return NextResponse.json({ ok: true });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });

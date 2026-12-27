@@ -164,7 +164,6 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
 
   // #2830: the editor may send `loom:<cosmosItemId>`; this is the identity for a plain id.
   const id = cosmosIdFromLoomId(params.id);
-  const short = id.slice(0, 8);
   const access = await resolveItemAccessByOid(session, id, 'semantic-model');
   if (!access) return NextResponse.json({ ok: false, error: 'semantic model not found' }, { status: 404 });
   if (!access.canWrite) return NextResponse.json({ ok: false, error: 'You need write access to this semantic model.' }, { status: 403 });
@@ -225,7 +224,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
         typeProperties: { url: adls.dfsBase },
       },
     });
-    const stagingDataset = `loom-sm-stage-${short}`;
+    const stagingDataset = `loom-sm-stage-${id}`;
     await adfUpsertDataset(stagingDataset, {
       name: stagingDataset,
       properties: {
@@ -234,15 +233,15 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
         typeProperties: { location: { type: 'AzureBlobFSLocation', fileSystem: container, folderPath: stagingPath } },
       },
     });
-    const wranglingName = `loom-sm-ingest-${short}`;
+    const wranglingName = `loom-sm-ingest-${id}`;
     await upsertWranglingDataFlow(wranglingName, m);
     const phaseA = await runWranglingDataFlow(wranglingName, [
       { queryName: outputQuery, sinkName: 'ParquetSink', datasetName: stagingDataset },
     ]);
 
     // ========== Phase B — Parquet → Delta (Mapping Data Flow) ==========
-    const deltaFlowName = `loom-sm-delta-${short}`;
-    const deltaPipeName = `loom-sm-delta-pipe-${short}`;
+    const deltaFlowName = `loom-sm-delta-${id}`;
+    const deltaPipeName = `loom-sm-delta-pipe-${id}`;
     const useSynapse = !!process.env.LOOM_SYNAPSE_WORKSPACE && synapseConfigGate() === null;
     let deltaRunId: string;
     let deltaBackend: 'synapse' | 'adf';

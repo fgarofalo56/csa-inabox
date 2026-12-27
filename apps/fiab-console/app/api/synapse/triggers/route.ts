@@ -12,7 +12,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { deleteSynapseObject, denySynapseObject, saveSynapseObject, startSynapseTrigger } from '@/lib/api/synapse-access';
+import { changeSynapseObject, deleteSynapseObject, saveSynapseObject, startSynapseTrigger } from '@/lib/api/synapse-access';
 import {
   listTriggers, upsertTrigger, deleteTrigger, startTrigger, stopTrigger,
   type SynapseTrigger,
@@ -58,12 +58,9 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
   if (!name) return NextResponse.json({ ok: false, error: 'name is required' }, { status: 400 });
   if (!NAME_RE.test(name)) return NextResponse.json({ ok: false, error: 'name must be 1-260 chars: letters, digits, _ or -' }, { status: 400 });
   try {
-    if (['stop', 'delete'].includes(body.action)) {
-      const denied = await denySynapseObject(session, 'trigger', name); if (denied) return denied;
-    }
     if (body.action === 'start') { return (await startSynapseTrigger(session, name, () => startTrigger(name))) ?? NextResponse.json({ ok: true, action: 'start' }); }
-    if (body.action === 'stop')  { await stopTrigger(name);  return NextResponse.json({ ok: true, action: 'stop' }); }
-    if (body.action === 'delete'){ await deleteSynapseObject('trigger', name, () => deleteTrigger(name)); return NextResponse.json({ ok: true, action: 'delete' }); }
+    if (body.action === 'stop')  { return (await changeSynapseObject(session, 'trigger', name, () => stopTrigger(name))) ?? NextResponse.json({ ok: true, action: 'stop' }); }
+    if (body.action === 'delete'){ return (await deleteSynapseObject(session, 'trigger', name, () => deleteTrigger(name))) ?? NextResponse.json({ ok: true, action: 'delete' }); }
 
     // Upsert. Caller may pass full `properties`; otherwise build a daily
     // ScheduleTrigger (Stopped, no pipelines wired — the operator wires a
@@ -91,9 +88,8 @@ export const DELETE = withSession(async (req: NextRequest, { session }) => {
   const g = gate(); if (g) return g;
   const name = req.nextUrl.searchParams.get('name')?.trim();
   if (!name) return NextResponse.json({ ok: false, error: 'name query param is required' }, { status: 400 });
-  const denied = await denySynapseObject(session, 'trigger', name); if (denied) return denied;
   try {
-    await deleteSynapseObject('trigger', name, () => deleteTrigger(name));
+    const denied = await deleteSynapseObject(session, 'trigger', name, () => deleteTrigger(name)); if (denied) return denied;
     return NextResponse.json({ ok: true });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });

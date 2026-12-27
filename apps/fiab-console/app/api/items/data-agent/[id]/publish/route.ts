@@ -13,9 +13,9 @@
  *
  * Foundry Agent Service not configured → 501 + hint (honest infra gate).
  */
+import { replaceItem } from '@/lib/azure/item-state-update';
 import { trimEdges } from '@/lib/util/trim';
 import { NextRequest, NextResponse } from 'next/server';
-import { itemsContainer } from '@/lib/azure/cosmos-client';
 import { loadOwnedItem } from '../../../_lib/item-crud';
 import {
   createOrUpdateAgent,
@@ -111,8 +111,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
       // Snapshot the published config so the draft can drift independently.
       publishedSnapshot: { instructions, sources, description },
     };
-    const items = await itemsContainer();
-    const { resource } = await items.item(item.id, item.workspaceId).replace<WorkspaceItem>({
+    const resource = await replaceItem({
       ...item, state: nextState, updatedAt: now,
     });
     return NextResponse.json({

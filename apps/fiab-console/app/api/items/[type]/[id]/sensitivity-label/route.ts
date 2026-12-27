@@ -84,6 +84,7 @@ import {
   enforceLabelRbac,
   resolveItemBackingScope,
 } from '@/lib/azure/label-protection';
+import { replaceItem } from '@/lib/azure/item-state-update';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import { enforceCapability } from '@/lib/auth/feature-gate';
 
@@ -303,7 +304,7 @@ export async function PUT(req: NextRequest, props: { params: Promise<{ type: str
         state: cleared,
         updatedAt: new Date().toISOString(),
       };
-      await items.item(item.id, item.workspaceId).replace<WorkspaceItem>(next);
+      await replaceItem(next);
       await writeAudit(params, item, session, 'sensitivity-label-cleared', '(none)');
       return NextResponse.json({ ok: true, labelId: null, labelName: null, cleared: true });
     }
@@ -338,7 +339,7 @@ export async function PUT(req: NextRequest, props: { params: Promise<{ type: str
       },
       updatedAt: new Date().toISOString(),
     };
-    await items.item(item.id, item.workspaceId).replace<WorkspaceItem>(next);
+    await replaceItem(next);
 
     // --- Best-effort: stamp the label onto the Purview Atlas asset ---------
     let purviewStatus = 'skipped:no-asset';
@@ -507,8 +508,7 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ type: s
     nextState.sensitivityLabelProtected = isProtectedLabel(newLabel);
     if (grant) nextState.labelRbacGrant = grant;
     const next: WorkspaceItem = { ...item, state: nextState, updatedAt: new Date().toISOString() };
-    const items = await itemsContainer();
-    const { resource } = await items.item(item.id, item.workspaceId).replace<WorkspaceItem>(next);
+    const resource = await replaceItem(next);
 
     await writeAudit(params, item, session, 'sensitivity-label-applied', labelName);
 
@@ -537,11 +537,10 @@ export async function DELETE(_req: NextRequest, props: { params: Promise<{ type:
     const { item, denied } = await loadItem(params.id, params.type, session, { allowReadRoles: false });
     if (denied) return denied;
     if (!item) return err('Item not found', 404, 'not_found');
-    const items = await itemsContainer();
     const cleared = { ...(item.state || {}) };
     delete (cleared as any).sensitivityLabel;
     delete (cleared as any).sensitivityLabelId;
-    await items.item(item.id, item.workspaceId).replace<WorkspaceItem>({
+    await replaceItem({
       ...item,
       state: cleared,
       updatedAt: new Date().toISOString(),

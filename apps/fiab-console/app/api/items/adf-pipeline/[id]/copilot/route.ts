@@ -34,6 +34,7 @@ import {
 } from '@/lib/azure/copilot-personas-pipeline';
 import { resolveBinding, bindingErrorResponse } from '@/lib/azure/pipeline-binding';
 import { loadTenantCopilotConfig } from '@/lib/azure/copilot-config-store';
+import type { OwnerItem } from '@/lib/azure/created-objects';
 import { randomId } from '@/lib/util/random-id';
 
 export const runtime = 'nodejs';
@@ -50,8 +51,9 @@ export const POST = withSession(async (req: NextRequest, { session, params }) =>
 
   // The copilot needs the real Azure pipeline name — bind required.
   let pipelineName: string;
+  let item: OwnerItem;
   try {
-    ({ pipelineName } = await resolveBinding(id, ACCEPTED_TYPES, session.claims.oid));
+    ({ pipelineName, item } = await resolveBinding(id, ACCEPTED_TYPES, session.claims.oid));
   } catch (e) {
     const { status, body } = bindingErrorResponse(e);
     return NextResponse.json(body, { status });
@@ -75,7 +77,7 @@ export const POST = withSession(async (req: NextRequest, { session, params }) =>
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }
 
-  const registry = buildPipelineRegistry(BACKEND, pipelineName, aoaiTarget, session.claims.oid);
+  const registry = buildPipelineRegistry(BACKEND, pipelineName, aoaiTarget, session.claims.oid, item);
   const userOid = session.claims.oid;
 
   const encoder = new TextEncoder();

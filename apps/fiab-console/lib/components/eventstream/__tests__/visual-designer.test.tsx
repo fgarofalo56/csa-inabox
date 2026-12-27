@@ -106,7 +106,8 @@ describe('VisualDesigner — add source really adds (operator defect #2)', () =>
     // Still 2 after settling (regression guard for the flash-and-disappear).
     await new Promise((r) => setTimeout(r, 50));
     expect(sourceCount()).toBe(2);
-    expect(latestCfg.sources?.[1]?.name).toBe('source-2');
+    // Breaking input: a name that a source of another eventstream also gets.
+    expect(latestCfg.sources?.[1]?.name).toBe('source-2-es1');
   });
 });
 
@@ -160,8 +161,8 @@ describe('VisualDesigner — node deletion (all three paths)', () => {
     fireEvent.click(screen.getByRole('button', { name: /add source/i }));
     await waitFor(() => expect(sourceCount()).toBe(2));
 
-    // Right-click the source-2 node card (React Flow node wrapper handles it).
-    const nodeEl = document.querySelector('[data-es-name="source-2"]') as HTMLElement;
+    // Right-click the card of the second source (React Flow node wrapper handles it).
+    const nodeEl = document.querySelector('[data-es-name^="source-2-"]') as HTMLElement;
     expect(nodeEl).toBeTruthy();
     fireEvent.contextMenu(nodeEl);
 

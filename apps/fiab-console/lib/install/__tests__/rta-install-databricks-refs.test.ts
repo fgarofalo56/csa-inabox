@@ -54,8 +54,8 @@ function captureFetch(router: (url: string, init?: RequestInit) => { status?: nu
 // No item records an object, so every free name is new.
 vi.mock('@/lib/azure/created-objects', async (orig) => ({
   ...(await orig<object>()), loadOwner: async (id: string, workspaceId: string) => ({ id, workspaceId }), recordCreatedObject: async () => undefined,
-  ownArtifactName: async (_i: unknown, _k: string, name: string) => ({ name, isNew: true }),
 }));
+vi.mock('@/lib/api/synapse-access', async (orig) => ({ ...(await orig<object>()), createItemSynapsePipeline: async (_i: unknown, name: string, put: (n: string) => unknown) => { await put(name); } }));
 
 vi.mock('@/lib/azure/shared-synapse-objects', async (orig) => ({ ...(await orig<object>()), installerMayReplace: async () => true, recordSharedSynapseObject: async () => {} }));
 
@@ -115,8 +115,9 @@ describe('data-pipeline Databricks linked-service fix (RTA + ml-pipeline)', () =
     expect(r.status).toBe('remediation');
     expect(r.status).not.toBe('failed');
     expect(r.gate?.remediation).toMatch(/LOOM_DATABRICKS_HOSTNAME/);
-    // No pipeline document was PUT (we gated before authoring it).
-    expect(calls.some((c) => c.url.includes('/pipelines/') && c.init?.method === 'PUT')).toBe(false);
+    // Only the empty pipeline that keeps the name was PUT (we gated before writing its activities).
+    const puts = calls.filter((c) => c.url.includes('/pipelines/') && c.init?.method === 'PUT').map((c) => JSON.parse(String(c.init!.body)).properties.activities);
+    expect(puts).toEqual([[]]);
   });
 
   it('ml-pipeline "MLOps Orchestration Pipeline" → same honest gate (cross-app benefit)', async () => {

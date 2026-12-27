@@ -26,6 +26,7 @@ const deletePath = vi.fn(async (..._a: any[]) => undefined);
 
 const nf = () => Object.assign(new Error('404 not found'), { status: 404 });
 
+vi.mock('@/lib/azure/object-claims', () => ({ withObjectClaim: async (_ref: string, work: (held: () => Promise<void>) => Promise<unknown>) => ({ busy: false, value: await work(async () => undefined) }) }));
 /** What `recordCreatedObject` saved on the item under test. */
 const saved = vi.hoisted(() => ({ id: '', state: {} as Record<string, any> }));
 vi.mock('@/lib/azure/cosmos-client', () => ({
@@ -98,7 +99,7 @@ vi.mock('@/lib/azure/databricks-client', () => ({
   deleteJob: vi.fn(), deleteWarehouse: vi.fn(), permanentDeleteCluster: vi.fn(),
   deleteWorkspaceObject: vi.fn(), deleteRegisteredModel: vi.fn(), deleteServingEndpoint: vi.fn(),
 }));
-vi.mock('@/lib/azure/synapse-artifacts-client', () => ({ deleteNotebook: vi.fn() }));
+vi.mock('@/lib/azure/synapse-artifacts-client', () => ({ deleteNotebook: vi.fn(), synapseArtifactExists: async (_c: string, name: string) => live.pipes.has(name) }));
 vi.mock('@/lib/azure/search-index-client', () => ({ deleteIndex: vi.fn() }));
 vi.mock('@/lib/azure/foundry-client', () => ({ deletePromptFlow: vi.fn() }));
 vi.mock('@/lib/azure/synapse-sql-client', () => ({ executeQuery: vi.fn(), serverlessTarget: vi.fn() }));
@@ -200,9 +201,17 @@ describe('auto-bound items: an ADOPTED object gets no receipt and is never delet
     expect(out.record.backingName).toBe('Sales-item1');
     expect(synapseDeletePipeline.mock.calls).toEqual([['Sales-item1']]);
   });
-  it('adf pipeline already existed -> not deleted', async () => {
+  it('adf pipeline: the name is another object\'s -> the item gets its own suffixed pipeline, and only that is deleted', async () => {
     live.pipes.add('Sales');
-    await bindThenCascade(item('data-pipeline'), adfPipelineAutoBind);
+    const out: any = await bindThenCascade(item('data-pipeline'), adfPipelineAutoBind);
+    expect(out.record.backingName).toBe('Sales-item1');
+    expect(adfDeletePipeline.mock.calls).toEqual([['Sales-item1']]);
+  });
+  it('adf pipeline the item was bound to before -> stays bound, and is not deleted', async () => {
+    live.pipes.add('Sales');
+    const out: any = await bindThenCascade(item('data-pipeline', { pipelineName: 'Sales' }), adfPipelineAutoBind);
+    expect(out.record.backingName).toBe('Sales');
+    expect(out.statePatch.provisioning).toBeUndefined(); // a receipt would make the pipeline the item's
     expect(adfDeletePipeline).not.toHaveBeenCalled();
   });
   it('lakehouse: a legacy name-only root (state.lakehouseRoot, not this item\'s id root) -> not deleted', async () => {

@@ -18,7 +18,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { deleteSynapseObject, denySynapseObject, RUNTIME_KEYS_ADMIN_ONLY, saveSynapseObject } from '@/lib/api/synapse-access';
+import { changeSynapseObject, deleteSynapseObject, RUNTIME_KEYS_ADMIN_ONLY, saveSynapseObject } from '@/lib/api/synapse-access';
 import { requireTenantAdmin } from '@/lib/auth/feature-gate';
 import {
   synapseConfigGate,
@@ -81,10 +81,9 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
 
   try {
     if (body.action === 'start' || body.action === 'stop') {
-      const denied = await denySynapseObject(session, 'runtime', name); if (denied) return denied;
+      const change = body.action === 'start' ? startSynapseIr : stopSynapseIr;
+      return (await changeSynapseObject(session, 'runtime', name, () => change(name))) ?? NextResponse.json({ ok: true, action: body.action });
     }
-    if (body.action === 'start') { await startSynapseIr(name); return NextResponse.json({ ok: true, action: 'start' }); }
-    if (body.action === 'stop')  { await stopSynapseIr(name);  return NextResponse.json({ ok: true, action: 'stop' }); }
     if (body.action === 'authKeys') {
       const denied = requireTenantAdmin(session, RUNTIME_KEYS_ADMIN_ONLY); if (denied) return denied;
       const authKeys = await listSynapseIrAuthKeys(name);
@@ -108,9 +107,8 @@ export const DELETE = withSession(async (req: NextRequest, { session }) => {
   const g = gate(); if (g) return g;
   const name = req.nextUrl.searchParams.get('name')?.trim();
   if (!name) return NextResponse.json({ ok: false, error: 'name query param is required' }, { status: 400 });
-  const denied = await denySynapseObject(session, 'runtime', name); if (denied) return denied;
   try {
-    await deleteSynapseObject('runtime', name, () => deleteSynapseIr(name));
+    const denied = await deleteSynapseObject(session, 'runtime', name, () => deleteSynapseIr(name)); if (denied) return denied;
     return NextResponse.json({ ok: true });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });

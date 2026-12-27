@@ -56,7 +56,7 @@ async function boundPipelineAccess(
       subscriptionId: text('factorySubscriptionId'), resourceGroup: text('factoryResourceGroup'), factoryName: text('factory'),
     });
     if (pipelineName && text('pipelineName') === pipelineName && isConnectedFactory(factory, state)) return { allowed: true, factory };
-    if (pipelineName && text('adfPipelineName') === pipelineName) return { allowed: true };
+    if (pipelineName && (text('targetPipelineName') || text('adfPipelineName')) === pipelineName) return { allowed: true };
   }
   return { allowed: requireTenantAdmin(session) === null };
 }

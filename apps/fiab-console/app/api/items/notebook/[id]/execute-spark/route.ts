@@ -25,6 +25,7 @@
  *   https://learn.microsoft.com/rest/api/synapse/data-plane/spark-session/create-spark-statement
  *   https://learn.microsoft.com/azure/machine-learning/how-to-submit-spark-jobs
  */
+import { replaceItem } from '@/lib/azure/item-state-update';
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth/session';
 import { authorizeItemWorkspace } from '@/lib/auth/workspace-guard';
@@ -157,10 +158,9 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     // Persist session + the pending statement so the GET poller can submit it
     // once the session reaches idle (Front Door can't hold a 60-90s cold start).
     try {
-      const items = await itemsContainer();
       const pendingRuns = { ...(state.pendingRuns || {}) };
       pendingRuns[runId] = { source: code, lang: 'pyspark', cellId };
-      await items.item(nb.id, workspaceId).replace({
+      await replaceItem({
         ...nb,
         state: { ...state, pendingRuns, sparkSession: { pool, id: sessionId, kind: 'pyspark' } },
         updatedAt: new Date().toISOString(),
@@ -250,7 +250,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
           try {
             const nextPending = { ...(state.pendingRuns || {}) };
             delete nextPending[baseRunId];
-            await items.item(nb.id, workspaceId).replace({
+            await replaceItem({
               ...nb, state: { ...state, pendingRuns: nextPending }, updatedAt: new Date().toISOString(),
             } as WorkspaceItem);
           } catch { /* non-fatal */ }

@@ -31,6 +31,7 @@ import { createMlObject, mlWorkItem, nameInUse } from '@/lib/api/ml-object-acces
 import { apiHonestGateError } from '@/lib/api/gate-envelope';
 import { authorizeItemWorkspace } from '@/lib/auth/workspace-guard';
 import { itemsContainer } from '@/lib/azure/cosmos-client';
+import { replaceItem } from '@/lib/azure/item-state-update';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import {
   listEnvironments, getEnvironment, createEnvironment,
@@ -118,7 +119,6 @@ export const PATCH = withSession(async (req, { session }) => {
   try {
     const nb = await loadNotebook(notebookId, workspaceId);
     if (!nb) return NextResponse.json({ ok: false, error: 'notebook not found' }, { status: 404 });
-    const items = await itemsContainer();
     const state = ((nb.state as any) || {}) as Record<string, unknown>;
 
     if (action === 'attach') {
@@ -130,13 +130,13 @@ export const PATCH = withSession(async (req, { session }) => {
       if (!environment) return NextResponse.json({ ok: false, error: `environment ${envName} not found in AML workspace` }, { status: 404 });
       const attachedAmlEnv = { name: environment.name, version: environment.latestVersion || envVersion || '1' };
       state.attachedAmlEnv = attachedAmlEnv;
-      await items.item(nb.id, workspaceId).replace({ ...nb, state, updatedAt: new Date().toISOString() } as WorkspaceItem);
+      await replaceItem({ ...nb, state, updatedAt: new Date().toISOString() } as WorkspaceItem);
       return NextResponse.json({ ok: true, attachedAmlEnv, environment });
     }
 
     if (action === 'detach') {
       delete state.attachedAmlEnv;
-      await items.item(nb.id, workspaceId).replace({ ...nb, state, updatedAt: new Date().toISOString() } as WorkspaceItem);
+      await replaceItem({ ...nb, state, updatedAt: new Date().toISOString() } as WorkspaceItem);
       return NextResponse.json({ ok: true, attachedAmlEnv: null });
     }
 
@@ -148,7 +148,7 @@ export const PATCH = withSession(async (req, { session }) => {
         ? Array.from(new Set([...current, jar]))
         : current.filter((j) => j !== jar);
       state.customLibraries = next;
-      await items.item(nb.id, workspaceId).replace({ ...nb, state, updatedAt: new Date().toISOString() } as WorkspaceItem);
+      await replaceItem({ ...nb, state, updatedAt: new Date().toISOString() } as WorkspaceItem);
       return NextResponse.json({ ok: true, customLibraries: next });
     }
 

@@ -29,6 +29,7 @@ import {
   getServiceClientFor,
   getAccountName,
   pathToHttpsUrl,
+  pathToHttpsUrlFor,
 } from './adls-client';
 import { executeQuery, serverlessTarget } from './synapse-sql-client';
 import { trimSlashes } from '@/lib/util/trim';
@@ -192,6 +193,44 @@ async function countRows(container: string, tablePath: string, timeoutMs: number
     // Serverless offline / not provisioned / region-gated (e.g. IL5) → honest null.
     return null;
   }
+}
+
+/** One folder under `Tables/`: a table, but not known of which format. */
+export type TableFolder = Pick<CatalogTable, 'schema' | 'name' | 'adlsPath' | 'bulkUrl'>;
+
+/** Where the root of one lakehouse is. `account` is the primary account when absent. */
+export interface LakehouseRoot { container: string; root: string; account?: string }
+
+const rootFiles = (at: LakehouseRoot) => getServiceClientFor(at.account || getAccountName()).getFileSystemClient(at.container);
+/** A path that is not there. A missing container is an error, not an empty lakehouse. */
+const noPath = (e: any): boolean => e?.statusCode === 404 && e?.code !== 'FilesystemNotFound' && e?.code !== 'ContainerNotFound';
+
+/** The folders under `<root>/Tables`, with one listing. None when it is not there yet. Throws when the storage does not answer. */
+export async function listTableFolders(at: LakehouseRoot): Promise<TableFolder[]> {
+  const dir = `${cleanPrefix(at.root)}/Tables`;
+  const out: TableFolder[] = [];
+  try {
+    for await (const p of rootFiles(at).listPaths({ path: dir, recursive: false })) {
+      const name = leaf(p.name ?? '');
+      if (!p.isDirectory || !name || name === '_delta_log') continue;
+      const path = `${dir}/${name}`;
+      out.push({ schema: at.container, name, adlsPath: `${at.container}/${path}`, bulkUrl: pathToHttpsUrlFor(at.account || getAccountName(), at.container, path) });
+    }
+  } catch (e) {
+    if (!noPath(e)) throw e;
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** True when the folder has a Delta log. Throws when the storage does not answer. */
+export async function isDeltaFolder(at: LakehouseRoot, folder: Pick<TableFolder, 'name'>): Promise<boolean> {
+  try {
+    const log = rootFiles(at).listPaths({ path: `${cleanPrefix(at.root)}/Tables/${folder.name}/_delta_log`, recursive: false });
+    for await (const p of log) if (!p.isDirectory && /\.(?:json|parquet)$/.test(p.name ?? '')) return true;
+  } catch (e) {
+    if (!noPath(e)) throw e;
+  }
+  return false;
 }
 
 /**

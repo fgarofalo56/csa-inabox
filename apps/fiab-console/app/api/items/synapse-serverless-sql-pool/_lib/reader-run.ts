@@ -1,6 +1,6 @@
 /**
  * Runs the SQL text of an item (a Slate query, a scorecard metric) for a caller
- * who is not a tenant admin: the same classifier, reader pool and `master`
+ * who may not run any other SQL there: the same classifier, reader pool and `master`
  * batch as the serverless SQL pool editor (`../[id]/query/route.ts`). The route
  * has authorized the caller on `item`; `surface` words the refusals.
  *
@@ -17,13 +17,14 @@ import type { QueryScopeSurface } from '@/app/api/items/lakehouse/_lib/query-sco
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import { confineToWorkspaceLakehouses, SQL_POOL_EDITOR, SQL_POOL_READER_POOL_PREFIX } from './query-scope';
 
-/** Refusal wording for SQL that an item of another type holds. `where` reads as "this Slate app". */
-export function itemSqlSurface(where: string): QueryScopeSurface {
+/** Refusal wording for SQL that an item of another type holds. `where` reads as "this Slate app", `who` can run other queries. */
+export function itemSqlSurface(where: string, who?: string): QueryScopeSurface {
   return {
     ...SQL_POOL_EDITOR,
     lead: `SQL in ${where} runs as one read-only SELECT over the files of the lakehouses in its workspace. `,
     name: where,
     place: where,
+    who,
   };
 }
 
@@ -46,7 +47,7 @@ export async function refuseItemSql(
     return {
       status: 403, code: 'named_table',
       error: `${named.problem ? `Loom cannot tell which tables this query reads (${named.problem}).` : `This query reads "${table}".`} `
-        + `SQL in ${surface.place} reads files with OPENROWSET, its own WITH queries and INFORMATION_SCHEMA. A tenant admin can run other queries.`,
+        + `SQL in ${surface.place} reads files with OPENROWSET, its own WITH queries and INFORMATION_SCHEMA. ${surface.who ?? 'A tenant admin'} can run other queries.`,
     };
   }
   return null;

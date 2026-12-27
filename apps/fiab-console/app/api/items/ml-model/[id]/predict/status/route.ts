@@ -15,6 +15,7 @@
  * location) is returned so the wizard can link to the output. All real Azure
  * REST — no mocks.
  */
+import { replaceItem } from '@/lib/azure/item-state-update';
 import { NextRequest, NextResponse } from 'next/server';
 import { withSession } from '@/lib/api/route-toolkit';
 import { itemsContainer } from '@/lib/azure/cosmos-client';
@@ -71,7 +72,7 @@ export const GET = withSession<{ id: string }>(async (req: NextRequest, { sessio
       const state = resource.state || {};
       const nextHistory = applyHistoryStatus(state.predictHistory, id2, { finishedAt: new Date().toISOString(), ...patch });
       if (nextHistory === state.predictHistory) return; // no matching entry / no change
-      await items.item(resource.id, resource.workspaceId).replace({
+      await replaceItem({
         ...resource, state: { ...state, predictHistory: nextHistory }, updatedAt: new Date().toISOString(),
       });
     } catch { /* non-fatal */ }
@@ -117,7 +118,6 @@ export const GET = withSession<{ id: string }>(async (req: NextRequest, { sessio
       const sessionId = Number(sessionIdStr);
       const stmtId = stmtIdStr ? Number(stmtIdStr) : undefined;
 
-      const items = await itemsContainer();
       const item = binding.item;
       const state = (item.state as any) || {};
       const baseRunId = `synapse-spark:${pool}:${sessionId}`;
@@ -139,7 +139,7 @@ export const GET = withSession<{ id: string }>(async (req: NextRequest, { sessio
             const nextRunId = `${baseRunId}:${stmt.id}`;
             nextPending[nextRunId] = { ...pending, source: code, outputRef };
             delete nextPending[baseRunId];
-            await items.item(item.id, item.workspaceId).replace({
+            await replaceItem({
               ...item, state: { ...state, predictRuns: nextPending }, updatedAt: new Date().toISOString(),
             } as WorkspaceItem);
           } catch { /* non-fatal */ }

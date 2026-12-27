@@ -83,8 +83,9 @@
  * 4xx    → { ok:false, error } (validation) | { ok:false, gate } (honest gate)
  */
 
-import { NextResponse, type NextRequest } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { NextResponse } from 'next/server';
+import { withSession } from '@/lib/api/route-toolkit';
+import { recordQuerySave } from '@/lib/api/project-saver';
 import { readOnlySelect } from '@/lib/thread/sql-guard';
 import {
   parseDataSource,
@@ -102,6 +103,7 @@ import {
 } from '../../../_lib/pbi-content-fallback';
 import { loadOwnedItem, updateOwnedItem } from '../../../_lib/item-crud';
 import { safeRecord } from '@/lib/security/safe-object';
+import { ownQuery } from '@/lib/report/console-read';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -413,11 +415,8 @@ async function validateDataSource(
   }
 }
 
-export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-
-  const rawId = (await ctx.params).id;
+export const GET = withSession<{ id: string }>(async (_req, { session, params }) => {
+  const rawId = params.id;
   const cosmosId = isLoomContentId(rawId) ? cosmosIdFromLoomId(rawId) : rawId;
 
   const item = await loadContentBackedItem(cosmosId, 'report', session.claims.oid);
@@ -438,13 +437,10 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
       ? (state.lastRefresh as Record<string, unknown>)
       : {};
   return NextResponse.json({ ok: true, dataSource, tableStorage, lastRefresh });
-}
+});
 
-export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-
-  const rawId = (await ctx.params).id;
+export const PUT = withSession<{ id: string }>(async (req, { session, params }) => {
+  const rawId = params.id;
   const cosmosId = isLoomContentId(rawId) ? cosmosIdFromLoomId(rawId) : rawId;
 
   let body: unknown = {};
@@ -525,6 +521,8 @@ export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string 
   if (!updated) {
     return NextResponse.json({ ok: false, error: 'failed to persist data source' }, { status: 502 });
   }
+  // SQL of one's own runs for the viewers of the report when this person has the Scale role.
+  if (validatedDataSource && ownQuery(updated)) await recordQuerySave(session, updated, item);
 
   // Echo the effective bound source (the newly validated one, else the existing
   // persisted/legacy source) plus the persisted map when this PUT set it.
@@ -534,4 +532,4 @@ export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string 
     dataSource: responseDataSource,
     ...(tableStorage !== null ? { tableStorage } : {}),
   });
-}
+});

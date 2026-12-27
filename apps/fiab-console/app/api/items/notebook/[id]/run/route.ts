@@ -9,6 +9,7 @@
  * For Synapse Spark: creates the Livy session, returns its ID.
  * For Databricks: submits the run, returns its ID.
  */
+import { replaceItem } from '@/lib/azure/item-state-update';
 import { runWithUatRunTag, parseUatRunTag, UAT_RUN_HEADER } from '@/lib/azure/spark-run-marker';
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth/session';
@@ -443,7 +444,6 @@ async function postNotebookRun(req: NextRequest, ctx: { params: Promise<{ id: st
 
       // Persist the (possibly new) session for reuse + the per-cell pending run.
       try {
-        const items = await itemsContainer();
         const pendingRuns = { ...(state.pendingRuns || {}) };
         if (runQueue.length > 0) {
           // Both whole-notebook AND single-cell runs drain a per-statement queue
@@ -454,7 +454,7 @@ async function postNotebookRun(req: NextRequest, ctx: { params: Promise<{ id: st
           // Fallback (should be unreachable — empty code already 400s above).
           pendingRuns[runIdStr] = { source: cellSource, lang: effectiveStmtKind, cellId, startedAt: new Date().toISOString() };
         }
-        await items.item(nb.id, workspaceId).replace({
+        await replaceItem({
           ...nb,
           state: {
             ...state,

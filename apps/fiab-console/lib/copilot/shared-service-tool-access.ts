@@ -4,12 +4,15 @@
  * rule is the one of the matching route.
  */
 import type { ToolContext } from '@/lib/azure/copilot-orchestrator';
-import { runAdfPipeline } from '@/lib/api/adf-definition-access';
+import { changeAdfObject, runAdfPipeline } from '@/lib/api/adf-definition-access';
 import { requireTenantAdmin } from '@/lib/auth/feature-gate';
 import { adfItemAccess, pipelineRunAccess, type PipelineRunAccess } from '@/lib/auth/pipeline-access';
-import { askerSession, toolItem } from './asker-session';
+import { adfRef, type AdfKind } from '@/lib/api/adf-ownership';
+import { forgetObject } from '@/lib/azure/created-objects';
+import { askerSession, toolItem, toolRefusal } from './asker-session';
+import type { FactoryDeleteResult } from './pipeline-tools';
 import { withFactoryOverride } from '@/lib/azure/adf-factory-context';
-import { normalizeFactoryObjectKind } from '@/lib/azure/adf-resource-ops';
+import { normalizeFactoryObjectKind, type FactoryObjectKind } from '@/lib/azure/adf-resource-ops';
 import * as adf from '@/lib/azure/adf-client';
 
 export interface ToolRefusal { ok: false; code: 'forbidden'; error: string }
@@ -41,6 +44,28 @@ export async function factoryChangeRefusal(ctx: ToolContext | undefined, item: u
   if (endpoint) return endpoint;
   const access = asker && await adfItemAccess(asker, toolItem(item));
   return access?.canWrite ? null : refuse(`Changing the shared Data Factory needs edit access to an item. ${ITEM_HINT}`);
+}
+
+const ADF_KINDS: Partial<Record<FactoryObjectKind, AdfKind>> = {
+  pipeline: 'pipeline', dataset: 'dataset', dataflow: 'dataflow', trigger: 'trigger', cdc: 'cdc',
+  'linked-service': 'linkedservice', 'integration-runtime': 'runtime',
+};
+
+/** Delete a Data Factory object with `remove` when it belongs to an item the asker can edit, or with the Scale role. */
+export async function deleteOwnFactoryObject(
+  ctx: ToolContext | undefined, objectType: unknown, name: unknown, confirmed: boolean, remove: () => Promise<FactoryDeleteResult>,
+): Promise<unknown> {
+  const kind = ADF_KINDS[normalizeFactoryObjectKind(String(objectType ?? '')) ?? 'managed-private-endpoint'];
+  if (!confirmed || !kind) return remove();
+  const asker = askerSession(ctx);
+  if (!asker) return refuse('Sign in to use this tool.');
+  const object = String(name ?? '').trim();
+  let result: FactoryDeleteResult | undefined;
+  const denied = await changeAdfObject(asker, kind, object, async () => {
+    result = await remove();
+    if (result.deleted) await forgetObject(adfRef(kind, object));
+  });
+  return denied ? toolRefusal(denied) : result;
 }
 
 /** As the pipeline item run route: write access to an item bound to this pipeline. */

@@ -44,6 +44,7 @@ import {
 import { fromLegacyState, hasTransform } from '@/lib/editors/report/report-data-source';
 import { foldAppliedStepsToSql, parseSharedQueries } from '@/lib/components/pipeline/dataflow/m-script';
 import type { WorkspaceItem } from '@/lib/types/workspace';
+import { admitQueryCopy } from './console-read';
 import { whitelist, isAggregateVisual, objectRows } from './query-projection';
 import { escapeSqlLiteral } from '@/lib/sql/quoting';
 import { stripTrailingSemicolons } from '@/lib/util/trim';
@@ -194,6 +195,8 @@ export async function tryConnectionCacheRead(
   // table/slicer reads live (Dual always keeps a live fallback). Import → cache.
   const useCache = mode === 'Import' || isAggregateVisual(visual);
   if (!useCache) return null;
+
+  await admitQueryCopy(item);
 
   // Resolve the cache's Delta URL from the SHARED MLV spec + the serverless target.
   // Either being unconfigured ⇒ live fallback (never a crash/blank).

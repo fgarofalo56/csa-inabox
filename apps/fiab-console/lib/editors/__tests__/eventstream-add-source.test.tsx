@@ -86,6 +86,15 @@ describe('EventstreamEditor — add source persists (no load-loop revert)', () =
     expect(configCalls()).toBe(settled);
   });
 
+  it('names the first source and an added one after the item', async () => {
+    const { container } = render(<EventstreamEditor item={makeItem('eventstream', 'Eventstream')} id="es-new-fixture" />);
+    await waitFor(() => expect(configCalls()).toBeGreaterThan(0));
+    const names = () => [...container.querySelectorAll('[data-es-name^="source-"]')].map((n) => n.getAttribute('data-es-name'));
+    await waitFor(() => expect(names()).toEqual(['source-1-esnewfix']));
+    fireEvent.click((await screen.findAllByRole('button', { name: /^add source$/i }))[0]);
+    await waitFor(() => expect(names()).toEqual(['source-1-esnewfix', 'source-2-esnewfix']));
+  });
+
   it('opens pristine: guided "Set up" tab instead of red authoring errors; validation arms after an edit', async () => {
     render(<EventstreamEditor item={makeItem('eventstream', 'Eventstream')} id="es-new-fixture" />);
     await waitFor(() => expect(configCalls()).toBeGreaterThan(0));

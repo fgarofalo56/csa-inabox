@@ -12,7 +12,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { saveAdfObject, startAdfTrigger } from '@/lib/api/adf-definition-access';
+import { changeAdfObject, deleteAdfObject, saveAdfObject, startAdfTrigger } from '@/lib/api/adf-definition-access';
 import {
   listTriggers, upsertTrigger, deleteTrigger, startTrigger, stopTrigger,
   type AdfTrigger,
@@ -78,8 +78,8 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
       if (body.action === 'start') {
         const denied = await startAdfTrigger(session, name, () => startTrigger(name)); if (denied) return denied;
         return NextResponse.json({ ok: true, action: 'start' }); }
-      if (body.action === 'stop')  { await stopTrigger(name);  return NextResponse.json({ ok: true, action: 'stop' }); }
-      if (body.action === 'delete'){ await deleteTrigger(name); return NextResponse.json({ ok: true, action: 'delete' }); }
+      if (body.action === 'stop') { const denied = await changeAdfObject(session, 'trigger', name, () => stopTrigger(name)); if (denied) return denied; return NextResponse.json({ ok: true, action: 'stop' }); }
+      if (body.action === 'delete') { const denied = await deleteAdfObject(session, 'trigger', name, () => deleteTrigger(name)); if (denied) return denied; return NextResponse.json({ ok: true, action: 'delete' }); }
 
       // Upsert a schedule trigger wired to the bound pipeline. Caller may pass
       // full `properties`; otherwise we build a daily ScheduleTrigger (Stopped).
@@ -93,7 +93,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
       };
       // Always force the pipeline reference so the trigger fires the BOUND pipeline.
       properties.pipelines = [{ pipelineReference: { referenceName: pipelineName, type: 'PipelineReference' }, parameters: (properties.pipelines?.[0]?.parameters) || {} }];
-      const r = await saveAdfObject(session, 'trigger', name, properties, () => upsertTrigger(name, { name, properties })); if ('denied' in r) return r.denied;
+      const r = await saveAdfObject(session, binding.item, 'trigger', name, properties, () => upsertTrigger(name, { name, properties })); if ('denied' in r) return r.denied;
       const saved = r.saved;
       return NextResponse.json({ ok: true, trigger: { name: saved.name, type: saved.properties?.type, runtimeState: saved.properties?.runtimeState } });
     } catch (e: any) {

@@ -97,7 +97,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
 
   try {
     // It calls the Console with the identity of the factory, which needs the Scale role.
-    const r = await saveAdfObject(session, 'pipeline', name, built.properties, () => upsertPipeline(name, { name, properties: built.properties }));
+    const r = await saveAdfObject(session, item, 'pipeline', name, built.properties, () => upsertPipeline(name, { name, properties: built.properties }));
     if ('denied' in r) return r.denied;
     const created = r.saved;
     let run: { runId: string } | undefined;

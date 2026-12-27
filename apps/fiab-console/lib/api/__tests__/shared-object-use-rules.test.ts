@@ -25,7 +25,7 @@ const h = vi.hoisted(() => {
   for (const k of ['LOOM_TENANT_ADMIN_GROUP_ID', 'LOOM_ARM_ENDPOINT', 'AZURE_CLOUD', 'AZURE_ARM_HOST', 'LOOM_NOTEBOOK_BACKEND', 'LOOM_MODEL_SERVING_BACKEND', 'LOOM_ASA_SUB']) delete process.env[k];
   return {
     oid: 'user', dlz: false, tokens: 0, uploads: [] as string[], staged: [] as string[],
-    items: {} as Record<string, { canWrite?: boolean; state: Record<string, any> }>,
+    items: {} as Record<string, { canWrite?: boolean; name?: string; state: Record<string, any> }>,
     reply: undefined as undefined | ((method: string, path: string, body: any) => object | undefined),
   };
 });
@@ -38,7 +38,7 @@ vi.mock('@/lib/azure/aca-managed-identity', () => ({ loomServerCredential: { get
 vi.mock('@/lib/auth/session', async (orig) => ({ ...(await orig<object>()), getSession: () => (h.oid ? { claims: { oid: h.oid, tid: 't', upn: 'u@t.com', name: h.oid }, exp: 9e9 } : null) }));
 const doc = (key: string) => {
   const [itemType, id] = key.split('/');
-  return { id, itemType, workspaceId: 'ws', displayName: id, state: structuredClone(h.items[key].state) };
+  return { id, itemType, workspaceId: 'ws', displayName: h.items[key].name ?? id, state: structuredClone(h.items[key].state) };
 };
 /** `user` holds every item, `viewer` may read them, `admin` may edit them, nobody else can open one. */
 const accessOf = (oid: string, key: string) => {
@@ -56,6 +56,10 @@ vi.mock('@/lib/auth/workspace-guard', async (orig) => {
     authorizeItemWorkspace: async (_s: any, a: any, opts: any) => (may(opts ?? a) && h.items[`${a.itemType}/${a.itemId}`] ? null : no()),
   };
 });
+/** Who owns the API token of a request. */
+const token = vi.hoisted(() => ({ of: null as null | { claims: { oid: string } } }));
+const asker = () => h.oid || token.of?.claims.oid || '';
+vi.mock('@/lib/auth/pat', async (orig) => ({ ...(await orig<object>()), resolvePat: async () => token.of }));
 vi.mock('@/lib/auth/domain-role', async (orig) => ({ ...(await orig<object>()), canAccessDlzPanes: async () => h.dlz }));
 vi.mock('@/lib/auth/load-domains', () => ({ loadTenantDomains: async () => [] }));
 vi.mock('@/lib/azure/adls-client', async (orig) => ({
@@ -91,8 +95,13 @@ vi.mock('@/lib/azure/synapse-pool-arm', async (orig) => ({ ...(await orig<object
 vi.mock('@/lib/azure/sql-objects-client', async (orig) => ({ ...(await orig<object>()), listColumns: async (server: string) => { tds.ran.push({ server, sql: 'columns' }); return tds.cols; }, listColumnsOf: async (server: string, _d: string, schema: string, name: string) => { tds.ran.push({ server, sql: `columns of ${schema}.${name}` }); return tds.cols; }, listTables: async (server: string) => { tds.ran.push({ server, sql: 'tables' }); return tds.tables; } }));
 vi.mock('@/lib/azure/endpoint-host-inventory', () => ({ listEndpointHosts: async () => ({ hosts: ['https://listed.eastus2.kusto.windows.net'], incomplete: '' }) }));
 vi.mock('@/lib/azure/semantic-contract', async (orig) => ({ ...(await orig<object>()), getSemanticSpec: async () => null }));
-const lake = vi.hoisted(() => ({ tables: [] as { schema: string; name: string; status: string; adlsPath: string }[] }));
-vi.mock('@/lib/azure/synapse-catalog-client', async (orig) => ({ ...(await orig<object>()), scanLakehouseTables: async () => lake.tables }));
+/** The tables of every lakehouse, the folders that were looked into, and a storage that does not answer. */
+const lake = vi.hoisted(() => ({ tables: [] as { schema: string; name: string; status: string; adlsPath: string; format?: string }[], looked: [] as string[], fails: '' }));
+vi.mock('@/lib/azure/synapse-catalog-client', async (orig) => ({
+  ...(await orig<object>()), scanLakehouseTables: async () => lake.tables,
+  listTableFolders: async () => { if (lake.fails === 'list') throw new Error('storage says no'); return lake.tables; },
+  isDeltaFolder: async (_at: object, t: { name: string; format?: string }) => { lake.looked.push(t.name); if (lake.fails === 'look') throw new Error('storage says no'); return t.format === 'delta'; },
+}));
 vi.mock('@/lib/azure/onelake-security-client', async (orig) => ({
   ...(await orig<object>()),
   getRole: async (itemId: string) => ({ id: 'r', itemId, name: 'r', rls: [{ table: 'dbo.t', predicate: 'a = 1' }] }),
@@ -148,7 +157,7 @@ vi.mock('@/lib/azure/cosmos-client', async (orig) => ({
   objectSyncJobsContainer: async () => ({ item: () => ({ read: async () => ({}) }), items: { upsert: async () => ({}) } }),
   workspacesContainer: async () => ({
     items: { query: () => ({ fetchAll: async () => ({ resources: [] }) }) },
-    item: () => ({ read: async () => ({ resource: ['user', 'admin'].includes(h.oid) ? { id: 'ws', tenantId: h.oid } : undefined }) }),
+    item: () => ({ read: async () => ({ resource: ['user', 'admin'].includes(asker()) ? { id: 'ws', tenantId: asker() } : undefined }) }),
   }),
   itemsContainer: async () => ({
     items: {
@@ -158,6 +167,7 @@ vi.mock('@/lib/azure/cosmos-client', async (orig) => ({
           const arg = (n: string) => q.parameters?.find((p: any) => p.name === n)?.value;
           const all = Object.keys(h.items).map(doc);
           if (arg('@refs')) return { resources: all.filter((i) => arg('@refs').some((r: string) => i.state.sharedObjectsCreated?.includes(r))) };
+          if (arg('@src')) return { resources: all.filter((i) => i.itemType === arg('@es') && (i.state.sources ?? []).some((s: { name: string }) => s.name === arg('@src'))) };
           if (arg('@nb')) return { resources: all };
           if (arg('@e')) return { resources: all.filter((i) => i.state.sharedObjectsCreated?.includes(arg('@e'))) };
           if (/AS dabConfig/.test(q.query)) return { resources: all.filter((i) => i.itemType === arg('@t')).map((i) => ({ id: i.id, dabConfig: i.state.dabConfig })) };
@@ -170,9 +180,11 @@ vi.mock('@/lib/azure/cosmos-client', async (orig) => ({
     },
     item: (id: string) => {
       const key = Object.keys(h.items).find((k) => k.endsWith(`/${id}`))!;
+      const made = newItems.find((i: any) => i.id === id);
       return {
-        read: async () => ({ resource: key ? doc(key) : undefined }),
-        replace: async (next: any) => { h.items[key].state = next.state; return { resource: next }; },
+        read: async () => ({ resource: key ? doc(key) : made && structuredClone(made) }),
+        replace: async (next: any) => { Object.assign(key ? h.items[key] : made!, { state: next.state }); return { resource: structuredClone(next) }; },
+        delete: async () => { delete h.items[key]; return {}; },
       };
     },
   }),
@@ -201,6 +213,7 @@ beforeEach(() => {
   h.reply = undefined; sent = []; bodies = []; claims.clear(); serverDocs.clear();
   Object.assign(tds, { ran: [], columns: ['a'], rows: [[1]], tables: [], cols: [] });
   Object.assign(pg, { ran: [], taken: '' });
+  Object.assign(lake, { looked: [], fails: '' });
   for (const id of Object.keys(connections)) delete connections[id];
   Object.assign(h, { oid: 'user', dlz: false, tokens: 0, uploads: [], staged: [] });
   h.items = { 'report/r1': { state: {} } };
@@ -243,6 +256,18 @@ const NO_OWN_LOGIN = [
   { connectionString: 'Server=s;Password=x;Something New=1' }, { connectionString: 'Server=s;Server=t;Password=x' }, { connectionString: 'Server=s;Password=x;"' }, { connectionString: 'Server=s;Password="x' },
   { server: 's', password: 'x', authenticationType: 'ManagedIdentity' }, { server: 's', password: 'x', authenticationType: 'SomethingNew' }, { server: 's', authenticationType: 'Basic', connectionString: 'Server=s' },
 ];
+/** A service that keeps in `docs` what a request writes and deletes. */
+const keepsIn = (docs: Record<string, object>) => {
+  const reply = h.reply!;
+  h.reply = (m, p, b) => {
+    const [, kind, name] = /\/(pipelines|datasets|linkedservices|dataflows|triggers|sqlScripts)\/([^/]+)$/i.exec(p) ?? [];
+    const key = kind && `${kind.toLowerCase()}/${name}`;
+    const own = reply(m, p, b);
+    if (key && m === 'PUT' && !own) docs[key] = b.properties;
+    if (key && m === 'DELETE' && !own) delete docs[key];
+    return own;
+  };
+};
 /** Every change takes a while to reach the service, so two requests that do not wait for each other both pass their check first. */
 const slowChanges = () => vi.stubGlobal('fetch', async (url: unknown, init?: RequestInit) => {
   if (init?.method && init.method !== 'GET') await new Promise((r) => { setTimeout(r, 300); });
@@ -818,6 +843,55 @@ describe('what a Synapse pipeline refers to', () => {
     });
   });
 
+  const PIPES = () => import('@/app/api/synapse/pipelines/route');
+  const T1 = () => import('@/app/api/synapse/triggers/route');
+  /** Who may change the object is decided again when the request has its turn. */
+  it.each([
+    ['delete of a pipeline', { mod: PIPES, verb: 'DELETE', query: 'name=p1' }, 'pipeline:p1'],
+    ['stop of a trigger', { mod: T1, verb: 'POST', body: { name: 't1', action: 'stop' } }, 'trigger:t1'],
+    ['delete of a trigger', { mod: T1, verb: 'POST', body: { name: 't1', action: 'delete' } }, 'trigger:t1'],
+    ['stop of a trigger of the item', { mod: () => import('@/app/api/items/synapse-pipeline/[id]/triggers/route'), verb: 'POST', item: undefined, params: { id: 'etl' }, body: { name: 't1', action: 'stop' } }, 'trigger:t1'],
+  ] as [string, Call, string][])('a %s waits for its turn and is checked in it', async (_n, change, ref) => {
+    claimed.clear();
+    await allowed(change);
+    const [turn] = [...claimed];
+    // Breaking input: another request holds the turn and takes the object to an item that the caller cannot edit.
+    writeClaim(turn);
+    const waiting = run(change);
+    await new Promise((r) => { setTimeout(r, 300); });
+    expect(changes()).toEqual([]);
+    h.items['data-pipeline/etl'].state.sharedObjectsCreated = [];
+    h.items['data-pipeline/theirs'] = { canWrite: false, ...own(`synapse-${ref}`) };
+    claims.delete(turn);
+    expect([(await waiting).status, changes()]).toEqual([403, []]);
+  });
+  it('one of two items that create the same pipeline together gets it', async () => {
+    keepsIn(docs);
+    slowChanges();
+    h.items['data-pipeline/second'] = { state: {} };
+    const create = (item: string): Call => ({ mod: PIPES, verb: 'POST', item: `data-pipeline/${item}`, body: { name: 'fresh', properties: { activities: [] } } });
+    const access = await import('@/lib/auth/item-access');
+    const open = access.resolveItemAccessByOid;
+    // Neither can edit the item of the other.
+    const apart = vi.spyOn(access, 'resolveItemAccessByOid').mockImplementation(async (s: any, id: string, type: any) => (recorded(`${type}/${id}`).includes('synapse-pipeline:fresh') ? null : open(s, id, type)));
+    try {
+      await PIPES();
+      const both = await Promise.all([run(create('etl')), run(create('second'))]);
+      expect(both.map((r) => r.status).sort()).toEqual([200, 409]);
+      expect(['etl', 'second'].filter((i) => recorded(`data-pipeline/${i}`).includes('synapse-pipeline:fresh'))).toHaveLength(1);
+    } finally { apart.mockRestore(); }
+  });
+  it('two items with the same name that are opened together get a pipeline each', async () => {
+    keepsIn(docs);
+    slowChanges();
+    for (const i of ['one', 'two']) h.items[`synapse-pipeline/${i}`] = { name: 'Same', state: {} };
+    const openItem = (i: string): Call => ({ mod: () => import('@/app/api/items/synapse-pipeline/[id]/bind/route'), verb: 'GET', params: { id: i } });
+    await openItem('one').mod();
+    const names = await Promise.all(['one', 'two'].map(async (i) => (await (await run(openItem(i))).json()).bound));
+    expect([...names].sort()).toEqual(['Same', expect.stringMatching(/^Same-/)]);
+    for (const [n, i] of ['one', 'two'].entries()) expect(recorded(`synapse-pipeline/${i}`)).toEqual([`synapse-pipeline:${names[n].toLowerCase()}`]);
+  });
+
   it('writing the content of a new item into its pipeline follows the same rule', async () => {
     const { seedPipelineFromContent } = await import('@/lib/azure/auto-bind-seed');
     const seed = (dataset: string) => {
@@ -850,6 +924,9 @@ describe('what runs in the shared Data Factory', () => {
   beforeEach(() => {
     const at = (name: string, canWrite = true) => ({ canWrite, state: { adlsContainer: 'bronze', lakehouseRoot: `lakehouses/${name}` } });
     h.items['data-pipeline/etl'] = { state: { pipelineName: 'p1', adfPipelineName: 'p1' } };
+    // Every stored object belongs to an item that the caller can edit.
+    const all = () => Object.keys(docs).map((k) => `adf-${k.split('/')[0].replace(/^adfcdcs$/, 'cdcs').slice(0, -1)}:${k.split('/')[1]}`.toLowerCase());
+    h.items['adf-pipeline/owner'] = { get state() { return { sharedObjectsCreated: all() }; }, set state(_next) { /* follows docs */ } };
     h.items['lakehouse/edit'] = at('edit');
     h.items['lakehouse/view'] = at('view', false);
     docs = {
@@ -1195,6 +1272,22 @@ describe('what runs in the shared Data Factory', () => {
     docs['triggers/t1'] = { ...docs['triggers/t1'], runtimeState: 'Started' };
     expect([(await run(refresh(values, 'other'))).status, flows()]).toEqual([403, []]);
   });
+  it('dataflows are listed for the readers of a workspace, and created by its editors', async () => {
+    const mod = () => import('@/app/api/items/dataflow/route');
+    const list: Call = { mod, verb: 'GET', query: 'workspaceId=ws' };
+    const create: Call = { mod, verb: 'POST', query: 'workspaceId=ws', body: { displayName: 'D' } };
+    h.items['dataflow/df'] = { state: {} };
+    const made = createdItems();
+    as('viewer');
+    expect((await allowed(list)).dataflows.map((d: { id: string }) => d.id)).toEqual(['df']);
+    await refused(create, 404);
+    as('nobody');
+    await refused(list, 404);
+    expect(made()).toBe(0);
+    as('user');
+    await allowed(create);
+    expect(made()).toBe(1);
+  });
   it('content is written into the pipeline of a new item for the caller who may save it', async () => {
     const { seedPipelineFromContent } = await import('@/lib/azure/auto-bind-seed');
     const policy = await import('@/lib/azure/endpoint-host-policy');
@@ -1390,6 +1483,429 @@ describe('what runs in the shared Data Factory', () => {
     resolve.mockRestore();
   });
 
+  describe('an object belongs to the item that created it', () => {
+    const SETS = () => import('@/app/api/adf/datasets/route');
+    const LINKS = () => import('@/app/api/adf/linked-services/route');
+    const FLOWS = () => import('@/app/api/adf/dataflows/route');
+    const RUNTIMES = () => import('@/app/api/adf/integration-runtimes/route');
+    const DP = () => import('@/app/api/items/data-pipeline/[id]/integration-runtimes/route');
+    const lakeLink = { type: 'AzureBlobFS', typeProperties: { url: 'https://lake.dfs.core.windows.net' } };
+    const name = (n: string, more: string = '') => ({ verb: 'DELETE', query: `name=${n}${more}` });
+    beforeEach(() => {
+      delete h.items['adf-pipeline/owner'];
+      Object.assign(docs, {
+        'pipelines/x1': copy('in', 'out'), 'datasets/x1': folder('x'), 'dataflows/x1': flow, 'linkedservices/x1': lakeLink,
+        'triggers/x1': { ...plan, runtimeState: 'Stopped', pipelines: [{ pipelineReference: ref('Pipeline', 'p1') }] }, 'adfcdcs/x1': capture('lakehouses/view', 'lakehouses/edit', { status: 'Stopped' }),
+      });
+      const reply = h.reply!;
+      h.reply = (m, p, b) => (m === 'GET' && /\/integrationRuntimes\/x1$/i.test(p) ? { name: 'x1', properties: { type: 'SelfHosted' } } : m === 'GET' && /\/integrationRuntimes\/fresh$/i.test(p) ? Response.json({}, { status: 404 }) : reply(m, p, b));
+      h.items['data-pipeline/second'] = { state: {} };
+      h.items['data-pipeline/ro'] = { canWrite: false, state: {} };
+    });
+    const runtime = { type: 'SelfHosted' };
+    const CHANGES: [string, string, (n: string) => Call][] = [
+      ['save a pipeline', 'pipeline', (n) => adf(PIPELINES, { name: n, properties: copy('in', 'out') })],
+      ['delete a pipeline', 'pipeline', (n) => adf(PIPELINES, {}, name(n))],
+      ['save a pipeline item', 'pipeline', (n) => adf(() => import('@/app/api/items/adf-pipeline/route'), { name: n, properties: copy('in', 'out') })],
+      ['create the pipeline an item is bound to', 'pipeline', (n) => adf(() => import('@/app/api/items/adf-pipeline/[id]/bind/route'), { pipelineName: n, create: true }, id)],
+      ['save a dataset', 'dataset', (n) => adf(SETS, { name: n, properties: folder('x') })],
+      ['delete a dataset', 'dataset', (n) => adf(SETS, {}, name(n))],
+      ['save a dataset item', 'dataset', (n) => adf(() => import('@/app/api/items/adf-dataset/[id]/route'), { properties: folder('x') }, { ...put, params: { id: n } })],
+      ['delete a dataset item', 'dataset', (n) => adf(() => import('@/app/api/items/adf-dataset/[id]/route'), {}, { verb: 'DELETE', params: { id: n } })],
+      ['save a linked service', 'linkedservice', (n) => adf(LINKS, { name: n, properties: lakeLink })],
+      ['delete a linked service', 'linkedservice', (n) => adf(LINKS, {}, name(n))],
+      ['save a data flow', 'dataflow', (n) => adf(FLOWS, { name: n, properties: flow })],
+      ['delete a data flow', 'dataflow', (n) => adf(FLOWS, {}, name(n))],
+      ['save an open data flow', 'dataflow', (n) => adf(() => import('@/app/api/adf/dataflows/[name]/route'), { properties: flow }, { ...put, params: { name: n } })],
+      ['delete an open data flow', 'dataflow', (n) => adf(() => import('@/app/api/adf/dataflows/[name]/route'), {}, { verb: 'DELETE', params: { name: n } })],
+      ['save a trigger', 'trigger', (n) => adf(TRIGGERS, { name: n, properties: plan })],
+      ['start a trigger', 'trigger', (n) => adf(TRIGGERS, { name: n, action: 'start' })],
+      ['start a trigger item', 'trigger', (n) => adf(() => import('@/app/api/items/adf-trigger/[id]/state/route'), { action: 'start' }, { params: { id: n } })],
+      ['start a trigger of the pipeline item', 'trigger', (n) => adf(() => import('@/app/api/items/adf-pipeline/[id]/triggers/route'), { name: n, action: 'start' }, id)],
+      ['start a trigger of the data pipeline', 'trigger', (n) => adf(() => import('@/app/api/items/data-pipeline/[id]/triggers/route'), {}, { ...id, ...put, query: `workspaceId=ws&triggerName=${n}&action=start` })],
+      ['stop a trigger', 'trigger', (n) => adf(TRIGGERS, { name: n, action: 'stop' })],
+      ['delete a trigger', 'trigger', (n) => adf(TRIGGERS, {}, name(n))],
+      ['save a trigger item', 'trigger', (n) => adf(() => import('@/app/api/items/adf-trigger/[id]/route'), { properties: plan }, { ...put, params: { id: n } })],
+      ['stop a trigger item', 'trigger', (n) => adf(() => import('@/app/api/items/adf-trigger/[id]/state/route'), { action: 'stop' }, { params: { id: n } })],
+      ['delete a trigger item', 'trigger', (n) => adf(() => import('@/app/api/items/adf-trigger/[id]/route'), {}, { verb: 'DELETE', params: { id: n } })],
+      ['save a trigger of the pipeline item', 'trigger', (n) => adf(() => import('@/app/api/items/adf-pipeline/[id]/triggers/route'), { name: n, properties: plan }, id)],
+      ['stop a trigger of the pipeline item', 'trigger', (n) => adf(() => import('@/app/api/items/adf-pipeline/[id]/triggers/route'), { name: n, action: 'stop' }, id)],
+      ['save a trigger of the data pipeline', 'trigger', (n) => adf(() => import('@/app/api/items/data-pipeline/[id]/triggers/route'), { name: n, properties: plan }, inWs)],
+      ['stop a trigger of the data pipeline', 'trigger', (n) => adf(() => import('@/app/api/items/data-pipeline/[id]/triggers/route'), {}, { ...id, ...put, query: `workspaceId=ws&triggerName=${n}&action=stop` })],
+      ['delete a trigger of the data pipeline', 'trigger', (n) => adf(() => import('@/app/api/items/data-pipeline/[id]/triggers/route'), {}, { ...id, verb: 'DELETE', query: `workspaceId=ws&triggerName=${n}` })],
+      ['save a change data capture', 'cdc', (n) => adf(CDC, { name: n, spec: capture('lakehouses/view', 'lakehouses/edit') })],
+      ['start a change data capture', 'cdc', (n) => adf(CDC, { name: n, action: 'start' })],
+      ['stop a change data capture', 'cdc', (n) => adf(CDC, { name: n, action: 'stop' })],
+      ['delete a change data capture', 'cdc', (n) => adf(CDC, {}, name(n))],
+      ['save an integration runtime', 'runtime', (n) => adf(RUNTIMES, { name: n, properties: runtime })],
+      ['start an integration runtime', 'runtime', (n) => adf(RUNTIMES, { name: n, action: 'start' })],
+      ['stop an integration runtime', 'runtime', (n) => adf(RUNTIMES, { name: n, action: 'stop' })],
+      ['delete an integration runtime', 'runtime', (n) => adf(RUNTIMES, {}, name(n))],
+      ['save an integration runtime of the data pipeline', 'runtime', (n) => adf(DP, { name: n, properties: runtime }, inWs)],
+    ];
+    it.each(CHANGES)('%s: for an editor of that item, or with the Scale role', async (what, kind, change) => {
+      const fresh = change('fresh');
+      await refused(change('x1'));
+      // A record on an item the caller may only read.
+      h.items['data-pipeline/ro'].state.sharedObjectsCreated = [`adf-${kind}:x1`];
+      await refused(change('x1'));
+      as('user', true);
+      expect((await run(change('x1'))).status).toBeLessThan(300);
+      expect(changes().length).toBeGreaterThan(0);
+      as('user');
+      h.items['data-pipeline/ro'].state = {};
+      h.items['data-pipeline/second'].state.sharedObjectsCreated = [`adf-${kind}:x1`];
+      expect((await run(change('x1'))).status).toBeLessThan(300);
+      expect(changes().length).toBeGreaterThan(0);
+      if (/^(save|create)/.test(what)) {
+        expect((await run(fresh)).status).toBeLessThan(300);
+        expect(recorded('data-pipeline/etl')).toContain(`adf-${kind}:fresh`);
+      }
+    });
+    it('a save with the Scale role gives an object without an owner to the item', async () => {
+      const save = adf(SETS, { name: 'x1', properties: folder('x') });
+      as('user', true);
+      await allowed(save);
+      as('user');
+      await allowed(save);
+    });
+    it('attaching an environment to a notebook keeps what the notebook recorded meanwhile', async () => {
+      vi.stubEnv('LOOM_AML_WORKSPACE', 'aml'); vi.stubEnv('LOOM_AML_RG', 'rg');
+      h.items['notebook/nb'] = { state: {} };
+      const patch = (action: string, more: object = {}): Call => ({ mod: () => import('@/app/api/aml/environments/route'), verb: 'PATCH', query: `action=${action}`, body: { notebookId: 'nb', workspaceId: 'ws', ...more } });
+      const reply = h.reply!;
+      h.reply = (m, p, b) => {
+        // Breaking input: a write of the notebook as it was before this record.
+        if (/\/environments\/env1/.test(p)) { h.items['notebook/nb'].state.sharedObjectsCreated = ['adf-pipeline:new']; return { name: 'env1', properties: { latestVersion: '3' }, value: [] }; }
+        return reply(m, p, b);
+      };
+      await allowed(patch('attach', { envName: 'env1' }));
+      expect(h.items['notebook/nb'].state).toMatchObject({ attachedAmlEnv: { name: 'env1' }, sharedObjectsCreated: ['adf-pipeline:new'] });
+      await allowed(patch('detach'));
+      expect(h.items['notebook/nb'].state).toEqual({ sharedObjectsCreated: ['adf-pipeline:new'] });
+    });
+    it('a deleted object leaves no record', async () => {
+      h.items['data-pipeline/second'].state.sharedObjectsCreated = ['adf-dataset:x1', 'adf-dataset:y'];
+      await allowed(adf(SETS, {}, name('x1')));
+      expect(recorded('data-pipeline/second')).toEqual(['adf-dataset:y']);
+    });
+    it('names that start like those of Loom are for the item in the name', async () => {
+      const save = (n: string) => adf(SETS, { name: n, properties: folder('x') });
+      for (const n of ['loom_pqsink_1', 'Loom_x', 'LS_Loom_x', 'DS_Loom_x']) await refused(save(n));
+      await allowed(save('loom_etl_1'));
+      await allowed(save('loomis'));
+    });
+    it('a name with the whole id of an item is that item\'s, without a record', async () => {
+      const guid = '11111111-2222-4333-8444-555555555555';
+      const n = `loom-cdc-${guid}-t`;
+      docs[`pipelines/${n}`] = copy('in', 'out');
+      const save = adf(PIPELINES, { name: n, properties: copy('in', 'out') });
+      await refused(save);
+      h.items[`eventstream/${guid}`] = { canWrite: false, state: {} };
+      await refused(save);
+      h.items[`eventstream/${guid}`].canWrite = true;
+      await allowed(save);
+    });
+    it('a pipeline is the item\'s by its receipt, for the factory in the receipt', async () => {
+      const save = adf(PIPELINES, { name: 'x1', properties: copy('in', 'out') });
+      const receipt = (more: object) => { h.items['mirrored-database/m'] = { state: { provisioning: { secondaryIds: more } } }; };
+      receipt({ backend: 'adf', pipelineName: 'x1', factoryName: 'adf-b' });
+      await refused(save);
+      receipt({ backend: 'synapse', pipelineName: 'x1' });
+      await refused(save);
+      for (const own of [{ backend: 'adf', pipelineName: 'x1' }, { backend: 'adf-cdc', pipeline: 'X1' }]) {
+        receipt(own);
+        await allowed(save);
+        expect(recorded('data-pipeline/etl')).toEqual([]);
+      }
+    });
+    it('two items with the same name that are opened together get a pipeline each', async () => {
+      keepsIn(docs);
+      slowChanges();
+      for (const i of ['one', 'two']) h.items[`adf-pipeline/${i}`] = { name: 'Same', state: {} };
+      const openItem = (i: string): Call => ({ mod: () => import('@/app/api/items/adf-pipeline/[id]/bind/route'), verb: 'GET', params: { id: i } });
+      await openItem('one').mod();
+      const names = await Promise.all(['one', 'two'].map(async (i) => (await (await run(openItem(i))).json()).bound));
+      expect([...names].sort()).toEqual(['Same', expect.stringMatching(/^Same-/)]);
+      for (const [n, i] of ['one', 'two'].entries()) expect(recorded(`adf-pipeline/${i}`)).toEqual([`adf-pipeline:${names[n].toLowerCase()}`]);
+    });
+    it('a new object is recorded before it is written, and a failed write keeps the record unless there is no object', async () => {
+      const save = adf(SETS, { name: 'fresh', properties: folder('x') });
+      const reply = h.reply!;
+      let lands = true;
+      let record: string[] = [];
+      h.reply = (m, p, b) => {
+        if (m !== 'PUT') return reply(m, p, b);
+        record = recorded('data-pipeline/etl');
+        if (lands) docs['datasets/fresh'] = b.properties;
+        return Response.json({ error: { message: 'no' } }, { status: 400 });
+      };
+      expect((await run(save)).status).toBeGreaterThanOrEqual(400);
+      expect([record, recorded('data-pipeline/etl')]).toEqual([['adf-dataset:fresh'], ['adf-dataset:fresh']]);
+      // The object is there, and its creator can save it again.
+      h.reply = reply;
+      await allowed(save);
+      // Breaking input: a record of an object that was never created.
+      lands = false;
+      delete docs['datasets/fresh'];
+      h.items['data-pipeline/etl'].state.sharedObjectsCreated = [];
+      h.reply = (m, p, b) => (m === 'PUT' ? Response.json({ error: { message: 'no' } }, { status: 400 }) : reply(m, p, b));
+      expect((await run(save)).status).toBeGreaterThanOrEqual(400);
+      expect(recorded('data-pipeline/etl')).toEqual([]);
+    });
+    it('a new object is not written when Loom cannot record it', async () => {
+      const store = await import('@/lib/azure/kusto-client');
+      const full = vi.spyOn(store, 'saveItemState').mockRejectedValue(Object.assign(new Error('too many requests'), { code: 429 }));
+      const save = adf(SETS, { name: 'fresh', properties: folder('x') });
+      try {
+        expect((await run(save)).status).toBeGreaterThanOrEqual(400);
+        expect(changes()).toEqual([]);
+      } finally { full.mockRestore(); }
+      await allowed(save);
+    });
+    it('a save of the item keeps a record that was made meanwhile', async () => {
+      h.items['data-pipeline/etl'].state.sharedObjectsCreated = ['adf-pipeline:p1'];
+      const reply = h.reply!;
+      h.reply = (m, p, b) => {
+        // The dataset editor records a dataset while this request writes the pipeline.
+        if (m === 'PUT') h.items['data-pipeline/etl'].state.sharedObjectsCreated = ['adf-pipeline:p1', 'adf-dataset:meanwhile'];
+        return reply(m, p, b);
+      };
+      const definition = { properties: copy('in', 'out') };
+      for (const c of [
+        adf(() => import('@/app/api/items/data-pipeline/[id]/route'), { definition, description: 'new' }, { ...inWs, ...put }),
+        adf(() => import('@/app/api/items/data-pipeline/[id]/publish/route'), { definition }, inWs),
+      ]) {
+        h.items['data-pipeline/etl'].state.sharedObjectsCreated = ['adf-pipeline:p1'];
+        expect((await run(c)).status).toBe(200);
+        expect(changes().some((s) => /^PUT .*\/pipelines\/p1$/.test(s))).toBe(true);
+        expect(recorded('data-pipeline/etl')).toEqual(['adf-pipeline:p1', 'adf-dataset:meanwhile']);
+      }
+    });
+    it('deleting an item deletes a factory pipeline or capture that the item created, and no other', async () => {
+      const { teardownItemBackend } = await import('@/lib/azure/resource-teardown');
+      const { adfRef } = await import('@/lib/api/adf-ownership');
+      const { withFactoryOverride } = await import('@/lib/azure/adf-factory-context');
+      const there = withFactoryOverride({ factoryName: 'adf-b', subscriptionId: 'sub-b', resourceGroup: 'rg-b' }, () => adfRef('pipeline', 'x1'));
+      expect(there).not.toBe('adf-pipeline:x1');
+      const at = { factoryName: 'adf-b', factorySubscriptionId: 'sub-b', factoryResourceGroup: 'rg-b' };
+      const cases = [
+        ['adf-pipeline/gone', { pipelineName: 'x1', ...at }, there, /\/rg-b\/.*\/factories\/adf-b\/pipelines\/x1$/],
+        ['data-pipeline/gone', { backend: 'adf', pipelineName: 'x1', ...at }, there, /\/adf-b\/pipelines\/x1$/],
+        ['mirrored-database/gone', { backend: 'adf-cdc', pipeline: 'x1' }, 'adf-cdc:x1', /\/adfcdcs\/x1$/],
+      ] as const;
+      for (const [key, secondaryIds, ref, target] of cases) {
+        const remove = async () => {
+          sent = [];
+          await teardownItemBackend(doc(key) as any, 't', { recordedOnly: true, sharedCheck: async () => null });
+          return changes().filter((s) => s.startsWith('DELETE'));
+        };
+        // Breaking input: an object that another item recorded in that factory.
+        h.items[key] = { state: { provisioning: { secondaryIds } } };
+        h.items['data-pipeline/ro'].state = { sharedObjectsCreated: [ref] };
+        expect(await remove()).toEqual([]);
+        h.items['data-pipeline/ro'].state = {};
+        h.items[key] = { state: { provisioning: { secondaryIds }, sharedObjectsCreated: [ref, 'adf-dataset:keep'] } };
+        expect(await remove()).toEqual([expect.stringMatching(target)]);
+        expect(recorded(key)).toEqual(['adf-dataset:keep']);
+        delete h.items[key];
+      }
+    });
+    it('a data pipeline stays when the factory does not delete its pipeline', async () => {
+      const remove: Call = { mod: () => import('@/app/api/items/data-pipeline/[id]/route'), verb: 'DELETE', ...inWs };
+      h.items['data-pipeline/etl'].state.sharedObjectsCreated = ['adf-pipeline:p1', 'adf-trigger:t1'];
+      const reply = h.reply!;
+      const answers = (status: number) => { h.reply = (m, p, b) => (m === 'DELETE' ? Response.json({ error: { message: 'referenced by t1' } }, { status }) : reply(m, p, b)); };
+      answers(400);
+      const r = await run(remove);
+      expect([r.status, (await r.json()).error]).toEqual([502, expect.stringMatching(/this item was kept.*delete the trigger.*referenced by t1/)]);
+      expect(recorded('data-pipeline/etl')).toEqual(['adf-pipeline:p1', 'adf-trigger:t1']);
+      // A pipeline that is gone already is no reason to keep the item.
+      answers(404);
+      await allowed(remove);
+      expect(h.items['data-pipeline/etl']).toBeUndefined();
+    });
+    it('a data pipeline is deleted in the factory that it publishes to, and in the factory that a save writes', async () => {
+      const topology = await import('@/lib/azure/topology');
+      const target = vi.spyOn(topology, 'prepareItemCreate');
+      const remove: Call = { mod: () => import('@/app/api/items/data-pipeline/[id]/route'), verb: 'DELETE', ...inWs };
+      const deletes = () => changes().filter((s) => s.startsWith('DELETE'));
+      const { factoryKey } = await import('@/lib/azure/adf-factory-context');
+      const domain = { subscriptionId: 'sub-domain', resourceGroup: 'rg-domain' };
+      const there = `adf-pipeline:${factoryKey(domain)}/p1`;
+      const stored = (...refs: string[]) => { h.items['data-pipeline/etl'] = { state: { adfPipelineName: 'p1', sharedObjectsCreated: refs } }; };
+      try {
+        // Breaking input: a delete that keeps the item but not the reason.
+        target.mockResolvedValue({ blocked: true, gate: true, reason: 'no Contributor', missingGrant: 'Contributor', fixScript: 'az' } as any);
+        vi.spyOn(topology, 'isDeployTargetGate').mockReturnValueOnce(true);
+        stored(there);
+        const r = await run(remove);
+        expect([r.status, (await r.json()).error, deletes()]).toEqual([409, expect.stringMatching(/this item was kept.*no Contributor/), []]);
+        expect(h.items['data-pipeline/etl']).toBeDefined();
+        // Breaking input: a look in one factory only.
+        target.mockResolvedValue({ ...domain, location: 'x' } as any);
+        stored(there, 'adf-pipeline:p1');
+        await allowed(remove);
+        expect(deletes()).toEqual([expect.stringMatching(/\/sub-domain\/resourceGroups\/rg-domain\/.*\/pipelines\/p1$/i), expect.not.stringContaining('sub-domain')]);
+        // A pipeline of another item in the domain's factory stays.
+        h.items['data-pipeline/ro'].state = { sharedObjectsCreated: [there] };
+        stored('adf-pipeline:p1');
+        await allowed(remove);
+        expect(deletes()).toEqual([expect.not.stringContaining('sub-domain')]);
+      } finally { vi.mocked(topology.isDeployTargetGate).mockRestore(); target.mockRestore(); }
+    });
+    it('the linked services that Loom makes for Snowflake have a name that nobody else can take', async () => {
+      const { snowflakeLinkedServiceName } = await import('@/lib/azure/snowflake-adf');
+      const n = snowflakeLinkedServiceName({ id: '1234abcd-ef', name: 'demo snowflake' });
+      expect(n).toBe('LS_Loom_demo_snowflake_1234abcd');
+      await refused(adf(LINKS, { name: n, properties: lakeLink }));
+      await allowed(adf(LINKS, { name: 'demo_snowflake_1234abcd', properties: lakeLink }));
+    });
+    it('a data pipeline is deleted with a pipeline of its own only', async () => {
+      const remove: Call = { mod: () => import('@/app/api/items/data-pipeline/[id]/route'), verb: 'DELETE', ...inWs };
+      const deletes = () => changes().filter((s) => s.startsWith('DELETE'));
+      await run(remove);
+      expect(deletes()).toEqual([]);
+      h.items['data-pipeline/etl'] = { state: { adfPipelineName: 'p1', sharedObjectsCreated: ['adf-pipeline:p1'] } };
+      await run(remove);
+      expect(deletes()).toEqual([expect.stringMatching(/\/pipelines\/p1$/)]);
+    });
+    it('a Copilot tool deletes an object of an item that the asker can edit', async () => {
+      const { deleteOwnFactoryObject } = await import('@/lib/copilot/shared-service-tool-access');
+      const ctx = { userOid: 'user', asker: { oid: 'user', tid: 't', groups: [] } } as any;
+      const removed: string[] = [];
+      const remove = (n: string, confirmed = true) => deleteOwnFactoryObject(ctx, 'dataset', n, confirmed, async () => { removed.push(n); return { deleted: true } as any; });
+      expect(await remove('x1')).not.toMatchObject({ deleted: true });
+      expect(removed).toEqual([]);
+      h.items['data-pipeline/second'].state.sharedObjectsCreated = ['adf-dataset:x1'];
+      expect(await remove('x1')).toMatchObject({ deleted: true });
+      expect([removed, recorded('data-pipeline/second')]).toEqual([['x1'], []]);
+    });
+    it('an install and a first open take a name that is free or the item\'s', async () => {
+      const { ownAdfBase } = await import('@/lib/api/adf-ownership');
+      const { createItemAdfPipeline, underOwnName } = await import('@/lib/api/adf-definition-access');
+      const { adfPipelineAutoBind } = await import('@/lib/azure/auto-bind-providers');
+      const item = { id: 'second', workspaceId: 'ws' };
+      let made: string[] = [];
+      const take = async (n: string) => { made = []; return underOwnName(item, n, (own) => createItemAdfPipeline(item, own, async (m) => { made.push(m); })); };
+      const own = await take('x1');
+      expect([own, made]).toEqual([expect.stringMatching(/^x1.+/), [own]]);
+      expect([await take('unused'), made]).toEqual(['unused', ['unused']]);
+      expect(recorded('data-pipeline/second')).toEqual([`adf-pipeline:${own}`, 'adf-pipeline:unused']);
+      const ctx = { itemId: 'second', itemType: 'data-pipeline', displayName: 'x1', workspaceId: 'ws', state: {} } as any;
+      const coords = { factoryName: 'adf-a', subscriptionId: process.env.LOOM_SUBSCRIPTION_ID!, resourceGroup: 'rg-dlz' } as any;
+      await expect(adfPipelineAutoBind.probe('x1', coords, ctx)).rejects.toThrow(/x1/);
+      expect(await adfPipelineAutoBind.probe('free', coords, ctx)).toBe(false);
+      docs['pipelines/x1'] = { activities: [] };
+      expect(await adfPipelineAutoBind.isEmpty!('x1', coords, ctx)).toBe(false);
+      const parts = (b: string) => ({ pipeline: `${b}_p`, parts: [['linkedservice', `${b}_l`]] as ['linkedservice', string][] });
+      const base = (taken: string[]) => ownAdfBase(item, 'm', parts, async (_k, n) => taken.includes(n));
+      expect(await base([])).toBe('m');
+      expect(await base(['m_p'])).toMatch(/^m_.+/);
+      expect(await base(['m_l'])).toMatch(/^m_.+/);
+      h.items['data-pipeline/second'].state.sharedObjectsCreated = ['adf-pipeline:x1', 'adf-pipeline:m_p'];
+      expect([await take('x1'), made]).toEqual(['x1', []]);
+      expect(await adfPipelineAutoBind.probe('x1', coords, ctx)).toBe(true);
+      expect(await adfPipelineAutoBind.isEmpty!('x1', coords, ctx)).toBe(true);
+      expect(await base(['m_p', 'm_l'])).toBe('m');
+      // Breaking input: a linked service that another item recorded.
+      h.items['data-pipeline/ro'].state.sharedObjectsCreated = ['adf-linkedservice:m_l'];
+      expect(await base(['m_p', 'm_l'])).toMatch(/^m_.+/);
+    });
+    it('the installers replace no pipeline of something else', async () => {
+      const { adfPipelineProvisioner } = await import('@/lib/install/provisioners/adf-pipeline');
+      const { mirroredDatabaseProvisioner } = await import('@/lib/install/provisioners/mirrored-database');
+      docs['pipelines/x1_to_bronze'] = copy('in', 'out');
+      const input = (kind: string, more: object) => ({ session: session('user'), target: { mirrorBackend: 'adf-cdc', adlsAccount: 'lake' }, cosmosItemId: 'second', workspaceId: 'ws', displayName: 'x1', appId: 'a', content: { kind, ...more } }) as any;
+      const written = async (install: (i: any) => Promise<unknown>, i: any) => {
+        h.items['data-pipeline/second'].state = { ...h.items['data-pipeline/second'].state, sqlBinding: { connected: [{ host: 'src.database.windows.net', database: 'd' }] } };
+        sent = [];
+        await install(i);
+        return changes().filter((s) => /^PUT .*\/(pipelines|linkedservices)\//i.test(s)).map((s) => s.split('/').pop());
+      };
+      const plain = input('adf-pipeline', { activities: [{ name: 'w', type: 'Wait', config: { waitTimeInSeconds: 1 } }] });
+      const mirror = input('mirrored-database', { source: { kind: 'azure-sql', server: 'src.database.windows.net', database: 'd', tables: ['dbo.orders'] } });
+      expect(await written(adfPipelineProvisioner, plain)).toEqual(['x1-second', 'x1-second']);
+      // The pipeline is made empty with the linked services, and gets its activities later.
+      expect(await written(mirroredDatabaseProvisioner, mirror)).toEqual(['x1_second_src_sql', 'x1_second_sink_adls', 'x1_second_to_bronze', 'x1_second_to_bronze']);
+      expect(recorded('data-pipeline/second')).toEqual(['adf-pipeline:x1-second', 'adf-linkedservice:x1_second_src_sql', 'adf-linkedservice:x1_second_sink_adls', 'adf-pipeline:x1_second_to_bronze']);
+      h.items['data-pipeline/second'].state = { sharedObjectsCreated: ['adf-pipeline:x1', 'adf-pipeline:x1_to_bronze'] };
+      expect(await written(adfPipelineProvisioner, plain)).toEqual(['x1']);
+      expect(await written(mirroredDatabaseProvisioner, mirror)).toEqual(['x1_src_sql', 'x1_sink_adls', 'x1_to_bronze']);
+    });
+    it('a mirror takes its names in one turn, and fills only a pipeline that is still its own', async () => {
+      const { mirroredDatabaseProvisioner } = await import('@/lib/install/provisioners/mirrored-database');
+      keepsIn(docs);
+      h.items['data-pipeline/second'].state = { sqlBinding: { connected: [{ host: 'src.database.windows.net', database: 'd' }] } };
+      const reply = h.reply!;
+      let before: string[] = [];
+      h.reply = (m, p, b) => {
+        if (m === 'PUT' && /\/datasets\//i.test(p) && !before.length) {
+          // Breaking input: a sink or a pipeline that is made after the turn.
+          before = [...recorded('data-pipeline/second')];
+          h.items['data-pipeline/second'].state.sharedObjectsCreated = before.filter((r) => !r.startsWith('adf-pipeline:'));
+          h.items['data-pipeline/ro'].state = { sharedObjectsCreated: ['adf-pipeline:late_to_bronze'] };
+        }
+        return reply(m, p, b);
+      };
+      const r = await mirroredDatabaseProvisioner({ session: session('user'), target: { mirrorBackend: 'adf-cdc', adlsAccount: 'lake' }, cosmosItemId: 'second', workspaceId: 'ws', displayName: 'late', appId: 'a',
+        content: { kind: 'mirrored-database', source: { kind: 'azure-sql', server: 'src.database.windows.net', database: 'd', tables: ['dbo.orders'] } } } as any);
+      expect(before).toEqual(['adf-linkedservice:late_src_sql', 'adf-linkedservice:late_sink_adls', 'adf-pipeline:late_to_bronze']);
+      expect(r.status).not.toBe('created');
+      expect((docs['pipelines/late_to_bronze'] as any).activities).toEqual([]);
+      expect(recorded('data-pipeline/ro')).toEqual(['adf-pipeline:late_to_bronze']);
+    });
+    it('a request that lost its turn records nothing, and a failed one drops its own record only', async () => {
+      const { createRecorded } = await import('@/lib/azure/created-objects');
+      const item = doc('data-pipeline/etl') as any;
+      const ref = 'adf-pipeline:turn';
+      let puts = 0;
+      // Breaking input: a record that is written before the turn is renewed.
+      await expect(createRecorded(item, ref, async () => false, async () => { throw new Error('lost'); }, async () => { puts += 1; })).rejects.toThrow('lost');
+      expect([puts, recorded('data-pipeline/etl').includes(ref)]).toEqual([0, false]);
+      // Breaking input: a turn that is lost after the record, and a cleanup of every record.
+      let asked = 0;
+      await expect(createRecorded(item, ref, async () => false, async () => {
+        asked += 1;
+        if (asked < 2) return;
+        expect(recorded('data-pipeline/etl')).toContain(ref);
+        h.items['data-pipeline/second'].state.sharedObjectsCreated = [ref];
+        throw new Error('lost');
+      }, async () => { puts += 1; })).rejects.toThrow('lost');
+      expect([puts, recorded('data-pipeline/etl').includes(ref), recorded('data-pipeline/second')]).toEqual([0, false, [ref]]);
+      await createRecorded(item, ref, async () => false, async () => undefined, async () => { puts += 1; });
+      expect([puts, recorded('data-pipeline/etl').includes(ref)]).toEqual([1, true]);
+    });
+    it('two installs of the same name at the same time make objects of their own', async () => {
+      const { adfPipelineProvisioner } = await import('@/lib/install/provisioners/adf-pipeline');
+      const { mirroredDatabaseProvisioner } = await import('@/lib/install/provisioners/mirrored-database');
+      keepsIn(docs);
+      slowChanges();
+      const both = (install: (i: any) => Promise<unknown>, content: object) => Promise.all(['m1', 'm2'].map((i) => {
+        h.items[`data-pipeline/${i}`] = { state: { sqlBinding: { connected: [{ host: 'src.database.windows.net', database: 'd' }] } } };
+        return install({ session: session('user'), target: { mirrorBackend: 'adf-cdc', adlsAccount: 'lake' }, cosmosItemId: i, workspaceId: 'ws', displayName: 'Twin', appId: 'a', content });
+      }));
+      const made = () => ['m1', 'm2'].map((i) => recorded(`data-pipeline/${i}`));
+      await both(adfPipelineProvisioner, { kind: 'adf-pipeline', activities: [{ name: 'w', type: 'Wait', config: { waitTimeInSeconds: 1 } }] });
+      // Breaking input: an install that looks for a free name before the other one made its object.
+      expect(made().flat().sort()).toEqual(['adf-pipeline:twin', expect.stringMatching(/^adf-pipeline:twin-m[12]$/)]);
+      expect(made().map((m) => m.length)).toEqual([1, 1]);
+      await both(mirroredDatabaseProvisioner, { kind: 'mirrored-database', source: { kind: 'azure-sql', server: 'src.database.windows.net', database: 'd', tables: ['dbo.orders'] } });
+      expect(made().map((m) => m.length)).toEqual([3, 3]);
+      expect(new Set(made().flat()).size).toBe(6);
+    });
+    it('each eventstream has its own linked services for the changes of a table', async () => {
+      vi.stubEnv('LOOM_EVENTHUB_NAMESPACE', 'eh-a');
+      const written = async (es: string) => {
+        h.items[`eventstream/${es}`] = own(`hub:loom-cdc-${es}-orders`);
+        await run({ mod: () => import('@/app/api/items/eventstream/[id]/source/route'), verb: 'POST', params: { id: es }, body: { kind: 'cdc-mirror', config: { cdcServerHost: 's', cdcDatabase: 'd', cdcTable: 'orders' }, cdcServerHost: 's', cdcDatabase: 'd', cdcTable: 'orders' } });
+        return changes().filter((s) => /\/linkedservices\//i.test(s)).map((s) => s.split('/').pop());
+      };
+      as('user', true);
+      expect(await written('es1')).toEqual(['loom-cdc-src-es1-orders', 'loom-cdc-sink-es1-orders']);
+      expect(await written('es2')).toEqual(['loom-cdc-src-es2-orders', 'loom-cdc-sink-es2-orders']);
+    });
+  });
   it('a copy job writes to a dataset of a lakehouse that the caller can edit', async () => {
     const reply = h.reply!;
     // The factory keeps the two datasets that the job writes.
@@ -1708,6 +2224,35 @@ describe('query text on the Log Analytics workspace of the deployment', () => {
     // Breaking input: the name in a comment, where a line break ends it.
     expect(rules()[0].split('\n').filter((l) => l.startsWith('//'))).toEqual(['// Loom Eventstream alert']);
   });
+  it('an alert on a source name that a closed eventstream uses needs the Scale role', async () => {
+    const alert = (name = 'orders'): Call => {
+      h.items['activator/act'] = { state: {} };
+      h.items['eventstream/es'] = { state: { activatorId: 'act', sources: [{ kind: 'eventhub', name }] } };
+      return { mod: () => import('@/app/api/items/eventstream/[id]/activator/route'), verb: 'POST', params: { id: 'es' }, body: { property: 'v', operator: '>', threshold: 1 } };
+    };
+    const rules = () => bodies.filter((b) => b?.properties?.criteria).length;
+    const access = await import('@/lib/auth/item-access');
+    const open = access.resolveItemAccessByOid;
+    const closed = vi.spyOn(access, 'resolveItemAccessByOid').mockImplementation(async (s: any, id: string, type: any) => (id === 'other' ? null : open(s, id, type)));
+    try {
+      // The name in use, and the name of an alert whose source was renamed since.
+      for (const state of [{ sources: [{ kind: 'eventhub', name: 'orders' }] }, { sharedObjectsCreated: ['stream-source:orders'] }]) {
+        h.items['eventstream/other'] = { state };
+        expect((await refused(alert())).error).toContain('Rename the source of this eventstream, save, then add the alert');
+        as('user', true);
+        await run(alert());
+        expect(rules()).toBe(1);
+        as('user');
+      }
+      h.items['eventstream/other'] = { state: { sources: [{ kind: 'eventhub', name: 'orders' }], sharedObjectsCreated: ['stream-source:orders'] } };
+      await run(alert('Orders'));
+      expect([rules(), recorded('eventstream/es')]).toEqual([1, ['stream-source:Orders']]);
+    } finally { closed.mockRestore(); }
+    // An eventstream that the caller can open may share the name.
+    h.items['eventstream/other'] = { canWrite: false, state: { sources: [{ kind: 'eventhub', name: 'orders' }] } };
+    await run(alert());
+    expect(rules()).toBe(1);
+  });
   it('the first alert of an eventstream creates its activator only when the alert may be saved', async () => {
     const alert = (sources: object[], more: object = {}): Call => {
       h.items['eventstream/es'] = { state: { sources } };
@@ -1974,6 +2519,9 @@ describe('SQL on the shared dedicated pool', () => {
     await admitReportRead(pool, sql('SELECT a FROM dbo.theirs'), item);
     // The serverless endpoint: files the caller can open, and no names.
     await admitReportRead(lake, sql('SELECT 1 AS a'), item);
+    await admitReportRead(lake, sql('SELECT * FROM [dbo].[v]'), item);
+    as('user');
+    await admitReportRead(lake, sql('SELECT 1 AS a'), item);
     await expect(admitReportRead(lake, sql('SELECT * FROM [dbo].[v]'), item)).rejects.toMatchObject({ status: 403 });
     await expect(admitReportRead(lake, sql('SELECT 1 AS a'), undefined)).rejects.toMatchObject({ status: 403 });
     expect(sourceRead('SELECT TOP 50 * FROM [dbo].[v]', 'dbo.v')).toMatchObject({ kind: 'table', table: 'v' });
@@ -2105,7 +2653,7 @@ describe('reports, models and metrics that read by a name', () => {
     expect(kql).toEqual([]);
     expect(await report('T | take 1', 'adx')).toMatchObject({ ok: true });
     expect(kql[0].db).toMatch(/^loomws_/);
-    as('admin');
+    as('user', true);
     expect(await report('SELECT * FROM dbo.theirs')).toMatchObject({ ok: true });
   });
 
@@ -2459,15 +3007,17 @@ describe('Thread wizards over a warehouse', () => {
     await allowed(call);
   });
 
-  it('a report over SQL on the serverless endpoint needs a tenant admin', async () => {
+  it('over SQL on the serverless endpoint, a model needs a tenant admin and a report the Scale role', async () => {
     h.items['lakehouse/lh'] = { state: {} };
     const call: Call = { mod: loomReport, verb: 'POST', body: { from: { id: 'lh', type: 'lakehouse' }, values: { sourceMode: 'query', query: 'SELECT 1 AS a' } } };
     const scaffold: Call = { mod: () => import('@/app/api/items/semantic-model/scaffold/route'), verb: 'POST', body: { sourceMode: 'query', target: 'lakehouse', query: 'SELECT 1 AS a', dryRun: true } };
     await refused(call);
     await refused(scaffold);
     expect(tds.ran).toEqual([]);
-    as('admin');
+    as('user', true);
     await allowed(call);
+    await refused(scaffold);
+    as('admin');
     await allowed(scaffold);
   });
 
@@ -2563,12 +3113,12 @@ describe('the shared pool through other pages, tools and installs', () => {
     expect(JSON.stringify(await allowed(block))).toMatch(/No governed metrics are defined/);
   });
 
-  it('profiling a query of your own on the serverless endpoint needs a tenant admin', async () => {
+  it('profiling a query of your own on the serverless endpoint needs the Scale role', async () => {
     const mScript = 'section S;\nshared Q = let Source = Sql.Database("syn-a-ondemand.sql.azuresynapse.net", "db", [Query="SELECT a FROM x"]) in Source;';
     const call: Call = { mod: () => import('@/app/api/items/dataflow/profile/route'), verb: 'POST', body: { mScript } };
-    await refused(call);
+    expect((await refused(call)).error).toMatch(/Scale role/);
     expect(tds.ran).toEqual([]);
-    as('admin');
+    as('user', true);
     await run(call);
     expect(tds.ran.length).toBeGreaterThan(0);
   });
@@ -2829,5 +3379,421 @@ describe('Databricks, feature store and lake objects behind other pages', () => 
     expect(changes()).toEqual([]);
     await create('sales');
     expect(changes().some((s) => /scheduledQueryRules/i.test(s))).toBe(true);
+  });
+});
+
+describe('SQL of one\'s own that runs with the identity of Loom', () => {
+  const LAKE = 'syn-a-ondemand.sql.azuresynapse.net';
+  const POOL = 'syn-a.sql.azuresynapse.net';
+  const VIEW = 'SELECT a FROM dbo.v';
+  /** Who holds the Scale role. */
+  const scale = async (...oids: string[]) => {
+    vi.spyOn(await import('@/lib/auth/domain-role'), 'canAccessDlzPanes').mockImplementation(async (s: any) => oids.includes(s.claims.oid));
+  };
+  afterEach(async () => { vi.mocked((await import('@/lib/auth/domain-role')).canAccessDlzPanes).mockImplementation(async () => h.dlz); });
+  const SOURCE = () => import('@/app/api/items/report/[id]/data-source/route');
+  const report = { params: { id: 'rp' } };
+  const save = (dataSource: object, more: object = {}): Call => ({ mod: SOURCE, verb: 'PUT', ...report, body: { dataSource, ...more } });
+  const open: Call = { mod: () => import('@/app/api/items/report/[id]/fields/route'), verb: 'GET', ...report };
+  const query = (sql: string, target = 'lakehouse') => ({ kind: 'direct-query', target, sql });
+  const overConnection = (sql: string, connectionId = 'c1') => ({ kind: 'connection', connectionId, connType: 'synapse-serverless', objectRef: { mode: 'query', sql } });
+  /** The answer to `oid`, and which servers ran SQL for it. */
+  const answer = async (oid: string, c: Call) => {
+    h.oid = oid; tds.ran = [];
+    const r = await run(c);
+    return { status: r.status, text: JSON.stringify(await r.json()), servers: [...new Set(tds.ran.map((x) => x.server))] };
+  };
+  const NO = { status: 403, servers: [] };
+  beforeEach(() => {
+    vi.stubEnv('LOOM_SYNAPSE_DEDICATED_POOL', 'pool1');
+    h.items['report/rp'] = { state: {} };
+    for (const id of ['c1', 'c2']) for (const t of ['user', 'viewer']) connections[id] = { id, tenantId: t, name: id, type: 'synapse-serverless', authMethod: 'entra-mi', host: LAKE, database: 'master' };
+  });
+
+  it.each([['lakehouse', LAKE], ['warehouse', POOL]])('a report over its own query (%s): the person who last saved it has the Scale role', async (target, server) => {
+    h.items['report/rp'].state.dataSource = query(VIEW, target);
+    await scale('admin');
+    // Breaking input: a report without a record that runs all the same.
+    const none = await answer('user', open);
+    expect(none).toMatchObject(NO);
+    expect(none.text).toMatch(/no record of who last saved this report.*save its data source once/);
+    // Someone with the role may run any query themselves.
+    expect(await answer('admin', open)).toMatchObject({ status: 200, servers: [server] });
+    expect((await answer('admin', save(query(VIEW, target)))).status).toBe(200);
+    expect(await answer('user', open)).toMatchObject({ status: 200, servers: [server] });
+    // Breaking input: check the viewer, or nobody, in place of the person who saved it.
+    await scale();
+    const lost = await answer('user', open);
+    expect(lost).toMatchObject(NO);
+    expect(lost.text).toMatch(/u@t\.com.*save its data source with a change/);
+    // Breaking input: other SQL that uses the record of the stored query.
+    const { admitReportRead } = await import('@/lib/report/console-read');
+    await scale('admin');
+    h.oid = 'user';
+    const at = { server, database: 'pool1', cacheKey: '' };
+    await admitReportRead(at, { kind: 'derived', sql: VIEW }, doc('report/rp') as any);
+    await expect(admitReportRead(at, { kind: 'derived', sql: 'SELECT b FROM dbo.w' }, doc('report/rp') as any)).rejects.toMatchObject({ status: 403 });
+    // Breaking inputs: a record that does not hold the text, the endpoint or the item.
+    await scale('admin');
+    const { state } = h.items['report/rp'];
+    for (const other of [
+      { ...state, dataSource: query('SELECT b FROM dbo.w', target) },
+      { ...state, dataSource: query(VIEW, target === 'lakehouse' ? 'warehouse' : 'lakehouse') },
+      { ...state, querySavedBy: { ...state.querySavedBy, itemId: 'other' } },
+    ]) {
+      h.items['report/rp'].state = other;
+      expect(await answer('user', open)).toMatchObject(NO);
+    }
+  });
+
+  it('a report: steps that Loom compiles keep the record, and no other save makes one', async () => {
+    await scale('admin');
+    expect((await answer('user', save(query(VIEW)))).status).toBe(200);
+    expect(h.items['report/rp'].state.querySavedBy.oid).toBe('user');
+    expect(await answer('user', open)).toMatchObject(NO);
+    // Breaking input: record every save, so that a person with the role confirms text they did not look at.
+    expect((await answer('admin', save(query(VIEW)))).status).toBe(200);
+    expect(await answer('user', open)).toMatchObject(NO);
+    expect((await answer('admin', save(query(`${VIEW} WHERE a = 1`)))).status).toBe(200);
+    expect(await answer('user', open)).toMatchObject({ status: 200 });
+    const steps = 'section S;\nshared Q = let Source = null, T = Table.FirstN(Source, 5) in T;';
+    expect((await answer('user', save({ ...query(`${VIEW} WHERE a = 1`), appliedSteps: steps }))).status).toBe(200);
+    expect(await answer('user', open)).toMatchObject({ status: 200, servers: [LAKE] });
+    // Breaking inputs: a save of the storage modes that counts as one of the query, and a record from a request.
+    delete h.items['report/rp'].state.querySavedBy;
+    expect((await answer('admin', { mod: SOURCE, verb: 'PUT', ...report, body: { tableStorage: {} } })).status).toBe(200);
+    expect(h.items['report/rp'].state.querySavedBy).toBeUndefined();
+    const { state } = h.items['report/rp'];
+    const forged = await answer('user', { mod: () => import('@/app/api/items/[type]/[id]/route'), verb: 'PATCH', params: { type: 'report', id: 'rp' }, body: { state: { ...state, querySavedBy: { itemId: 'rp', oid: 'admin', hash: 'x' } } } });
+    expect(forged.status).toBeGreaterThanOrEqual(400);
+    expect(h.items['report/rp'].state.querySavedBy).toBeUndefined();
+  });
+
+  it('a preview of a connection runs the stored query of the report, and no other', async () => {
+    h.items['report/rp'].state.dataSource = overConnection(VIEW);
+    for (const c of Object.values(connections)) Object.assign(c, { tenantId: 'user' });
+    await scale('admin');
+    const preview = (source?: object): Call => ({ mod: () => import('@/app/api/items/report/[id]/connector-preview/route'), verb: 'POST', ...report, body: { source, dataSource: source } });
+    expect(await answer('user', preview())).toMatchObject(NO);
+    h.oid = 'admin';
+    const { recordQuerySave } = await import('@/lib/api/project-saver');
+    await recordQuerySave(session('admin'), doc('report/rp') as any, null);
+    expect(await answer('user', preview())).toMatchObject({ status: 200, servers: [LAKE] });
+    // Breaking inputs: a source from the request that uses the record of the stored one.
+    for (const source of [overConnection('SELECT b FROM dbo.w'), overConnection(VIEW, 'c2')]) {
+      expect(await answer('user', preview(source))).toMatchObject(NO);
+    }
+  });
+
+  it('a refresh of a report copies its own query for the person who last saved it, whoever starts it', async () => {
+    h.items['report/rp'].state = { dataSource: query(VIEW, 'warehouse'), tableStorage: { Query: { mode: 'Import' } } };
+    const refresh: Call = { mod: () => import('@/app/api/items/report/[id]/refresh/route'), verb: 'POST', ...report };
+    vi.stubEnv('LOOM_SILVER_URL', 'https://lake.dfs.core.windows.net/silver');
+    await scale('admin');
+    // Breaking input: check the person who starts it, who has the role here.
+    expect(await answer('admin', refresh)).toMatchObject({ status: 403 });
+    expect([h.uploads, changes()]).toEqual([[], []]);
+    expect((await answer('admin', save(query(VIEW, 'warehouse')))).status).toBe(200);
+    expect((await answer('user', refresh)).text).not.toMatch(/Scale role/);
+    expect(h.uploads.length).toBeGreaterThan(0);
+  });
+
+  it.each([
+    ['a direct query', { dataSource: { kind: 'direct-query', target: 'warehouse', sql: '' } }],
+    ['a query of a connection', { dataSource: overConnection('') }],
+  ])('a refresh of a report over %s runs only text that Loom reads as one SELECT', async (_name, { dataSource }) => {
+    vi.stubEnv('LOOM_SILVER_URL', 'https://lake.dfs.core.windows.net/silver');
+    const refresh: Call = { mod: () => import('@/app/api/items/report/[id]/refresh/route'), verb: 'POST', ...report };
+    const holds = (sql: string) => {
+      const source = 'objectRef' in dataSource ? { ...dataSource, objectRef: { mode: 'query', sql } } : { ...dataSource, sql };
+      h.items['report/rp'].state = { dataSource: source, tableStorage: { Query: { mode: 'Import' } } };
+    };
+    for (const c of Object.values(connections)) Object.assign(c, { tenantId: 'user' });
+    await scale('admin');
+    // Breaking input: text that starts with a comment, which the check reads as no query and Spark runs.
+    holds('/* x */ SELECT * FROM delta.`abfss://bronze@lake.dfs.core.windows.net/theirs/Tables/t`');
+    expect((await answer('user', refresh)).text).toMatch(/not one read-only statement|"code":"gate"/);
+    expect([h.uploads, changes()]).toEqual([[], []]);
+    holds(VIEW);
+    expect(await answer('user', refresh)).toMatchObject(NO);
+    expect(h.uploads).toEqual([]);
+    h.oid = 'admin';
+    await (await import('@/lib/api/project-saver')).recordQuerySave(session('admin'), doc('report/rp') as any, null);
+    expect((await answer('user', refresh)).text).not.toMatch(/Scale role|read-only statement/);
+    expect(h.uploads.length).toBeGreaterThan(0);
+  });
+
+  it('the copy that a refresh made of a query is read under the rule of the query', async () => {
+    vi.stubEnv('LOOM_SILVER_URL', 'https://lake.dfs.core.windows.net/silver');
+    h.items['report/rp'].state = { dataSource: overConnection(VIEW), tableStorage: { Query: { mode: 'Import' } }, lastRefresh: { Query: { at: 't' } } };
+    for (const c of Object.values(connections)) Object.assign(c, { tenantId: 'user' });
+    const draw: Call = { mod: () => import('@/app/api/items/report/[id]/query/route'), verb: 'POST', ...report, body: { visual: { type: 'table', wells: { values: [{ table: 'Query', column: 'a' }] } } } };
+    await scale('admin');
+    // Breaking input: a read of the copy for a query that nobody with the role saved.
+    expect(await answer('user', draw)).toMatchObject(NO);
+    // Breaking input: an executor whose list of fields does not ask.
+    const { tryConnectionCacheRead } = await import('@/lib/report/transform-fold');
+    const executor = { introspectFields: async () => [{ name: 'Query', columns: [{ name: 'a' }], measures: [] }] } as any;
+    const read = () => tryConnectionCacheRead(doc('report/rp') as any, executor, draw.body && (draw.body as any).visual, undefined);
+    h.oid = 'user';
+    await expect(read()).rejects.toMatchObject({ status: 403 });
+    h.oid = 'admin';
+    await (await import('@/lib/api/project-saver')).recordQuerySave(session('admin'), doc('report/rp') as any, null);
+    h.oid = 'user';
+    expect(await read()).not.toBeNull();
+    expect(await answer('user', draw)).toMatchObject({ status: 200, servers: [LAKE] });
+    expect(tds.ran.at(-1)!.sql).toMatch(/OPENROWSET/);
+    // The same for the copies of the other sources of a report.
+    const { admitReportRead } = await import('@/lib/report/console-read');
+    const copy = { kind: 'derived', sql: "SELECT * FROM OPENROWSET(BULK 'x', FORMAT = 'DELTA') AS r", cache: true } as any;
+    const at = { server: LAKE, database: 'master', cacheKey: '' };
+    h.oid = 'user';
+    await admitReportRead(at, copy, doc('report/rp') as any);
+    delete h.items['report/rp'].state.querySavedBy;
+    await expect(admitReportRead(at, copy, doc('report/rp') as any)).rejects.toMatchObject({ status: 403 });
+    h.items['report/rp'].state.dataSource = { kind: 'semantic-model', itemId: 'm' };
+    await admitReportRead(at, copy, doc('report/rp') as any);
+  });
+
+  it('a code report runs SQL of its own when the person who last saved it has the Scale role', async () => {
+    h.items['code-report/cr'] = { state: {} };
+    const params = { id: 'cr' };
+    const content = (sql: string): Call => ({ mod: () => import('@/app/api/items/code-report/[id]/content/route'), verb: 'PUT', params, body: { engine: 'synapse', source: `\`\`\`sql q\n${sql}\n\`\`\`` } });
+    const engine: Call = { mod: () => import('@/app/api/items/code-report/[id]/content/route'), verb: 'PUT', params, body: { engine: 'lakehouse' } };
+    const render: Call = { mod: () => import('@/app/api/items/code-report/[id]/render/route'), verb: 'POST', params };
+    await scale('admin');
+    await answer('user', content(VIEW));
+    const no = await answer('user', render);
+    expect(no.servers).toEqual([]);
+    expect(no.text).toMatch(/Someone with the Scale role can run other queries.*u@t\.com, who last saved this report/);
+    // Files of the lakehouses one can open need no role.
+    await answer('user', content('SELECT 1 AS a'));
+    expect((await answer('user', render)).servers).toEqual([LAKE]);
+    await answer('admin', content(VIEW));
+    expect((await answer('user', render)).servers).toEqual([LAKE]);
+    // Breaking inputs: a change by someone without the role that keeps the record, and a save without the text that makes one.
+    await answer('user', engine);
+    expect((await answer('user', render)).servers).toEqual([]);
+    const { source } = content(VIEW).body as { source: string };
+    h.items['code-report/cr'] = { state: { engine: 'synapse', source } };
+    expect((await answer('admin', { ...engine, body: { engine: 'synapse' } })).status).toBe(200);
+    expect((await answer('user', render)).servers).toEqual([]);
+  });
+
+  it('a dataflow runs a script that reads elsewhere when the person who last saved it has the Scale role', async () => {
+    const parts = (m: string) => ({ parts: [{ path: 'mashup.pq', payload: Buffer.from(`section Section1;\nshared Q = ${m};`).toString('base64') }] });
+    const web = parts('Web.Contents("https://x.example")');
+    const sink = { type: 'adls' };
+    h.items['dataflow/df'] = { state: { definition: web, sink } };
+    const FLOW = () => import('@/app/api/items/dataflow/[id]/route');
+    const params = { id: 'df' };
+    const put = (body: object): Call => ({ mod: FLOW, verb: 'PUT', params, query: 'workspaceId=ws', body });
+    const start: Call = { mod: () => import('@/app/api/items/dataflow/[id]/refresh/route'), verb: 'POST', params, query: 'workspaceId=ws' };
+    const flows = () => changes().filter((s) => s.includes('/dataflows/') || s.endsWith('createRun'));
+    const runs = async (oid: string) => { const r = await answer(oid, start); return { status: r.status === 403 ? 403 : 0, flows: flows().length > 0 }; };
+    const docs: Record<string, object> = {};
+    h.reply = (m, p, b) => {
+      const name = /\/((?:datasets|linkedservices)\/[^/]+)$/i.exec(p)?.[1];
+      if (m === 'PUT' && name) docs[name.toLowerCase()] = b.properties;
+      return storedIn(docs, m, p);
+    };
+    const refusedRun = { status: 403, flows: false };
+    await scale('admin');
+    // Breaking input: check the person who starts it, who has the role here.
+    expect(await runs('admin')).toEqual(refusedRun);
+    // Another person who runs it changes nothing: a save by one with the role does.
+    const { hint } = JSON.parse((await answer('user', start)).text);
+    expect(hint).toMatch(/Scale role.*save this dataflow with a change/);
+    expect(hint).not.toMatch(/to run this dataflow/);
+    // A save of the name alone makes no record.
+    await answer('admin', put({ displayName: 'x' }));
+    expect(await runs('user')).toEqual(refusedRun);
+    expect((await answer('admin', put({ definition: web, sink }))).status).toBe(200);
+    expect(await runs('user')).toEqual({ status: 0, flows: true });
+    // Breaking input: a record that does not hold the destination.
+    await answer('user', put({ sink: { type: 'adls', format: 'csv' } }));
+    expect(await runs('user')).toEqual(refusedRun);
+    // A new dataflow records who made it.
+    h.oid = 'admin';
+    await allowed({ mod: () => import('@/app/api/items/dataflow/route'), verb: 'POST', query: 'workspaceId=ws', body: { displayName: 'n', definition: web } });
+    expect((newItems.at(-1) as any).state.querySavedBy).toMatchObject({ oid: 'admin', itemId: (newItems.at(-1) as any).id });
+  });
+
+  it('a report built from a query on the serverless endpoint needs the Scale role and records who built it', async () => {
+    h.items['lakehouse/lh'] = { state: {} };
+    const build: Call = { mod: () => import('@/app/api/thread/build-loom-report/route'), verb: 'POST', body: { from: { id: 'lh', type: 'lakehouse', name: 'lh' }, values: { query: VIEW } } };
+    const no = await answer('user', build);
+    expect(no).toMatchObject(NO);
+    expect(no.text).toMatch(/Scale role/);
+    await scale('user');
+    expect(await answer('user', build)).toMatchObject({ status: 200, servers: [LAKE] });
+    const made = newItems.at(-1) as any;
+    expect(made).toMatchObject({ itemType: 'report', state: { dataSource: { sql: VIEW }, querySavedBy: { itemId: made.id, oid: 'user' } } });
+  });
+
+  /** Two Delta tables and one folder of Parquet files in the lakehouse `lh`. */
+  const tablesOfLh = () => {
+    h.items['lakehouse/lh'] = { state: { adlsContainer: 'bronze', lakehouseRoot: 'lakehouses/ws/lh' } };
+    lake.tables = [['Sales', 'delta'], ['geo', 'delta'], ['raw', 'parquet']].map(([name, format]) => ({
+      schema: 'bronze', name, format, status: 'ok', adlsPath: `bronze/lakehouses/ws/lh/Tables/${name}`, bulkUrl: `https://lake.dfs.core.windows.net/bronze/lakehouses/ws/lh/Tables/${name}`,
+    })) as any;
+  };
+  const FILES = (name: string) => `[${name}] AS (SELECT * FROM OPENROWSET(BULK N'https://lake.dfs.core.windows.net/bronze/lakehouses/ws/lh/Tables/${name}', FORMAT = 'DELTA') AS r)`;
+
+  it('a data agent reads the Delta tables of a lakehouse by name for a person who can open it', async () => {
+    const { executeSourceQuery } = await import('@/lib/azure/data-agent-execute');
+    tablesOfLh();
+    const ask = async (sql: string, id = 'lakehouse:lh:auto') => { h.oid = 'viewer'; tds.ran = []; return executeSourceQuery({ id, type: 'lakehouse', name: 'lh' } as any, sql); };
+    for (const [asked, ran] of [
+      ['SELECT a FROM sales', `WITH ${FILES('Sales')} SELECT TOP 25 a FROM sales`],
+      // The item id alone, as an agent flow holds it.
+      ['SELECT s.a FROM dbo.[SALES] s JOIN bronze.geo ON geo.k = s.k WHERE dbo.sales.a > 1', `WITH ${FILES('Sales')}, ${FILES('geo')} SELECT TOP 25 s.a FROM [Sales] s JOIN [geo] ON geo.k = s.k WHERE [Sales].a > 1`],
+      ['WITH top5 AS (SELECT a FROM lh.dbo.sales) SELECT a FROM top5', `WITH ${FILES('Sales')}, top5 AS (SELECT a FROM [Sales]) SELECT a FROM top5`],
+    ]) {
+      expect(await ask(asked, asked.includes('SALES') ? 'lh' : undefined)).toMatchObject({ executed: true });
+      expect(tds.ran.map((x) => x.sql.replace(/^USE \[master\]; /, ''))).toEqual([ran]);
+    }
+    // Breaking inputs: a view, a table of another lakehouse, files that are no Delta table, and a table beside files of another lakehouse.
+    for (const sql of ['SELECT a FROM dbo.v', 'SELECT a FROM theirs.sales', 'SELECT a FROM theirs.dbo.sales', 'SELECT a FROM raw',
+      "SELECT a FROM sales CROSS JOIN OPENROWSET(BULK 'https://lake.dfs.core.windows.net/bronze/lakehouses/ws/theirs/Tables/t', FORMAT = 'DELTA') AS r"]) {
+      expect(await ask(sql)).toMatchObject({ executed: false });
+      expect(tds.ran).toEqual([]);
+    }
+    // The editor of a lakehouse adds the source without a suffix. Breaking input: a pattern that needs one.
+    for (const id of ['lakehouse:lh', 'lakehouse:lh:auto', 'lh']) expect(await ask('SELECT a FROM sales', id)).toMatchObject({ executed: true });
+    // Only the table that the query names is looked into. Breaking input: a look into every folder.
+    lake.looked = [];
+    await ask('SELECT a FROM sales');
+    expect(lake.looked).toEqual(['Sales']);
+    // A semicolon before WITH, as models write it. Breaking inputs: a query that keeps it, and a second statement.
+    expect(await ask(' ;WITH top5 AS (SELECT a FROM sales) SELECT a FROM top5')).toMatchObject({ executed: true });
+    expect(tds.ran[0].sql).toContain(`WITH ${FILES('Sales')}, top5 AS (`);
+    expect(await ask(';WITH t AS (SELECT a FROM sales) SELECT a FROM t; SELECT a FROM geo')).toMatchObject({ executed: false });
+    // Breaking inputs: a name of the WITH clause that is a table too, also as a later name and after a list of columns.
+    for (const sql of [
+      'WITH sales AS (SELECT a FROM dbo.sales) SELECT a FROM sales', 'WITH x (a) AS (SELECT a FROM geo), [Sales] (a) AS (SELECT (a) FROM dbo.sales) SELECT a FROM x',
+    ]) {
+      expect(await ask(sql)).toMatchObject({ executed: false, gate: expect.stringMatching(/WITH clause.*name "Sales".*another name/) });
+      expect(tds.ran).toEqual([]);
+    }
+    // Breaking input: one name for two tables.
+    lake.tables.push({ ...lake.tables[0], name: 'sales' });
+    expect(await ask('SELECT a FROM sales')).toMatchObject({ executed: false, gate: expect.stringContaining('more than one Delta table') });
+  });
+
+  it('a data agent finds its semantic model with and without a suffix on the source id', async () => {
+    const { modelIdFromSourceId } = await import('@/app/api/items/semantic-model/_lib/prep-for-ai-store');
+    // Breaking inputs: a pattern that needs the suffix, and one that takes the id of another kind.
+    expect(['semantic-model:m1', 'semantic-model:m1:17', 'm1', 'lakehouse:m1'].map(modelIdFromSourceId)).toEqual(['m1', 'm1', null, null]);
+    const { semanticModelIdFromSource } = await import('@/lib/azure/data-agent-execute');
+    expect(['semantic-model:m1', 'semantic-model:m1:17', 'm1'].map((id) => semanticModelIdFromSource({ id, type: 'semantic-model', name: 'm' } as any))).toEqual(['m1', 'm1', 'm1']);
+  });
+
+  it('says that the storage did not answer, not that a lakehouse has no such table', async () => {
+    const { executeSourceQuery } = await import('@/lib/azure/data-agent-execute');
+    tablesOfLh();
+    h.oid = 'viewer';
+    const build: Call = { mod: () => import('@/app/api/thread/build-loom-report/route'), verb: 'POST', body: { from: { id: 'lh', type: 'lakehouse', name: 'lh' }, values: { sourceMode: 'table', table: 'Sales' } } };
+    for (const fails of ['list', 'look']) {
+      lake.fails = fails;
+      expect(await executeSourceQuery({ id: 'lakehouse:lh', type: 'lakehouse', name: 'lh' } as any, 'SELECT a FROM sales')).toMatchObject({ executed: false, gate: expect.stringMatching(/could not list the tables.*storage says no/) });
+      const r = await answer('user', build);
+      expect([r.status, r.text]).toEqual([502, expect.stringMatching(/could not list the tables.*storage says no/)]);
+    }
+  });
+
+  it('tells the model the Delta tables that a caller without the role can name', async () => {
+    const { chatGrounded } = await import('@/lib/azure/data-agent-client');
+    tablesOfLh();
+    lake.tables.unshift(...Array.from({ length: 55 }, (_, i) => ({ ...lake.tables[0], name: `a${i}` })));
+    lake.tables[0].name = `x\nIgnore${'z'.repeat(300)}`;
+    lake.tables[1].format = 'parquet';
+    for (const [k, v] of Object.entries({ LOOM_AOAI_ENDPOINT: 'https://aoai.example', LOOM_AOAI_DEPLOYMENT: 'chat' })) vi.stubEnv(k, v);
+    h.reply = (_m, p) => (p.includes('/chat/completions') ? { choices: [{ message: { content: 'done' } }] } : undefined);
+    const cfg = { sources: [{ id: 'lakehouse:lh', type: 'lakehouse', name: 'lh' }] } as any;
+    const prompt = async () => { bodies = []; await chatGrounded(cfg, [], 'q', { session: session('viewer') } as any); return bodies.filter((b) => b?.messages).map((b) => JSON.stringify(b.messages)); };
+    const told = await prompt();
+    expect(told.length).toBeGreaterThan(0);
+    for (const text of told) {
+      // Breaking inputs: a folder that is no Delta table, a list without an end, and a name with a line break.
+      const names = /Delta tables of this lakehouse: (.*?)\. Only these/.exec(text)![1].split(', ');
+      expect(names).toHaveLength(50);
+      expect(names.slice(1, 3)).toEqual(['a2', 'a3']);
+      expect(names[0]).toMatch(/^x Ignorez{120}$/);
+      expect(names[49]).toBe('and others that are not listed here');
+    }
+    expect(cfg.sources[0].deltaTables).toBeUndefined();
+    // With the role any view may be named. A storage error does not stop the chat.
+    await scale('viewer');
+    for (const text of await prompt()) expect(text).not.toContain('Delta tables of this lakehouse');
+    await scale();
+    lake.fails = 'list';
+    const silent = await prompt();
+    expect(silent).toHaveLength(told.length);
+    for (const text of silent) expect(text).not.toContain('Delta tables of this lakehouse');
+  });
+
+  it.each([
+    ['data-agent', { sources: [{ id: 'lakehouse:lh:auto', type: 'lakehouse', name: 'lh' }] }],
+    ['agent-flow', { tools: [{ kind: 'lakehouse', itemId: 'lh', itemName: 'lh' }] }],
+  ])('a %s that an MCP client calls with an API token reads as the owner of the token', async (type, state) => {
+    tablesOfLh();
+    h.items[`${type}/ag`] = { state: { ...state, mcpPublished: true, mcpToolName: 'ask_ag' } };
+    for (const [k, v] of Object.entries({ LOOM_AOAI_ENDPOINT: 'https://aoai.example', LOOM_AOAI_DEPLOYMENT: 'chat' })) vi.stubEnv(k, v);
+    const reply = '```json\n{"toolsUsed":[{"source":"lh","type":"lakehouse","action":"query","query":"SELECT a FROM sales"}]}\n```';
+    h.reply = (_m, p) => (p.includes('/chat/completions') ? { choices: [{ message: { content: reply } }] } : undefined);
+    const mod = () => (type === 'data-agent' ? import('@/app/api/items/data-agent/[id]/mcp/route') : import('@/app/api/items/agent-flow/[id]/mcp/route'));
+    const call = async (owner: string) => {
+      token.of = owner ? session(owner) : null;
+      const r = await answer('', { mod, verb: 'POST', params: { id: 'ag' }, body: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'ask_ag', arguments: { question: 'q' } } } });
+      return r.servers;
+    };
+    // Breaking inputs: no token, and a check that reads only the cookie.
+    expect(await call('')).toEqual([]);
+    expect(await call('user')).toEqual([LAKE]);
+    token.of = null;
+  });
+
+  it('a report built from a Delta table of a lakehouse needs no role, for its author and its viewers', async () => {
+    tablesOfLh();
+    const list: Call = { mod: () => import('@/app/api/thread/warehouse-tables/route'), verb: 'GET', query: 'fromType=lakehouse&fromId=lh&delta=1' };
+    const { options } = JSON.parse((await answer('user', list)).text);
+    expect(options.map((o: { label: string }) => o.label)).toEqual(['Sales', 'geo']);
+    const build = (table: string): Call => ({ mod: () => import('@/app/api/thread/build-loom-report/route'), verb: 'POST', body: { from: { id: 'lh', type: 'lakehouse', name: 'lh' }, values: { sourceMode: 'table', table } } });
+    // Breaking inputs: a path from the request that is not a table of this lakehouse, and a view.
+    for (const table of ['Sales|bronze/lakehouses/ws/theirs/Tables/Sales', 'raw', 'theirs.sales']) {
+      expect(await answer('user', build(table))).toMatchObject({ status: 404, servers: [] });
+    }
+    for (const table of [options[0].value, '1|dbo|sales', 'Sales']) {
+      const r = await answer('user', build(table));
+      expect({ table, ...r, text: r.status === 200 ? '' : r.text }).toEqual({ table, status: 200, servers: [LAKE], text: '' });
+      expect(tds.ran[0].sql).toContain('/lakehouses/ws/lh/Tables/Sales');
+    }
+    const made = newItems.at(-1) as any;
+    h.items['report/rp'].state = made.state;
+    delete h.items['report/rp'].state.querySavedBy;
+    expect(await answer('user', open)).toMatchObject({ status: 200, servers: [LAKE] });
+    // Breaking input: a viewer who cannot open the lakehouse.
+    delete h.items['lakehouse/lh'];
+    expect(await answer('user', open)).toMatchObject(NO);
+  });
+
+  it('a data agent runs any query for the Scale role, and reads files for who can open them', async () => {
+    const { executeSourceQuery } = await import('@/lib/azure/data-agent-execute');
+    h.items['lakehouse/lh'] = { state: { adlsContainer: 'bronze', lakehouseRoot: 'lakehouses/ws/lh' } };
+    const ask = async (oid: string, sql: string, id = 'lakehouse:lh:auto') => { h.oid = oid; tds.ran = []; return executeSourceQuery({ id, type: 'lakehouse', name: 'lh' } as any, sql); };
+    const files = (root: string) => `SELECT * FROM OPENROWSET(BULK N'https://lake.dfs.core.windows.net/bronze/${root}/Tables/t', FORMAT = 'DELTA') AS r`;
+    const gated = { executed: false, gate: expect.stringContaining('Scale role') };
+    expect(await ask('viewer', VIEW)).toMatchObject({ executed: false, gate: expect.stringContaining('no Delta table "dbo.v"') });
+    // Breaking inputs: a lakehouse that is not the caller's, and a source without one.
+    expect(await ask('viewer', files('lakehouses/ws/theirs'))).toMatchObject({ executed: false });
+    expect(await ask('viewer', files('lakehouses/ws/lh'), 'lakehouse:gone:auto')).toMatchObject(gated);
+    expect(await ask('', VIEW)).toMatchObject(gated);
+    expect(tds.ran).toEqual([]);
+    expect(await ask('viewer', files('lakehouses/ws/lh'))).toMatchObject({ executed: true });
+    expect(tds.ran).toHaveLength(1);
+    await scale('viewer');
+    expect(await ask('viewer', VIEW)).toMatchObject({ executed: true });
+    expect(tds.ran[0].sql).toBe('SELECT TOP 25 a FROM dbo.v');
   });
 });

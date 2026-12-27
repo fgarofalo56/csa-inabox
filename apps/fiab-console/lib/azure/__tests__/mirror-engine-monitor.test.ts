@@ -53,6 +53,9 @@ describe('getMirrorStatus', () => {
     expect(out.adfLastRun).toBeUndefined();
     // The note embeds the derived provisioner pipeline name (adfSafeName + _to_bronze).
     expect(out.note).toContain('prod_sales_to_bronze');
+    // A name in the install receipt goes first.
+    const receipt = { ...state, provisioning: { secondaryIds: { backend: 'adf-cdc', pipeline: 'prod_sales_1a2b_to_bronze' } } };
+    expect((await getMirrorStatus('m', 'ws', receipt, 'prod_sales')).note).toContain("'prod_sales_1a2b_to_bronze'");
   });
 
   it('defaults missing status/rows and maps unknown table status to NotStarted', async () => {

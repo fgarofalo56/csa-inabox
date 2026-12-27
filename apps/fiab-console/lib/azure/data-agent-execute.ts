@@ -14,7 +14,7 @@
  */
 
 import { contextlessDatabaseRefusal } from '@/lib/azure/kql-workspace-db';
-import { executeQuery as synapseExecute, dedicatedTarget, serverlessTarget } from './synapse-sql-client';
+import { executeQuery as synapseExecute, dedicatedTarget, serverlessTarget, type QueryResult } from './synapse-sql-client';
 import { executeQuery as kustoExecute, clusterUri, defaultDatabase, kustoConfigGate } from './kusto-client';
 import { searchDocuments, searchConfigGate, semanticConfigNames } from './search-index-client';
 import type { SearchRequest } from './search-field-shapes';
@@ -27,7 +27,11 @@ import { evalDax, TabularError } from './tabular-eval-client';
 import { resolveOntologyObjectForGrounding } from '@/lib/foundry/ontology-resolver';
 import { stripTrailingSemicolons } from '@/lib/util/trim';
 import { admitPoolSql } from '@/lib/api/shared-pool-access';
+import { denyWithoutScaleRole } from '@/lib/api/scale-role';
+import { readTablesFromFiles, someDeltaTables } from '@/lib/api/lakehouse-tables';
+import { resolveItemAccessByOid } from '@/lib/auth/item-access';
 import { requestSession } from '@/lib/azure/endpoint-host-policy';
+import type { SessionPayload } from '@/lib/auth/session';
 
 /** Owner/runtime context threaded from the grounded-chat caller (session oid).
  * Required to run a `semantic-model` DAX query, since the Azure-native tabular
@@ -35,12 +39,14 @@ import { requestSession } from '@/lib/azure/endpoint-host-policy';
  * owner-scoped. Absent ⇒ the semantic-model query is shown but honestly gated. */
 export interface SourceExecContext {
   tenantId?: string;
+  /** Who asks. A route that accepts an API token passes it; else it is the signed-in user of the request. */
+  session?: SessionPayload;
 }
 
 /** Extract the semantic-model item id from a data-agent source id
- * (`semantic-model:<modelId>:<ts>`); falls back to the raw id. Pure. */
-function semanticModelIdFromSource(source: DataAgentSource): string {
-  const m = /^semantic-model:([^:]+):/.exec(String(source.id || ''));
+ * (`semantic-model:<modelId>`, or with `:<ts>` after it); falls back to the raw id. Pure. */
+export function semanticModelIdFromSource(source: DataAgentSource): string {
+  const m = /^semantic-model:([^:]+)/.exec(String(source.id || ''));
   return m ? m[1] : String(source.id || '');
 }
 
@@ -99,6 +105,55 @@ function capKql(kql: string): string {
   return `${t}\n| take ${MAX_ROWS}`;
 }
 
+/** The lakehouse behind a source, when `session` can open it. The id is `lakehouse:<id>`, with or without a suffix, or the item id alone, as in an agent flow. */
+async function openLakehouse(source: DataAgentSource, session: SessionPayload) {
+  const id = /^lakehouse:([^:]+)/.exec(String(source.id || ''))?.[1] ?? source.id;
+  return id ? resolveItemAccessByOid(session, id, 'lakehouse') : null;
+}
+
+/** One line of a prompt: a folder can have any name. */
+const promptName = (name: string) => name.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').slice(0, 128);
+
+/**
+ * The sources, with the Delta tables of each lakehouse that a query without the
+ * Scale role can name. A source whose tables cannot be listed stays as it is:
+ * its query then says why.
+ */
+export async function withTableNames(sources: DataAgentSource[], session: SessionPayload | null): Promise<DataAgentSource[]> {
+  if (!session || !sources.some((s) => s.type === 'lakehouse') || !(await denyWithoutScaleRole(session, ''))) return sources;
+  return Promise.all(sources.map(async (s) => {
+    if (s.type !== 'lakehouse') return s;
+    try {
+      const access = await openLakehouse(s, session);
+      const list = access && await someDeltaTables(access.item);
+      if (!list || 'error' in list) return s;
+      return { ...s, deltaTables: `${list.names.map(promptName).join(', ') || 'none'}${list.more ? ', and others that are not listed here' : ''}` };
+    } catch {
+      return s;
+    }
+  }));
+}
+
+/**
+ * SQL of a lakehouse source: any with the Scale role, else over the files of
+ * lakehouses that the caller can open. A table name means a Delta table of the source.
+ */
+async function runLakehouseSql(source: DataAgentSource, sql: string, session: SessionPayload | null): Promise<QueryResult | { gate: string }> {
+  const reason = 'A query of a data agent runs with Loom\'s identity, so without the Scale role it reads only a lakehouse that you can open.';
+  if (!session) return { gate: `${reason} Sign in to ask the agent.` };
+  if (!(await denyWithoutScaleRole(session, reason))) {
+    const db = source.name && /^[A-Za-z0-9_]+$/.test(source.name) ? source.name : 'master';
+    return synapseExecute(serverlessTarget(db), sql);
+  }
+  const access = await openLakehouse(source, session);
+  if (!access) return { gate: `${reason} Loom found no lakehouse that you can open behind this source.` };
+  const read = await readTablesFromFiles(sql, access.item);
+  if ('error' in read) return { gate: read.error };
+  const { itemSqlSurface, runOverWorkspaceLakehouses } = await import('@/app/api/items/synapse-serverless-sql-pool/_lib/reader-run');
+  const run = await runOverWorkspaceLakehouses(read.sql, access.item, session, itemSqlSurface('this data agent', 'Someone with the Scale role'), 60_000);
+  return 'refused' in run ? { gate: run.refused.error } : run.result;
+}
+
 // ── per-source execution ─────────────────────────────────────────────────────
 
 /**
@@ -109,11 +164,12 @@ function capKql(kql: string): string {
 export async function executeSourceQuery(source: DataAgentSource, query: string, ctx?: SourceExecContext): Promise<SourceExecution> {
   if (!query || !query.trim()) return { executed: false, gate: 'No query was produced for this source.' };
 
+  const session = ctx?.session ?? requestSession();
   try {
     switch (source.type) {
       case 'warehouse': {
         assertReadonlySql(query);
-        await admitPoolSql(requestSession());
+        await admitPoolSql(session);
         const res = await synapseExecute(dedicatedTarget(), capSql(query));
         return { executed: true, columns: res.columns, rows: res.rows.slice(0, MAX_ROWS), rowCount: res.rowCount, truncated: res.rowCount > MAX_ROWS };
       }
@@ -122,8 +178,9 @@ export async function executeSourceQuery(source: DataAgentSource, query: string,
         // delta tables. The source name is treated as the serverless database;
         // if the generated query is Spark-SQL-only it may error → honest gate.
         assertReadonlySql(query);
-        const db = source.name && /^[A-Za-z0-9_]+$/.test(source.name) ? source.name : 'master';
-        const res = await synapseExecute(serverlessTarget(db), capSql(query));
+        // Models often write ";WITH".
+        const res = await runLakehouseSql(source, capSql(query.replace(/^[\s;]+/, '')), session);
+        if ('gate' in res) return { executed: false, gate: res.gate };
         return { executed: true, columns: res.columns, rows: res.rows.slice(0, MAX_ROWS), rowCount: res.rowCount, truncated: res.rowCount > MAX_ROWS };
       }
       case 'metric-view': {
@@ -132,7 +189,7 @@ export async function executeSourceQuery(source: DataAgentSource, query: string,
         // model GROUP BYs governed dimensions + selects governed measures (its
         // grounding carries those definitions). Real rows, read-only, capped.
         assertReadonlySql(query);
-        await admitPoolSql(requestSession());
+        await admitPoolSql(session);
         const res = await synapseExecute(dedicatedTarget(), capSql(query));
         return { executed: true, columns: res.columns, rows: res.rows.slice(0, MAX_ROWS), rowCount: res.rowCount, truncated: res.rowCount > MAX_ROWS };
       }

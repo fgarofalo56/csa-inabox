@@ -10,7 +10,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { saveAdfObject } from '@/lib/api/adf-definition-access';
+import { deleteAdfObject, saveAdfObject } from '@/lib/api/adf-definition-access';
 import { getPipeline, upsertPipeline, deletePipeline, type AdfPipeline } from '@/lib/azure/adf-client';
 import { withFactoryOverride } from '@/lib/azure/adf-factory-context';
 import { resolveBinding, bindingErrorResponse, pipelineDefinitionFromContent, loadPipelineItem, bindingFactoryOverride } from '@/lib/azure/pipeline-binding';
@@ -96,10 +96,10 @@ export const PUT = withSession<{ id: string }>(async (req: NextRequest, { sessio
     const { status, body: errBody } = bindingErrorResponse(e);
     return NextResponse.json(errBody, { status });
   }
-  const { pipelineName } = binding;
+  const { pipelineName, item } = binding;
   try {
     return await withFactoryOverride(bindingFactoryOverride(binding), async () => {
-      const r = await saveAdfObject(session, 'pipeline', pipelineName, body.properties, () => upsertPipeline(pipelineName, { ...body, name: pipelineName })); if ('denied' in r) return r.denied;
+      const r = await saveAdfObject(session, item, 'pipeline', pipelineName, body.properties, () => upsertPipeline(pipelineName, { ...body, name: pipelineName })); if ('denied' in r) return r.denied;
       const pipeline = r.saved;
       return NextResponse.json({ ok: true, pipeline, boundTo: pipelineName });
     });
@@ -126,7 +126,8 @@ export const DELETE = withSession<{ id: string }>(async (_req: NextRequest, { se
   }
   const { pipelineName } = binding;
   try {
-    await withFactoryOverride(bindingFactoryOverride(binding), () => deletePipeline(pipelineName));
+    const denied = await withFactoryOverride(bindingFactoryOverride(binding), () => deleteAdfObject(session, 'pipeline', pipelineName, () => deletePipeline(pipelineName)));
+    if (denied) return denied;
     return NextResponse.json({ ok: true });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });

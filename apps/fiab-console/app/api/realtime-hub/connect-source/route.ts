@@ -16,6 +16,7 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth/session';
+import { defaultSourceName } from '@/lib/util/eventstream-source-name';
 import { createOwnedItem } from '../../items/_lib/item-crud';
 import {
   connectEventstreamSource,
@@ -48,7 +49,7 @@ export async function POST(req: NextRequest) {
 
   const displayName = String(body.displayName || '').trim();
   const sourceType = String(body.sourceType || '').trim();
-  const sourceName = String(body.sourceName || 'source-1').trim() || 'source-1';
+  const sourceName = String(body.sourceName || '').trim() || defaultSourceName();
   const fabricWorkspaceId = String(body.fabricWorkspaceId || '').trim();
   const properties = (body.properties && typeof body.properties === 'object') ? body.properties : {};
 

@@ -39,6 +39,11 @@ vi.mock('@/lib/auth/dlz-gate', () => ({ denyIfNoDlzAccess: async () => (h.dlz ? 
 vi.mock('@/lib/auth/load-domains', () => ({ loadTenantDomains: async () => [] }));
 vi.mock('@/lib/auth/domain-role', async (orig) => ({ ...(await orig<object>()), canAccessDlzPanes: async () => h.dlz }));
 vi.mock('@/lib/azure/object-claims', async (orig) => ({ ...(await orig<object>()), withObjectClaim: async (_ref: string, work: (held: () => Promise<void>) => Promise<unknown>) => ({ busy: false, value: await work(async () => undefined) }) }));
+// Every object that a request names belongs to the item `mine`. Who may change an object of another item is in shared-object-use-rules.test.ts.
+vi.mock('@/lib/azure/cosmos-client', async (orig) => ({
+  ...(await orig<object>()),
+  itemsContainer: async () => ({ items: { query: () => ({ fetchAll: async () => ({ resources: [{ id: 'mine', itemType: 'data-pipeline', workspaceId: 'ws', state: {} }] }) }) } }),
+}));
 vi.mock('@/lib/azure/rate-limiter', () => ({ enforceRateLimit: async () => null }));
 
 const SUB = process.env.LOOM_SUBSCRIPTION_ID!;

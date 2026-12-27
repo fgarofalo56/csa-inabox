@@ -76,11 +76,12 @@ export function adfSafeName(raw: string): string {
  * `auto-bind-by-default.md` §2: the backing Azure object carries the SAME name
  * as the Loom object, sanitized only where the service's naming rules force it,
  * and deterministically — so the mapping is inspectable rather than guessed. The
- * connection id suffix keeps two identically-named connections distinct.
+ * connection id suffix keeps two identically-named connections distinct, and
+ * the prefix is one of the names that Loom keeps for itself (`lib/api/adf-ownership`).
  */
 export function snowflakeLinkedServiceName(conn: { id: string; name: string }): string {
   const slug = adfSafeName(conn.name || 'snowflake').slice(0, 60);
-  return `${slug}_${(conn.id || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 8)}`;
+  return `LS_Loom_${slug}_${(conn.id || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 8)}`;
 }
 
 /** The auto-bound Key Vault linked service — one per factory, MI-authenticated. */

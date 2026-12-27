@@ -6,7 +6,7 @@ import { clientFetch } from '@/lib/client-fetch';
  *
  * Azure-native by DEFAULT (Azure Event Hubs + Stream Analytics); no Fabric is
  * required. The editor's exclusive helpers (StreamCfg / EventstreamState types,
- * DEFAULT_ES_CFG, the SQL-operator tab: SqlSinkRow / DEFAULT_SQL_QUERY /
+ * defaultEsCfg, the SQL-operator tab: SqlSinkRow / DEFAULT_SQL_QUERY /
  * aliasesFromQuery / EventstreamSqlOperatorTab) move with it. The shared Loom
  * workspace picker (useWorkspaces / WorkspacePicker) is imported from
  * ./workspace-picker; the shared phase3 styles hook from ./styles.
@@ -46,6 +46,7 @@ import {
   type TransformNode as VisualTransformNode,
   type SinkNode as VisualSinkNode,
 } from '@/lib/components/eventstream/visual-designer';
+import { defaultSourceName } from '@/lib/util/eventstream-source-name';
 import { compileToSaql, cdcFlattenSelectList } from '@/lib/azure/asa-query-compiler';
 import {
   isGeoTransformKind, geoSelectList, geoTail, geoDefaultOperator,
@@ -79,15 +80,14 @@ interface EventstreamState {
   error?: string;
 }
 
-const DEFAULT_ES_CFG: StreamCfg = {
-  // Seeded starter topology: named nodes so the canvas, the inspector and the
-  // authoring lint all refer to the same "source-1" / "destination-1" labels.
+const defaultEsCfg = (itemId: string): StreamCfg => ({
+  // Seeded starter topology with named nodes, for the canvas, inspector and lint.
   // A brand-new stream opens PRISTINE (no validation banners) — the inspector
   // shows next-step guidance instead until the user edits or saves.
-  source: { kind: 'eventhub', namespace: '', name: 'source-1', consumerGroup: '$Default' },
+  source: { kind: 'eventhub', namespace: '', name: defaultSourceName(itemId), consumerGroup: '$Default' },
   transforms: [],
   sink: { kind: 'kusto', name: 'destination-1', database: 'loomdb-default', table: '' },
-};
+});
 
 // ============================================================
 // Eventstream operator model (Fabric Eventstream parity: the 7 stream
@@ -333,7 +333,7 @@ export function EventstreamEditor({ item, id }: { item: FabricItemType; id: stri
   const ws = useWorkspaces();
   const [workspaceId, setWorkspaceId] = useState('');
   const [state, setState] = useState<EventstreamState | null>(null);
-  const [cfgText, setCfgText] = useState(JSON.stringify(DEFAULT_ES_CFG, null, 2));
+  const [cfgText, setCfgText] = useState(() => JSON.stringify(defaultEsCfg(id), null, 2));
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [parseErr, setParseErr] = useState<string | null>(null);
@@ -453,7 +453,7 @@ export function EventstreamEditor({ item, id }: { item: FabricItemType; id: stri
         sinks: patch.sinks ?? t.sinks,
       });
     },
-    [cfgText, onDesignerChange],
+    [cfgText, onDesignerChange, id],
   );
 
   // Auto-pick the first workspace once loaded so the editor isn't blocked
@@ -468,7 +468,7 @@ export function EventstreamEditor({ item, id }: { item: FabricItemType; id: stri
   const load = useCallback(async () => {
     // Pre-save gate: /items/eventstream/new fires this before any record exists
     // (was returning 404 on the walkthrough validator). Skip the fetch so the
-    // editor renders its default DEFAULT_ES_CFG until the user saves.
+    // editor renders its default config until the user saves.
     if (!id || id === 'new') return;
     try {
       const r = await clientFetch(`/api/items/eventstream/${id}`);
@@ -477,7 +477,7 @@ export function EventstreamEditor({ item, id }: { item: FabricItemType; id: stri
       if (j.fabricEventstreamId) setPublishedId(j.fabricEventstreamId);
       if (j.asaJobName) setAsaJobName(j.asaJobName);
       const hasSavedTopology = !!(j.config && (j.config.source || j.config.sink || (j.config.transforms?.length ?? 0) > 0));
-      const cfg = hasSavedTopology ? j.config! : DEFAULT_ES_CFG;
+      const cfg = hasSavedTopology ? j.config! : defaultEsCfg(id);
       const text = JSON.stringify(cfg, null, 2);
       setCfgText(text);
       historyReset(text);
@@ -745,7 +745,7 @@ export function EventstreamEditor({ item, id }: { item: FabricItemType; id: stri
       const sinks: any[] = Array.isArray(cur.sinks) ? cur.sinks : (cur.sink ? [cur.sink] : []);
       const transforms: any[] = cur.transforms || [];
       if (kind === 'source') {
-        sources.push({ kind: 'eventhub', name: `source-${sources.length + 1}`, namespace: '', consumerGroup: '$Default' });
+        sources.push({ kind: 'eventhub', name: defaultSourceName(id, sources.length + 1), namespace: '', consumerGroup: '$Default' });
       } else if (kind === 'sink') {
         const sinkKind = (preset?.kind as any) || 'kusto';
         const base: Record<string, any> = { kind: sinkKind, name: `sink-${sinks.length + 1}` };
@@ -759,7 +759,7 @@ export function EventstreamEditor({ item, id }: { item: FabricItemType; id: stri
       onDesignerChange({ sources, sinks, transforms });
       setActiveTab(kind === 'transform' ? 'operators' : 'designer');
     },
-    [cfgText, onDesignerChange],
+    [cfgText, onDesignerChange, id],
   );
 
   // Categorized "Transform events" menu (Fabric parity): Custom code (SQL) +

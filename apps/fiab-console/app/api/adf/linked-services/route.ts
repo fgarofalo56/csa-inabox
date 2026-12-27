@@ -19,7 +19,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { withFactoryFromRequest } from '@/lib/azure/adf-factory-context';
 import { apiHonestGateError } from '@/lib/api/gate-envelope';
 import { withAdfAccess } from '@/lib/api/adf-access';
-import { saveAdfObject } from '@/lib/api/adf-definition-access';
+import { deleteAdfObject, saveAdfObject } from '@/lib/api/adf-definition-access';
 import { withoutLineSecrets, withoutSecretsOf } from '@/lib/api/linked-service-login';
 import {
   adfConfigGate, listLinkedServices, upsertLinkedService, deleteLinkedService,
@@ -53,7 +53,7 @@ export const GET = withAdfAccess('read', (req: NextRequest) => withFactoryFromRe
   }
 }));
 
-export const POST = withAdfAccess('write', async (req: NextRequest, { session }) => {
+export const POST = withAdfAccess('write', async (req: NextRequest, { session, item }) => {
   const body = await req.json().catch(() => ({}));
   return withFactoryFromRequest(req, async () => {
     const g = gate(); if (g) return g;
@@ -65,7 +65,7 @@ export const POST = withAdfAccess('write', async (req: NextRequest, { session })
       return NextResponse.json({ ok: false, error: 'properties.type is required' }, { status: 400 });
     }
     try {
-      const r = await saveAdfObject(session, 'linkedservice', name, properties, () => upsertLinkedService(name, { name, properties })); if ('denied' in r) return r.denied;
+      const r = await saveAdfObject(session, await item(), 'linkedservice', name, properties, () => upsertLinkedService(name, { name, properties })); if ('denied' in r) return r.denied;
       const saved = withoutLineSecrets(r.saved);
       return NextResponse.json({ ok: true, linkedService: saved });
     } catch (e: any) {
@@ -74,12 +74,12 @@ export const POST = withAdfAccess('write', async (req: NextRequest, { session })
   });
 });
 
-export const DELETE = withAdfAccess('write', (req: NextRequest) => withFactoryFromRequest(req, async () => {
+export const DELETE = withAdfAccess('write', (req: NextRequest, { session }) => withFactoryFromRequest(req, async () => {
   const g = gate(); if (g) return g;
   const name = req.nextUrl.searchParams.get('name')?.trim();
   if (!name) return NextResponse.json({ ok: false, error: 'name query param is required' }, { status: 400 });
   try {
-    await deleteLinkedService(name);
+    const denied = await deleteAdfObject(session, 'linkedservice', name, () => deleteLinkedService(name)); if (denied) return denied;
     return NextResponse.json({ ok: true });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });

@@ -22,9 +22,9 @@ runs a copy so the user sees output immediately.
 | # | Capability | Status | How |
 |---|------------|--------|-----|
 | 1 | Start with blank canvas | ✅ built | Landing card → `New pipeline` create dialog (existing flow) |
-| 2 | Practice with sample data | ✅ built | Landing card → `POST /api/items/data-pipeline/practice-seed`: uploads a real CSV to `landing/samples/loom-sales-2026.csv` on ADLS Gen2, upserts ADF linked service + 2 datasets + `loom_practice_copy` pipeline, runs it (`createRun`), upserts a Cosmos `data-pipeline` item, then navigates to it and opens the **Output** tab |
+| 2 | Practice with sample data | ✅ built | Landing card → `POST /api/items/data-pipeline/practice-seed`: uploads a real CSV to `landing/samples/loom-sales-2026.csv` on ADLS Gen2, upserts ADF linked service + 2 datasets + the practice pipeline of the workspace (`loom_practice_copy_<end of the item id>`), runs it (`createRun`), upserts a Cosmos `data-pipeline` item, then navigates to it and opens the **Output** tab |
 | 3 | Templates gallery | ⚠️ honest "Coming soon" | Badged card, no dead control; tracked for a follow-up template-gallery surface |
-| 4 | Output after quickstart | ✅ built | Editor switches to Output tab; `OutputPane` reads `/api/items/data-pipeline/[id]/output` which resolves `state.adfPipelineName=loom_practice_copy` and returns real `queryPipelineRuns` + `queryActivityRuns` rows |
+| 4 | Output after quickstart | ✅ built | Editor switches to Output tab; `OutputPane` reads `/api/items/data-pipeline/[id]/output` which resolves `state.adfPipelineName` and returns real `queryPipelineRuns` + `queryActivityRuns` rows |
 
 Azure-native default (no Microsoft Fabric required, per
 `.claude/rules/no-fabric-dependency.md`): the seed targets **ADLS Gen2 + ADF**.
@@ -48,9 +48,9 @@ Nothing reads `fabricWorkspaceId`.
   → `adls-client.getServiceClientFor(LOOM_SAMPLE_ADLS).getFileSystemClient('landing').getFileClient('samples/loom-sales-2026.csv').upload(...)`
   → `adf-client.upsertLinkedService('LS_Loom_ADLS_Sample')`
   → `adf-client.upsertDataset('DS_Loom_Sample_CSV' | 'DS_Loom_Sample_Bronze')`
-  → `adf-client.upsertPipeline('loom_practice_copy')`
-  → `adf-client.runPipeline('loom_practice_copy')`
-  → `cosmos itemsContainer` upsert (find-or-create by `state.adfPipelineName`).
+  → `adf-client.upsertPipeline('loom_practice_copy_<end of the item id>')`
+  → `adf-client.runPipeline('loom_practice_copy_<end of the item id>')`
+  → `cosmos itemsContainer` upsert (find-or-create by the start of `state.adfPipelineName`).
 - Output: `GET /api/items/data-pipeline/[id]/output` → `listPipelineRuns` / `listActivityRuns`.
 
 ## Bicep sync

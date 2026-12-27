@@ -12,6 +12,7 @@
  *       output once it's 'available'.
  *   - For Databricks: runId = "databricks:<runId>", just polls Jobs API.
  */
+import { replaceItem } from '@/lib/azure/item-state-update';
 import { NextRequest, NextResponse } from 'next/server';
 import { apiError } from '@/lib/api/respond';
 import { getSession } from '@/lib/auth/session';
@@ -109,7 +110,7 @@ async function recordRun(
       pendingRuns = { ...pendingRuns };
       delete pendingRuns[clearPendingKey];
     }
-    await items.item(nb.id, workspaceId).replace({
+    await replaceItem({
       ...nb,
       state: { ...state, runHistory: history.slice(-50), ...(clearPendingKey ? { pendingRuns } : {}) },
       updatedAt: new Date().toISOString(),
@@ -319,7 +320,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string;
               // re-submitting queue[0] (R3 #4).
               if (queue.length > 0) nextPending[basePendingKey] = { ...pending, qIdx: 1, lastRunId: promotedRunId };
               else delete nextPending[runId];
-              await items.item(nb.id, workspaceId).replace({
+              await replaceItem({
                 ...nb,
                 state: { ...state, pendingRuns: nextPending },
                 updatedAt: new Date().toISOString(),
@@ -487,7 +488,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string;
             cellOutputs: cellOutputsPersist ?? pending?.cellOutputs,
             lastRunId: `spark:${pool}:${sessionId}:${nstmt.id}`,
           };
-          await items.item(nb.id, workspaceId).replace({
+          await replaceItem({
             ...nb, state: { ...state, pendingRuns: nextPending }, updatedAt: new Date().toISOString(),
           } as WorkspaceItem);
         } catch { /* non-fatal */ }

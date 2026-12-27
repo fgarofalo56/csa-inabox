@@ -27,9 +27,9 @@
  * var / role) when neither AML Serverless Spark nor a Synapse Spark pool is
  * configured; the full wizard surface still renders.
  */
+import { replaceItem } from '@/lib/azure/item-state-update';
 import { NextRequest, NextResponse } from 'next/server';
 import { withSession } from '@/lib/api/route-toolkit';
-import { itemsContainer } from '@/lib/azure/cosmos-client';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import { isGovCloud } from '@/lib/azure/cloud-endpoints';
 import {
@@ -291,11 +291,10 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
   /** Best-effort: persist a history entry onto the item (never blocks the run). */
   async function persistHistory(entry: PredictHistoryEntry, extraState?: Record<string, unknown>): Promise<void> {
     try {
-      const items = await itemsContainer();
       const item = binding.item;
       const state = (item.state as any) || {};
       const predictHistory: PredictHistoryMap = upsertPredictHistory(state.predictHistory, entry);
-      await items.item(item.id, item.workspaceId).replace({
+      await replaceItem({
         ...item,
         state: { ...state, ...(extraState || {}), predictHistory },
         updatedAt: new Date().toISOString(),
@@ -344,7 +343,6 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     }
 
     // Reuse a warm pyspark session cached on the item if one is live; else create.
-    const items = await itemsContainer();
     const item = binding.item;
     const state = (item.state as any) || {};
     let sessionId: number | undefined;
@@ -375,7 +373,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
         state.predictHistory,
         makeHistoryEntry(runId, 'synapse', 'submitted'),
       );
-      await items.item(item.id, item.workspaceId).replace({
+      await replaceItem({
         ...item,
         state: { ...state, predictRuns, predictHistory, predictSparkSession: { pool, id: sessionId, kind: 'pyspark' } },
         updatedAt: new Date().toISOString(),

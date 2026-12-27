@@ -1653,11 +1653,12 @@ export async function getMirrorStatus(
     }
   }
 
-  // 3) ADF pipeline-run telemetry — derive the pipeline name from displayName
-  //    (mirrors the provisioner). Only attempted when ADF is fully configured.
+  // 3) ADF pipeline-run telemetry, by the pipeline name in the receipt or else from
+  //    displayName. Only attempted when ADF is fully configured.
   let adfLastRun: AdfRunSummary | undefined;
+  const { backend, pipeline } = state.provisioning?.secondaryIds ?? {};
+  const pipelineName = backend === 'adf-cdc' && typeof pipeline === 'string' ? pipeline : `${adfSafeName(displayName)}_to_bronze`;
   if (!adfConfigGate()) {
-    const pipelineName = `${adfSafeName(displayName)}_to_bronze`;
     try {
       const runs = await listPipelineRuns(pipelineName, 7);
       const last = runs[0];
@@ -1673,11 +1674,10 @@ export async function getMirrorStatus(
       }
     } catch { /* ADF telemetry unavailable — omit adfLastRun */ }
   }
-
   const note =
     'Per-table status, row counts, and last-sync are from the last direct-engine run (Cosmos). ' +
     'Landing file/byte counts are a live probe of what is committed in ADLS Bronze. ' +
-    `ADF pipeline-run telemetry is shown when the provisioner-backed '${adfSafeName(displayName)}_to_bronze' ` +
+    `ADF pipeline-run telemetry is shown when the provisioner-backed '${pipelineName}' ` +
     'pipeline is found in the factory (45-day native window).';
 
   return { mirroringStatus, tables: tableRows, lastStateChange, basePath, adfLastRun, note };

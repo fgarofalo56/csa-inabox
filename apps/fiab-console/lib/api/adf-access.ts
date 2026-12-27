@@ -17,7 +17,8 @@ import { isTenantAdmin, requireTenantAdmin } from '@/lib/auth/feature-gate';
 import { adfItemAccess } from '@/lib/auth/pipeline-access';
 import { factoryOverrideFromSearchParams, isConnectedFactory, isDeploymentFactory } from '@/lib/azure/adf-factory-context';
 import { itemOfRequest } from '@/lib/api/loom-item-header';
-import { withSession, type RouteHandler, type SessionHandler } from '@/lib/api/route-toolkit';
+import { withSession, type RouteHandler, type SessionContext } from '@/lib/api/route-toolkit';
+import type { OwnerItem } from '@/lib/azure/created-objects';
 
 export type AdfAccessMode = 'read' | 'write' | 'admin';
 
@@ -47,13 +48,21 @@ export async function denyAdfAccess(
   return mode === 'read' || access?.canWrite ? null : requireTenantAdmin(session, ITEM_WRITE_NEEDED);
 }
 
-/** `withSession` plus {@link denyAdfAccess}. */
+/** The item the request names, when `session` can edit it: a new object belongs to it. */
+export async function adfItemOfRequest(req: NextRequest, session: SessionPayload): Promise<OwnerItem | null> {
+  const access = await adfItemAccess(session, itemOfRequest(req.headers));
+  return access?.canWrite ? access.item : null;
+}
+
+type AdfHandler<P> = (req: NextRequest, ctx: SessionContext<P> & { item: () => Promise<OwnerItem | null> }) => Promise<Response> | Response;
+
+/** `withSession` plus {@link denyAdfAccess}. `item` is {@link adfItemOfRequest}. */
 export function withAdfAccess<P = Record<string, string>>(
-  mode: AdfAccessMode, handler: SessionHandler<P>,
+  mode: AdfAccessMode, handler: AdfHandler<P>,
 ): RouteHandler<P> {
   return withSession<P>(async (req, ctx) => {
     const denied = await denyAdfAccess(req, ctx.session, mode);
     if (denied) return denied;
-    return handler(req, ctx);
+    return handler(req, { ...ctx, item: () => adfItemOfRequest(req, ctx.session) });
   });
 }

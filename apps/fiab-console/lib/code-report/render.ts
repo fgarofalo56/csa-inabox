@@ -12,8 +12,8 @@
  *     for `adx` — after passing the {@link assertReadOnlyQuery} guard.
  *
  * WHOSE DATA: a raw block is SQL of the report. T-SQL runs over the files of the
- * workspace's lakehouses that the person can open; a tenant admin can read any
- * table. KQL runs on the KQL database of the report's workspace.
+ * workspace's lakehouses that the person can open. Other T-SQL needs the Scale role,
+ * of the person who renders the report or of the one who last saved it. KQL runs on the KQL database of the report's workspace.
  *
  * INJECTION / SAFETY: the guard restricts a raw block to a
  * SINGLE read-only statement (SELECT / WITH / KQL tabular) — a data-modifying
@@ -47,7 +47,8 @@ import {
   KustoError,
 } from '@/lib/azure/kusto-client';
 import type { SessionPayload } from '@/lib/auth/session';
-import { isTenantAdmin } from '@/lib/auth/feature-gate';
+import { denyQuerySaver } from '@/lib/api/project-saver';
+import { denyWithoutScaleRole } from '@/lib/api/scale-role';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import { resolveItemDatabase } from '@/app/api/items/_lib/adx-item-scope';
 import { otherDatabaseReference } from '@/lib/azure/kql-database-reference';
@@ -165,11 +166,17 @@ async function defaultRunRaw(engine: CodeReportEngine, sql: string, { session, i
   // synapse | lakehouse → Synapse serverless T-SQL.
   try {
     let r: Awaited<ReturnType<typeof synapseExecuteQuery>>;
-    if (isTenantAdmin(session)) r = await synapseExecuteQuery(serverlessTarget(), sql, 60_000);
+    const asLoom = () => synapseExecuteQuery(serverlessTarget(), sql, 60_000);
+    const denyOwnSql = (who: SessionPayload) =>
+      denyWithoutScaleRole(who, 'The SQL of a code report runs with Loom\'s identity, so it needs the Scale role.');
+    if (!(await denyOwnSql(session))) r = await asLoom();
     else {
-      const run = await runOverWorkspaceLakehouses(sql, item, session, itemSqlSurface('this report'), 60_000);
-      if ('refused' in run) return { ok: false, ...run.refused };
-      r = run.result;
+      const run = await runOverWorkspaceLakehouses(sql, item, session, itemSqlSurface('this report', 'Someone with the Scale role'), 60_000);
+      if ('refused' in run) {
+        const refused = await denyQuerySaver(session, item, denyOwnSql);
+        if (refused) return { ok: false, ...run.refused, error: `${run.refused.error} ${((await refused.json()) as { error: string }).error}` };
+        r = await asLoom();
+      } else r = run.result;
     }
     return { ok: true, dialect, columns: r.columns, rows: toRecords(r.columns, r.rows), rowCount: r.rowCount, executionMs: r.executionMs };
   } catch (e) {

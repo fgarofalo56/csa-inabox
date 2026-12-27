@@ -17,6 +17,7 @@
  * (adfConfigGate) we return 503 with the exact env var / role to set rather
  * than pretending to publish.
  */
+import { replaceItem } from '@/lib/azure/item-state-update';
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth/session';
 import { authorizeItemWorkspace } from '@/lib/auth/workspace-guard';
@@ -115,7 +116,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     try {
       // The factory of the domain: what the pipeline names is looked up there too.
       const factory = { subscriptionId: target.subscriptionId, resourceGroup: target.resourceGroup };
-      const r = await withFactoryOverride(factory, () => saveAdfObject(s, 'pipeline', adfName, wire, () => upsertPipeline(
+      const r = await withFactoryOverride(factory, () => saveAdfObject(s, resource, 'pipeline', adfName, wire, () => upsertPipeline(
         adfName,
         // #3700 — THE WRITE BOUNDARY. Branch 1 (`body.definition`, the canvas
         // spec the editor's Publish button sends) and branch 2
@@ -136,10 +137,10 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     // Stamp the binding so Run/Debug/Schedule resolve the live ADF pipeline.
     const next: WorkspaceItem = {
       ...resource,
-      state: { ...state, adfPipelineName: adfName, definition },
+      state: { ...(resource.state || {}), adfPipelineName: adfName, definition },
       updatedAt: new Date().toISOString(),
     };
-    await items.item(resource.id, workspaceId).replace(next);
+    await replaceItem(next);
 
     return NextResponse.json({ ok: true, adfPipelineName: adfName, published: true });
   } catch (e: any) {

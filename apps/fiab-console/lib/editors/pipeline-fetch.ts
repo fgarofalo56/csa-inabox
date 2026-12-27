@@ -8,6 +8,7 @@
  * a structured `{ ok:false, error }` instead.
  */
 
+import { clientFetch } from '@/lib/client-fetch';
 import { refusalText } from '@/lib/util/admin-refusal';
 
 export interface PipelineJsonResult<T = any> {
@@ -41,4 +42,15 @@ export async function safePipelineJson<T = any>(res: Response): Promise<Pipeline
   }
   const ok = res.ok && data?.ok !== false;
   return { ok, status: res.status, data, error: ok ? undefined : refusalText(data, res.status) };
+}
+
+/** Deletes a data pipeline item. `error` says why it was not deleted. */
+export async function deletePipeline(workspaceId: string, pipelineId: string): Promise<{ error?: string }> {
+  try {
+    return await safePipelineJson(await clientFetch(
+      `/api/items/data-pipeline/${encodeURIComponent(pipelineId)}?workspaceId=${encodeURIComponent(workspaceId)}`, { method: 'DELETE' },
+    ));
+  } catch (e: any) {
+    return { error: e?.message || String(e) };
+  }
 }

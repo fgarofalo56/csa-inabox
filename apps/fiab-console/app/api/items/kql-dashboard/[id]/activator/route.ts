@@ -27,10 +27,10 @@
  * evaluation); otherwise the record carries the honest on-demand note.
  * No Fabric workspace, Reflex, or Power BI anywhere on this path.
  */
+import { replaceItem } from '@/lib/azure/item-state-update';
 import { kqlEscapeDouble } from '@/lib/azure/kql-escape';
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth/session';
-import { itemsContainer } from '@/lib/azure/cosmos-client';
 import { loadOwnedItem, updateOwnedItem, createOwnedItem } from '../../../_lib/item-crud';
 import {
   createMonitorActivatorRule, triggerMonitorActivatorRule, type MonitorRuleRecord,
@@ -245,9 +245,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     sourceTileTitle: tileTitle,
   } as MonitorRuleRecord & Record<string, unknown>;
   const nextRules = [...rules.filter((r) => r.id !== rule.id), stampedRule];
-  const items = await itemsContainer();
   const nextItem: WorkspaceItem = { ...act, state: { ...(act.state || {}), rules: nextRules }, updatedAt: new Date().toISOString() };
-  await items.item(act.id, act.workspaceId).replace(nextItem);
+  await replaceItem(nextItem);
 
   // 4. Best-effort live receipt: evaluate the rule NOW against the real ADX
   //    cluster (the same Trigger/Preview path the Activator editor runs) so the
