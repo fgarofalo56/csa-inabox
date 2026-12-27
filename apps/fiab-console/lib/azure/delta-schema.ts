@@ -14,6 +14,7 @@
 
 import { scanLakehouseTables, type CatalogTable } from './synapse-catalog-client';
 import { downloadFile } from './adls-client';
+import { readableTables } from '@/app/api/lakehouse/_lib/storage-read';
 import { parseDeltaSchema, formatSchemaLine } from './delta-schema-parse';
 
 export { deltaTypeLabel, parseDeltaSchema, formatSchemaLine, type DeltaField } from './delta-schema-parse';
@@ -31,7 +32,7 @@ export async function buildDatastoreSchema(maxTables = 20): Promise<string> {
   } catch {
     return '';
   }
-  const deltaTables = tables.filter((t) => t.format === 'delta' && t.status === 'ok').slice(0, maxTables);
+  const deltaTables = (await readableTables(tables.filter((t) => t.format === 'delta' && t.status === 'ok'))).slice(0, maxTables);
   const lines: string[] = [];
   for (const t of deltaTables) {
     try {

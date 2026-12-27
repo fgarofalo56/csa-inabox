@@ -31,6 +31,8 @@ import {
   type DataAgentTool,
   type ChatTurn,
 } from './data-agent-client';
+import { admitPoolSql, mayRunPoolSql } from '@/lib/api/shared-pool-access';
+import { requestSession } from './endpoint-host-policy';
 import { withSourceNotices } from './data-agent-notices';
 import { resolveAoaiTarget } from './copilot-orchestrator';
 import {
@@ -671,7 +673,7 @@ export function classifyStepFailure(
 async function readLiveSchema(): Promise<string> {
   try {
     const { fetchSynapseSchemaContext } = await import('@/lib/copilot/sql-tools');
-    return await fetchSynapseSchemaContext();
+    return (await mayRunPoolSql(requestSession())) ? await fetchSynapseSchemaContext() : '';
   } catch {
     return '';
   }
@@ -699,6 +701,7 @@ async function explainGuardrail(sql: string): Promise<{ ok: boolean; summary?: s
     } catch {
       return null; // no dedicated pool wired → EXPLAIN does not apply
     }
+    await admitPoolSql(requestSession());
     const xml = await explainQuery(target, text, true);
     return { ok: true, summary: summarizeExplainXml(xml) };
   } catch (e) {

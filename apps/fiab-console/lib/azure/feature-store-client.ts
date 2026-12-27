@@ -536,7 +536,7 @@ async function admitTable(
 }
 
 /** Run `work` while no other request creates or drops the table. */
-async function whileClaimed(ref: string, fullName: string, work: () => Promise<void>): Promise<void> {
+async function whileClaimed(ref: string, fullName: string, work: (held: () => Promise<void>) => Promise<void>): Promise<void> {
   if ((await withObjectClaim(ref, work)).busy) {
     throw new FeatureStoreError(`Another request is creating or dropping "${fullName}" right now, so nothing was done. Try again shortly.`, 409);
   }
@@ -551,11 +551,12 @@ async function createOffline(session: SessionPayload, item: OwnerItem, spec: Fea
   const name = assertFullName(spec.fullName).join('.');
   const ref = featureTableRef(backend, name);
   const ddl = buildFeatureTableDdl(spec, backend);
-  await whileClaimed(ref, name, async () => {
+  await whileClaimed(ref, name, async (held) => {
     const refused = await admitTable(session, item, backend, name, 'write').then(() => null, (e) => {
       if (e instanceof FeatureStoreError && e.status === 403) return e;
       throw e;
     });
+    await held();
     try {
       await runOfflineSql(session, refused ? ddl.replace('CREATE TABLE IF NOT EXISTS', 'CREATE TABLE') : ddl, backend);
     } catch (e) {
@@ -694,8 +695,9 @@ export async function dropFeatureTable(session: SessionPayload, item: OwnerItem,
   const backend = backendOf(spec);
   const online = onlineTableOf(spec);
   const ref = featureTableRef(backend, assertFullName(spec.fullName).join('.'));
-  await whileClaimed(ref, spec.fullName, async () => {
+  await whileClaimed(ref, spec.fullName, async (held) => {
     await admitTable(session, item, backend, spec.fullName, 'write');
+    await held();
     try {
       await runOfflineSql(session, `DROP TABLE IF EXISTS ${quoteFull(spec.fullName, backend)}`, backend);
       await forgetObject(ref);

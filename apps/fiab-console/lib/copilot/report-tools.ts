@@ -18,6 +18,7 @@
 
 import type { ToolDef } from '@/lib/azure/copilot-orchestrator';
 import { executeQuery, dedicatedTarget } from '@/lib/azure/synapse-sql-client';
+import { withPoolSql } from './data-service-tools';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import { stripTrailingSemicolons } from '@/lib/util/trim';
 
@@ -90,7 +91,7 @@ export function buildReportTools(boundItem: WorkspaceItem | null): ToolDef[] {
       },
       ['sql'],
     ),
-    handler: async ({ sql }) => {
+    handler: async ({ sql }, ctx) => withPoolSql(ctx, async () => {
       assertReadonly(String(sql));
       const capped = capSql(String(sql));
       const res = await executeQuery(dedicatedTarget(), capped);
@@ -100,7 +101,7 @@ export function buildReportTools(boundItem: WorkspaceItem | null): ToolDef[] {
         rowCount: res.rowCount,
         truncated: res.truncated,
       };
-    },
+    }),
   };
 
   const suggestTool: ToolDef = {

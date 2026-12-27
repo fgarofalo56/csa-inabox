@@ -302,6 +302,9 @@ export const SERVER_DERIVED_SCOPE_KEYS: readonly string[] = [
   // The deployment of the fine-tuned model and whether it passed its safety
   // evaluation: written by the same helper.
   'fineTuningDeployment',
+  // The item's entities on the shared Data API preview runtime: written only
+  // when a tenant admin applies the configuration, a direct replace.
+  'dabApplied',
   // Who last saved a dbt or SQLMesh project, for the check of a run by someone
   // else. Written only by `recordProjectSave` (lib/api/project-saver.ts).
   'projectSavedBy',
@@ -396,6 +399,10 @@ const SCOPE_REFUSAL_REASON: Record<string, string> = {
   fineTuningDeployment:
     'It records the deployment of this item\'s fine-tuned model and its safety result, so only the item\'s deploy '
     + 'and safety evaluation actions write it. If it changed while you were editing this item, reload it and reapply your change.',
+  dabApplied:
+    'It lists the entities of this item that were applied to the preview runtime, which choosing a preview role is '
+    + 'checked against, so only applying the configuration writes it. If it changed while you were editing this item, '
+    + 'reload it and reapply your change.',
   projectSavedBy:
     'It records who last saved this project, which running it is checked against, so Loom writes it when the '
     + 'project is saved in its editor. If it changed while you were editing this item, reload it and reapply your change.',
@@ -466,6 +473,9 @@ const SCOPE_REFUSAL_ON_CREATE: Record<string, string> = {
     + 'Create the item without it.',
   fineTuningDeployment:
     'It records the deployment of an item\'s fine-tuned model and its safety result, and Loom records it when that happens. '
+    + 'Create the item without it.',
+  dabApplied:
+    'It lists the entities of an item that were applied to the preview runtime, and Loom records it when that happens. '
     + 'Create the item without it.',
   projectSavedBy:
     'It records who last saved a project, and Loom records it when that happens. '

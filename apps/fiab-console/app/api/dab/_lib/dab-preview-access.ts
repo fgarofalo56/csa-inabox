@@ -4,21 +4,27 @@
  * One preview runtime serves the entities of every Data API item. A preview
  * needs access to its item. It runs as `anonymous`, the role every caller of the
  * runtime has. Another role is for a tenant admin, or for an editor of the item
- * who reads, over REST, an entity only that item defines, under a role the
- * entity grants.
+ * who reads, over REST, an entity of that item, under a role the entity grants.
+ * Both come from the server's record of what was applied to the runtime, not
+ * from the saved configuration, which editors change.
  */
 import type { NextResponse } from 'next/server';
 import type { SessionPayload } from '@/lib/auth/session';
 import { isTenantAdmin, requireTenantAdmin } from '@/lib/auth/feature-gate';
 import { resolveItemAccessByOid } from '@/lib/auth/item-access';
-import { itemsContainer } from '@/lib/azure/cosmos-client';
 import { jerr } from '../../items/_lib/item-crud';
 import type { DabConfig, DabEntity } from './dab-config-model';
+import type { DabMergeResult } from './dab-merge';
 
 const ITEM_TYPE = 'data-api-builder';
 const ANONYMOUS = 'anonymous';
 
-export interface DabPreview { id: string; canWrite: boolean; entities: DabEntity[] | null }
+/** An entity on the runtime that answers on a path of its own, and the roles it grants. */
+export interface AppliedEntity { name: string; path: string; roles: string[] }
+/** Server-owned item state: the item's entities on the runtime. Written only by apply-to-runtime. */
+export const DAB_APPLIED_KEY = 'dabApplied';
+
+export interface DabPreview { canWrite: boolean; entities: DabEntity[] | null; applied: AppliedEntity[] }
 
 const entitiesOf = (cfg: unknown): DabEntity[] | null => {
   const list = (cfg as DabConfig | undefined)?.entities;
@@ -30,7 +36,14 @@ export async function dabPreviewItem(session: SessionPayload, id: string): Promi
   const access = await resolveItemAccessByOid(session, id, ITEM_TYPE);
   if (!access) return { denied: jerr('This Data API item was not found, or you do not have access to it. Save it first, or ask its owner for access.', 404) };
   const state = access.item.state as Record<string, unknown> | undefined;
-  return { preview: { id: access.item.id, canWrite: access.canWrite, entities: entitiesOf(state?.dabConfig) } };
+  const applied = state?.[DAB_APPLIED_KEY];
+  return {
+    preview: {
+      canWrite: access.canWrite,
+      entities: entitiesOf(state?.dabConfig),
+      applied: Array.isArray(applied) ? (applied as AppliedEntity[]) : [],
+    },
+  };
 }
 
 /** The REST path an entity answers on (mirrors the editor's pick). */
@@ -49,18 +62,16 @@ export function isKeySegment(segment: string): boolean {
   return !/[\\\x00-\x1f]/.test(path) && !/%(2e|2f|5c)/i.test(path) && !path.split('/').some((s) => s === '.' || s === '..');
 }
 
-/** True when an entity of another Data API item has this name, or a path at or below `path`. */
-async function definedElsewhere(id: string, name: string, path: string): Promise<boolean> {
-  const { resources } = await (await itemsContainer()).items
-    .query<{ id: string; dabConfig?: unknown }>({
-      query: 'SELECT c.id, c.state.dabConfig AS dabConfig FROM c WHERE c.itemType = @t',
-      parameters: [{ name: '@t', value: ITEM_TYPE }],
-    })
-    .fetchAll();
-  return resources.some((o) => o.id !== id && (entitiesOf(o.dabConfig) ?? []).some((e) => {
-    const other = entityRestPath(e).toLowerCase();
-    return e.name.toLowerCase() === name.toLowerCase() || other === path || other.startsWith(`${path}/`);
-  }));
+/**
+ * The record of `itemId` for a merged configuration. An entity is left out when
+ * another one of the runtime has its name, or a path at or below its own.
+ */
+export function appliedEntities(merged: Pick<DabMergeResult, 'config' | 'owners'>, itemId: string): AppliedEntity[] {
+  const all = merged.config.entities.map((e) => ({ e, name: e.name.trim(), path: entityRestPath(e).toLowerCase() }));
+  return all
+    .filter((a) => merged.owners.get(a.name) === itemId && !all.some((o) => o !== a
+      && (o.name.toLowerCase() === a.name.toLowerCase() || o.path === a.path || o.path.startsWith(`${a.path}/`))))
+    .map(({ e, name, path }) => ({ name, path, roles: (e.permissions ?? []).map((p) => String(p?.role ?? '')).filter(Boolean) }));
 }
 
 const refusedRole = (session: SessionPayload, role: string, why: string) => requireTenantAdmin(session, {
@@ -83,17 +94,13 @@ export async function dabPreviewRole(
   if (!rest) return refuse('a GraphQL query can name every entity of the shared runtime, so only a tenant admin can choose its role.');
   if (!preview.canWrite) return refuse('choosing a role needs edit access to this Data API item.');
   const path = rest.entityPath.toLowerCase();
-  const own = (preview.entities ?? []).filter((e) => entityRestPath(e).toLowerCase() === path);
+  const own = preview.applied.find((e) => e.path === path);
   // One segment each, so the address cannot lead into another entity.
-  if (own.length !== 1 || !/^\/[\w-]+$/.test(path) || !/^\/[\w-]+$/.test(rest.restBasePath)) {
-    return refuse('the path is not the path of one entity of this Data API item.');
+  if (!own || !/^\/[\w-]+$/.test(path) || !/^\/[\w-]+$/.test(rest.restBasePath)) {
+    return refuse('Loom has no record that this path was applied to the preview runtime as an entity of this Data API item alone. A tenant admin applies the entities.');
   }
   // The address that is sent, with the row, stays below the path of that entity.
   if (rest.pkSegment && !`${path}${rest.pkSegment}`.startsWith(`${path}/`)) return refuse('the address leads out of that entity.');
-  const granted = own[0].permissions?.find((p) => p.role?.toLowerCase() === role.toLowerCase());
-  if (!granted) return refuse(`the entity "${own[0].name}" does not define it.`);
-  if (await definedElsewhere(preview.id, own[0].name, path)) {
-    return refuse(`another Data API item also defines an entity named "${own[0].name}" or its path, and the shared runtime serves one of them.`);
-  }
-  return { role: granted.role };
+  const granted = own.roles.find((r) => r.toLowerCase() === role.toLowerCase());
+  return granted ? { role: granted } : refuse(`the entity "${own.name}" does not define it.`);
 }

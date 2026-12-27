@@ -21,6 +21,7 @@ vi.mock('../azure-sql-client', () => ({
 }));
 
 import {
+  listColumnsOf,
   queryStoreStatus,
   enableQueryStore,
   topQueriesByMetric,
@@ -35,6 +36,22 @@ beforeEach(() => {
 /** The SQL text is the 3rd positional arg; params are the 4th. */
 function lastSql(): string { return String(executeParameterized.mock.calls.at(-1)?.[2] || ''); }
 function lastParams(): any[] { return (executeParameterized.mock.calls.at(-1)?.[3] as any[]) || []; }
+
+describe('listColumnsOf', () => {
+  it('finds the table by its schema and its name', async () => {
+    executeParameterized.mockResolvedValueOnce([{ objectId: 7 }]).mockResolvedValueOnce([]);
+    await listColumnsOf('srv', 'db', 'pay', 'T');
+    // Breaking input: a table of the same name in another schema.
+    expect(executeParameterized.mock.calls[0][2]).toContain('s.name = @p0 AND o.name = @p1');
+    expect(executeParameterized.mock.calls[0][3]).toEqual(['pay', 'T']);
+    expect(lastParams()).toContain(7);
+  });
+  it('and has no columns for a table that is not there', async () => {
+    executeParameterized.mockResolvedValueOnce([]);
+    expect(await listColumnsOf('srv', 'db', 'pay', 'T')).toEqual([]);
+    expect(executeParameterized).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe('queryStoreStatus', () => {
   it('reads sys.database_query_store_options and flags collecting=true only for READ_WRITE', async () => {

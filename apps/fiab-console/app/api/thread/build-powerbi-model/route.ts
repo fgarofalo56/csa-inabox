@@ -17,21 +17,27 @@
  *  - loom-no-freeform-config: every wizard field is a dropdown from a real
  *    discovery route (workspaces, tables).
  *
+ * Access: the caller can open the source item. A table follows the record of the
+ * shared pool, a SELECT of one's own needs the Scale role, and the push runs with
+ * the caller's own Power BI account.
+ *
  * Body: { from:{id,type,name}, values:{ workspaceId, table:"objId|schema|name",
  *         modelName, includeRows? } }
  * Returns: { ok, message, link, linkLabel } | { ok:false, error }
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
-import { loadOwnedItem } from '../../items/_lib/item-crud';
+import { guardSynapseItemRequest } from '../../items/_lib/synapse-item-scope';
+import { ownAccount, refusedOwnAccount } from '@/lib/auth/own-account';
 import { dedicatedTarget, executeQuery } from '@/lib/azure/synapse-sql-client';
-import { listColumns } from '@/lib/azure/sql-objects-client';
+import { denyPoolSql, denyPoolTable } from '@/lib/api/shared-pool-access';
+import { listColumnsOf } from '@/lib/azure/sql-objects-client';
 import { createPushDataset, postPushRows, PowerBiError } from '@/lib/azure/powerbi-client';
 import { pushColumnsFromCatalog, inferPushColumnsFromResult, coerceRow, bracket } from '@/lib/thread/sql-to-pushdataset';
 import { readOnlySelect } from '@/lib/thread/sql-guard';
 import type { PushColumn } from '@/lib/azure/powerbi-client';
 import { recordThreadEdge } from '@/lib/thread/thread-edges';
 import { apiServerError } from '@/lib/api/respond';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -39,11 +45,7 @@ export const dynamic = 'force-dynamic';
 const WAREHOUSE_TYPES = new Set(['warehouse', 'synapse-dedicated-sql-pool']);
 const SAMPLE_ROWS = 500;
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  const oid = session.claims.oid;
-
+export const POST = withSession(ownAccount(async (req: NextRequest, { session }) => {
   const body = await req.json().catch(() => ({} as any));
   const from = body?.from || {};
   const workspaceId = String(body?.values?.workspaceId || '').trim();
@@ -60,14 +62,10 @@ export async function POST(req: NextRequest) {
   if (!workspaceId) return NextResponse.json({ ok: false, error: 'pick a Power BI workspace' }, { status: 400 });
   if (!modelName) return NextResponse.json({ ok: false, error: 'name the model' }, { status: 400 });
 
-  // The model is built from the Azure-native warehouse BACKEND (the env-configured
-  // Synapse dedicated pool resolved below), not from the specific source item — so
-  // a brand-new/unsaved pool, or one surfaced by the resource navigator rather than
-  // saved as a Loom item, must still work. We don't actually need to persist a Loom
-  // item here (the model lands in Power BI), so the source load is best-effort and
-  // never blocks the weave.
-  const src = await loadOwnedItem(from.id, from.type, oid).catch(() => null);
-  void src; // (kept for future provenance; no longer a hard gate)
+  const source = await guardSynapseItemRequest({
+    itemId: String(from.id), itemType: from.type, notFound: 'Open the warehouse first, then start from there.', allowReadRoles: true,
+  });
+  if (source.res) return source.res;
 
   let target;
   try {
@@ -81,7 +79,7 @@ export async function POST(req: NextRequest) {
 
   // Resolve the model's source into a Power BI push table name, typed columns,
   // and the read-only SELECT that fills it. Two modes:
-  //  - table: columns from the catalog (objectId from the discovery dropdown).
+  //  - table: columns from the catalog, by schema and name.
   //  - query: columns inferred from the query's real result set (the user's
   //    SQL becomes the model source — no pre-existing table required).
   let pushTableName: string;
@@ -93,6 +91,8 @@ export async function POST(req: NextRequest) {
     if (!queryText) return NextResponse.json({ ok: false, error: 'enter a SQL query' }, { status: 400 });
     const guard = readOnlySelect(queryText);
     if (!guard.ok) return NextResponse.json({ ok: false, error: guard.error }, { status: 400 });
+    const denied = await denyPoolSql(session);
+    if (denied) return denied;
     // Wrap the user's query as a derived table and cap the sample. We must run
     // it to learn the column shape, so do it once and reuse the rows below.
     selectSql = `SELECT TOP ${SAMPLE_ROWS} * FROM (\n${guard.sql}\n) AS loom_q`;
@@ -114,7 +114,7 @@ export async function POST(req: NextRequest) {
       datasetId = ds.id;
     } catch (e: any) {
       const status = e instanceof PowerBiError ? e.status : 502;
-      const hint = status === 401 || status === 403
+      const hint = (status === 401 || status === 403) && !refusedOwnAccount(e)
         ? ' — the Console service principal is not authorized for Power BI. A Power BI admin must enable "Service principals can use Fabric APIs" and add the Console UAMI to this workspace as Member/Contributor.'
         : '';
       return NextResponse.json({ ok: false, error: `${e?.message || String(e)}${hint}`, status }, { status });
@@ -141,17 +141,19 @@ export async function POST(req: NextRequest) {
 
   // ---- table mode ----
   if (!tableValue) return NextResponse.json({ ok: false, error: 'pick a table' }, { status: 400 });
-  // table value = "objectId|schema|name" (from the discovery route — catalog-verified).
-  const [objIdStr, schema, name] = tableValue.split('|');
-  const objectId = Number(objIdStr);
-  if (!Number.isInteger(objectId) || !schema || !name) {
+  // table value = "objectId|schema|name" (from the discovery route). The schema and name decide.
+  const [, schema, name] = tableValue.split('|');
+  if (!schema || !name) {
     return NextResponse.json({ ok: false, error: 'invalid table selection' }, { status: 400 });
   }
+
+  const denied = await denyPoolTable(session, target.database, schema, name, 'read');
+  if (denied) return denied;
 
   // 1) Read the table's real column schema from the catalog.
   let selectNames: string[];
   try {
-    const cols = await listColumns(target.server, target.database, objectId);
+    const cols = await listColumnsOf(target.server, target.database, schema, name);
     if (!cols.length) return NextResponse.json({ ok: false, error: `Table ${schema}.${name} has no readable columns.` }, { status: 400 });
     ({ pushColumns, selectNames } = pushColumnsFromCatalog(cols));
   } catch (e: any) {
@@ -167,7 +169,7 @@ export async function POST(req: NextRequest) {
     datasetId = ds.id;
   } catch (e: any) {
     const status = e instanceof PowerBiError ? e.status : 502;
-    const hint = status === 401 || status === 403
+    const hint = (status === 401 || status === 403) && !refusedOwnAccount(e)
       ? ' — the Console service principal is not authorized for Power BI. A Power BI admin must enable "Service principals can use Fabric APIs" and add the Console UAMI to this workspace as Member/Contributor.'
       : '';
     return NextResponse.json({ ok: false, error: `${e?.message || String(e)}${hint}`, status }, { status });
@@ -205,4 +207,4 @@ export async function POST(req: NextRequest) {
     link,
     linkLabel: 'Open the model in Power BI',
   });
-}
+}));

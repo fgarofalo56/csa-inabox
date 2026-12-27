@@ -24,6 +24,7 @@
 
 import { NextResponse } from 'next/server';
 import { withAdfAccess } from '@/lib/api/adf-access';
+import { denyAdfDefinition } from '@/lib/api/adf-definition-access';
 import { apiHonestGateError } from '@/lib/api/gate-envelope';
 import {
   dataFlowDebugConfigGate,
@@ -48,7 +49,7 @@ function isSessionGone(msg: string): boolean {
   return /\b404\b|not\s*found|session.*(expired|not\s*exist)|expired/i.test(msg);
 }
 
-export const POST = withAdfAccess<{ id: string }>('write', async (req, { params }) => {
+export const POST = withAdfAccess<{ id: string }>('write', async (req, { session, params }) => {
   const gate = dataFlowDebugConfigGate();
   if (gate) {
     return apiHonestGateError('svc-adf', {
@@ -78,6 +79,7 @@ export const POST = withAdfAccess<{ id: string }>('write', async (req, { params 
 
   try {
     const pkg = await resolveDebugPackage(id, sampleSize, { liveFlow: body.dataFlow });
+    const denied = await denyAdfDefinition(session, 'dataflow', id, pkg.flow.properties); if (denied) return denied;
     const streamNames = flowStreamNames(pkg.flow);
     if (!transformId || !streamNames.includes(transformId)) {
       return NextResponse.json({ ok: false, error: 'transformId not found in the data flow' }, { status: 400 });

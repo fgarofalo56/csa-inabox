@@ -242,7 +242,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     try {
       let result: Awaited<ReturnType<typeof synapseQuery>>;
       if (database === null) {
-        const run = await runOverWorkspaceLakehouses(sqlText, app, itemSqlSurface('this Slate app'), 60_000);
+        const run = await runOverWorkspaceLakehouses(sqlText, app, session, itemSqlSurface('this Slate app'), 60_000);
         if ('refused' in run) return err(run.refused.error, run.refused.status, run.refused.code);
         result = run.result;
       } else {

@@ -24,7 +24,8 @@
  */
 
 import { NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { denyIfNoDlzAccess } from '@/lib/auth/dlz-gate';
+import { guardAdxItemRequest } from '../../../_lib/adx-item-scope';
 import {
   clusterUri,
   listDatabases,
@@ -112,10 +113,14 @@ function detailNum(rec: Record<string, unknown> | null, ...names: string[]): num
 }
 
 export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-
-  await ctx.params; // [id] is the Loom item id; the overview is cluster-wide.
+  // The state of the cluster is for every reader of the item. Which databases and
+  // people use it is for the Scale role; a reader sees the item's own database.
+  const guard = await guardAdxItemRequest({
+    itemId: (await ctx.params).id, itemType: 'eventhouse', notFound: 'eventhouse not found', allowReadRoles: true,
+  });
+  if (guard.res) return guard.res;
+  const all = !(await denyIfNoDlzAccess(guard.ctx.session, 'scaling'));
+  const own = guard.ctx.database?.toLowerCase();
 
   const url = new URL(_req.url);
   const tsParam = (url.searchParams.get('timespan') || 'P1D') as Timespan;
@@ -124,7 +129,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
 
   try {
     // 1) List databases first (needed to fan out per-db details).
-    const databases = await listDatabases();
+    const databases = (await listDatabases()).filter((d) => all || d.name.toLowerCase() === own);
 
     // 2) Fan out every read in parallel; tolerate partial failures.
     const [
@@ -281,8 +286,9 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
       diagnostics,
       capacity,
       databases: dbStorage,
-      topQueriedDbs,
-      topUsers,
+      topQueriedDbs: topQueriedDbs.filter((r) => all || r.database.toLowerCase() === own),
+      topUsers: all ? topUsers : [],
+      ...(all ? {} : { namesNote: 'Other databases, and the people who ran queries, are shown to the Scale role.' }),
       monitor,
       ...(monitorGate ? { monitorGate } : {}),
     });

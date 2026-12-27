@@ -12,7 +12,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { deleteSynapseObject, denySynapseObject, saveSynapseObject } from '@/lib/api/synapse-access';
+import { deleteSynapseObject, denySynapseObject, saveSynapseObject, startSynapseTrigger } from '@/lib/api/synapse-access';
 import {
   listTriggers, upsertTrigger, deleteTrigger, startTrigger, stopTrigger,
   type SynapseTrigger,
@@ -58,10 +58,10 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
   if (!name) return NextResponse.json({ ok: false, error: 'name is required' }, { status: 400 });
   if (!NAME_RE.test(name)) return NextResponse.json({ ok: false, error: 'name must be 1-260 chars: letters, digits, _ or -' }, { status: 400 });
   try {
-    if (['start', 'stop', 'delete'].includes(body.action)) {
+    if (['stop', 'delete'].includes(body.action)) {
       const denied = await denySynapseObject(session, 'trigger', name); if (denied) return denied;
     }
-    if (body.action === 'start') { await startTrigger(name); return NextResponse.json({ ok: true, action: 'start' }); }
+    if (body.action === 'start') { return (await startSynapseTrigger(session, name, () => startTrigger(name))) ?? NextResponse.json({ ok: true, action: 'start' }); }
     if (body.action === 'stop')  { await stopTrigger(name);  return NextResponse.json({ ok: true, action: 'stop' }); }
     if (body.action === 'delete'){ await deleteSynapseObject('trigger', name, () => deleteTrigger(name)); return NextResponse.json({ ok: true, action: 'delete' }); }
 

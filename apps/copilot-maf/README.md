@@ -42,7 +42,10 @@ directly and gets a real completion.
 | POST   | `/orchestrate` | SSE `OrchestratorStep` stream. Header `x-user-oid` required.     |
 
 VNet-internal only (Container Apps internal ingress). Not MSAL-authenticated;
-the Console forwards the trusted `x-user-oid`. The callback to the Console is
+the Console forwards `x-user-oid`, and `asker` in the body: the user's tenant,
+groups and sign-in method, signed by the Console for that user and for 30
+minutes. The callback sends both back unread, and the Console runs no tool
+without its own valid signature. The callback to the Console is
 authenticated with the shared `LOOM_INTERNAL_TOKEN`.
 
 ## Environment

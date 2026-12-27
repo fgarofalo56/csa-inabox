@@ -1,6 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { OntoObjectType } from '@/lib/editors/ontology-model';
 
+// Who may use the shared pool: lib/api/__tests__/shared-object-use-rules.test.ts.
+vi.mock('@/lib/api/shared-pool-access', async (orig) => ({
+  ...(await orig<object>()), mayRunPoolSql: async () => true, mayRunAnySqlAt: async () => true,
+  denyPoolSql: async () => null, admitPoolSql: async () => undefined, denyPoolTable: async () => null, admitPoolTable: async () => undefined,
+}));
 vi.mock('@/lib/azure/synapse-sql-client', () => ({
   serverlessTarget: vi.fn(() => ({ kind: 'serverless' })),
   dedicatedTarget: vi.fn(() => ({ kind: 'dedicated' })),

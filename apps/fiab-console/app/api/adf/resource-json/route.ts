@@ -20,6 +20,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { apiHonestGateError } from '@/lib/api/gate-envelope';
 import { withAdfAccess } from '@/lib/api/adf-access';
+import { withoutLineSecrets } from '@/lib/api/linked-service-login';
 import {
   adfConfigGate,
   getPipeline, getDataset, getDataFlow, getTrigger,
@@ -34,7 +35,7 @@ const GETTERS: Record<string, (name: string) => Promise<unknown>> = {
   dataset: getDataset,
   dataflow: getDataFlow,
   trigger: getTrigger,
-  linkedService: getLinkedService,
+  linkedService: async (name) => withoutLineSecrets(await getLinkedService(name)),
   integrationRuntime: getIntegrationRuntime,
   cdc: getAdfCdc,
 };

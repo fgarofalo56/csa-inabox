@@ -7,17 +7,47 @@ import { itemOfRequest, parseItemRef, type LoomItemRef } from '@/lib/api/loom-it
 
 export interface ToolRefusal { ok: false; code: string; error: string; remediation?: string }
 
+/** What an access check needs to know about a user besides the oid. */
+export interface AskerClaims { tid: string; groups: string[]; authVia: 'device_code' | null }
+
+/** The request session when it is this user's. */
+function ownSession(oid: string): SessionPayload | null {
+  try {
+    const session = getSession();
+    return session?.claims.oid === oid ? session : null;
+  } catch { return null; /* no request scope */ }
+}
+
+/** The claims of the request session, to pass on with this user's oid. */
+export function askerClaims(oid: string): AskerClaims | undefined {
+  const session = ownSession(oid);
+  return parseAskerClaims(session && { tid: session.claims.tid, groups: session.claims.groups ?? [], authVia: session.authVia ?? null });
+}
+
+const isText = (v: unknown): v is string => typeof v === 'string' && v !== '';
+
+/** Claims that were passed on, or undefined unless every one of them is there. */
+export function parseAskerClaims(raw: unknown): AskerClaims | undefined {
+  const c = raw as Partial<AskerClaims> | null | undefined;
+  if (!isText(c?.tid)) return undefined;
+  if (!Array.isArray(c.groups) || !c.groups.every((g) => typeof g === 'string')) return undefined;
+  if (c.authVia !== null && c.authVia !== 'device_code') return undefined;
+  return { tid: c.tid, groups: c.groups, authVia: c.authVia };
+}
+
 /**
- * The request session when it is this user's (it carries the group claims);
- * otherwise only the oid the tool context names. Null when there is neither.
+ * The request session when it is this user's; otherwise one with the claims
+ * passed on in the tool context. Null without either, so a check then refuses.
  */
 export function askerSession(ctx: ToolContext | undefined): SessionPayload | null {
   if (!ctx?.userOid) return null;
-  let session: SessionPayload | null = null;
-  try { session = getSession(); } catch { /* no request scope */ }
-  return session?.claims.oid === ctx.userOid
-    ? session
-    : ({ claims: { oid: ctx.userOid }, exp: 0 } as unknown as SessionPayload);
+  const session = ownSession(ctx.userOid);
+  if (session) return session;
+  const passed = parseAskerClaims(ctx.asker);
+  return passed ? ({
+    claims: { oid: ctx.userOid, tid: passed.tid, groups: passed.groups }, exp: 0,
+    ...(passed.authVia ? { authVia: passed.authVia } : {}),
+  } as unknown as SessionPayload) : null;
 }
 
 /** The item a tool call works in: its `item` argument, else the page the request came from. */

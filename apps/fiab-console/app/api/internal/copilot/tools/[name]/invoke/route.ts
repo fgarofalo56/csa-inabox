@@ -8,11 +8,14 @@
  * tier's in-process dispatch. This is what makes the MAF tier "same tool
  * dispatch + OBO" rather than a re-implementation.
  *
- * Body:   { args: {...} }
+ * Body:   { args: {...}, asker: <the claims that the Console signed> }
  * Auth:   `x-loom-internal-token` === LOOM_INTERNAL_TOKEN (shared secret).
  * OBO:    `x-user-oid` is the signed-in user's oid (forwarded by the Console
  *         orchestrator → MAF → here). It becomes the ToolContext identity so
  *         build-assist tools create/configure items OWNED by that user.
+ *         `asker` holds the claims the Console sent along with the oid, signed
+ *         (`lib/copilot/asker-token`). Without a valid signature for this oid,
+ *         no tool runs.
  * Returns { ok, name, service, durationMs, result } OR { ok:false, error }.
  */
 import { NextRequest, NextResponse } from 'next/server';
@@ -21,6 +24,7 @@ import {
   NoAoaiDeploymentError,
   type ToolContext,
 } from '@/lib/azure/copilot-orchestrator';
+import { verifiedAsker } from '@/lib/copilot/asker-token';
 import {
   isValidInternalToken,
   validateInternalOid,
@@ -58,6 +62,10 @@ export async function POST(req: NextRequest, ctx: { params: { name: string } }) 
 
   const body = await req.json().catch(() => ({}));
   const args = (body && typeof body === 'object' && body.args) || {};
+  const asker = verifiedAsker(body?.asker, userOid);
+  if (!asker) {
+    return NextResponse.json({ ok: false, error: 'forbidden', reason: 'The call has no valid proof of the signed-in user. Send the message again.' }, { status: 403 });
+  }
 
   const reg = getRegistry();
   const tool = reg.get(name);
@@ -73,6 +81,7 @@ export async function POST(req: NextRequest, ctx: { params: { name: string } }) 
   const toolCtx: ToolContext = {
     userOid,
     session: { claims: { oid: userOid, upn: userOid } },
+    asker,
   };
 
   const started = Date.now();

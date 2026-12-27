@@ -18,7 +18,7 @@ const getSessionMock = vi.fn(() => ({ claims: { oid: 'oid-test', upn: 'u@t.com' 
 // The Scale role: other callers are covered by lib/api/__tests__/remaining-route-rules.test.ts.
 vi.mock('@/lib/auth/dlz-gate', () => ({ denyIfNoDlzAccess: async () => null }));
 // The claim on the agent's name is a Cosmos document; no other request holds it.
-vi.mock('@/lib/azure/object-claims', () => ({ withObjectClaim: async (_ref: string, work: () => Promise<unknown>) => ({ busy: false, value: await work() }) }));
+vi.mock('@/lib/azure/object-claims', () => ({ withObjectClaim: async (_ref: string, work: (held: () => Promise<void>) => Promise<unknown>) => ({ busy: false, value: await work(async () => undefined) }) }));
 vi.mock('@/lib/auth/session', () => ({
   getSession: () => getSessionMock(),
   // B-N14d added `tenantScopeId` to this route's imports; without it in the mock

@@ -33,7 +33,8 @@ import { resolveSparkPoolOrThrow } from './spark-pool-resolver';
 import {
   uploadFile, listPaths, downloadFile, resolveAbfssRoot, type PathEntry,
 } from './adls-client';
-import { ensureEventHub, eventhubsConfigGate, readEventHubsConfig } from './eventhubs-client';
+import { ensureItemHub, itemMayUseHub, NameInUseError, type OwnerItem } from './created-objects';
+import { eventhubsConfigGate, readEventHubsConfig } from './eventhubs-client';
 import { readEventHubsDataConfig, sendEvents, type SendEvent } from './eventhubs-data-client';
 import { trimEdges } from '@/lib/util/trim';
 
@@ -194,7 +195,8 @@ print("LOOM_CDF_RESULT: rows=%d tables=%d stage=%s" % (total, len(tables), stage
  * Livy batch id, and the staging path. Honest gate when infra is missing.
  */
 export async function provisionMirrorCdf(args: {
-  eventstreamId: string;
+  /** The eventstream, which the hub is recorded on. */
+  item: OwnerItem;
   nodeIdx: number;
   mirrorId: string;
   mirrorWorkspaceId: string;
@@ -205,7 +207,7 @@ export async function provisionMirrorCdf(args: {
     'Azure-native mirrored-database change feed (no Microsoft Fabric): a Synapse Spark batch reads the ' +
     "mirror's managed Delta change data feed and stages the change rows; \"Produce staged changes\" then " +
     'sends them to the Event Hub over the HTTPS data plane.';
-  const hub = mirrorCdfHubName(args.eventstreamId, args.nodeIdx);
+  const hub = mirrorCdfHubName(args.item.id, args.nodeIdx);
 
   const gate = cdfGate(true);
   if (gate) return { ok: false, status: 'Gated', hub, tables: [], note, gate };
@@ -218,7 +220,7 @@ export async function provisionMirrorCdf(args: {
     return { ok: false, status: 'Error', hub, tables: [], note, error: 'Select at least one mirror table to read the change feed from.' };
   }
 
-  const stagePath = mirrorCdfStagePath(args.mirrorWorkspaceId, args.mirrorId, args.eventstreamId);
+  const stagePath = mirrorCdfStagePath(args.mirrorWorkspaceId, args.mirrorId, args.item.id);
   if (!stagePath) {
     return { ok: false, status: 'Gated', hub, tables: [], note, gate: { missing: 'LOOM_BRONZE_URL', message: 'Could not resolve the Bronze staging abfss path — check LOOM_BRONZE_URL.' } };
   }
@@ -234,8 +236,8 @@ export async function provisionMirrorCdf(args: {
 
   const fqdn = readEventHubsDataConfig().fullyQualifiedNamespace;
 
-  // 1) Get or create the sink Event Hub — this IS the ingest endpoint.
-  await ensureEventHub(readEventHubsConfig(), { name: hub, partitionCount: 4, messageRetentionInDays: 1 });
+  // 1) Get or create the item's sink Event Hub — this IS the ingest endpoint.
+  await ensureItemHub(args.item, readEventHubsConfig(), { name: hub, partitionCount: 4, messageRetentionInDays: 1 });
 
   // 2) Upload the CDF-reader script (idempotent) + submit the Spark batch.
   await uploadFile(BRONZE, CDF_SCRIPT_PATH, Buffer.from(CDF_READER_SCRIPT, 'utf-8'), 'text/x-python');
@@ -275,14 +277,15 @@ function chunk<T>(arr: T[], size: number): T[][] {
  * as an event (batched). Real Event Hubs produce — no mock.
  */
 export async function drainMirrorCdf(args: {
-  eventstreamId: string;
+  /** The eventstream, whose own hub the rows go to. */
+  item: OwnerItem;
   nodeIdx: number;
   mirrorId: string;
   mirrorWorkspaceId: string;
   maxRows?: number;
 }): Promise<MirrorCdfDrainResult> {
   const note = 'Producing the mirror\'s staged Delta change rows to the Event Hub (real HTTPS data-plane REST).';
-  const hub = mirrorCdfHubName(args.eventstreamId, args.nodeIdx);
+  const hub = mirrorCdfHubName(args.item.id, args.nodeIdx);
 
   const gate = cdfGate(false);
   if (gate) return { ok: false, status: 'Gated', hub, produced: 0, files: 0, note, gate };
@@ -290,7 +293,7 @@ export async function drainMirrorCdf(args: {
     return { ok: false, status: 'Error', hub, produced: 0, files: 0, note, error: 'Select a mirrored database first.' };
   }
 
-  const stagePrefix = `mirrors/${args.mirrorWorkspaceId}/${args.mirrorId}/_cdf_stage/${args.eventstreamId}`;
+  const stagePrefix = `mirrors/${args.mirrorWorkspaceId}/${args.mirrorId}/_cdf_stage/${args.item.id}`;
   let entries: PathEntry[];
   try {
     entries = await listPaths(BRONZE, stagePrefix, 500);
@@ -324,6 +327,7 @@ export async function drainMirrorCdf(args: {
     return { ok: true, status: 'NoStagedFiles', hub, produced: 0, files: jsonFiles.length, note: note + ' Staged files held no change rows.' };
   }
 
+  if (!(await itemMayUseHub(args.item, hub))) throw new NameInUseError('event hub', hub);
   let produced = 0;
   for (const batch of chunk(rows, 100)) {
     const out = await sendEvents(hub, batch);

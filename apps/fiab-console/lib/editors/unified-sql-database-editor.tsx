@@ -1,7 +1,6 @@
 'use client';
 
 import { clientFetch } from '@/lib/client-fetch';
-import { refusalText } from '@/lib/util/admin-refusal';
 /**
  * UnifiedSqlDatabaseEditor — the Loom "SQL database" surface, backed by REAL
  * Azure database services (NOT Fabric SQL). Replaces the misleading
@@ -78,6 +77,7 @@ import { bindItemConnection } from './sql-bind-connection';
 import { ConnectionStringsCard } from './components/connection-strings-card';
 import { withServerReason } from '@/lib/components/ai-search/server-reason';
 import { PostgresConnectionStatus, useConnectionBinding } from './components/postgres-connection-status';
+import { refusalText } from '@/lib/util/admin-refusal';
 
 // ── Real Azure database option sets (parity with the portal create blades) ──
 const AZURE_REGIONS = [
@@ -532,7 +532,7 @@ function SqlServerAdminPanel({
     if (!server) return;
     setFwBusy(true); setFwError(null);
     const j = await fetchJson(`${fwBase}?server=${encodeURIComponent(server)}`);
-    if (!j.ok) setFwError(j.error || 'firewall list failed');
+    if (!j.ok) setFwError(refusalText(j, 'firewall list failed'));
     else setFwRules(j.rules || []);
     setFwBusy(false);
   }, [fwBase, server]);
@@ -544,7 +544,7 @@ function SqlServerAdminPanel({
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ server, name: fwName.trim(), startIpAddress: fwStart.trim(), endIpAddress: fwEnd.trim() }),
     });
-    if (!j.ok) setFwError(j.error || 'add rule failed');
+    if (!j.ok) setFwError(refusalText(j, 'add rule failed'));
     else { setFwName(''); setFwStart(''); setFwEnd(''); await loadFirewall(); }
     setFwBusy(false);
   }, [fwBase, server, fwName, fwStart, fwEnd, loadFirewall]);
@@ -553,7 +553,7 @@ function SqlServerAdminPanel({
     if (!server) return;
     setFwBusy(true); setFwError(null);
     const j = await fetchJson(`${fwBase}?server=${encodeURIComponent(server)}&rule=${encodeURIComponent(rule)}`, { method: 'DELETE' });
-    if (!j.ok) setFwError(j.error || 'delete rule failed');
+    if (!j.ok) setFwError(refusalText(j, 'delete rule failed'));
     else await loadFirewall();
     setFwBusy(false);
   }, [fwBase, server, loadFirewall]);
@@ -562,7 +562,7 @@ function SqlServerAdminPanel({
     if (!server || family !== 'azure-sql') return;
     setAadBusy(true); setAadMsg(null);
     const j = await fetchJson(`/api/items/azure-sql-database/${encodeURIComponent(id)}/aad-admin?server=${encodeURIComponent(server)}`);
-    if (!j.ok) setAadMsg({ ok: false, text: j.error || 'load admin failed' });
+    if (!j.ok) setAadMsg({ ok: false, text: refusalText(j, 'load admin failed') });
     // Displayed below, never pre-loaded into the picker: a stored login+sid is
     // not a Graph result, and seeding it would blur "set now" with "just picked".
     else setAad(j.admin || null);
@@ -578,7 +578,7 @@ function SqlServerAdminPanel({
       // login + sid come from ONE Graph object; tenant omitted so ARM defaults it.
       body: JSON.stringify({ server, login, sid: aadPick.id }),
     });
-    if (!j.ok) setAadMsg({ ok: false, text: j.error || 'set admin failed' });
+    if (!j.ok) setAadMsg({ ok: false, text: refusalText(j, 'set admin failed') });
     else { setAad(j.admin || null); setAadPick(null); setAadMsg({ ok: true, text: `Microsoft Entra admin set to ${login}.` }); }
     setAadBusy(false);
   }, [id, server, aadPick]);
@@ -593,7 +593,7 @@ function SqlServerAdminPanel({
     });
     setGeoMsg(j.ok
       ? { ok: true, text: `Geo-replica request accepted on ${replicaServer} / ${replicaDb || database}. ARM provisioning continues async.` }
-      : { ok: false, text: j.error || 'geo-replication failed' });
+      : { ok: false, text: refusalText(j, 'geo-replication failed') });
     setGeoBusy(false);
   }, [id, server, database, replicaServer, replicaDb, replicaLocation, replicaSku]);
 
@@ -772,7 +772,7 @@ export function UnifiedSqlDatabaseEditor({ item, id }: { item: FabricItemType; i
   const loadInventory = useCallback(async () => {
     setInvLoading(true); setInvError(null);
     const j = await fetchJson('/api/items/sql-databases');
-    if (!j.ok) { setInvError(j.error || 'inventory failed'); setInv(null); }
+    if (!j.ok) { setInvError(refusalText(j, 'inventory failed')); setInv(null); }
     else setInv({ sql: j.sql, mi: j.mi, postgres: j.postgres });
     setInvLoading(false);
   }, []);
@@ -809,7 +809,7 @@ export function UnifiedSqlDatabaseEditor({ item, id }: { item: FabricItemType; i
       ? `/api/items/postgres-flexible-server/${encodeURIComponent(id)}/databases?server=${encodeURIComponent(srv)}`
       : `/api/items/azure-sql-server/${encodeURIComponent(id)}/databases?server=${encodeURIComponent(srv)}`;
     const j = await fetchJson(url);
-    if (!j.ok) setDbError(j.error || 'databases failed');
+    if (!j.ok) setDbError(refusalText(j, 'databases failed'));
     else {
       setDatabases((j.databases || []).map((d: any) => d.name));
       setDatabasesFull((j.databases || []).map((d: any) => ({ name: d.name, sku: d.sku })));
@@ -994,7 +994,7 @@ export function UnifiedSqlDatabaseEditor({ item, id }: { item: FabricItemType; i
         return next;
       });
     } else {
-      setSqError(j.error || 'failed to load saved queries');
+      setSqError(refusalText(j, 'failed to load saved queries'));
     }
     setSqLoading(false);
   }, [queriesUrl, id]);
@@ -1042,7 +1042,7 @@ export function UnifiedSqlDatabaseEditor({ item, id }: { item: FabricItemType; i
       setEditingQueryId(null);
       loadSavedQueries();
     } else {
-      setSaveErr(j.error || 'save failed');
+      setSaveErr(refusalText(j, 'save failed'));
     }
   }, [queriesUrl, editingQueryId, saveName, saveDesc, saveSql, saveScope, loadSavedQueries]);
 
@@ -1052,7 +1052,7 @@ export function UnifiedSqlDatabaseEditor({ item, id }: { item: FabricItemType; i
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ name: `${q.name} (copy)`, description: q.description, sql: q.sql, scope: 'private' }),
     });
-    if (j.ok) loadSavedQueries(); else setSqError(j.error || 'duplicate failed');
+    if (j.ok) loadSavedQueries(); else setSqError(refusalText(j, 'duplicate failed'));
   }, [queriesUrl, loadSavedQueries]);
 
   const bulkDeleteQueries = useCallback(async () => {
@@ -1066,7 +1066,7 @@ export function UnifiedSqlDatabaseEditor({ item, id }: { item: FabricItemType; i
       setSelectedQueryIds(new Set());
       loadSavedQueries();
     } else {
-      setSqError(j.error || 'delete failed');
+      setSqError(refusalText(j, 'delete failed'));
     }
   }, [queriesUrl, selectedQueryIds, loadSavedQueries]);
 
@@ -1180,8 +1180,8 @@ export function UnifiedSqlDatabaseEditor({ item, id }: { item: FabricItemType; i
 
     if (!res.ok || !res.body) {
       const j = await res.json().catch(() => ({} as any));
-      if (j?.code === 'no_aoai') setCopilotGate(j.hint || j.error || 'Azure OpenAI not configured.');
-      else setCopilotMessages((prev) => [...prev, { role: 'assistant', text: j?.error || `Request failed (HTTP ${res.status}).` }]);
+      if (j?.code === 'no_aoai') setCopilotGate(j.hint || refusalText(j, 'Azure OpenAI not configured.'));
+      else setCopilotMessages((prev) => [...prev, { role: 'assistant', text: refusalText(j, `Request failed (HTTP ${res.status}).`) }]);
       setCopilotLoading(false);
       return;
     }
@@ -1251,7 +1251,7 @@ export function UnifiedSqlDatabaseEditor({ item, id }: { item: FabricItemType; i
     });
     setGetDataBusy(false);
     setTab('get-data');
-    if (!j.ok) { setGetDataMsg({ ok: false, text: j.error || 'Get data failed' }); return; }
+    if (!j.ok) { setGetDataMsg({ ok: false, text: refusalText(j, 'Get data failed') }); return; }
     // Real navigation — open ADF Studio in a new tab. No toast.
     if (j.url) window.open(j.url, '_blank', 'noopener,noreferrer');
     const label = action === 'copy-data' ? 'Copy Data Tool'
@@ -1385,7 +1385,7 @@ export function UnifiedSqlDatabaseEditor({ item, id }: { item: FabricItemType; i
           + `Admin password minted and stored in Key Vault as '${j.adminSecretName}'. ARM continues async.`
           + (j.recordWarning ? ` ${j.recordWarning}` : ''),
       }
-      : { ok: false, text: j.error || 'create failed' });
+      : { ok: false, text: refusalText(j, 'create failed') });
     if (j.ok) loadInventory();
     setProvBusy(false);
   }, [id, isNew, pgName, pgRg, pgLocation, pgAdmin, pgSku, pgTier, pgVersion, loadInventory]);

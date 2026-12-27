@@ -2248,6 +2248,7 @@ function AuditSystemDialog({ open, onOpenChange, warehouseId, catalog, schema }:
   const [status, setStatus] = useState('');
   const [clCatalog, setClCatalog] = useState(catalog || '');
   const [clSchema, setClSchema] = useState(schema || '');
+  const [clTable, setClTable] = useState('');
   const [clConfidence, setClConfidence] = useState('');
   // Data-quality monitor status filter (Healthy / Unhealthy / Unknown).
   const [qStatus, setQStatus] = useState('');
@@ -2265,6 +2266,7 @@ function AuditSystemDialog({ open, onOpenChange, warehouseId, catalog, schema }:
         const p = new URLSearchParams();
         if (clCatalog.trim()) p.set('catalog', clCatalog.trim());
         if (clSchema.trim()) p.set('schema', clSchema.trim());
+        if (clTable.trim()) p.set('table', clTable.trim());
         if (clConfidence.trim()) p.set('confidence', clConfidence.trim());
         if (limit.trim()) p.set('limit', limit.trim());
         url = `/api/databricks/unity-catalog/data-classification?${p.toString()}${wq}`;
@@ -2272,6 +2274,7 @@ function AuditSystemDialog({ open, onOpenChange, warehouseId, catalog, schema }:
         const p = new URLSearchParams();
         if (clCatalog.trim()) p.set('catalog', clCatalog.trim());
         if (clSchema.trim()) p.set('schema', clSchema.trim());
+        if (clTable.trim()) p.set('table', clTable.trim());
         if (qStatus.trim()) p.set('status', qStatus.trim());
         if (limit.trim()) p.set('limit', limit.trim());
         url = `/api/databricks/unity-catalog/quality-monitors?${p.toString()}${wq}`;
@@ -2292,7 +2295,7 @@ function AuditSystemDialog({ open, onOpenChange, warehouseId, catalog, schema }:
       setMeta({ columns: j.columns || [], execMs: j.executionMs, note: j.note });
     } catch (e: any) { setErr(e?.message || String(e)); }
     finally { setLoading(false); }
-  }, [tab, days, limit, service, action, status, clCatalog, clSchema, clConfidence, qStatus, wq]);
+  }, [tab, days, limit, service, action, status, clCatalog, clSchema, clTable, clConfidence, qStatus, wq]);
   useEffect(() => { if (open) void load(); }, [open, tab]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const tryEnable = async (sch: string) => {
@@ -2356,35 +2359,32 @@ function AuditSystemDialog({ open, onOpenChange, warehouseId, catalog, schema }:
                   <Field label="Status (optional)" style={{ minWidth: 160 }}>
                     <Dropdown value={status} selectedOptions={status ? [status] : []} placeholder="Any" onOptionSelect={(_, d) => setStatus(d.optionValue || '')}>
                       <Option value="">Any</Option>
-                      <Option value="FINISHED">FINISHED</Option>
-                      <Option value="FAILED">FAILED</Option>
+                      <Option value="FINISHED">FINISHED</Option><Option value="FAILED">FAILED</Option>
                       <Option value="CANCELED">CANCELED</Option>
                     </Dropdown>
                   </Field>
                 )}
-                {tab === 'classification' && <>
+                {(tab === 'classification' || tab === 'quality') && <>
                   <Field label="Catalog (optional)" style={{ minWidth: 150 }}><Input value={clCatalog} onChange={(_, d) => setClCatalog(d.value)} placeholder="main" /></Field>
                   <Field label="Schema (optional)" style={{ minWidth: 150 }}><Input value={clSchema} onChange={(_, d) => setClSchema(d.value)} placeholder="public" /></Field>
+                  <Field label="Table" hint="Leave empty for all tables (tenant admin)" style={{ minWidth: 150 }}><Input value={clTable} onChange={(_, d) => setClTable(d.value)} placeholder="orders" /></Field>
+                </>}
+                {tab === 'classification' && (
                   <Field label="Confidence" style={{ minWidth: 130 }}>
                     <Dropdown value={clConfidence} selectedOptions={clConfidence ? [clConfidence] : []} placeholder="Any" onOptionSelect={(_, d) => setClConfidence(d.optionValue || '')}>
                       <Option value="">Any</Option>
-                      <Option value="HIGH">HIGH</Option>
-                      <Option value="LOW">LOW</Option>
+                      <Option value="HIGH">HIGH</Option><Option value="LOW">LOW</Option>
                     </Dropdown>
                   </Field>
-                </>}
-                {tab === 'quality' && <>
-                  <Field label="Catalog (optional)" style={{ minWidth: 150 }}><Input value={clCatalog} onChange={(_, d) => setClCatalog(d.value)} placeholder="main" /></Field>
-                  <Field label="Schema (optional)" style={{ minWidth: 150 }}><Input value={clSchema} onChange={(_, d) => setClSchema(d.value)} placeholder="public" /></Field>
+                )}
+                {tab === 'quality' && (
                   <Field label="Status" style={{ minWidth: 140 }}>
                     <Dropdown value={qStatus} selectedOptions={qStatus ? [qStatus] : []} placeholder="Any" onOptionSelect={(_, d) => setQStatus(d.optionValue || '')}>
                       <Option value="">Any</Option>
-                      <Option value="Unhealthy">Unhealthy</Option>
-                      <Option value="Healthy">Healthy</Option>
-                      <Option value="Unknown">Unknown</Option>
+                      <Option value="Unhealthy">Unhealthy</Option><Option value="Healthy">Healthy</Option><Option value="Unknown">Unknown</Option>
                     </Dropdown>
                   </Field>
-                </>}
+                )}
                 <Button appearance="primary" icon={<Eye20Regular />} disabled={loading} onClick={() => void load()}>Run</Button>
                 {loading && <Spinner size="tiny" />}
                 {execMs != null && <Badge appearance="outline">{rows.length} row(s) · {execMs} ms</Badge>}

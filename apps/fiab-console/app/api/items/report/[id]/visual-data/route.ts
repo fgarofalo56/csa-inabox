@@ -82,6 +82,8 @@ import {
 } from '../../../_lib/pbi-content-fallback';
 import { withSession } from '@/lib/api/route-toolkit';
 import { ownStoreResponse } from '@/lib/api/loom-own-store-response';
+import { admitReportRead } from '@/lib/report/console-read';
+import type { WorkspaceItem } from '@/lib/types/workspace';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -203,6 +205,7 @@ async function buildRecordset(
   filters: ReportFilterInput[] | undefined,
   mode: ExportMode,
   cap: number,
+  item: WorkspaceItem,
 ): Promise<Recordset | NextResponse> {
   try {
     // ── Loom-native Synapse (Azure-native DEFAULT) ─────────────────────────────
@@ -247,6 +250,7 @@ async function buildRecordset(
           { status: 400 },
         );
       }
+      await admitReportRead(resolved.sqlSource.target, projected.source.from, item);
       const result = await executeQuery(resolved.sqlSource.target, compiled.sql, 60_000, compiled.parameters);
       return { columns: result.columns, rows: result.rows, rowCount: result.rowCount, truncated: result.truncated };
     }
@@ -300,6 +304,7 @@ async function buildRecordset(
 
     return NextResponse.json({ ok: false, error: 'This report’s data source does not support export.' }, { status: 412 });
   } catch (e: any) {
+    const own = ownStoreResponse(e); if (own) return own;
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: e instanceof AasError ? e.status : 502 });
   }
 }
@@ -390,7 +395,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
   }
 
   // ── Build the rows ─────────────────────────────────────────────────────────
-  const built = await buildRecordset(session, resolved, visual, filters, mode, cap);
+  const built = await buildRecordset(session, resolved, visual, filters, mode, cap, item);
   if (built instanceof NextResponse) return built;
 
   const slug = slugify(String((visual as Record<string, unknown>).title ?? 'visual'));

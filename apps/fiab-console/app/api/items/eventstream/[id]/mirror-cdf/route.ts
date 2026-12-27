@@ -21,6 +21,7 @@ import { apiOk, apiError, apiNotFound, apiServerError } from '@/lib/api/respond'
 import { loadKustoItem } from '@/lib/azure/kusto-client';
 import { itemsContainer } from '@/lib/azure/cosmos-client';
 import type { WorkspaceItem } from '@/lib/types/workspace';
+import { NameInUseError } from '@/lib/azure/created-objects';
 import { drainMirrorCdf } from '@/lib/azure/mirror-cdf-producer';
 import { denyMirrorSource } from '@/lib/api/messaging-entity-access';
 import { withSession } from '@/lib/api/route-toolkit';
@@ -99,7 +100,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     const denied = await denyMirrorSource(session, String(node.mirrorItemId), String(node.mirrorWorkspaceId));
     if (denied) return denied;
     const result = await drainMirrorCdf({
-      eventstreamId: id,
+      item,
       nodeIdx,
       mirrorId: String(node.mirrorItemId),
       mirrorWorkspaceId: String(node.mirrorWorkspaceId),
@@ -113,6 +114,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
       files: result.files, note: result.note,
     });
   } catch (e) {
+    if (e instanceof NameInUseError) return apiError(e.message, e.status, { code: e.code });
     return apiServerError(e, 'mirror change-feed drain failed');
   }
 });

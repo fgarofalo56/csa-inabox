@@ -204,7 +204,7 @@ export function SynapseWorkspaceTree({
       // Any route reporting not_configured gates the whole tree (same workspace).
       for (const b of [pr, dr, fr, nr, qr, tr, lr, plr, kr, sjr]) { if (applyGate(b)) { setLoading(false); return; } }
       setGate(null);
-      if (pr.ok) setPipelines(pr.pipelines || []); else setError(pr.error || 'failed to list pipelines');
+      if (pr.ok) setPipelines(pr.pipelines || []); else setError(refusalText(pr, 'failed to list pipelines'));
       if (dr.ok) setDatasets(dr.datasets || []);
       if (fr.ok) setDataflows(fr.dataflows || []);
       if (nr.ok) setNotebooks(nr.notebooks || []);

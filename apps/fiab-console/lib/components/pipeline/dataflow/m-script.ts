@@ -655,6 +655,8 @@ function foldScalar(raw: string, d?: SqlDialect): string | null {
       i = j;
       continue;
     }
+    // Two of these characters together would open a SQL comment.
+    if (t.startsWith('--', i) || t.startsWith('/*', i)) return null;
     if ('+-*/() '.includes(ch) || /[0-9.]/.test(ch)) { out += ch; i += 1; continue; }
     // Any letter / other token (function call, identifier, `&` concat, …) is
     // outside the literal/arith subset → not statically foldable.
@@ -963,4 +965,3 @@ export function foldAppliedStepsToSql(
   }
   return { ok: true, sql: current };
 }
-

@@ -10,13 +10,14 @@
  *   2. uses the database that belongs to the item, or one of an item in the same
  *      workspace: {@link scopeSynapseDatabase}. Any other is refused, never
  *      replaced.
- *
- * Loom has no record of who owns a schema or table in a database the deployment
- * shares, so a route that takes the name of one needs its own rule.
+ *   3. inside the shared pool, takes SQL that the caller writes and files that they
+ *      load from the Scale role only, and names one table only for an item that
+ *      recorded it (`lib/api/shared-pool-access.ts`).
  *
  * A dedicated pool has no names in three parts and no USE, so the database of the
  * connection is the one a statement reads. Serverless SQL can name another
- * database, so a route that takes a statement for it needs its own check.
+ * database or a file, so its routes check the text of a query
+ * (`synapse-serverless-sql-pool/_lib/query-scope.ts`).
  */
 import { NextResponse } from 'next/server';
 import { getSession, type SessionPayload } from '@/lib/auth/session';

@@ -39,6 +39,11 @@
  * surfaces it in a Fluent MessageBar and stays fully functional for manual
  * authoring + Run.
  *
+ * ACCESS: any signed-in user. The schema and the plan come from a shared engine, so
+ * they are added only for a caller who may run SQL there: the Scale role on the
+ * dedicated pool, a tenant admin on serverless, and on Databricks someone who may
+ * use the warehouse and open the tables. Everyone else gets an answer without them.
+ *
  * Azure-native by default (per no-fabric-dependency.md): works with
  * LOOM_DEFAULT_FABRIC_WORKSPACE unset. No Fabric / Power BI host is contacted.
  */
@@ -62,6 +67,10 @@ import { executeStatement } from '@/lib/azure/databricks-client';
 import { escapeSparkSqlLiteral } from '@/lib/sql/quoting';
 import { stripTrailingSemicolons } from '@/lib/util/trim';
 import { withSession } from '@/lib/api/route-toolkit';
+import { admitDatabricksSql } from '@/lib/api/databricks-sql-access';
+import { mayRunAnySqlAt } from '@/lib/api/shared-pool-access';
+import { isTenantAdmin } from '@/lib/auth/feature-gate';
+import type { SessionPayload } from '@/lib/auth/session';
 
 type AssistMode = 'generate' | 'explain' | 'fix' | 'comments' | 'optimize';
 type Engine =
@@ -108,8 +117,9 @@ JOIN sys.types   tp ON tp.user_type_id = c.user_type_id
 WHERE t.is_ms_shipped = 0
 ORDER BY s.name, t.name, c.column_id`;
 
-async function synapseSchemaContext(serverless: boolean, db: string): Promise<string> {
+async function synapseSchemaContext(session: SessionPayload, serverless: boolean, db: string): Promise<string> {
   try {
+    if (!(await mayRunAnySqlAt(serverless ? 'serverless' : 'pool', session))) return '';
     const target = serverless ? serverlessTarget(db || 'master') : dedicatedTarget();
     const res = await executeQuery(target, SYNAPSE_SCHEMA_SQL, 30_000);
     if (!res.rows.length) return '';
@@ -131,12 +141,15 @@ async function synapseSchemaContext(serverless: boolean, db: string): Promise<st
 }
 
 async function databricksSchemaContext(
+  session: SessionPayload,
   warehouseId: string,
   catalog: string,
   schema: string,
 ): Promise<string> {
   if (!warehouseId || !catalog || !schema) return '';
   try {
+    // The columns of a whole schema: Loom has no record of who owns each table.
+    if (!isTenantAdmin(session)) return '';
     // INFORMATION_SCHEMA gives column-level grounding when the warehouse is
     // running; soft-fail to '' otherwise.
     const res = await executeStatement(
@@ -172,10 +185,11 @@ async function databricksSchemaContext(
 // Spark SQL exposes it via EXPLAIN. Both are best-effort with a short timeout —
 // a paused pool / cold warehouse / parse error just yields '' and /optimize
 // still rewrites the SQL from the schema alone.
-async function synapseExplainPlan(serverless: boolean, db: string, sqlText: string): Promise<string> {
+async function synapseExplainPlan(session: SessionPayload, serverless: boolean, db: string, sqlText: string): Promise<string> {
   const stmt = stripTrailingSemicolons(sqlText);
   if (!stmt) return '';
   try {
+    if (!(await mayRunAnySqlAt(serverless ? 'serverless' : 'pool', session))) return '';
     const target = serverless ? serverlessTarget(db || 'master') : dedicatedTarget();
     // SHOWPLAN_TEXT returns the estimated plan as rows of StmtText; the batch
     // must contain only the wrapped statement (no extra batches).
@@ -195,6 +209,7 @@ async function synapseExplainPlan(serverless: boolean, db: string, sqlText: stri
 }
 
 async function databricksExplainPlan(
+  session: SessionPayload,
   warehouseId: string,
   catalog: string,
   schema: string,
@@ -203,6 +218,7 @@ async function databricksExplainPlan(
   const stmt = stripTrailingSemicolons(sqlText);
   if (!warehouseId || !stmt) return '';
   try {
+    if ('denied' in (await admitDatabricksSql(session, warehouseId, stmt, { catalog, schema, readOnly: true }))) return '';
     const res = await executeStatement(warehouseId, `EXPLAIN ${stmt}`, catalog || undefined, schema || undefined);
     const plan = res.rows
       .map((r) => (Array.isArray(r) ? r.map((c) => String(c ?? '')).join(' ') : String(r ?? '')))
@@ -396,13 +412,14 @@ export const POST = withSession<{ type: string; id: string }>(async (_req: NextR
   if (!schema) {
     if (engine === 'databricks-sql-warehouse') {
       schema = await databricksSchemaContext(
+        session,
         String(body?.warehouseId || ''),
         String(body?.catalog || ''),
         String(body?.schema || ''),
       );
     } else {
       const serverless = engine === 'synapse-serverless-sql-pool';
-      schema = await synapseSchemaContext(serverless, String(body?.db || body?.database || ''));
+      schema = await synapseSchemaContext(session, serverless, String(body?.db || body?.database || ''));
     }
   }
 
@@ -411,6 +428,7 @@ export const POST = withSession<{ type: string; id: string }>(async (_req: NextR
   if (mode === 'optimize') {
     if (engine === 'databricks-sql-warehouse') {
       explainPlan = await databricksExplainPlan(
+        session,
         String(body?.warehouseId || ''),
         String(body?.catalog || ''),
         String(body?.schema || ''),
@@ -418,7 +436,7 @@ export const POST = withSession<{ type: string; id: string }>(async (_req: NextR
       );
     } else {
       const serverless = engine === 'synapse-serverless-sql-pool';
-      explainPlan = await synapseExplainPlan(serverless, String(body?.db || body?.database || ''), sqlText);
+      explainPlan = await synapseExplainPlan(session, serverless, String(body?.db || body?.database || ''), sqlText);
     }
   }
 

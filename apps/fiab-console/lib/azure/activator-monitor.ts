@@ -14,10 +14,12 @@
  * The pure KQL/email helpers are duplicated from the provisioner (small, pure,
  * stable) so the runtime path has zero coupling to install code.
  */
-import { isForeignWorkspaceDatabase, isMonitorDatabase } from '@/lib/azure/kql-workspace-db';
-import { EndpointRefusedError, isLoomKustoCluster } from './endpoint-host-policy';
+import { isForeignWorkspaceDatabase, isMonitorDatabase, isPlatformDatabase } from '@/lib/azure/kql-workspace-db';
+import type { SessionPayload } from '@/lib/auth/session';
+import { EndpointRefusedError, isLoomKustoCluster, requestSession } from './endpoint-host-policy';
 import { otherDatabaseReference } from '@/lib/azure/kql-database-reference';
 import {
+  actionGroupKey,
   upsertActionGroup,
   readActionGroupReceivers,
   LOOM_MANAGED_RECEIVER_KINDS,
@@ -676,7 +678,61 @@ export async function repairActionGroupIfUnreachable(
   });
 }
 
+/** Who saves or runs a rule, and the item it belongs to, already authorized for them. */
+export interface RuleCaller {
+  /** The signed-in user of the request by default. */
+  session?: SessionPayload | null;
+  /** Its workspace permits that workspace's databases, and its records permit other clusters. */
+  item?: { id?: string; workspaceId?: string; state?: Record<string, any> | null };
+  /** Loom wrote the rule's `query` in this request from checked names and values. Never read from an item. */
+  builtQuery?: boolean;
+}
+
+const TABLE_NAME = /^\w+$/;
+const COLUMN_NAME = /^[\w .-]+$/;
+
+/** True when a rule carries its own query text: a query, or a name that is more than a name. */
+function hasOwnText(rule: MonitorRuleInput, who: RuleCaller): boolean {
+  if (rule.query?.trim()) return !who.builtQuery;
+  const c = rule.condition || {};
+  const m = triggerModelFromRule(rule, 'T');
+  const columns = [c.property || c.field || c.condProperty, m?.property, m?.objectKey, m?.timestampColumn];
+  return ![rule.sourceTable, (rule as any).table, (rule as any).stream, (rule as any).eventTable].every((t) => !t || TABLE_NAME.test(String(t)))
+    || !columns.every((n) => !n || COLUMN_NAME.test(String(n)));
+}
+
+/** Throws a KustoError unless the caller may run a rule's query on its ADX database. */
+async function admitAdxRule(query: string, rule: { adxDatabase?: string; adxClusterUri?: string }, who: RuleCaller): Promise<{ database: string; clusterUri?: string }> {
+  const database = (rule.adxDatabase && String(rule.adxDatabase).trim()) || kustoDefaultDatabase();
+  const clusterUri = normalizeClusterUri(rule.adxClusterUri) || undefined;
+  // #5614: a rule's database is item state (user-writable). Another workspace's
+  // database, or a platform database, is never run against.
+  if (isForeignWorkspaceDatabase(database, who.item?.workspaceId) || isMonitorDatabase(database)) {
+    throw new KustoError(`The rule's database "${database}" belongs to another workspace or is a platform database, so it was not run.`, 403);
+  }
+  const otherRef = otherDatabaseReference(query, database);
+  if (otherRef) throw new KustoError(`The rule's query refers to ${otherRef}, which is not its database ("${database}").`, 403);
+  // A rule without a database runs on the platform's default one, for a tenant admin only.
+  const session = who.session === undefined ? requestSession() : who.session;
+  const platform = isPlatformDatabase(database) && (!clusterUri || isLoomKustoCluster(clusterUri));
+  const { isTenantAdmin } = await import('@/lib/auth/feature-gate');
+  if (!(platform && session && isTenantAdmin(session))) {
+    const { admitCallerDatabase } = await import('@/app/api/items/_lib/adx-caller-databases');
+    try {
+      await admitCallerDatabase({ database, clusterUri, item: who.item?.state ? { state: who.item.state } : undefined }, session);
+    } catch (e) {
+      if (e instanceof EndpointRefusedError) throw new KustoError(e.message, e.status, { code: e.code });
+      throw e;
+    }
+  }
+  return { database, clusterUri };
+}
+
 /** Create (or update) the runtime backend for a Loom activator rule.
+ *
+ *  Own query text on Log Analytics needs the Scale role, and on an Eventhouse a
+ *  database the caller can open. An action group given by its id is one that an
+ *  item the caller can edit created, or any for the Scale role.
  *
  *  - sourceKind='log-analytics' (the original path): a real Azure Monitor
  *    scheduledQueryRule (+ action group) over the LA workspace. Evaluates
@@ -693,9 +749,20 @@ export async function repairActionGroupIfUnreachable(
 export async function createMonitorActivatorRule(
   activatorDisplayName: string,
   input: MonitorRuleInput,
+  who: RuleCaller = {},
 ): Promise<MonitorRuleRecord> {
   const sourceKind: 'log-analytics' | 'adx' = input.sourceKind === 'adx' ? 'adx' : 'log-analytics';
   const { query, note } = sourceKind === 'adx' ? buildAdxRuleQuery(input) : buildRuleQuery(input);
+  const azureRuleName = safeRuleName(activatorDisplayName, ruleNameSuffix(input.name));
+  const session = who.session === undefined ? requestSession() : who.session;
+  const own = hasOwnText(input, who);
+  const { admitActionGroup, admitQueryText } = await import('@/lib/api/alert-queries');
+  if (sourceKind === 'log-analytics' && own) await admitQueryText(session, azureRuleName, query);
+  // Without an alert host nothing runs until a trigger, which checks the database itself.
+  if (sourceKind === 'adx' && process.env.LOOM_ADX_ALERT_SCOPE?.trim() && (own || input.adxDatabase)) await admitAdxRule(query, input, who);
+  const givenGroup = input.existingActionGroupId?.trim();
+  // The group that Loom names after the activator is the one it would use without an id.
+  if (givenGroup && givenGroup.split('/').pop()?.toLowerCase() !== safeRuleName(activatorDisplayName, 'ag').toLowerCase()) await admitActionGroup(session, givenGroup);
   // Trigger-model fields (FGC-13) persisted onto the record so Edit re-opens the
   // wizard in the same kind/condition and Trigger recompiles the same KQL.
   const triggerModelFields = (() => {
@@ -730,7 +797,7 @@ export async function createMonitorActivatorRule(
   //
   // Both now go through `bindActionGroup`, which READS the group, REPAIRS it
   // when it reaches nobody, and reports what it actually found.
-  let actionGroupId: string | undefined = input.existingActionGroupId?.trim() || undefined;
+  let actionGroupId: string | undefined = givenGroup || undefined;
   let receivers: MonitorRuleRecord['actionGroupReceivers'];
   // What the bind actually established, carried onto the record. Discarding it
   // was how `outcome:'none'` and `outcome:'unreadable'` became invisible: the
@@ -754,9 +821,12 @@ export async function createMonitorActivatorRule(
     actionGroupId = bound.actionGroupId;
     receivers = bound.receivers;
     bindNote = bound.note;
+    const { id, workspaceId, state } = who.item ?? {};
+    if (bound.outcome === 'created' && actionGroupId && id && workspaceId) {
+      const { objectRef, recordCreatedObject } = await import('./created-objects');
+      await recordCreatedObject({ id, workspaceId, state }, objectRef('action-group', actionGroupKey(actionGroupId)));
+    }
   }
-  const ruleSuffix = ruleNameSuffix(input.name);
-  const azureRuleName = safeRuleName(activatorDisplayName, ruleSuffix);
   // Ownership tag — the authoritative join key back to the Loom item for any
   // later read of the deployment-wide alert resource group.
   const loomTags = input.loomItemId
@@ -951,37 +1021,23 @@ export async function triggerMonitorActivatorRule(
     condition?: any;
     adxDatabase?: string;
     adxClusterUri?: string;
+    azureRuleName?: string;
   } | string,
   /**
-   * The item the rule belongs to, already authorized for the caller. Without its
-   * workspace, workspace databases are refused; its records permit other clusters.
+   * Without the item's workspace, workspace databases are refused. The caller
+   * must also be able to open a KQL item that owns the database. On Log Analytics
+   * the caller needs the Scale role to see rows, and for a query that is neither
+   * Loom's own nor the one that the saved rule has.
    */
-  opts?: { workspaceId?: string; state?: Record<string, unknown> },
-): Promise<{ columns: string[]; rows: unknown[][]; count: number; fired: boolean; backend: 'adx' | 'log-analytics'; query: string }> {
+  who: RuleCaller = {},
+): Promise<{ columns: string[]; rows: unknown[][]; count: number; fired: boolean; backend: 'adx' | 'log-analytics'; query: string; rowsHidden?: boolean }> {
   // Back-compat: a bare query string routes to the Log Analytics path.
   const r = typeof rule === 'string' ? { query: rule } : (rule || {});
   const isAdx = String((r as any).sourceKind || '').toLowerCase() === 'adx';
 
   if (isAdx) {
     const built = buildAdxRuleQuery(r);
-    const database = ((r as any).adxDatabase && String((r as any).adxDatabase).trim()) || kustoDefaultDatabase();
-    const clusterUri = normalizeClusterUri((r as any).adxClusterUri) || undefined;
-    // #5614: a rule's database is item state (user-writable). Another workspace's
-    // database, or a platform database, is never run against.
-    if (isForeignWorkspaceDatabase(database, opts?.workspaceId) || isMonitorDatabase(database)) {
-      throw new KustoError(`The rule's database "${database}" belongs to another workspace or is a platform database, so it was not run.`, 403);
-    }
-    const otherRef = otherDatabaseReference(built.query, database);
-    if (otherRef) throw new KustoError(`The rule's query refers to ${otherRef}, which is not its database ("${database}").`, 403);
-    if (clusterUri && !isLoomKustoCluster(clusterUri)) {
-      const { admitCallerDatabase } = await import('@/app/api/items/_lib/adx-caller-databases');
-      try {
-        await admitCallerDatabase({ database, clusterUri, item: opts?.state ? { state: opts.state } : undefined });
-      } catch (e) {
-        if (e instanceof EndpointRefusedError) throw new KustoError(e.message, e.status, { code: e.code });
-        throw e;
-      }
-    }
+    const { database, clusterUri } = await admitAdxRule(built.query, r as any, who);
     const res = await executeQuery(database, built.query, clusterUri ? { clusterUri } : undefined);
     return {
       columns: res.columns,
@@ -994,10 +1050,15 @@ export async function triggerMonitorActivatorRule(
   }
 
   const q = String((r as any).query || '').trim();
+  const session = who.session === undefined ? requestSession() : who.session;
+  const { admitQueryText, maySeeLogs } = await import('@/lib/api/alert-queries');
+  if (!who.builtQuery) await admitQueryText(session, String((r as any).azureRuleName || ''), q);
   const res = await queryLogs(q, 'PT1H');
+  const shown = await maySeeLogs(session);
   return {
-    columns: res.columns,
-    rows: res.rows.slice(0, 50),
+    columns: shown ? res.columns : [],
+    rows: shown ? res.rows.slice(0, 50) : [],
+    ...(shown ? {} : { rowsHidden: true }),
     count: res.rowCount,
     fired: res.rowCount > 0,
     backend: 'log-analytics',

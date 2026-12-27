@@ -107,6 +107,7 @@ import {
   buildQuickActionTransform, type DataflowQuickAction, type MappingDataFlowDesignerHandle,
 } from './dataflow-quick-actions';
 import type { AdfDataset, AdfDataFlow } from '@/lib/azure/adf-client';
+import { refusalText } from '@/lib/util/admin-refusal';
 
 // =============================================================================
 // Model — the in-editor graph (serialises to ADF DataFlow typeProperties).
@@ -1204,7 +1205,7 @@ function DesignerInner({
           body: JSON.stringify({ properties: props }),
         });
         const body = await r.json().catch(() => ({}));
-        if (!r.ok || body?.ok === false) throw new Error(body?.error || `Save failed (${r.status})`);
+        if (!r.ok || body?.ok === false) throw new Error(refusalText(body, `Save failed (${r.status})`));
       }
       dispatchToast(
         <Toast><ToastTitle>Data flow saved</ToastTitle></Toast>,

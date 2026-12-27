@@ -71,7 +71,8 @@ function vectorTool() {
 
 let savedConn: string | undefined;
 
-const ADMIN_CTX = { userOid: 'admin-oid', session: { claims: { oid: 'admin-oid' } } };
+const asker = { tid: 't', groups: [], authVia: null };
+const ADMIN_CTX = { userOid: 'admin-oid', asker, session: { claims: { oid: 'admin-oid' } } };
 
 beforeEach(() => {
   process.env.LOOM_TENANT_ADMIN_OID = 'admin-oid';
@@ -317,7 +318,7 @@ describe('vector_store_retrieve — failure classification (R7)', () => {
 describe('vector_store_retrieve — who is asking', () => {
   const ask = async (collection: string, userOid?: string) => {
     process.env.LOOM_COSMOS_VCORE_CONNECTION_STRING = 'mongodb+srv://loom.invalid/?tls=true';
-    const ctx = userOid ? { userOid, session: { claims: { oid: userOid } } } : null;
+    const ctx = userOid ? { userOid, asker, session: { claims: { oid: userOid } } } : null;
     return (await vectorTool().handler({ collection, query: 'q' }, ctx)) as any;
   };
 

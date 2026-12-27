@@ -22,6 +22,7 @@
  * No new BFF route (reuses `/query`), no bicep, no Microsoft Fabric.
  */
 
+import { refusalText } from '@/lib/util/admin-refusal';
 import { useMemo, useState } from 'react';
 import {
   Dialog, DialogSurface, DialogTitle, DialogBody, DialogContent, DialogActions,
@@ -30,6 +31,7 @@ import {
   makeStyles, tokens,
 } from '@fluentui/react-components';
 import { Add20Regular, Delete20Regular } from '@fluentui/react-icons';
+import { AdlsPathPicker } from '@/lib/components/storage/adls-path-picker';
 import { clientFetch } from '@/lib/client-fetch';
 import { safeModelJson } from '../model-fetch';
 import {
@@ -229,7 +231,7 @@ export function StreamingObjectDialog({
         setReceipt({ ok: true, text: `Created. Statement succeeded in ${ms} ms (${rc} rows). A serverless Lakeflow pipeline now backs this object.` });
         onCreated?.();
       } else {
-        setReceipt({ ok: false, text: j.error || 'Statement failed.' });
+        setReceipt({ ok: false, text: refusalText(j) });
       }
     } finally {
       setBusy(false);
@@ -243,6 +245,11 @@ export function StreamingObjectDialog({
           <DialogTitle>New {isST ? 'streaming table' : 'materialized view'}</DialogTitle>
           <DialogContent>
             <div className={s.form}>
+              {isST && (
+                <MessageBar intent="info">
+                  <MessageBarBody>Creating a streaming table needs a tenant admin. You can write it here and insert the SQL into the editor for them.</MessageBarBody>
+                </MessageBar>
+              )}
               <div className={s.row}>
                 <Field label="Catalog"><Input value={catalog} onChange={(_, d) => setCatalog(d.value)} placeholder="main" style={{ width: 140 }} /></Field>
                 <Field label="Schema"><Input value={schema} onChange={(_, d) => setSchema(d.value)} placeholder="bronze" style={{ width: 140 }} /></Field>
@@ -260,7 +267,7 @@ export function StreamingObjectDialog({
                   </Field>
                   {sourceKind === 'files' ? (
                     <div className={s.row}>
-                      <Field label="Path"><Input value={path} onChange={(_, d) => setPath(d.value)} placeholder="abfss://raw@acct.dfs.core.windows.net/events/" style={{ minWidth: 320 }} /></Field>
+                      <AdlsPathPicker label="Folder of the files" mode="folder" value={path} onChange={(loc) => setPath(loc?.uri || '')} />
                       <Field label="Format">
                         <Dropdown selectedOptions={[fileFormat]} value={fileFormat} onOptionSelect={(_, d) => setFileFormat(d.optionValue as DltFileFormat)}>
                           {DLT_FILE_FORMATS.map((f) => <Option key={f} value={f}>{f}</Option>)}
@@ -359,7 +366,7 @@ export function RefreshScheduleDialog({
         });
         onDone?.();
       } else {
-        setReceipt({ ok: false, text: j.error || 'Statement failed.' });
+        setReceipt({ ok: false, text: refusalText(j) });
       }
     } finally {
       setBusy(null);

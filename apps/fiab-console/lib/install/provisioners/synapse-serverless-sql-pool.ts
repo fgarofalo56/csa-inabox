@@ -37,6 +37,8 @@
  * the lakehouse used the opt-in Fabric (OneLake) backend, adlsRoot is absent and
  * this provisioner returns an honest remediation rather than a stub.
  */
+import { admitStorageRead } from '@/app/api/lakehouse/_lib/storage-read';
+import { EndpointRefusedError } from '@/lib/azure/endpoint-host-policy';
 import type { Provisioner, ProvisionResult } from './types';
 import { resolveInfraResidual } from './types';
 import {
@@ -126,6 +128,9 @@ function isAuthError(e: any): boolean {
   );
 }
 
+/** The app id under which a deployment pipeline runs a provisioner. */
+export const PROMOTED = 'loom-pipeline-deploy';
+
 export const synapseSqlPoolProvisioner: Provisioner = async (input): Promise<ProvisionResult> => {
   const steps: string[] = [];
   const ws = process.env.LOOM_SYNAPSE_WORKSPACE;
@@ -158,6 +163,18 @@ export const synapseSqlPoolProvisioner: Provisioner = async (input): Promise<Pro
   // shortcut — Synapse Serverless reads the same Delta files the UC governs, no
   // Microsoft Fabric / OneLake. Grounded in Microsoft Learn:
   //   https://learn.microsoft.com/azure/synapse-analytics/sql/query-delta-lake-format
+  // A promoted definition is the saved state of an item, so its folders must be
+  // ones the caller can open. In an install they come from the step before.
+  if (input.appId === PROMOTED) {
+    const folders = [content.adlsRoot, ...(content.ucTables || []).map((t) => t?.storageLocation)].filter(Boolean) as string[];
+    try {
+      for (const folder of folders) await admitStorageRead(folder, input.session);
+    } catch (e) {
+      if (!(e instanceof EndpointRefusedError)) throw e;
+      return { status: 'remediation', gate: { reason: e.message, remediation: 'Promote it as someone who can open that folder, or ask a tenant admin.' }, steps };
+    }
+  }
+
   if (content.databricksMirrorItemId) {
     return provisionDatabricksMirror(input, content, ws, steps);
   }

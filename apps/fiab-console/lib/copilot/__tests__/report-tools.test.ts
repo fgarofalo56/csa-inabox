@@ -8,6 +8,9 @@ vi.mock('@/lib/azure/synapse-sql-client', () => ({
   dedicatedTarget: () => ({ server: 'pool.sql.azuresynapse.net', database: 'loom', kind: 'dedicated' }),
 }));
 
+let mayRun = true;
+vi.mock('@/lib/api/shared-pool-access', async (orig) => ({ ...(await orig<object>()), denyPoolSql: async () => (mayRun ? null : Response.json({ ok: false, error: 'needs the Scale role' }, { status: 403 })) }));
+
 import {
   buildReportTools,
   assertReadonly,
@@ -16,7 +19,7 @@ import {
   VALID_REPORT_VIZ_TYPES,
 } from '../report-tools';
 
-const ctx = { userOid: 'u1', session: { claims: { oid: 'u1' } } } as any;
+const ctx = { userOid: 'u1', asker: { tid: 't', groups: [], authVia: null }, session: { claims: { oid: 'u1' } } } as any;
 
 describe('report-tools', () => {
   beforeEach(() => {
@@ -58,6 +61,13 @@ describe('report-tools', () => {
     expect(res.columns).toEqual(['category', 'total']);
     expect(res.rows).toEqual([['Bikes', 1200]]);
     expect(res.rowCount).toBe(1);
+  });
+
+  it('report_query_model runs nothing for a person without the Scale role', async () => {
+    mayRun = false;
+    const res: any = await Promise.resolve(buildReportTools(null)[0].handler({ sql: 'select 1' }, ctx)).finally(() => { mayRun = true; });
+    expect(res).toMatchObject({ ok: false });
+    expect(executeQuery).not.toHaveBeenCalled();
   });
 
   it('report_suggest_visual rejects an invalid visualType', async () => {

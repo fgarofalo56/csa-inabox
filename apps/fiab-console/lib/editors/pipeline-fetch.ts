@@ -8,6 +8,8 @@
  * a structured `{ ok:false, error }` instead.
  */
 
+import { refusalText } from '@/lib/util/admin-refusal';
+
 export interface PipelineJsonResult<T = any> {
   ok: boolean;
   status: number;
@@ -38,5 +40,5 @@ export async function safePipelineJson<T = any>(res: Response): Promise<Pipeline
     return { ok: false, status: res.status, data: null, error: e?.message || 'Failed to parse JSON' };
   }
   const ok = res.ok && data?.ok !== false;
-  return { ok, status: res.status, data, error: ok ? undefined : (data?.error || `HTTP ${res.status}`) };
+  return { ok, status: res.status, data, error: ok ? undefined : refusalText(data, res.status) };
 }

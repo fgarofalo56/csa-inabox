@@ -597,7 +597,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       return NextResponse.json({ ok: false, error: `rule '${triggerId}' has no query to run` }, { status: 400 });
     }
     try {
-      const out = await triggerMonitorActivatorRule(rule, item);
+      const out = await triggerMonitorActivatorRule(rule, { session, item });
       // Persist the evaluation to the item's CAPPED on-demand run history so the
       // Run history tab shows Trigger/Preview runs — on-demand ADX rules (the
       // RTI default when LOOM_ADX_ALERT_SCOPE is unset) have NO Azure Monitor
@@ -661,7 +661,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       // The DEPLOYMENT's shared ops addresses come first; the caller's own is
       // the last resort (#4354 review, should-fix 4).
       fallbackEmails: await resolvePlatformFallbackAlertEmails(session),
-    });
+    }, { session, item });
     // Persist onto the Cosmos item so the rule list survives reload. Re-creating
     // a previously deleted rule lifts its tombstone, so a later reconcile is not
     // shadowed by the old deletion.
@@ -925,7 +925,7 @@ export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string 
       // #4113 — an EDIT re-derives the action group, so it is also the moment a
       // zero-receiver group gets repaired rather than re-written empty.
       fallbackEmails: await resolvePlatformFallbackAlertEmails(session),
-    });
+    }, { session, item });
     // Rename → drop the orphan ARM rule left behind under the old name.
     let renamedFrom: string | undefined;
     if (rec.azureRuleName !== old.azureRuleName) {

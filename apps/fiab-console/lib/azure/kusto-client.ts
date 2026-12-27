@@ -25,6 +25,7 @@ import { workspaceScopedCredential } from '@/lib/azure/workspace-credential-fact
 import { itemsContainer, workspacesContainer } from './cosmos-client';
 import { armBase, armScope, isGovCloud, kustoClusterUri, kustoSuffix } from './cloud-endpoints';
 import { admitKustoCluster, endpointHost, EndpointRefusedError, loomKustoClusterUri } from './endpoint-host-policy';
+import type { SessionPayload } from '@/lib/auth/session';
 import { assertKqlSources, assertOwnDatabase } from './kql-source-guard';
 import { buildCreateMaterializedViewCommand } from './kusto-mv-command';
 import { recordCacheHit, recordCacheMiss } from '@/lib/perf/cache-counters';
@@ -271,9 +272,9 @@ async function getToken(clusterUri?: string): Promise<string> {
   return t.token;
 }
 
-async function postRest(path: '/v1/rest/query' | '/v1/rest/mgmt', db: string, kql: string, clusterUri?: string, userToken?: string): Promise<any> {
+async function postRest(path: '/v1/rest/query' | '/v1/rest/mgmt', db: string, kql: string, clusterUri?: string, userToken?: string, reader?: SessionPayload | null): Promise<any> {
   const base = await admitCluster(clusterUri);
-  const csl = await checked(() => assertKqlSources(kql, path === '/v1/rest/mgmt' ? 'mgmt' : 'query'));
+  const csl = await checked(() => assertKqlSources(kql, path === '/v1/rest/mgmt' ? 'mgmt' : 'query', reader));
   // EH-P1-OBO (#1800): when the caller resolved a per-user delegated token
   // (data-access mode 'user'), the request runs AS THE USER — their own ADX
   // RBAC. Otherwise the shared service credential, byte-identical to before.
@@ -409,6 +410,8 @@ export interface ExecuteQueryOptions {
    * user-pool-registry / kusto-user-token-store; never fabricate one.
    */
   userToken?: string;
+  /** Whose access storage addresses in the text are checked against, when it is not the signed-in user's. */
+  reader?: SessionPayload | null;
 }
 
 /**
@@ -499,7 +502,7 @@ export async function executeQuery(database: string, kql: string, opts?: Execute
     ? { ...opts, page: { skip: page.skip, take: Math.max(1, Math.floor(Number(page.take) || 0)) + 1 } }
     : opts;
   const { csl, paged } = buildKqlWithOptions(kql, execOpts);
-  const json = await postRest('/v1/rest/query', database || DEFAULT_DB, csl, opts?.clusterUri, opts?.userToken);
+  const json = await postRest('/v1/rest/query', database || DEFAULT_DB, csl, opts?.clusterUri, opts?.userToken, opts?.reader);
   const tables = json?.Tables || [];
   const primary = tables.find((t: any) => t?.TableName === 'Table_0') || tables[0];
   const visualization = parseVisualization(tables);
@@ -582,9 +585,9 @@ export async function executeQueryCached(
  *  An optional `clusterUri` targets a *discovered* ADX cluster (RTI hub catalog)
  *  instead of the env-configured default; validate it with
  *  {@link normalizeClusterUri} first. */
-export async function executeMgmtCommand(database: string, command: string, opts?: { clusterUri?: string; userToken?: string }): Promise<KustoQueryResult> {
+export async function executeMgmtCommand(database: string, command: string, opts?: Pick<ExecuteQueryOptions, 'clusterUri' | 'userToken' | 'reader'>): Promise<KustoQueryResult> {
   const started = Date.now();
-  const json = await postRest('/v1/rest/mgmt', database || DEFAULT_DB, command, opts?.clusterUri, opts?.userToken);
+  const json = await postRest('/v1/rest/mgmt', database || DEFAULT_DB, command, opts?.clusterUri, opts?.userToken, opts?.reader);
   const primary = (json?.Tables || [])[0];
   if (!primary) {
     return { columns: [], columnTypes: [], rows: [], rowCount: 0, executionMs: Date.now() - started, truncated: false };

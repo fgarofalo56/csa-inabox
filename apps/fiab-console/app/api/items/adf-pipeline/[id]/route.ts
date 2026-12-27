@@ -10,6 +10,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+import { saveAdfObject } from '@/lib/api/adf-definition-access';
 import { getPipeline, upsertPipeline, deletePipeline, type AdfPipeline } from '@/lib/azure/adf-client';
 import { withFactoryOverride } from '@/lib/azure/adf-factory-context';
 import { resolveBinding, bindingErrorResponse, pipelineDefinitionFromContent, loadPipelineItem, bindingFactoryOverride } from '@/lib/azure/pipeline-binding';
@@ -97,8 +98,11 @@ export const PUT = withSession<{ id: string }>(async (req: NextRequest, { sessio
   }
   const { pipelineName } = binding;
   try {
-    const pipeline = await withFactoryOverride(bindingFactoryOverride(binding), () => upsertPipeline(pipelineName, { ...body, name: pipelineName }));
-    return NextResponse.json({ ok: true, pipeline, boundTo: pipelineName });
+    return await withFactoryOverride(bindingFactoryOverride(binding), async () => {
+      const r = await saveAdfObject(session, 'pipeline', pipelineName, body.properties, () => upsertPipeline(pipelineName, { ...body, name: pipelineName })); if ('denied' in r) return r.denied;
+      const pipeline = r.saved;
+      return NextResponse.json({ ok: true, pipeline, boundTo: pipelineName });
+    });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }

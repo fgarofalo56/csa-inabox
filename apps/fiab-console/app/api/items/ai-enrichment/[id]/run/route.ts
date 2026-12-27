@@ -22,10 +22,14 @@
  *     (the destination write needs a writable Azure SQL backend). Preview still
  *     runs real AOAI over pasted samples.
  *
- * Owner-scoped via loadOwnedItem / updateOwnedItem.
+ * Owner-scoped via loadOwnedItem / updateOwnedItem. The source table belongs to an
+ * item the caller can open, and the warehouse is one they may use
+ * (`admitDatabricksSql`), else a tenant admin. The destination is a new table (CREATE
+ * TABLE fails on a name in use) and belongs to this item.
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth/session';
+import { admitDatabricksSql, recordDatabricksSql } from '@/lib/api/databricks-sql-access';
 import { databricksConfigGate, executeStatement, getWarehouse } from '@/lib/azure/databricks-client';
 import { NoAoaiDeploymentError, type AiFnOptions } from '@/lib/azure/ai-functions-client';
 import { loadTenantCopilotConfig } from '@/lib/azure/copilot-config-store';
@@ -84,6 +88,22 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   }
 
   const fqSource = catalog && schema ? `\`${catalog}\`.\`${schema}\`.\`${table}\`` : table;
+  const inDatabase = opHasDbxBuiltin(op as EnrichmentOp);
+  let sourceSql: string;
+  try {
+    sourceSql = inDatabase
+      ? buildEnrichmentCtas({
+          catalog, schema, destTable, sourceTable: fqSource, sourceColumn, outputColumn,
+          op: op as EnrichmentOp, options: eopts, limit,
+        })
+      : buildSampleSelect(fqSource, sourceColumn, Math.min(limit ?? MAX_AOAI_ROWS, MAX_AOAI_ROWS));
+  } catch (e) {
+    return NextResponse.json({ ok: false, error: (e as Error).message }, { status: 400 });
+  }
+  const admitted = await admitDatabricksSql(session, warehouseId, sourceSql, { catalog, schema });
+  if ('denied' in admitted) return admitted.denied;
+  const recordDestination = () => recordDatabricksSql(item, { kind: 'create', reads: [], target: `${catalog}.${schema}.${destTable}` });
+
   const w = await getWarehouse(warehouseId).catch(() => null);
   if (!w || w.state !== 'RUNNING') {
     return NextResponse.json({ ok: false, state: w?.state || 'UNKNOWN', error: 'Warehouse not RUNNING — start it before running the enrichment.' }, { status: 409 });
@@ -94,13 +114,10 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   let run: EnrichmentRun;
 
   try {
-    if (opHasDbxBuiltin(op as EnrichmentOp)) {
+    if (inDatabase) {
       // ── In-database CTAS (whole table, every column preserved) ──────────────
-      const sql = buildEnrichmentCtas({
-        catalog, schema, destTable, sourceTable: fqSource, sourceColumn, outputColumn,
-        op: op as EnrichmentOp, options: eopts, limit,
-      });
-      const res = await executeStatement(warehouseId, sql, catalog, schema);
+      const res = await executeStatement(warehouseId, sourceSql, catalog, schema);
+      await recordDestination();
       // Row count of the destination (best-effort; DDL returns 0 rows itself).
       let rows = 0;
       try {
@@ -117,8 +134,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       };
     } else {
       // ── custom_prompt: read rows → AOAI enrich → VALUES CTAS ────────────────
-      const capped = Math.min(limit ?? MAX_AOAI_ROWS, MAX_AOAI_ROWS);
-      const readRes = await executeStatement(warehouseId, buildSampleSelect(fqSource, sourceColumn, capped), catalog, schema);
+      const readRes = await executeStatement(warehouseId, sourceSql, catalog, schema);
       const inputs = readRes.rows.map((r) => String(r[0] ?? ''));
       const nonEmpty = inputs.filter((s) => s.trim());
       if (!nonEmpty.length) return NextResponse.json({ ok: false, error: 'No non-empty source rows to enrich.' }, { status: 400 });
@@ -140,7 +156,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
         return NextResponse.json({ ok: false, error: first }, { status: 502 });
       }
       const writeSql = buildValuesCtas({ catalog, schema, destTable, outputColumn, pairs });
-      const wr = await executeStatement(warehouseId, writeSql, catalog, schema);
+      await executeStatement(warehouseId, writeSql, catalog, schema);
+      await recordDestination();
       run = {
         id: crypto.randomUUID(), startedAt, finishedAt: new Date().toISOString(),
         engine: 'aoai', op: op as EnrichmentOp, sourceTable: `${catalog}.${schema}.${table}`,
@@ -150,7 +167,6 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
         durationMs: Date.now() - t0, status: runStatusFor(batch.succeeded, batch.failed),
         startedBy: session.claims.upn || session.claims.email || session.claims.oid,
       };
-      void wr;
     }
   } catch (e: any) {
     if (e instanceof NoAoaiDeploymentError) {

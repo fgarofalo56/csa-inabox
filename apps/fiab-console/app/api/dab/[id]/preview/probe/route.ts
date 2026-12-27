@@ -2,7 +2,8 @@
  * GET /api/dab/[id]/preview/probe
  *   → probe the configured DAB runtime's /health. Honest-gates when
  *     LOOM_DAB_PREVIEW_URL is unset (the full builder still renders).
- *   Needs access to the item.
+ *   Needs access to the item. `needsApply` tells an editor that nothing of the
+ *   item has been applied to the runtime yet.
  */
 
 import { NextResponse } from 'next/server';
@@ -15,8 +16,10 @@ export const dynamic = 'force-dynamic';
 
 export const GET = withSession<{ id: string }>(async (_req, { session, params }) => {
   // The builder also probes from the page of a new, unsaved item.
+  let needsApply = false;
   if (params.id !== 'new') {
     const found = await dabPreviewItem(session, params.id); if ('denied' in found) return found.denied;
+    needsApply = found.preview.canWrite && !found.preview.applied.length;
   }
   const gate = dabRuntimeGate();
   if (gate) {
@@ -26,5 +29,5 @@ export const GET = withSession<{ id: string }>(async (_req, { session, params })
     );
   }
   const probe = await probeRuntime();
-  return NextResponse.json({ ok: true, baseUrl: dabRuntimeTarget()?.baseUrl, probe });
+  return NextResponse.json({ ok: true, baseUrl: dabRuntimeTarget()?.baseUrl, probe, needsApply });
 });

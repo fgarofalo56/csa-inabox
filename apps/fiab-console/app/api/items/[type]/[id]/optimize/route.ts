@@ -22,22 +22,14 @@
  * No raw SQL crosses the wire: the OPTIMIZE / ANALYZE statements are built
  * server-side from validated identifiers (statistics-client.ts).
  *
- * SECURITY — GHSA-v2g8-gp3r-rg4r. `getSession()` was the only check and `[id]`
- * was never read (only `[type]`, to pick an engine). OPTIMIZE physically
- * REWRITES a Delta table's files — compaction + optional ZORDER — against a
- * caller-named `catalog.schema.table` on the shared Databricks workspace and
- * Unity Catalog, as the Console identity. On a large foreign table that is also
- * an unattributable compute-cost attack.
- *
- * Layer 1 (`guardSynapseItemRequest`) now authorizes the caller against the
- * route item, write-scoped. The guard is backend-agnostic; only its `database`
- * field is Synapse-specific and this handler does not use it.
- *
- * NOT closed: Unity Catalog has no item→`catalog.schema.table` binding in this
- * tree, so the coordinate is still caller-named. FLOOR, not BOUND — ledger.
+ * ACCESS. Write access to the item, a warehouse the caller may use, and a table of
+ * an item they can edit, else a tenant admin. The files are counted in a lakehouse
+ * folder the caller can open.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+import { denyTables, denyWarehouseUse } from '@/lib/api/databricks-access';
+import { admitLakePath } from '@/lib/api/dq-access';
 import { databricksConfigGate, executeStatement, getWarehouse } from '@/lib/azure/databricks-client';
 import { countParquetFiles, getAccountName } from '@/lib/azure/adls-client';
 import {
@@ -123,6 +115,13 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ type: stri
     if (analyzeAfter) anSql = unwrap(buildDatabricksAnalyzeSQL(catalog, schema, tableName));
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: e?.httpStatus || 400 });
+  }
+
+  const denied = (await denyWarehouseUse(session, warehouseId)) ?? (await denyTables(session, [`${catalog}.${schema}.${tableName}`], 'write'));
+  if (denied) return denied;
+  if (container && storagePrefix) {
+    const folder = await admitLakePath(session, container, storagePrefix);
+    if (folder.denied) return folder.denied;
   }
 
   // State pre-check — bail fast with 409 so the UI can prompt Start.

@@ -115,6 +115,7 @@ export async function POST(req: NextRequest) {
         oid: claims.oid,
         who: `embed:${claims.sub}`,
         tenantId: claims.tid || claims.oid,
+        tenantAdmin: claims.adm === true,
       },
       {
         metric,

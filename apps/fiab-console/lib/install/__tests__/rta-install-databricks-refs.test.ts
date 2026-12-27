@@ -57,6 +57,8 @@ vi.mock('@/lib/azure/created-objects', async (orig) => ({
   ownArtifactName: async (_i: unknown, _k: string, name: string) => ({ name, isNew: true }),
 }));
 
+vi.mock('@/lib/azure/shared-synapse-objects', async (orig) => ({ ...(await orig<object>()), installerMayReplace: async () => true, recordSharedSynapseObject: async () => {} }));
+
 const SYN_ENV = { LOOM_SUBSCRIPTION_ID: 'sub-x', LOOM_DLZ_RG: 'rg-x', LOOM_SYNAPSE_WORKSPACE: 'syn-x' };
 const DBX_KEYS = [
   'LOOM_DATABRICKS_HOSTNAME', 'LOOM_DATABRICKS_WORKSPACE_URL',
@@ -131,6 +133,8 @@ describe('data-pipeline Databricks linked-service fix (RTA + ml-pipeline)', () =
   it('RTA data-pipeline installs (created) when Databricks IS bound — LS auto-stubbed + pipeline authored + run triggered', async () => {
     for (const [k, v] of Object.entries(SYN_ENV)) process.env[k] = v;
     process.env.LOOM_DATABRICKS_HOSTNAME = 'adb-1.2.azuredatabricks.net';
+    // A Databricks activity needs the Scale role.
+    vi.stubEnv('LOOM_TENANT_ADMIN_OID', 't');
     const { calls } = captureFetch((u, init) => {
       if (u.includes('/createRun')) return { status: 200, body: { runId: 'rta-run-1' } };
       if (u.includes('/pipelineruns/')) return { status: 200, body: { runId: 'rta-run-1', status: 'InProgress' } };

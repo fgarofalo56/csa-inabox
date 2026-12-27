@@ -27,7 +27,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession, type SessionPayload } from '@/lib/auth/session';
 import { withSession } from '@/lib/api/route-toolkit';
-import { withReadableQueries } from '@/lib/api/alert-queries';
+import { denyNewQueryText, withReadableQueries } from '@/lib/api/alert-queries';
 import { deleteRecorded, denyUnlessOwnOrScale } from '@/lib/api/recorded-object-access';
 import { objectRef } from '@/lib/azure/created-objects';
 import { buildScopedCacheKey, getOrComputeCached } from '@/lib/azure/query-result-cache';
@@ -179,6 +179,7 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
     };
     try {
       const denied = await denyRule(session, name); if (denied) return denied;
+      const deniedText = await denyNewQueryText(session, name, query); if (deniedText) return deniedText;
       const id = await upsertScheduledQueryRule(input);
       return NextResponse.json({ ok: true, id });
     } catch (e) {

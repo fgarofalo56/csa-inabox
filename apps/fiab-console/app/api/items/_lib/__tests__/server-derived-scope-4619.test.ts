@@ -297,8 +297,8 @@ describe('#4619 — updateOwnedItem refuses a rewritten server-derived scope', (
     expect(SERVER_DERIVED_SCOPE_KEYS).toEqual([
       'provisioning', 'storageAccount', 'lakehouseRoot', 'adlsContainer', 'ownedContainers', 'adxCreatedDatabases',
       'followerAttach', 'adxBinding', 'healthTenant', 'lakebase', 'sqlBinding', 'postgresBinding', 'sourceAuthorization',
-      'adfFactoryBinding', 'sharedObjectsCreated', 'predictRuns', 'fineTuningJob', 'fineTuningDeployment', 'projectSavedBy',
-      'rdlSavedBy',
+      'adfFactoryBinding', 'sharedObjectsCreated', 'predictRuns', 'fineTuningJob', 'fineTuningDeployment', 'dabApplied',
+      'projectSavedBy', 'rdlSavedBy',
     ]);
 
     for (const key of SERVER_DERIVED_SCOPE_KEYS) {

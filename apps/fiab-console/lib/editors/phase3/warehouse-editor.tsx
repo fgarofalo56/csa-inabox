@@ -100,6 +100,7 @@ interface WHSchemaResp {
   views?: { schema: string; name: string }[];
   procedures?: { schema: string; name: string }[];
   functions?: { schema: string; name: string; type: string }[];
+  namesNote?: string;
   warnings?: string[];
   error?: string;
 }
@@ -544,7 +545,12 @@ export function WarehouseEditor({ item, id }: { item: FabricItemType; id: string
                     <TreeItemLayout>{schema?.message || 'Warehouse compute offline'}</TreeItemLayout>
                   </TreeItem>
                 )}
-                {ready && schemaEntries.length === 0 && (
+                {ready && schema?.namesNote && (
+                  <TreeItem itemType="leaf" value="names-note">
+                    <TreeItemLayout><Caption1>{schema.namesNote}</Caption1></TreeItemLayout>
+                  </TreeItem>
+                )}
+                {ready && !schema?.namesNote && schemaEntries.length === 0 && (
                   <TreeItem itemType="leaf" value="empty">
                     <TreeItemLayout>No user tables yet. Create with T-SQL.</TreeItemLayout>
                   </TreeItem>

@@ -1,28 +1,16 @@
 /**
  * GET /api/items/synapse-dedicated-sql-pool/[id]/schema
- * Returns the Dedicated pool's schema tree. If pool is Paused, returns
- * 409 — UI shows the "paused, click Resume" state.
  *
- * Query params:
- *   ?table=<schema.table>  → { ok, columns } from INFORMATION_SCHEMA.COLUMNS
- *                            (drives editor IntelliSense column completions)
- * Otherwise returns { schemas, databases } (databases = sys.databases for the
- * cross-database picker).
+ * The schema tree of the Dedicated SQL pool. Returns 409 with state info when the pool is not Online.
  *
- * SECURITY — GHSA-v2g8-gp3r-rg4r. Sibling of `warehouse/[id]/schema` over the
- * SAME shared pool: `GET(req)` took no `ctx`, `getSession()` was the only check,
- * and the response enumerated the whole pool plus every database on the Synapse
- * SQL server. Layer 1 authorizes against the pool item (read-scoped); the
- * `databases` picker is narrowed to `workspaceSynapseScope` so it admits exactly
- * what `[id]/query` will accept. The in-database schema/table enumeration is NOT
- * narrowed — no item→schema ownership exists to narrow it with. See the ledger.
+ * ?table=<schema.table> → { ok, columns } (INFORMATION_SCHEMA.COLUMNS) for
+ * editor IntelliSense. Otherwise returns { schemas, databases, views, procedures,
+ * functions }, and `namesNote` when only a part is listed.
  *
- * The narrowing is LARGE, not marginal: for an item with no recorded second
- * database — which is every item the platform provisions today — the scope is a
- * single entry and this dropdown collapses to one option. It does not become an
- * error state (the list is never empty, so the editor's `disabled` never trips),
- * but that is read from `lib/editors/synapse-sql-editors.tsx` and NOT verified in
- * a browser. See the sibling `warehouse/[id]/schema` header and the PR ledger.
+ * ACCESS. The caller can open the item. All warehouse items share the pool, so a
+ * caller without the Scale role sees the tables and views that an item they can
+ * open created (`openPoolTables`). `databases` are those that `[id]/query` admits
+ * (`workspaceSynapseScope`).
  */
 
 import { NextRequest, NextResponse } from 'next/server';
@@ -31,6 +19,7 @@ import { getPoolState } from '@/lib/azure/synapse-pool-arm';
 import { enumerateSqlObjects } from '@/lib/azure/sql-object-scripting';
 import { escapeSqlLiteral } from '@/lib/sql/quoting';
 import { guardSynapseItemRequest, workspaceSynapseScope } from '../../../_lib/synapse-item-scope';
+import { denyPoolTable, openPoolTables, POOL_LIST_NOTE } from '@/lib/api/shared-pool-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -46,7 +35,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     allowReadRoles: true,
   });
   if (guard.res) return guard.res;
-  const { item } = guard.ctx;
+  const { item, session } = guard.ctx;
 
   const state = await getPoolState().catch(() => null);
   if (!state || state.state !== 'Online') {
@@ -70,6 +59,8 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
       const [schemaName, tableName] = tableParam.includes('.')
         ? tableParam.split('.', 2)
         : ['dbo', tableParam];
+      const denied = await denyPoolTable(session, dedicatedTarget().database, schemaName, tableName, 'read');
+      if (denied) return denied;
       const cols = await executeQuery(
         dedicatedTarget(),
         `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
@@ -82,7 +73,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
 
     const tablesP = executeQuery(
       dedicatedTarget(),
-      `SELECT TOP 200 s.name + '.' + t.name AS qualified, t.name AS table_name, s.name AS schema_name,
+      `SELECT TOP 2000 s.name + '.' + t.name AS qualified, t.name AS table_name, s.name AS schema_name,
               CAST(p.rows AS bigint) AS row_count
        FROM sys.tables t
        JOIN sys.schemas s ON s.schema_id = t.schema_id
@@ -93,10 +84,15 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     const objectsP = enumerateSqlObjects(dedicatedTarget());
     const [tables, objects] = await Promise.all([tablesP, objectsP]);
 
+    const { views, procedures, functions } = objects;
+    const open = await openPoolTables(session, dedicatedTarget().database, [
+      ...tables.rows.map((r) => ({ schema: String(r[2]), name: String(r[1]) })), ...views, ...procedures, ...functions,
+    ]);
+    const listed = (o: { schema: string; name: string }) => open.has(o.schema, o.name);
+
     const schemas: Record<string, { table: string; rows: number }[]> = {};
-    for (const row of tables.rows) {
-      const [qualified, tableName, schemaName, rowCount] = row as [string, string, string, number];
-      void qualified;
+    for (const row of tables.rows.filter((r) => open.has(String(r[2]), String(r[1]))).slice(0, 200)) {
+      const [, tableName, schemaName, rowCount] = row as [string, string, string, number];
       (schemas[schemaName] ||= []).push({ table: tableName, rows: Number(rowCount || 0) });
     }
 
@@ -116,9 +112,10 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
       pool: process.env.LOOM_SYNAPSE_DEDICATED_POOL,
       schemas,
       databases,
-      views: objects.views,
-      procedures: objects.procedures,
-      functions: objects.functions,
+      views: views.filter(listed),
+      procedures: procedures.filter(listed),
+      functions: functions.filter(listed),
+      ...(open.all ? {} : { namesNote: POOL_LIST_NOTE }),
       ...(objects.warnings.length ? { warnings: objects.warnings } : {}),
     });
   } catch (e: any) {

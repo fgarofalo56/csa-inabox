@@ -29,6 +29,8 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
+// The asker has the Scale role, which a new alert query needs.
+vi.mock('@/lib/auth/dlz-gate', () => ({ denyIfNoDlzAccess: async () => null }));
 vi.mock('@azure/identity', () => {
   class Cred { async getToken() { return { token: 'tk', expiresOnTimestamp: Date.now() + 3600_000 }; } }
   return { DefaultAzureCredential: Cred, ManagedIdentityCredential: Cred, ChainedTokenCredential: Cred };
@@ -61,7 +63,7 @@ const OPS_AGENT = { id: 'ops-1', workspaceId: 'ws-1', itemType: 'operations-agen
 /** A DIFFERENT tenant's activator — the thing an unverified tag would reach. */
 const SOMEONE_ELSES = { id: 'act-OTHER', workspaceId: 'ws-9', itemType: 'activator', displayName: 'Payroll Alerts' };
 
-const ctx = { userOid: 'u-1', session: { claims: { oid: 'u-1' } } } as any;
+const ctx = { userOid: 'u-1', session: { claims: { oid: 'u-1' } }, asker: { tid: 'tid-1', groups: [], authVia: null } } as any;
 
 const BASE = {
   name: 'failed-logins',
@@ -99,6 +101,8 @@ beforeEach(() => {
   visible = [ACTIVATOR, OPS_AGENT];
   itemStoreThrows = null;
   stubArm();
+  // The tool writes its own query text, which needs the Scale role.
+  process.env.LOOM_TENANT_ADMIN_OID = 'u-1';
   process.env.LOOM_SUBSCRIPTION_ID = 'sub-1';
   process.env.LOOM_ALERT_RG = 'rg-alerts';
   process.env.LOOM_LOG_ANALYTICS_RESOURCE_ID =

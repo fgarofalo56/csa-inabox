@@ -40,6 +40,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { apiHonestGateError } from '@/lib/api/gate-envelope';
 import { withAdfAccess } from '@/lib/api/adf-access';
+import { denyAdfDefinition } from '@/lib/api/adf-definition-access';
 import {
   dataFlowDebugConfigGate,
   listIntegrationRuntimes,
@@ -97,7 +98,7 @@ export const GET = withAdfAccess<{ name: string }>('read', async () => {
  * { ok, streamName, schema, rows, rowCount } with rows straight from the Spark
  * debug cluster, or an honest 503 gate when the factory env isn't configured.
  */
-export const POST = withAdfAccess<{ name: string }>('write', async (req, { params }) => {
+export const POST = withAdfAccess<{ name: string }>('write', async (req, { session, params }) => {
   const gate = dataFlowDebugConfigGate();
   if (gate) {
     return apiHonestGateError('svc-adf', {
@@ -134,6 +135,7 @@ export const POST = withAdfAccess<{ name: string }>('write', async (req, { param
     // Bound flow + its datasets / linked services + per-source row cap (shared
     // helper — the same package the /api/items/mapping-dataflow debug routes use).
     const pkg = await resolveDebugPackage(name, rowLimits);
+    const denied = await denyAdfDefinition(session, 'dataflow', name, pkg.flow.properties); if (denied) return denied;
 
     // Every previewable stream is a named source / transformation / sink. Validate
     // BEFORE provisioning a (costly) Spark cluster so an empty flow 400s cheaply.

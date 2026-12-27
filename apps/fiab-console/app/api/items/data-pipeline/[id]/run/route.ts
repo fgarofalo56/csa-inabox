@@ -6,6 +6,7 @@
  */
 import { NextResponse } from 'next/server';
 import { apiError } from '@/lib/api/respond';
+import { denyAdfRun, runAdfPipeline } from '@/lib/api/adf-definition-access';
 import { tenantScopeId } from '@/lib/auth/session';
 import { withSession } from '@/lib/api/route-toolkit';
 import { authorizeItemWorkspace } from '@/lib/auth/workspace-guard';
@@ -125,8 +126,10 @@ export const POST = withSession(async (req, { session: s, params }) => {
       /* fail-open: enforcement must never take down a real pipeline run */
     }
 
+    const refusal = await denyAdfRun(s, 'pipeline', adfName); if (refusal) return refusal;
     const shir = await prewarmShirForPipeline(adfName);
-    const runRes = await runPipeline(adfName, body?.parameters || {});
+    const r = await runAdfPipeline(s, adfName, () => runPipeline(adfName, body?.parameters || {})); if ('denied' in r) return r.denied;
+    const runRes = r.run;
 
     // BR-COSTATTR — tag this pipeline run with who/where so it feeds the
     // per-workspace chargeback model's usage-weighted allocation (the same

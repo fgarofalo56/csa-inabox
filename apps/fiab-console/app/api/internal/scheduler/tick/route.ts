@@ -63,7 +63,9 @@ async function runDueSchedule(schedule: ScheduleDoc, now: Date): Promise<'ran' |
   }
   const startedAt = new Date().toISOString();
   const t0 = Date.now();
-  const result = await triggerRun(schedule, await scheduleOwner(schedule));
+  let result = await triggerRun(schedule, await scheduleOwner(schedule));
+  // Nothing was sent, and this window does not come back. So once more, with the owner's rights read again.
+  if (result.busy) result = await triggerRun(schedule, await scheduleOwner(schedule));
   const finishedAt = new Date().toISOString();
   const run: RunDoc = {
     id: crypto.randomUUID(),

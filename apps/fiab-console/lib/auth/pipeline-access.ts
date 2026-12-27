@@ -6,7 +6,7 @@
 import type { SessionPayload } from '@/lib/auth/session';
 import { requireTenantAdmin, tenantAdminGroupIds } from '@/lib/auth/feature-gate';
 import { resolveItemAccessByOid, type ItemAccess } from '@/lib/auth/item-access';
-import { isConnectedFactory, resolveFactoryOverride, type FactoryOverride } from '@/lib/azure/adf-factory-context';
+import { isConnectedFactory, resolveFactoryOverride, withFactoryOverride, type FactoryOverride } from '@/lib/azure/adf-factory-context';
 
 /** Items whose editors author objects in the shared Data Factory. */
 const ADF_ITEM_TYPES = new Set([
@@ -33,9 +33,19 @@ export interface PipelineRunAccess {
 /**
  * May `session` run `pipelineName`? Yes with write access to the item `ref`
  * names, when that item is bound to this pipeline in the deployment's factory or
- * in one a tenant admin connected it to. A tenant admin runs any pipeline.
+ * in one a tenant admin connected it to, and every part of the pipeline is one
+ * that `denyAdfRun` allows. A tenant admin runs any pipeline.
  */
 export async function pipelineRunAccess(
+  session: SessionPayload, ref: ItemRef | null | undefined, pipelineName: string,
+): Promise<PipelineRunAccess> {
+  const access = await boundPipelineAccess(session, ref, pipelineName);
+  if (!access.allowed) return access;
+  const { denyAdfRun } = await import('@/lib/api/adf-definition-access');
+  return { ...access, allowed: !(await withFactoryOverride(access.factory, () => denyAdfRun(session, 'pipeline', pipelineName))) };
+}
+
+async function boundPipelineAccess(
   session: SessionPayload, ref: ItemRef | null | undefined, pipelineName: string,
 ): Promise<PipelineRunAccess> {
   const access = await adfItemAccess(session, ref);

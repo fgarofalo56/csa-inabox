@@ -68,6 +68,7 @@ import { DetailsPanel } from '@/lib/components/shared/details-panel';
 import { ItemTabStrip, ToolbarCrossLinks } from '@/lib/components/shared/item-tab-strip';
 import { TeachingBanner } from '@/lib/components/shared/teaching-toast';
 import { QueryErrorBar } from '@/lib/components/ui/query-error-bar';
+import { usePageTimeout } from '@/lib/components/ui/use-page-timeout';
 import { BackingBadge } from '@/lib/components/azure/backing-badge';
 import { classifyBacking } from '@/lib/azure/backing-classification';
 
@@ -179,6 +180,7 @@ export function KqlDatabaseEditor({ item, id }: { item: FabricItemType; id: stri
   const [result, setResult] = useState<KqlResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
+  const later = usePageTimeout();
   // PSR-6 — the exact KQL that produced the current result, so "Load more" pages
   // the same query rather than the live editor buffer.
   const lastRunKqlRef = useRef<string | null>(null);
@@ -745,7 +747,7 @@ export function KqlDatabaseEditor({ item, id }: { item: FabricItemType; id: stri
           const st = j.connection?.properties?.provisioningState ?? 'Creating';
           setWizSuccess(`Data connection "${j.connection?.name}" created (state: ${st}). Streaming ingestion starts within seconds. Refreshing…`);
           await load();
-          setTimeout(() => setWizardKind(null), 900);
+          later(() => setWizardKind(null), 900);
         }
       } catch (e: any) {
         setWizError(e?.message || String(e));
@@ -791,7 +793,7 @@ export function KqlDatabaseEditor({ item, id }: { item: FabricItemType; id: stri
         } else {
           setWizSuccess(`Done. ${receipt} Refreshing…`);
           await load();
-          setTimeout(() => { setWizardKind(null); }, 800);
+          later(() => { setWizardKind(null); }, 800);
         }
       } catch (e: any) {
         setWizError(e?.message || String(e));
@@ -823,7 +825,7 @@ export function KqlDatabaseEditor({ item, id }: { item: FabricItemType; id: stri
         } else {
           setWizSuccess(`Follower attach ${j.provisioningState} (config ${j.configName}). Refreshing…`);
           await load();
-          setTimeout(() => { setWizardKind(null); }, 900);
+          later(() => { setWizardKind(null); }, 900);
         }
       } catch (e: any) {
         setWizError(e?.message || String(e));
@@ -860,7 +862,7 @@ export function KqlDatabaseEditor({ item, id }: { item: FabricItemType; id: stri
                 : `Materialized view '${jj.name}' created. ${jj.rowCount ?? 0} rows. Refreshing…`,
             );
             await load();
-            setTimeout(() => { setWizardKind(null); }, 600);
+            later(() => { setWizardKind(null); }, 600);
           }
         } catch (e: any) {
           setWizError(e?.message || String(e));
@@ -893,7 +895,7 @@ export function KqlDatabaseEditor({ item, id }: { item: FabricItemType; id: stri
           const receipt = j2.policy?.raw ? ` Receipt: ${j2.policy.raw}` : '';
           setWizSuccess(`Update policy applied to ${j2.targetTable}.${receipt}`);
           await load();
-          setTimeout(() => { setWizardKind(null); }, 2500);
+          later(() => { setWizardKind(null); }, 2500);
         } catch (e: any) {
           setWizError(e?.message || String(e));
         } finally {
@@ -953,7 +955,7 @@ export function KqlDatabaseEditor({ item, id }: { item: FabricItemType; id: stri
       } else {
         setWizSuccess(`Done. ${j.rowCount ?? 0} rows. Refreshing…`);
         await load();
-        setTimeout(() => { setWizardKind(null); }, 600);
+        later(() => { setWizardKind(null); }, 600);
       }
     } catch (e: any) {
       setWizError(e?.message || String(e));
@@ -1027,7 +1029,7 @@ export function KqlDatabaseEditor({ item, id }: { item: FabricItemType; id: stri
       if (!j.ok) { setFnErr(j.error || `Delete failed (HTTP ${res.status})`); return; }
       setFnReceipt({ name: fnName.trim(), action: 'deleted', ts: new Date().toISOString() });
       setTreeRefreshKey((k) => k + 1);
-      setTimeout(() => setFnDlgOpen(false), 900);
+      later(() => setFnDlgOpen(false), 900);
     } catch (e: any) {
       setFnErr(e?.message || String(e));
     } finally {
@@ -1500,7 +1502,7 @@ export function KqlDatabaseEditor({ item, id }: { item: FabricItemType; id: stri
                       Apply
                     </Button>
                     <Button size="small" appearance="outline"
-                      onClick={() => { setKql(assistResult); setAssistView('idle'); setAssistResult(null); setAssistPrompt(''); setTimeout(() => run(), 0); }}>
+                      onClick={() => { setKql(assistResult); setAssistView('idle'); setAssistResult(null); setAssistPrompt(''); later(() => run(), 0); }}>
                       Apply &amp; Run
                     </Button>
                   </>

@@ -456,6 +456,11 @@ export const PUT = withSession<{ id: string }>(async (req: NextRequest, { sessio
   }
   const { item } = await readSecurityRoles(id, session.claims.oid);
   if (!item) return NextResponse.json({ ok: false, error: 'Semantic model not found or not owned by you.' }, { status: 404 });
+  // Before the save, so that the saved roles are the ones in place.
+  const denied = backend === 'synapse'
+    ? await denyPoolSql(session)
+    : await denyRoleTables(session, defs.flatMap((d) => (d.tablePermissions || []).map((tp) => tp.table)), 'write');
+  if (denied) return denied;
   const persisted = await writeSecurityRoles(item, session.claims.oid, defs);
   if (!persisted) {
     return NextResponse.json({ ok: false, error: 'Failed to persist roles to the model.' }, { status: 500 });
@@ -471,11 +476,6 @@ export const PUT = withSession<{ id: string }>(async (req: NextRequest, { sessio
   const statements: string[] = [];
   let deployOk = true;
 
-  const denied = engine === 'synapse'
-    ? await denyPoolSql(session)
-    : await denyRoleTables(session, defs.flatMap((d) => d.tablePermissions.map((tp) => tp.table)), 'write');
-  // Roles ARE persisted above; only the deploy is refused.
-  if (denied) return NextResponse.json({ ...(await denied.json()), persisted: true }, { status: denied.status });
   if (engine === 'databricks') {
     try {
       // Resolved up front for the classified response; each DDL step then runs

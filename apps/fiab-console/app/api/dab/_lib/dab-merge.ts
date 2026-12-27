@@ -40,6 +40,8 @@ export interface DabMergeResult {
   entitiesApplied: string[];
   /** Duplicate entity names skipped to avoid a silent overwrite. */
   collisions: DabMergeCollision[];
+  /** The itemId whose entity each applied name is. */
+  owners: ReadonlyMap<string, string>;
   /** itemIds that contributed at least one entity, sorted. */
   sourceItemIds: string[];
 }
@@ -79,5 +81,5 @@ export function mergeDabConfigs(inputs: DabItemConfig[]): DabMergeResult {
     }
   }
 
-  return { config: merged, entitiesApplied, collisions, sourceItemIds: Array.from(contributors).sort() };
+  return { config: merged, entitiesApplied, collisions, owners: owner, sourceItemIds: Array.from(contributors).sort() };
 }

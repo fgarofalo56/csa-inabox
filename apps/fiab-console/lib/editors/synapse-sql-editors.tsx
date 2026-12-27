@@ -570,6 +570,7 @@ interface DedicatedSchema {
   views?: { schema: string; name: string }[];
   procedures?: { schema: string; name: string }[];
   functions?: { schema: string; name: string; type: string }[];
+  namesNote?: string;
   warnings?: string[];
 }
 
@@ -634,7 +635,7 @@ export function SynapseDedicatedSqlPoolEditor({ item, id }: { item: FabricItemTy
     try {
       const r = await clientFetch(`/api/items/synapse-dedicated-sql-pool/${id}/query-history`);
       const j = await r.json();
-      if (!j.ok) throw new Error(j.error || `HTTP ${r.status}`);
+      if (!j.ok) throw new Error(refusalText(j, r.status));
       setQhEntries((j.entries || []) as DmvEntry[]);
     } catch (e: any) { setQhError(e?.message || String(e)); }
     finally { setQhBusy(false); }
@@ -987,7 +988,12 @@ export function SynapseDedicatedSqlPoolEditor({ item, id }: { item: FabricItemTy
                     <TreeItemLayout>Pool {state.toLowerCase()} — resume to browse</TreeItemLayout>
                   </TreeItem>
                 )}
-                {isOnline && schemaTree.length === 0 && (
+                {isOnline && schema?.namesNote && (
+                  <TreeItem itemType="leaf" value="names-note">
+                    <TreeItemLayout><Caption1>{schema.namesNote}</Caption1></TreeItemLayout>
+                  </TreeItem>
+                )}
+                {isOnline && !schema?.namesNote && schemaTree.length === 0 && (
                   <TreeItem itemType="leaf" value="empty">
                     <TreeItemLayout>No user tables yet. Create one with T-SQL on the right.</TreeItemLayout>
                   </TreeItem>

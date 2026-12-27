@@ -11,6 +11,8 @@ vi.mock('@/lib/azure/databricks-client', () => ({
   databricksConfigGate: vi.fn(),
   listWarehouses: vi.fn(),
 }));
+// No item records an object, as for a new view.
+vi.mock('@/lib/azure/created-objects', async (orig) => ({ ...(await orig<object>()), itemsRecording: async () => [], recordCreatedObject: async () => undefined, forgetObject: async () => undefined }));
 vi.mock('@/lib/azure/cloud-endpoints', async (orig) => ({
   ...(await orig<object>()),
   isGovCloud: vi.fn(() => false),

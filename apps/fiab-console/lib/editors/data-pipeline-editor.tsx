@@ -108,6 +108,7 @@ import { AdfPipelineEditor, SynapsePipelineEditor } from './azure-services-edito
 // file's canvas via onApplySpec.
 import { PipelineCopilotPane } from './pipeline-editor';
 import { useSharedEditorStyles } from './shared-styles';
+import { refusalText } from '@/lib/util/admin-refusal';
 
 const useLocalStyles = makeStyles({
   shell: {
@@ -329,7 +330,7 @@ function useWorkspaces() {
     try {
       const r = await clientFetch('/api/loom/workspaces');
       const j = await r.json();
-      if (!j.ok) { setError(j.error || 'failed'); setHint(j.hint || null); setWorkspaces([]); }
+      if (!j.ok) { setError(refusalText(j, 'failed')); setHint(j.hint || null); setWorkspaces([]); }
       else setWorkspaces(j.workspaces || []);
     } catch (e: any) { setError(e?.message || String(e)); setWorkspaces([]); }
     finally { setLoading(false); }
@@ -500,7 +501,7 @@ export function DataPipelineEditor({ item, id, runtimePreset, templateId }: Prop
     try {
       const r = await clientFetch(`/api/items/data-pipeline?workspaceId=${encodeURIComponent(wsId)}`);
       const j = await r.json();
-      if (!j.ok) { setPipelines([]); setListErr(j.error); setListHint(j.hint); return; }
+      if (!j.ok) { setPipelines([]); setListErr(refusalText(j)); setListHint(j.hint); return; }
       setPipelines(j.pipelines || []);
       if ((j.pipelines || []).length && !pipelineId) setPipelineId(j.pipelines[0].id);
     } catch (e: any) { setPipelines([]); setListErr(e?.message || String(e)); }
@@ -511,7 +512,7 @@ export function DataPipelineEditor({ item, id, runtimePreset, templateId }: Prop
     try {
       const r = await clientFetch(`/api/items/data-pipeline/${encodeURIComponent(pId)}?workspaceId=${encodeURIComponent(wsId)}`);
       const j = await r.json();
-      if (!j.ok) { setDetailErr(j.error); return; }
+      if (!j.ok) { setDetailErr(refusalText(j)); return; }
       // The detail route returns `definition` as the raw ADF pipeline JSON
       // (with `properties.activities`). Older format had `parts: [...]`
       // (Fabric InlineBase64) which we still tolerate for back-compat.
@@ -759,8 +760,8 @@ export function DataPipelineEditor({ item, id, runtimePreset, templateId }: Prop
       });
       const j = await r.json();
       if (!j.ok) {
-        setDetailErr(j.error || 'save failed');
-        dispatchToast(<Toast><ToastTitle>Save failed: {j.error || 'unknown'}</ToastTitle></Toast>, { intent: 'error' });
+        setDetailErr(refusalText(j, 'save failed'));
+        dispatchToast(<Toast><ToastTitle>Save failed: {refusalText(j, 'unknown')}</ToastTitle></Toast>, { intent: 'error' });
       } else {
         setDirty(false);
         dispatchToast(<Toast><ToastTitle>Saved.</ToastTitle></Toast>, { intent: 'success' });
@@ -796,7 +797,7 @@ export function DataPipelineEditor({ item, id, runtimePreset, templateId }: Prop
       const actCount = j.validation?.activities?.length ?? activities.length;
       const okMsg = j.ok
         ? `Validation passed — ${actCount} activit${actCount === 1 ? 'y' : 'ies'} checked${warnCount ? `, ${warnCount} warning${warnCount === 1 ? '' : 's'}` : ''}.`
-        : `Validation failed: ${j.error || 'unknown'}`;
+        : `Validation failed: ${refusalText(j, 'unknown')}`;
       setValidation({ ok: !!j.ok, message: okMsg });
       dispatchToast(
         <Toast><ToastTitle>{okMsg}</ToastTitle></Toast>,
@@ -820,7 +821,7 @@ export function DataPipelineEditor({ item, id, runtimePreset, templateId }: Prop
     });
     const j = await r.json();
     if (!j.ok) {
-      dispatchToast(<Toast><ToastTitle>Publish failed: {j.gate?.remediation || j.error}</ToastTitle></Toast>, { intent: 'error' });
+      dispatchToast(<Toast><ToastTitle>Publish failed: {j.gate?.remediation || refusalText(j)}</ToastTitle></Toast>, { intent: 'error' });
       return false;
     }
     setDirty(false);
@@ -848,7 +849,7 @@ export function DataPipelineEditor({ item, id, runtimePreset, templateId }: Prop
           j = await r.json();
         }
       }
-      if (!j.ok) dispatchToast(<Toast><ToastTitle>Run failed: {j.gate?.remediation || j.error}</ToastTitle></Toast>, { intent: 'error' });
+      if (!j.ok) dispatchToast(<Toast><ToastTitle>Run failed: {j.gate?.remediation || refusalText(j)}</ToastTitle></Toast>, { intent: 'error' });
       else {
         dispatchToast(<Toast><ToastTitle>Run queued · {j.runId?.slice(0, 8)}</ToastTitle></Toast>, { intent: 'success' });
         setTopTab('output');
@@ -882,7 +883,7 @@ export function DataPipelineEditor({ item, id, runtimePreset, templateId }: Prop
           j = await r.json();
         }
       }
-      if (!j.ok) dispatchToast(<Toast><ToastTitle>Debug failed: {j.gate?.remediation || j.error}</ToastTitle></Toast>, { intent: 'error' });
+      if (!j.ok) dispatchToast(<Toast><ToastTitle>Debug failed: {j.gate?.remediation || refusalText(j)}</ToastTitle></Toast>, { intent: 'error' });
       else {
         dispatchToast(<Toast><ToastTitle>Debug run started · {j.runId?.slice(0, 8)}</ToastTitle></Toast>, { intent: 'success' });
         // U13 ADF parity — stay ON the canvas: paint per-activity status on
@@ -914,12 +915,13 @@ export function DataPipelineEditor({ item, id, runtimePreset, templateId }: Prop
         body: JSON.stringify({ displayName: createName.trim(), definition }),
       });
       const j = await r.json();
-      if (!j.ok) { setCreateErr(j.error || 'create failed'); return; }
+      if (!j.ok) { setCreateErr(refusalText(j, 'create failed')); return; }
       setCreateOpen(false); setCreateName('');
       await loadList(workspaceId);
       if (j.pipeline?.id) setPipelineId(j.pipeline.id);
+      if (j.gate) dispatchToast(<Toast><ToastTitle>Saved in Loom only. {j.gate.reason}</ToastTitle></Toast>, { intent: 'warning' });
     } finally { setCreateBusy(false); }
-  }, [workspaceId, createName, loadList]);
+  }, [workspaceId, createName, loadList, dispatchToast]);
 
   const del = useCallback(async () => {
     if (!workspaceId || !pipelineId) return;
@@ -955,7 +957,7 @@ export function DataPipelineEditor({ item, id, runtimePreset, templateId }: Prop
       });
       const j = await r.json();
       if (!j.ok) {
-        setSeedErr(j.gate?.remediation || j.gate?.reason || j.error || 'Seeding failed');
+        setSeedErr(j.gate?.remediation || j.gate?.reason || refusalText(j, 'Seeding failed'));
         setSeedErrIntent(j.gate ? 'warning' : 'error');
         return;
       }
@@ -982,7 +984,7 @@ export function DataPipelineEditor({ item, id, runtimePreset, templateId }: Prop
       );
       if (!r.ok) {
         const j = await r.json().catch(() => ({} as any));
-        dispatchToast(<Toast><ToastTitle>Export failed: {j.error || r.statusText}</ToastTitle></Toast>, { intent: 'error' });
+        dispatchToast(<Toast><ToastTitle>Export failed: {refusalText(j, r.statusText)}</ToastTitle></Toast>, { intent: 'error' });
         return;
       }
       const blob = await r.blob();
@@ -1013,18 +1015,15 @@ export function DataPipelineEditor({ item, id, runtimePreset, templateId }: Prop
       );
       const j = await r.json().catch(() => ({ ok: false, error: r.statusText }));
       if (!j.ok) {
-        setImportErr(j.error || 'import failed');
-        dispatchToast(<Toast><ToastTitle>Import failed: {j.error}</ToastTitle></Toast>, { intent: 'error' });
+        setImportErr(refusalText(j, 'import failed'));
+        dispatchToast(<Toast><ToastTitle>Import failed: {refusalText(j)}</ToastTitle></Toast>, { intent: 'error' });
         return;
       }
       await loadList(workspaceId);
       if (j.pipeline?.id) setPipelineId(j.pipeline.id);
-      dispatchToast(
-        <Toast><ToastTitle>Imported &ldquo;{j.pipeline?.displayName}&rdquo;
-          {j.gate ? ` (Loom only — ${j.gate.reason})` : j.adfPublished ? ' and published to ADF.' : '.'}
-        </ToastTitle></Toast>,
-        { intent: j.gate ? 'warning' : 'success' },
-      );
+      dispatchToast(<Toast><ToastTitle>Imported &ldquo;{j.pipeline?.displayName}&rdquo;
+        {j.gate ? ` (Loom only — ${j.gate.reason})` : j.adfPublished ? ' and published to ADF.' : '.'}
+      </ToastTitle></Toast>, { intent: j.gate ? 'warning' : 'success' });
     } catch (e: any) {
       setImportErr(e?.message || String(e));
       dispatchToast(<Toast><ToastTitle>Import error: {e?.message || e}</ToastTitle></Toast>, { intent: 'error' });
@@ -1089,7 +1088,7 @@ export function DataPipelineEditor({ item, id, runtimePreset, templateId }: Prop
         body: JSON.stringify({ name: name.trim(), properties, parameterBindings: paramBindings }),
       });
       const j = await r.json();
-      if (!j.ok) { setTriggerErr(j.error || 'create failed'); return; }
+      if (!j.ok) { setTriggerErr(refusalText(j, 'create failed')); return; }
       setScheduleOpen(false); setTriggerName('');
       await loadTriggers(workspaceId, pipelineId);
       dispatchToast(<Toast><ToastTitle>Trigger created — start it from the list below.</ToastTitle></Toast>, { intent: 'success' });
@@ -1102,7 +1101,7 @@ export function DataPipelineEditor({ item, id, runtimePreset, templateId }: Prop
       method: 'PUT',
     });
     const j = await r.json();
-    if (!j.ok) dispatchToast(<Toast><ToastTitle>{action} failed: {j.error}</ToastTitle></Toast>, { intent: 'error' });
+    if (!j.ok) dispatchToast(<Toast><ToastTitle>{action} failed: {refusalText(j)}</ToastTitle></Toast>, { intent: 'error' });
     else {
       dispatchToast(<Toast><ToastTitle>Trigger {action}ed.</ToastTitle></Toast>, { intent: 'success' });
       await loadTriggers(workspaceId, pipelineId);

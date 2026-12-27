@@ -44,6 +44,7 @@ import {
   publishRunOverlay, statusBadge, fmtDuration, type ActivityRunOverlayRow,
 } from './pipeline-debug-overlay';
 import type { PipelineParameter } from './types';
+import { refusalText } from '@/lib/util/admin-refusal';
 
 // Back-compat: these two lived here first; output-pane (and others) import
 // them from this module. The single implementation now lives in the shared
@@ -230,7 +231,7 @@ export function DebugRunPanel({
         { cache: 'no-store' },
       );
       const j = await r.json().catch(() => ({}));
-      if (!j.ok) { setErr(j.error || `HTTP ${r.status}`); return true; }
+      if (!j.ok) { setErr(refusalText(j, r.status)); return true; }
       const rows: DebugActivityRow[] = j.activities || [];
       setActivities(rows);
       // Derive overall state: any Failed/Cancelled wins; else all-terminal ⇒
@@ -313,7 +314,7 @@ export function DebugRunPanel({
       const j = await r.json().catch(() => ({}));
       if (!j.ok) {
         if (j.gate) setGate(j.gate);
-        else setErr(j.error || `HTTP ${r.status}`);
+        else setErr(refusalText(j, r.status));
         return;
       }
       setRunId(j.runId);

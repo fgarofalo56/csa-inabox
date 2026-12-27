@@ -16,6 +16,13 @@ vi.mock('@/lib/azure/synapse-sql-client', () => ({
   dedicatedTarget: vi.fn(() => ({ server: 's', database: 'd', cacheKey: 'k' })),
   executeQuery: vi.fn(),
 }));
+// Who may use the shared pool: lib/api/__tests__/shared-object-use-rules.test.ts.
+vi.mock('@/lib/api/shared-pool-access', async (orig) => ({
+  ...(await orig<object>()), mayRunPoolSql: async () => true, mayRunAnySqlAt: async () => true,
+  denyPoolSql: async () => null, admitPoolSql: async () => undefined, denyPoolTable: async () => null, admitPoolTable: async () => undefined,
+}));
+// Who may use a warehouse and its tables: lib/api/__tests__/shared-object-use-rules.test.ts.
+vi.mock('@/lib/api/databricks-access', async (orig) => ({ ...(await orig<object>()), denyWarehouseUse: async () => null, denyTables: async () => null }));
 vi.mock('@/lib/azure/synapse-pool-arm', () => ({ getPoolState: vi.fn() }));
 vi.mock('@/lib/azure/databricks-client', () => ({
   executeStatement: vi.fn(),

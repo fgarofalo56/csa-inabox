@@ -27,6 +27,8 @@ export interface OrchestrateMafOptions {
   prompt: string;
   sessionId: string;
   userOid: string;
+  /** The user's claims as the Console sent them; returned with each tool call. */
+  asker?: unknown;
   maxIterations?: number;
 }
 
@@ -107,7 +109,7 @@ export async function* orchestrateMaf(
       yield { kind: 'tool_call', name: tc.function.name, args: parsedArgs, callId: tc.id };
 
       const started = Date.now();
-      const invoked = await invokeTool(tc.function.name, parsedArgs, userOid);
+      const invoked = await invokeTool(tc.function.name, parsedArgs, userOid, opts.asker);
       const durationMs = Date.now() - started;
 
       if (invoked.ok) {

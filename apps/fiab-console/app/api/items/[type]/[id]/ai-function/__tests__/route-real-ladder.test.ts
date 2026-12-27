@@ -116,6 +116,8 @@ vi.mock('@/lib/azure/cloud-endpoints', async (importOriginal) => ({
 }));
 
 const executeStatement = vi.fn(async (..._a: unknown[]) => ({ columns: [], rows: [], rowCount: 0, executionMs: 1, truncated: false }));
+// The tables of the statement have their own rule and tests.
+vi.mock('@/lib/api/databricks-sql-access', () => ({ admitDatabricksSql: async () => ({ scope: {} }) }));
 vi.mock('@/lib/azure/databricks-client', () => ({
   databricksConfigGate: () => null,
   executeStatement: (...a: unknown[]) => executeStatement(...a),

@@ -363,7 +363,9 @@ export function buildCreateMetricViewDdl(p: CreateMetricViewParams): string {
   const cat = assertName(p.catalog, 'catalog');
   const sch = assertName(p.schema, 'schema');
   const name = assertName(p.name, 'metric view name');
-  const yaml = buildMetricViewYaml(p.spec); // validates + rejects `$$`
+  const yaml = buildMetricViewYaml(p.spec);
+  // It ends the quoted body, also inside a comment.
+  if (yaml.includes('$$')) throw new MetricBuildError("a metric view may not contain '$$'");
   const fq = `${quoteIdent(cat, 'databricks-sql')}.${quoteIdent(sch, 'databricks-sql')}.${quoteIdent(name, 'databricks-sql')}`;
   return [
     `CREATE ${p.orReplace ? 'OR REPLACE ' : ''}VIEW ${fq}`,

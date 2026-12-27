@@ -146,6 +146,15 @@ export async function getPoolState(): Promise<{ state: PoolState; sku: string; s
   };
 }
 
+/** The ARM id of the pool, where it really lives: the resource its logs and metrics carry. */
+export async function dedicatedPoolResourceId(): Promise<string> {
+  const res = await fetchPool();
+  if (!res.ok) throw new Error(`ARM getPool failed ${res.status}: ${await res.text()}`);
+  const id = (await res.json())?.id;
+  if (typeof id !== 'string' || !id) throw new Error('ARM returned the SQL pool without a resource id.');
+  return id;
+}
+
 export async function resumePool(): Promise<void> {
   // #5111: a routine wake must not undo an estate pause. Throws EstatePausedError.
   await assertEstateAllowsWake('the Synapse dedicated SQL pool');

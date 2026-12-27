@@ -23,6 +23,8 @@ import { fromLegacyState, reportTransformMode } from '@/lib/editors/report/repor
 import { deriveFreshnessToken } from '@/lib/azure/query-result-cache';
 import { runAcceleratedQuery, extractDeltaUrl } from '@/lib/azure/report-accel-client';
 import type { WorkspaceItem } from '@/lib/types/workspace';
+import { ownStoreResponse } from '@/lib/api/loom-own-store-response';
+import { admitReportRead } from '../console-read';
 import { toSqlSource } from '../query-projection';
 import { foldTransformOntoSource } from '../transform-fold';
 
@@ -197,6 +199,9 @@ export async function executeLoomNativeQueryPath(
       });
     }
 
+    // Before the cache tier, so that a cached result needs the same access.
+    await admitReportRead(runTarget, projected.source.from, item);
+
     // ── QUERY ACCELERATION (Direct Lake) — accel → cache → Serverless ────────
     // The result cache is ALWAYS on (in-process + optional Cosmos): a repeat of
     // this exact logical query (same compiled SQL + params, same freshness
@@ -239,6 +244,7 @@ export async function executeLoomNativeQueryPath(
       accelerated: run.source,
     });
   } catch (e: any) {
+    const own = ownStoreResponse(e); if (own) return own;
     return NextResponse.json(
       { ok: false, error: e?.message || String(e), status: 502 },
       { status: 502 },

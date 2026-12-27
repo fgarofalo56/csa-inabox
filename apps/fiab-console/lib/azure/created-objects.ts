@@ -11,6 +11,7 @@
 import { itemsContainer } from './cosmos-client';
 import { eventstreamRecordedNamespace, sharedWorkspaceHubOrdinal, suffixedArtifactName } from './backing-name';
 import { ensureEventHubReport, eventhubsConfigGate, readEventHubsConfig, type CreateEventHubSpec, type EventHubsConfig } from './eventhubs-client';
+import { isNameBoundToItem } from '@/lib/notebook/synapse-notebook-binding';
 import { saveItemState } from './kusto-client';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 
@@ -19,9 +20,9 @@ export type ObjectKind =
   | 'hub' | 'bus' | 'api'
   | 'synapse-pipeline' | 'synapse-dataset' | 'synapse-dataflow' | 'synapse-linkedservice' | 'synapse-trigger'
   | 'synapse-notebook' | 'synapse-runtime' | 'synapse-sqlscript' | 'synapse-kqlscript' | 'synapse-sparkjob'
-  | 'asa' | 'alert' | 'dbx-alert' | 'aml-endpoint' | 'dbx-endpoint'
+  | 'asa' | 'alert' | 'action-group' | 'dbx-alert' | 'aml-endpoint' | 'dbx-endpoint'
   | 'aml-job' | 'aml-model' | 'aml-data' | 'aml-env' | 'foundry-agent' | 'prompt-flow' | 'stream'
-  | 'pp-agent' | 'pp-table' | 'fabric-object'
+  | 'pool-table' | 'mlv-table' | 'pp-agent' | 'pp-table' | 'fabric-object'
   | 'dbx-job' | 'dbx-pipeline' | 'dbx-path' | 'dbx-experiment' | 'dbx-model' | 'dbx-schema' | 'dbx-table' | 'dbx-volume';
 
 /** Names that differ only in case are different objects for these kinds. */
@@ -169,9 +170,9 @@ export class ObjectBusyError extends NameInUseError {
 /**
  * Get or create the item's own hub. A new hub is recorded on the item; an
  * existing one keeps its settings, and is refused when it is not the item's.
- * `existing` is for a hub nothing links to the item: `keep` uses it as it is,
- * and `adopt` (a tenant admin asked) also records it for the item, unless
- * another item records creating it.
+ * `existing` is for a hub nothing links to the item: `keep` uses it as it is
+ * when no item records creating it, and `adopt` (a tenant admin asked) also
+ * records it for the item, unless another item records creating it.
  */
 export async function ensureItemHub(
   item: OwnerItem, cfg: EventHubsConfig, spec: CreateEventHubSpec, existing: 'refuse' | 'keep' | 'adopt' = 'refuse',
@@ -179,9 +180,10 @@ export async function ensureItemHub(
   const ref = objectRef('hub', spec.name, cfg.namespace);
   const { created } = await ensureEventHubReport(cfg, spec);
   if (created) await recordCreatedObject(item, ref);
-  else if (existing !== 'keep' && !(await itemMayUseHub(item, spec.name, cfg.namespace))) {
-    if (existing === 'refuse') throw new NameInUseError('event hub', spec.name);
-    if (!(await itemsRecording(ref)).length) await recordCreatedObject(item, ref);
+  else if (!(await itemMayUseHub(item, spec.name, cfg.namespace))) {
+    const recorded = (await itemsRecording(ref)).length > 0;
+    if (existing === 'refuse' || (existing === 'keep' && recorded)) throw new NameInUseError('event hub', spec.name);
+    if (existing === 'adopt' && !recorded) await recordCreatedObject(item, ref);
   }
   return { created };
 }
@@ -216,6 +218,22 @@ export async function ownArtifactName(
     if (await itemOwnsArtifact(item, kind, candidate)) return { name: candidate, isNew: false };
   }
   throw new NameInUseError(kind === 'api' ? 'API' : RECEIPT_ARTIFACTS[kind][0], name);
+}
+
+/** The items a published Synapse notebook belongs to: its record or receipt, or the item whose id its name ends with. */
+export async function notebookOwners(notebook: string): Promise<WorkspaceItem[]> {
+  const recorded = await itemsRecording(objectRef('synapse-notebook', notebook));
+  const items = await itemsContainer();
+  const { resources } = await items.items
+    .query<WorkspaceItem>({
+      query: "SELECT * FROM c WHERE LOWER(c.state.provisioning.secondaryIds.synapseNotebook) = @nb "
+        + "OR (c.itemType = 'synapse-notebook' AND ENDSWITH(@nb, CONCAT('_', REPLACE(LOWER(c.id), '-', ''))))",
+      parameters: [{ name: '@nb', value: notebook.trim().toLowerCase() }],
+    })
+    .fetchAll();
+  const named = resources.filter((i) => (i.itemType === 'synapse-notebook' && isNameBoundToItem(notebook, i.id))
+    || (!recorded.length && receiptNamesArtifact(i, 'synapse-notebook', notebook)));
+  return [...recorded, ...named];
 }
 
 function receiptNamesArtifact(item: OwnerItem, kind: ReceiptArtifact, name: string): boolean {

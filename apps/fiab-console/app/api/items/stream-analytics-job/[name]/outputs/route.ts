@@ -53,7 +53,7 @@ export const PUT = withSession<{ name: string }>(async (req: NextRequest, { sess
   if (!spec.datasourceType) return bad(400, 'datasourceType required');
 
   try {
-    const denied = (await denyAsaJob(session, jobName)) ?? (await denyAsaTarget(req, session, spec, 'write'));
+    const denied = (await denyAsaJob(session, jobName)) ?? (await denyAsaTarget(session, jobName, spec, 'write'));
     if (denied) return denied;
     const created = await createOrUpdateOutput(jobName, spec);
     return NextResponse.json({ ok: true, output: created });

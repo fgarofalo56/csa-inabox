@@ -57,6 +57,7 @@ import {
 } from '@/lib/azure/copy-job-sql';
 import { jerr, loadOwnedItem } from '../../../_lib/item-crud';
 import { withSession } from '@/lib/api/route-toolkit';
+import { refusedCopy, runAdfPipeline, writeAdfObject, writeAdfObjectOrThrow } from '@/lib/api/adf-definition-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -490,8 +491,15 @@ export const POST = withSession<{ id: string }>(async (_req: NextRequest, { sess
     // Datasets — real ADF child resources referenced by the Copy activity.
     const srcDs = `loom-copy-${id}-src`;
     const snkDs = `loom-copy-${id}-snk`;
-    await upsertDataset(srcDs, buildDataset(srcDs, spec.source.type, spec.source.linkedService, spec.source.sourceTable));
-    await upsertDataset(snkDs, buildDataset(snkDs, spec.sink.type, spec.sink.linkedService, spec.sink.table));
+    for (const ds of [
+      buildDataset(srcDs, spec.source.type, spec.source.linkedService, spec.source.sourceTable),
+      buildDataset(snkDs, spec.sink.type, spec.sink.linkedService, spec.sink.table),
+    ]) {
+      const r = await writeAdfObject(session, 'dataset', ds.name, ds.properties, () => upsertDataset(ds.name, ds));
+      if ('refused' in r) return jerr(r.refused, r.busy ? 409 : 403);
+    }
+    const refused = await refusedCopy(session, srcDs, snkDs);
+    if (refused) return jerr(refused, 403);
 
     if (usesControlTable) {
       // Make sure the watermark / LSN control table + stored procedure exist (real DDL).
@@ -509,7 +517,7 @@ export const POST = withSession<{ id: string }>(async (_req: NextRequest, { sess
           },
         },
       };
-      await upsertLinkedService(CONTROL_LS, controlLs);
+      await writeAdfObjectOrThrow(session, 'linkedservice', CONTROL_LS, controlLs.properties, () => upsertLinkedService(CONTROL_LS, controlLs), { parts: false });
     }
 
     const pipelineName = `loom-copy-${id}`;
@@ -518,10 +526,15 @@ export const POST = withSession<{ id: string }>(async (_req: NextRequest, { sess
       : mode === 'CDC'
         ? cdcPipeline(id, spec, srcDs, snkDs)
         : fullPipeline(id, spec, srcDs, snkDs);
-    await upsertPipeline(pipelineName, pipeline);
+    await writeAdfObjectOrThrow(session, 'pipeline', pipelineName, pipeline.properties, () => upsertPipeline(pipelineName, pipeline), { parts: false });
 
-    const run = await runPipeline(pipelineName);
-    return NextResponse.json({ ok: true, pipelineName, mode, ...run });
+    // The datasets are checked again in the turn of the run: someone can have saved one meanwhile.
+    const r = await runAdfPipeline(session, pipelineName, () => runPipeline(pipelineName), async () => {
+      const changed = await refusedCopy(session, srcDs, snkDs);
+      return changed ? jerr(changed, 403) : null;
+    });
+    if ('denied' in r) return r.denied;
+    return NextResponse.json({ ok: true, pipelineName, mode, ...r.run });
   } catch (e: any) {
     // A rejected identifier / literal is a 400 the wizard can act on, not a 502.
     if (e instanceof CopyJobSqlError) return jerr(e.message, 400);

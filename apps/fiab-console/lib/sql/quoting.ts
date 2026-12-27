@@ -274,3 +274,9 @@ export function sqlLiteralAt(value: string, levels: 1 | 2): string {
 export function bracketAt(name: string, levels: 1 | 2): string {
   return sqlLiteralAt(bracket(name), levels);
 }
+
+/** A schema or table name of letters, digits and `_ .$#@-`, trimmed, or null: the names a clone takes and gives. */
+export function plainSqlName(value: unknown): string | null {
+  const name = String(value ?? '').trim();
+  return name.length <= 128 && /^[A-Za-z0-9_ .$#@-]+$/.test(name) ? name : null;
+}

@@ -13,8 +13,9 @@ import { clientFetch } from '@/lib/client-fetch';
  *     cron schedule. Notification subscribers are managed in the Databricks
  *     workspace destinations (honest note in the Destination tab).
  *   - backend:'azure-monitor' → Azure Monitor scheduled-query alert rule
- *     (GCC-High / IL5 / DoD, where Databricks is not authorized). KQL over the
- *     Loom Log Analytics workspace, an evaluation frequency + window, and a real
+ *     (GCC-High / IL5 / DoD, where Databricks is not authorized). A template
+ *     of the item (Loom writes the query), or own KQL over the Loom Log
+ *     Analytics workspace for the Scale role, an evaluation frequency + window, and a real
  *     Action Group destination (picked from /api/monitor/action-groups).
  *
  * Every control hits the real BFF (/api/items/<type>/<id>/alerts). No mocks. The
@@ -55,6 +56,8 @@ interface ListResp {
   ok: boolean;
   backend?: Backend;
   alerts?: AlertRow[];
+  /** Azure Monitor: the alerts that Loom writes the query for. */
+  templates?: Template[];
   gated?: boolean;
   error?: string;
   /**
@@ -66,6 +69,8 @@ interface ListResp {
   code?: string;
   gate?: { reason?: string; remediation?: string };
 }
+
+interface Template { id: string; label: string; description: string; value: { label: string; min: number; max: number; default: number } }
 
 interface ActionGroup { id: string; name: string; }
 
@@ -144,7 +149,9 @@ export function WarehouseAlerts({ engine, id, warehouseId, open, onOpenChange }:
   const [editorOpen, setEditorOpen] = useState(false);
   const [tab, setTab] = useState<'query' | 'condition' | 'schedule' | 'destination'>('query');
   const [name, setName] = useState('');
-  const [sql, setSql] = useState('SELECT count(*) AS value\nFROM samples.nyctaxi.trips\nWHERE tpep_pickup_datetime >= current_date();');
+  const [sql, setSql] = useState('');
+  const [templateId, setTemplateId] = useState(''); // empty: own query
+  const [templateValue, setTemplateValue] = useState('');
   const [column, setColumn] = useState('value');
   const [op, setOp] = useState('GREATER_THAN');
   const [threshold, setThreshold] = useState('0');
@@ -160,6 +167,10 @@ export function WarehouseAlerts({ engine, id, warehouseId, open, onOpenChange }:
   const [saveErr, setSaveErr] = useState<string | null>(null);
   const [removeErr, setRemoveErr] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<{ alertId: string; backend: string } | null>(null);
+
+  const templates = list?.templates ?? [];
+  const template = isMonitor ? templates.find((t) => t.id === templateId) : undefined;
+  const pickTemplate = (t?: Template) => { setTemplateId(t?.id ?? ''); setTemplateValue(t ? String(t.value.default) : ''); };
 
   const ops = useMemo(() => (isMonitor ? OPS.filter((o) => o.value !== 'NOT_EQUAL') : OPS), [isMonitor]);
 
@@ -195,14 +206,15 @@ export function WarehouseAlerts({ engine, id, warehouseId, open, onOpenChange }:
     }
   }, []);
 
-  const openEditor = useCallback(() => {
+  const openEditor = () => {
+    pickTemplate(templates[0]);
     setReceipt(null);
     setSaveErr(null);
     setName('');
     setTab('query');
     setEditorOpen(true);
     if (isMonitor) void loadActionGroups();
-  }, [isMonitor, loadActionGroups]);
+  };
 
   const save = useCallback(async () => {
     setSaving(true);
@@ -211,11 +223,7 @@ export function WarehouseAlerts({ engine, id, warehouseId, open, onOpenChange }:
     try {
       const payload: Record<string, unknown> = {
         name,
-        sql,
-        column,
-        op,
-        threshold: Number(threshold),
-        warehouseId,
+        ...(template ? { template: template.id, value: Number(templateValue) } : { sql, column, op, threshold: Number(threshold), warehouseId }),
       };
       if (isMonitor) {
         payload.frequency = frequency;
@@ -240,7 +248,7 @@ export function WarehouseAlerts({ engine, id, warehouseId, open, onOpenChange }:
     } finally {
       setSaving(false);
     }
-  }, [name, sql, column, op, threshold, warehouseId, isMonitor, frequency, windowSize, severity, actionGroupId, cron, timezone, base, refresh]);
+  }, [name, template, templateValue, sql, column, op, threshold, warehouseId, isMonitor, frequency, windowSize, severity, actionGroupId, cron, timezone, base, refresh]);
 
   const remove = useCallback(async (alertId: string) => {
     setRemoveErr(null);
@@ -254,8 +262,9 @@ export function WarehouseAlerts({ engine, id, warehouseId, open, onOpenChange }:
     }
   }, [base, refresh]);
 
-  const canSave = !!name.trim() && !!sql.trim() && Number.isFinite(Number(threshold))
-    && (isMonitor || (!!column.trim() && !!warehouseId));
+  const valueOk = !!template && templateValue.trim() !== '' && Number(templateValue) >= template.value.min && Number(templateValue) <= template.value.max;
+  const canSave = !!name.trim() && (template ? valueOk
+    : !!sql.trim() && Number.isFinite(Number(threshold)) && (isMonitor || (!!column.trim() && !!warehouseId)));
 
   const alerts = list?.alerts || [];
 
@@ -325,7 +334,7 @@ export function WarehouseAlerts({ engine, id, warehouseId, open, onOpenChange }:
               )}
 
               {list?.ok && alerts.length === 0 && (
-                <Caption1 className={s.hint}>No alerts yet. Click <b>New alert</b> to create one that runs a query, checks a condition on a schedule, and notifies a destination.</Caption1>
+                <Caption1 className={s.hint}>No alerts yet. Click <b>New alert</b> to create one that checks a condition on a schedule and notifies a destination.</Caption1>
               )}
 
               {alerts.length > 0 && (
@@ -390,21 +399,49 @@ export function WarehouseAlerts({ engine, id, warehouseId, open, onOpenChange }:
             <DialogContent>
               <div className={s.editorPane}>
                 <Field label="Alert name" required>
-                  <Input value={name} onChange={(_, d) => setName(d.value)} placeholder="Daily trip count above threshold" />
+                  <Input value={name} onChange={(_, d) => setName(d.value)} placeholder="Too many failed queries" />
                 </Field>
                 <TabList selectedValue={tab} onTabSelect={(_, d) => setTab(d.value as typeof tab)}>
                   <Tab value="query">Query</Tab>
-                  <Tab value="condition">Condition</Tab>
+                  {!template && <Tab value="condition">Condition</Tab>}
                   <Tab value="schedule">Schedule</Tab>
                   <Tab value="destination">Destination</Tab>
                 </TabList>
 
-                {tab === 'query' && (
+                {tab === 'query' && isMonitor && (
+                  <div className={s.fieldRow}>
+                    <div className={s.fieldCol}>
+                      <Field label="Alert on" hint={template?.description ?? 'Needs the Scale role: the query runs on the logs of the whole deployment.'}>
+                        <Dropdown
+                          value={template?.label ?? 'Own query (KQL)'}
+                          selectedOptions={[templateId]}
+                          onOptionSelect={(_, d) => pickTemplate(templates.find((t) => t.id === d.optionValue))}
+                        >
+                          {templates.map((t) => <Option key={t.id} value={t.id}>{t.label}</Option>)}
+                          <Option value="">Own query (KQL)</Option>
+                        </Dropdown>
+                      </Field>
+                    </div>
+                    {template && (
+                      <div className={s.fieldCol}>
+                        <Field
+                          label={`More than (${template.value.label.toLowerCase()})`} required
+                          validationState={valueOk ? 'none' : 'error'}
+                          validationMessage={valueOk ? undefined : `Give a number from ${template.value.min} to ${template.value.max}.`}
+                        >
+                          <Input type="number" min={template.value.min} max={template.value.max} value={templateValue} onChange={(_, d) => setTemplateValue(d.value)} />
+                        </Field>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {tab === 'query' && !template && (
                   <>
                     <Caption1 className={s.hint}>
                       {isMonitor
                         ? 'KQL evaluated against the Loom Log Analytics workspace. The alert fires when the row count meets the condition.'
-                        : 'SQL run on the selected Databricks SQL warehouse. Return a single value column to evaluate.'}
+                        : 'SQL that returns one value, for example SELECT count(*) AS value FROM catalog.schema.table. It runs on the selected Databricks SQL warehouse. Name tables that an item you can open created here; other tables need a tenant admin.'}
                     </Caption1>
                     <MonacoTextarea
                       value={sql}

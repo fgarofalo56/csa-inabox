@@ -66,6 +66,8 @@ export interface RunAgentInspectOptions {
   question: string;
   /** Trusted signed-in user oid (forwarded to the Console tool dispatch for OBO). */
   userOid: string;
+  /** The user's claims as the Console sent them; returned with each tool call. */
+  asker?: unknown;
   /** Bound on the reasoning loop iterations. */
   maxIterations?: number;
   /**
@@ -169,7 +171,7 @@ export async function runAgentInspectMaf(
       let parsedArgs: unknown = {};
       try { parsedArgs = tc.function.arguments ? JSON.parse(tc.function.arguments) : {}; } catch { parsedArgs = {}; }
 
-      const invoked = await invokeTool(tc.function.name, parsedArgs, opts.userOid);
+      const invoked = await invokeTool(tc.function.name, parsedArgs, opts.userOid, opts.asker);
       if (invoked.ok) {
         const serialized = JSON.stringify(invoked.result ?? null);
         const truncated = serialized.length > 16_000 ? serialized.slice(0, 16_000) + '...[truncated]' : serialized;

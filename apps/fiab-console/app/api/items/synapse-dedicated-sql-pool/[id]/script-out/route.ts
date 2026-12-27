@@ -11,11 +11,8 @@
  * single-quote-escaped before the WHERE clause and bracket-sanitized in the
  * emitted DDL. Returns 409 when the pool is Paused (no compute to read from).
  *
- * SECURITY — GHSA-v2g8-gp3r-rg4r. Sibling of `warehouse/[id]/script-out` over
- * the same shared pool; `GET(req)` took no `ctx` and returned any object's
- * verbatim definition behind `getSession()` alone. Layer 1 authorizes against
- * the pool item (read-scoped); no item→object binding exists, so this is a
- * FLOOR — see the ledger.
+ * ACCESS: a role on the item's workspace. The body of an object in the shared pool
+ * (create, alter) needs the Scale role as well.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
@@ -24,6 +21,7 @@ import { getPoolState } from '@/lib/azure/synapse-pool-arm';
 import {
   scriptOutSqlObject, asScriptObjectType, asScriptMode,
 } from '@/lib/azure/sql-object-scripting';
+import { denyPoolSql } from '@/lib/api/shared-pool-access';
 import { guardSynapseItemRequest } from '../../../_lib/synapse-item-scope';
 
 export const runtime = 'nodejs';
@@ -51,6 +49,8 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
 
   // DROP needs no compute — emit it even when the pool is Paused.
   if (mode !== 'drop') {
+    const denied = await denyPoolSql(guard.ctx.session);
+    if (denied) return denied;
     const state = await getPoolState().catch(() => null);
     if (!state || state.state !== 'Online') {
       return NextResponse.json(

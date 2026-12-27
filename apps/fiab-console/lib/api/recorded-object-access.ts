@@ -72,7 +72,7 @@ const recordIfUnowned = async (item: OwnerItem, ref: string): Promise<void> => {
  * was recorded.
  */
 export async function adoptUnowned(item: OwnerItem, ref: string): Promise<boolean> {
-  return !(await withObjectClaim(ref, () => recordIfUnowned(item, ref))).busy;
+  return !(await withObjectClaim(ref, async (held) => { await held(); await recordIfUnowned(item, ref); })).busy;
 }
 
 /** Databricks answers a name in use with 400 and this code, the others with 409. */
@@ -90,9 +90,10 @@ export async function createForItem<T>(
   session: SessionPayload, item: OwnerItem | null, ref: string, what: string, name: string,
   exists: () => Promise<boolean>, create: () => Promise<T>,
 ): Promise<T> {
-  const claimed = await withObjectClaim(ref, async () => {
+  const claimed = await withObjectClaim(ref, async (held) => {
     const taken = await exists();
     if (taken && !(await mayManage(session, ref))) throw new NameInUseError(what, name);
+    await held();
     try {
       const made = await create();
       if (item) await (taken ? recordIfUnowned(item, ref) : recordCreatedObject(item, ref));
@@ -116,9 +117,10 @@ export async function createForItem<T>(
 export async function deleteRecorded(
   ref: string, what: string, name: string, check: () => Promise<NextResponse | null>, remove: () => Promise<unknown>,
 ): Promise<NextResponse | null> {
-  const claimed = await withObjectClaim(ref, async () => {
+  const claimed = await withObjectClaim(ref, async (held) => {
     const denied = await check();
     if (denied) return denied;
+    await held();
     await remove();
     await forgetObject(ref);
     return null;

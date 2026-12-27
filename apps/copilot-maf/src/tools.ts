@@ -59,13 +59,14 @@ export interface ToolInvokeResult {
 
 /**
  * Invoke a tool by name through the Console, forwarding the user oid for OBO /
- * ownership. The real handler (Azure REST, Cosmos, TDS, ARM …) runs in the
+ * ownership and, unread, the claims (`asker`) the Console signed for the turn. The real handler (Azure REST, Cosmos, TDS, ARM …) runs in the
  * Console process exactly as it does for the Foundry tier.
  */
 export async function invokeTool(
   name: string,
   args: unknown,
   userOid: string,
+  asker?: unknown,
 ): Promise<ToolInvokeResult> {
   const base = consoleBase();
   if (!base) {
@@ -83,7 +84,7 @@ export async function invokeTool(
         'x-loom-internal-token': internalToken(),
         'x-user-oid': userOid,
       },
-      body: JSON.stringify({ args: args ?? {} }),
+      body: JSON.stringify({ args: args ?? {}, asker }),
     });
   } catch (e) {
     // The fetch failure text names the internal Console endpoint (and on a DNS

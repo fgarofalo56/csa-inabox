@@ -20,6 +20,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { withFactoryFromRequest } from '@/lib/azure/adf-factory-context';
 import { apiHonestGateError } from '@/lib/api/gate-envelope';
 import { withAdfAccess } from '@/lib/api/adf-access';
+import { saveAdfObject } from '@/lib/api/adf-definition-access';
 import {
   adfConfigGate, listPipelines, upsertPipeline, deletePipeline,
   type AdfPipeline,
@@ -55,7 +56,7 @@ export const GET = withAdfAccess('read', (req: NextRequest) => withFactoryFromRe
   }
 }));
 
-export const POST = withAdfAccess('write', async (req: NextRequest) => {
+export const POST = withAdfAccess('write', async (req: NextRequest, { session }) => {
   const body = await req.json().catch(() => ({}));
   return withFactoryFromRequest(req, async () => {
     const g = gate(); if (g) return g;
@@ -65,7 +66,8 @@ export const POST = withAdfAccess('write', async (req: NextRequest) => {
     const properties = (body?.properties as AdfPipeline['properties']) || { activities: [] };
     if (!Array.isArray(properties.activities)) properties.activities = [];
     try {
-      const saved = await upsertPipeline(name, { name, properties });
+      const r = await saveAdfObject(session, 'pipeline', name, properties, () => upsertPipeline(name, { name, properties })); if ('denied' in r) return r.denied;
+      const saved = r.saved;
       return NextResponse.json({ ok: true, pipeline: { name: saved.name } });
     } catch (e: any) {
       return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });

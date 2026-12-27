@@ -649,14 +649,14 @@ export async function teardownItemBackend(
       // `"a,b,c"` form still persisted on pre-#3920 items. Reading it with a
       // bare `split(',')` after the encoding change would hand `["lakehouse` to
       // the `DROP VIEW ${v}` interpolation below and orphan every real view.
-      const views = decodeIdList(sid(item, 'synapseViews'));
+      const views = decodeIdList(sid(item, 'synapseViews')).filter((v) => /^\w+\.\w+$/.test(v));
       if (views.length && process.env.LOOM_SYNAPSE_WORKSPACE) {
         const db = (process.env.LOOM_SYNAPSE_LAKEHOUSE_DB || 'loom_lakehouse').replace(/[^A-Za-z0-9_]/g, '_');
         const target = serverlessTarget(db);
         for (const v of views) {
           push(
             await attempt('synapse-view', `${db}.${v}`, () =>
-              synapseExec(target, `IF OBJECT_ID('${escapeSqlLiteral(v)}','V') IS NOT NULL DROP VIEW ${v};`),
+              synapseExec(target, `IF OBJECT_ID('${escapeSqlLiteral(v)}','V') IS NOT NULL DROP VIEW [${v.replace('.', '].[')}];`),
             ),
           );
         }

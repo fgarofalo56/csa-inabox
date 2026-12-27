@@ -93,6 +93,10 @@ const aas = vi.hoisted(() => {
 });
 vi.mock('@/lib/azure/aas-incremental-refresh', () => aas);
 
+// Who may use the warehouse and the tables: lib/api/__tests__/shared-object-use-rules.test.ts.
+vi.mock('@/lib/api/databricks-access', async (orig) => ({ ...(await orig<object>()), denyWarehouseUse: async () => null, denyTables: async () => null }));
+vi.mock('@/lib/api/databricks-sql-access', async (orig) => ({ ...(await orig<object>()), recordDatabricksSql: async () => undefined }));
+
 import { POST as ctasPOST } from '../../../databricks-sql-warehouse/[id]/ctas/route';
 import { POST as optimizePOST } from '../optimize/route';
 import { GET as statsGET, POST as statsPOST } from '../statistics/route';
@@ -270,29 +274,6 @@ describe('a legitimate owner still succeeds', () => {
   });
 });
 
-// ── THE RESIDUAL, ASSERTED ─────────────────────────────────────────────────
-
-describe('RESIDUAL: the data coordinates are NOT bound', () => {
-  /**
-   * Made visible on purpose. If a later change binds `catalog.schema` or
-   * `warehouseId`, THESE are the tests that must fail, and their
-   * replacements are the receipt. A green suite that silently stopped covering
-   * the gap is the failure mode this whole advisory is about.
-   */
-  it('an authorized SQL-warehouse owner can still CTAS into another catalog/schema', async () => {
-    const res = await ctasPOST(
-      req({ ...CTAS_BODY, catalog: 'tenantB', schema: 'private', sql: 'SELECT * FROM tenantB.private.payroll' }),
-      dbxCtx,
-    );
-    expect(res.status).toBe(200);
-    expect((await res.json()).table).toBe('tenantB.private.t');
-  });
-
-  it('…and can still drive a warehouseId this item does not own', async () => {
-    await ctasPOST(req({ ...CTAS_BODY, warehouseId: 'someone-elses-warehouse' }), dbxCtx);
-    expect(dbx.getWarehouse).toHaveBeenCalledWith('someone-elses-warehouse');
-  });
-});
 
 it('the owner of a semantic model does not change the shared AAS model', async () => {
   const res = await rpPUT(req({ ...RP_BODY, tableName: 'SomeOtherModelsTable' }), smCtx);

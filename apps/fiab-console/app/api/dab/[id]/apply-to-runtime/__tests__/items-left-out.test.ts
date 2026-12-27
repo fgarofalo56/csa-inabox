@@ -14,6 +14,7 @@ vi.mock('@/app/api/dab/_lib/dab-runtime', () => ({
   dabRuntimeGate: () => null, dabRuntimeTarget: () => ({ baseUrl: 'https://dab.happy.eastus.azurecontainerapps.io' }),
 }));
 vi.mock('@/lib/azure/container-apps-arm-client', async (orig) => ({ ...(await orig<object>()), updateContainerAppEnv: h.update }));
+vi.mock('@/lib/azure/kusto-client', async (orig) => ({ ...(await orig<object>()), saveItemState: async (i: any, s: any) => ({ ...i, state: { ...i.state, ...s } }) }));
 const workspace = (id: string) => ({ id, tenantId: h.owners[id], tid: id in h.tids ? h.tids[id] ?? undefined : 't', name: `${id} space` });
 const entity = (name: string) => ({ name, source: { object: `dbo.${name}`, type: 'table' }, rest: { enabled: true }, graphql: { enabled: true }, permissions: [{ role: 'anonymous', actions: [{ action: 'read' }] }] });
 /** No workspace role: a tenant admin opens the workspace as an admin. */

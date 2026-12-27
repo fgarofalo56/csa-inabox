@@ -34,6 +34,7 @@ import { createOwnedItem } from '@/app/api/items/_lib/item-crud';
 import { synapseSqlPoolProvisioner } from '@/lib/install/provisioners/synapse-serverless-sql-pool';
 import { resolveTarget } from '@/lib/install/provisioning-engine';
 import { apiError } from '@/lib/api/respond';
+import { denyTables } from '@/lib/api/databricks-access';
 import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
@@ -168,6 +169,16 @@ export const POST = withSession(async (req: NextRequest, { session: s }) => {
             'step every install must perform by hand. No Fabric required.'
           : resolved.error ||
             `Catalog "${catalogName}" has no queryable Delta tables with a resolvable ADLS storage location.`;
+      return pairingFailed(created, pairing);
+    }
+
+    // The endpoint reads the files with the identity of the workspace, so the
+    // caller needs an item that created each table, or the tenant admin role.
+    const denied = await denyTables(s, resolved.tables.map((t) => `${catalogName}.${t.schema}.${t.table}`), 'read');
+    if (denied) {
+      pairing.ok = false;
+      pairing.code = 'admin_only';
+      pairing.gate = (await denied.json()).reason;
       return pairingFailed(created, pairing);
     }
 

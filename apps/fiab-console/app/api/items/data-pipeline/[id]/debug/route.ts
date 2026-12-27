@@ -11,6 +11,7 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { apiError } from '@/lib/api/respond';
+import { runAdfPipeline } from '@/lib/api/adf-definition-access';
 import { withSession } from '@/lib/api/route-toolkit';
 import { authorizeItemWorkspace } from '@/lib/auth/workspace-guard';
 import { itemsContainer } from '@/lib/azure/cosmos-client';
@@ -41,15 +42,16 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     const adfName = (resource.state as any)?.adfPipelineName;
     if (!adfName) return apiError('Pipeline has no ADF backing — save first', 409);
 
-    const result = await debugPipeline(adfName, body?.parameters || {}, {
+    const r = await runAdfPipeline(session, adfName, () => debugPipeline(adfName, body?.parameters || {}, {
       referencePipelineRunId: body?.referencePipelineRunId,
       startActivityName: body?.startActivityName,
       // Recovery-only: rerun just the failed activities of the referenced run.
       startFromFailure: body?.startFromFailure === true,
-    });
+    }));
+    if ('denied' in r) return r.denied;
     return NextResponse.json({
       ok: true,
-      runId: result.runId,
+      runId: r.run.runId,
       adfPipelineName: adfName,
       mode: 'debug',
       status: 'Queued',

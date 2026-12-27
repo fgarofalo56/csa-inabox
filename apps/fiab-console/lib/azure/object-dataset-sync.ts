@@ -33,6 +33,8 @@
 
 import { quoteIdent } from '@/lib/sql/quoting';
 import { serverlessTarget, dedicatedTarget, executeQuery } from './synapse-sql-client';
+import { requestSession } from './endpoint-host-policy';
+import { admitPoolTable } from '@/lib/api/shared-pool-access';
 import { weaveGate, safeLabel, runCypher } from './weave-ontology-store';
 import {
   searchConfigGate, resolveServiceName, getIndex, createIndex,
@@ -314,6 +316,7 @@ async function fetchRowPage(
     );
   }
   const target = dedicatedTarget();
+  await admitPoolTable(requestSession(), target.database, schemaRaw, tableRaw, 'read');
   let totalEstimate = -1;
   if (offset === 0) {
     const cnt = await executeQuery(target, `SELECT COUNT_BIG(*) AS cnt FROM ${qSchema}.${qTable}`);

@@ -8,7 +8,9 @@
  * runs it once against Log Analytics for a live sample. The compiled KQL is
  * ALWAYS returned so the wizard can show a preview even before the workspace is
  * configured; the live sample gates honestly (runGate) when Azure Monitor isn't
- * set up / the UAMI lacks read access. Azure-native — no Microsoft Fabric.
+ * set up / the UAMI lacks read access. The logs are those of the whole deployment,
+ * so running a check on them needs the Scale role; anyone else gets the compiled
+ * KQL. Azure-native — no Microsoft Fabric.
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth/session';
@@ -17,6 +19,7 @@ import { triggerMonitorActivatorRule } from '@/lib/azure/activator-monitor';
 import { MonitorNotConfiguredError, MonitorError } from '@/lib/azure/monitor-client';
 import { buildCheckQuery, CHECK_TYPE_BY_ID } from '../../../_lib/check-types';
 import { apiError } from '@/lib/api/respond';
+import { EndpointRefusedError } from '@/lib/azure/endpoint-host-policy';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -43,11 +46,11 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   if (!query) return err('This check type needs more input (a table / column / KQL).', 400, 'incomplete');
 
   // Best-effort live sample — never blocks returning the compiled KQL.
-  let run: { fired: boolean; count: number; columns: string[]; rows: unknown[][] } | undefined;
+  let run: { fired: boolean; count: number; columns: string[]; rows: unknown[][]; rowsHidden?: boolean } | undefined;
   let runGate: { reason: string; remediation: string } | undefined;
   try {
-    const r = await triggerMonitorActivatorRule(query);
-    run = { fired: r.fired, count: r.count, columns: r.columns, rows: r.rows.slice(0, 20) };
+    const r = await triggerMonitorActivatorRule(query, { session: s });
+    run = { fired: r.fired, count: r.count, columns: r.columns, rows: r.rows.slice(0, 20), ...(r.rowsHidden ? { rowsHidden: true } : {}) };
   } catch (e: any) {
     if (e instanceof MonitorNotConfiguredError) {
       runGate = {
@@ -56,6 +59,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       };
     } else if (e instanceof MonitorError && (e.status === 401 || e.status === 403)) {
       runGate = { reason: 'The Console UAMI needs read access to the Log Analytics workspace.', remediation: 'Grant the Console UAMI "Log Analytics Reader" on the workspace.' };
+    } else if (e instanceof EndpointRefusedError) {
+      runGate = { reason: 'The live sample did not run.', remediation: e.message };
     } else {
       runGate = { reason: 'Live sample failed.', remediation: e?.message || String(e) };
     }

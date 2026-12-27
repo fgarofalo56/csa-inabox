@@ -51,6 +51,9 @@ vi.mock('@/lib/auth/workspace-guard', () => ({
   authorizeItemWorkspace: async () => null,
   authorizeWorkspace: async () => null,
 }));
+// What a caller without the Scale role may save or run is in lib/api/__tests__/shared-object-use-rules.test.ts.
+vi.mock('@/lib/azure/object-claims', () => ({ withObjectClaim: async (_ref: string, work: (held: () => Promise<void>) => Promise<unknown>) => ({ busy: false, value: await work(async () => undefined) }) }));
+vi.mock('@/lib/api/shared-pool-access', async (orig) => ({ ...(await orig<object>()), mayRunPoolSql: async () => true }));
 vi.mock('@/lib/azure/rate-limiter', () => ({ enforceRateLimit: async () => null }));
 vi.mock('@/lib/azure/topology', () => ({
   prepareItemCreate: async () => ({ subscriptionId: 'sub', resourceGroup: 'rg' }),

@@ -82,7 +82,7 @@ describe('GHSA-hf73-rp4q-66pf — a legitimate owner still runs it', () => {
   it('an Owner reaches ADF with the RAW route id and the caller workspace', async () => {
     const res = await refresh(req(), ctx());
     expect(res.status).toBe(200);
-    expect(runDataflowAdf).toHaveBeenCalledWith(ID, 'ws-1');
+    expect(runDataflowAdf).toHaveBeenCalledWith(ID, 'ws-1', expect.objectContaining({ claims: expect.anything() }));
   });
 
   it('a bundle-installed dataflow keeps its raw `loom:` id on the ADF call', async () => {
@@ -90,7 +90,7 @@ describe('GHSA-hf73-rp4q-66pf — a legitimate owner still runs it', () => {
     // OWNERSHIP lookup only; the backend call must keep the raw route param or it
     // diverges for every bundle-installed item.
     await refresh(req(), { params: Promise.resolve({ id: `loom:${ID}` }) } as any);
-    expect(runDataflowAdf).toHaveBeenCalledWith(`loom:${ID}`, 'ws-1');
+    expect(runDataflowAdf).toHaveBeenCalledWith(`loom:${ID}`, 'ws-1', expect.objectContaining({ claims: expect.anything() }));
   });
 });
 

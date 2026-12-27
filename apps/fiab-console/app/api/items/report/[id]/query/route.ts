@@ -58,6 +58,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { withSession } from '@/lib/api/route-toolkit';
+import { isTenantAdmin } from '@/lib/auth/feature-gate';
 import { AasError, type DaxVisual } from '@/lib/azure/aas-client';
 import { loadModelItem } from '@/lib/azure/model-binding';
 import {
@@ -180,6 +181,7 @@ export const POST = withSession(async (req: NextRequest, { session, params }) =>
         oid: session.claims.oid,
         who: session.claims.upn || session.claims.oid,
         tenantId: session.claims.tid || session.claims.oid,
+        tenantAdmin: isTenantAdmin(session),
       },
       {
         metric: metricRef,

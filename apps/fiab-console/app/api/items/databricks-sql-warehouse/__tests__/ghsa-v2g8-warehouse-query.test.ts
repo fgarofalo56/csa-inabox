@@ -54,6 +54,9 @@ vi.mock('@/lib/azure/cosmos-client', () => ({
     },
   }),
 }));
+// Who may use the warehouse and the tables: lib/api/__tests__/shared-object-use-rules.test.ts.
+vi.mock('@/lib/api/databricks-access', async (orig) => ({ ...(await orig<object>()), denyWarehouseUse: async () => null, denyTables: async () => null }));
+vi.mock('@/lib/api/databricks-sql-access', async (orig) => ({ ...(await orig<object>()), recordDatabricksSql: async () => undefined }));
 vi.mock('@/lib/azure/databricks-client', () => ({
   executeStatement: vi.fn(),
   getWarehouse: vi.fn(),

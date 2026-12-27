@@ -35,6 +35,9 @@ import {
   safeSqlIdent, buildInsertSql, buildUpdateSql, buildDeleteSql, buildAtelierWhere,
   type OntologyEntityBinding, type AtelierColumnValue, type AtelierFilter,
 } from '@/lib/editors/_family-utils';
+import { admitPoolTable, poolTableRef } from '@/lib/api/shared-pool-access';
+import { itemsRecording } from '@/lib/azure/created-objects';
+import { EndpointRefusedError } from '@/lib/azure/endpoint-host-policy';
 import { recordThreadEdge } from '@/lib/thread/thread-edges';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 
@@ -165,6 +168,18 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       503, 'synapse_not_configured',
       { reason: 'The Azure-native Workshop backend reads/writes entity rows in the bound Synapse warehouse.', remediation: 'Set LOOM_SYNAPSE_WORKSPACE / LOOM_SYNAPSE_DEDICATED_POOL on the Console. No Microsoft Fabric required.', detail: e instanceof Error ? e.message : String(e) },
     );
+  }
+
+  // The pool is shared: the caller needs an item that recorded the table. A published
+  // app has no caller, so the table must be recorded in the app's own workspace.
+  try {
+    if (s) await admitPoolTable(s, target.database, 'dbo', table, WRITE_OPS.has(op) ? 'write' : 'read');
+    else if (!(await itemsRecording(poolTableRef(target.database, 'dbo', table))).some((i) => i.workspaceId === app.workspaceId)) {
+      return err(`Loom has no record that an item in the workspace of this app created the table "${table}", so the published app cannot read it.`, 403, 'forbidden');
+    }
+  } catch (e: unknown) {
+    if (e instanceof EndpointRefusedError) return err(e.message, e.status, 'forbidden');
+    throw e;
   }
 
   // ── READ ops ────────────────────────────────────────────────────────────

@@ -513,8 +513,11 @@ const MIN_FREETEXT_SITES = 1800;
  *  Lowered 163 -> 160: 162 measured after 4 sites became pickers
  *  (cross-source-actions.tsx 2, deployment-pipelines-pane.tsx 2),
  *  with 2 sites of headroom as before.
+ *  Lowered 160 -> 158: 160 measured after 1 more site went
+ *  (streaming-object-dialog.tsx, the source path), with 2 sites of
+ *  headroom as before.
  *  */
-const MIN_LIVE_SITES = 160;
+const MIN_LIVE_SITES = 158;
 
 // ═══════════════════════════════════════════════════════════════════════════
 // PART 1 — raw-JSON-config surfaces (unchanged behaviour, HARD ZERO)
@@ -2045,11 +2048,12 @@ export const TOUCH_EXEMPT = new Map([
     'shows the reason when a request is refused; its text inputs are unchanged here',
   ],
   // manage-panel.tsx: touched only to send its requests through `clientFetch`,
-  // which adds the item id the Data Factory routes read. Its 14 sites describe
-  // the linked service the user is authoring and are unchanged.
+  // which adds the item id the Data Factory routes read, and to ask for the
+  // password or key in a field of its own. Its 14 sites describe
+  // the linked service the user is authoring.
   [
     'apps/fiab-console/lib/components/pipeline/manage-panel.tsx',
-    'switched fetch to clientFetch so requests carry the item id; the 14 linked-service fields are unchanged here',
+    'switched fetch to clientFetch so requests carry the item id, and asks for the password in its own field; the 14 linked-service fields describe a service the user brings',
   ],
   // foundry-playground.tsx: touched only to say how many indexes the grounding
   // picker leaves out for lack of approval. Its one site is the On-Your-Data

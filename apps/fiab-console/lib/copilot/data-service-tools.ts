@@ -11,7 +11,7 @@ import type { SessionPayload } from '@/lib/auth/session';
 import type { LoomItemRef } from '@/lib/api/loom-item-header';
 import { isTenantAdmin, requireTenantAdmin } from '@/lib/auth/feature-gate';
 import { denyIfNoDlzAccess } from '@/lib/auth/dlz-gate';
-import { denySynapseObject, type SynapseKind } from '@/lib/api/synapse-access';
+import { denySynapseObject, runSynapsePipeline, type SynapseKind } from '@/lib/api/synapse-access';
 import { denyApimObject } from '@/lib/api/apim-access';
 import { askerSession, refuseTool, toolItem, toolRefusal, type ToolRefusal } from './asker-session';
 import * as synapseDev from '@/lib/azure/synapse-dev-client';
@@ -24,6 +24,7 @@ import { normalizeAccessMode, resolveAccessMode } from '@/lib/azure/sql-access-m
 import * as kusto from '@/lib/azure/kusto-client';
 import { contextlessKqlError } from '@/lib/azure/kql-database-reference';
 import { contextlessDatabaseRefusal } from '@/lib/azure/kql-workspace-db';
+import { denyPoolSql } from '@/lib/api/shared-pool-access';
 import { isKqlCommand } from '@/lib/azure/kql-external-sources';
 import { admitCallerCommand } from '@/lib/azure/kql-source-guard';
 
@@ -63,6 +64,9 @@ async function gated<T>(
 /** Resuming the dedicated SQL pool, as the scaling route: the Scale role. */
 export const withScaleRole = <T>(ctx: ToolContext | undefined, run: () => Promise<T>) =>
   gated(ctx, (asker) => denyIfNoDlzAccess(asker, 'scaling'), run);
+
+/** SQL on the dedicated pool that every warehouse shares. */
+export const withPoolSql = <T>(ctx: ToolContext | undefined, run: () => Promise<T>) => gated(ctx, denyPoolSql, run);
 
 /** A change to the deployment itself: a tenant admin. */
 export const withAdminRole = <T>(ctx: ToolContext | undefined, reason: string, run: () => Promise<T>) =>
@@ -125,12 +129,23 @@ export const kqlLookupTool = <T>(args: { database: string; item?: string }, ctx:
     read,
   );
 
-/** Changing or running a Synapse object, as its route. */
+/** Changing a Synapse object, as its route. */
 export const withSynapseObject = <T>(ctx: ToolContext | undefined, kind: SynapseKind, name: unknown, run: () => Promise<T>) =>
   gated(ctx, (asker) => denySynapseObject(asker, kind, String(name ?? '').trim()), run);
 
+/** Running a Synapse pipeline, as its route. */
+export const withSynapseRun = <T>(ctx: ToolContext | undefined, name: unknown, run: () => Promise<T>) => {
+  let started: { run: T };
+  return gated(ctx, async (asker) => {
+    const r = await runSynapsePipeline(asker, String(name ?? '').trim(), run);
+    if ('denied' in r) return r.denied;
+    started = r;
+    return null;
+  }, async () => started.run);
+};
+
 export const runSynapsePipelineTool = (args: { name: string; parameters?: Record<string, unknown> }, ctx: ToolContext | undefined) =>
-  withSynapseObject(ctx, 'pipeline', args.name, () => synapseDev.runPipeline(String(args.name).trim(), args.parameters));
+  withSynapseRun(ctx, args.name, () => synapseDev.runPipeline(String(args.name).trim(), args.parameters));
 
 /** Create or overwrite an API, as the API routes. */
 export const publishApiTool = (
@@ -144,7 +159,7 @@ export const publishApiTool = (
   ...(openapiSpec ? { value: openapiSpec, format: 'openapi+json' } : {}),
 }));
 
-/** The dedicated pool target of a warehouse item the caller can edit. */
+/** The dedicated pool target of a warehouse item the caller can edit. The pool is shared, so it needs the Scale role too. */
 async function warehouseTarget(ref: LoomItemRef | null): Promise<{ target: SynapseTarget } | ToolRefusal> {
   if (ref?.type !== 'warehouse' && ref?.type !== 'synapse-dedicated-sql-pool') {
     return needItem('Running SQL on the dedicated pool', 'warehouse or dedicated SQL pool');
@@ -166,7 +181,10 @@ async function warehouseTarget(ref: LoomItemRef | null): Promise<{ target: Synap
 
 /** The dedicated pool target for the caller's warehouse item, or the deployment's own pool for a tenant admin. */
 export const dedicatedToolTarget = (item: unknown, ctx: ToolContext | undefined): Promise<{ target: SynapseTarget } | ToolRefusal> =>
-  byRole(ctx, async () => ({ target: dedicatedTarget() }), () => warehouseTarget(toolItem(item)));
+  byRole(ctx, async () => ({ target: dedicatedTarget() }), async (asker) => {
+    const denied = await denyPoolSql(asker);
+    return denied ? toolRefusal(denied) : warehouseTarget(toolItem(item));
+  });
 
 /** T-SQL on the serverless pool, as the serverless query route: confined to the workspace's lakehouses, except for a tenant admin. */
 export const serverlessQueryTool = (args: { sql: string; database?: string; item?: string }, ctx: ToolContext | undefined) =>

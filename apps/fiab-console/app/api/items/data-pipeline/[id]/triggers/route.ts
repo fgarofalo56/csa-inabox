@@ -20,6 +20,7 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { apiError } from '@/lib/api/respond';
+import { saveAdfObject, startAdfTrigger } from '@/lib/api/adf-definition-access';
 import { getSession } from '@/lib/auth/session';
 import { authorizeItemWorkspace } from '@/lib/auth/workspace-guard';
 import { itemsContainer } from '@/lib/azure/cosmos-client';
@@ -27,6 +28,8 @@ import {
   listTriggers, upsertTrigger, startTrigger, stopTrigger, deleteTrigger,
   type AdfTrigger,
 } from '@/lib/azure/adf-client';
+import { mayRunPoolSql } from '@/lib/api/shared-pool-access';
+import { requireTenantAdmin } from '@/lib/auth/feature-gate';
 import {
   resolveParamBindings, paramSourceAvailability, type ParamBinding,
 } from '@/lib/azure/trigger-param-resolver';
@@ -113,6 +116,14 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     // into plain literals. KV/App Config reads happen here, server-side, at
     // trigger-creation time (snapshot semantics). Errors (missing env var, 403)
     // surface verbatim with the right status — no mock fallback.
+    // They are read with Loom's identity, and the author of the pipeline sees them.
+    if (Object.values(body.parameterBindings ?? {}).some((b) => b?.source && b.source !== 'direct') && !(await mayRunPoolSql(s))) {
+      const denied = requireTenantAdmin(s, {
+        reason: 'A trigger parameter from the key vault or App Configuration is read with Loom\'s own identity. Only a tenant admin or someone with the Scale role can use one.',
+        remediation: 'Type the value, or ask someone with the Scale role to create the trigger.',
+      });
+      if (denied) return denied;
+    }
     const resolvedParams = await resolveParamBindings(body.parameterBindings);
     // Wire the trigger to this pipeline if the caller didn't already. Tumbling
     // window triggers reference a SINGLE pipeline under `pipeline` (singular);
@@ -135,7 +146,9 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       props.pipelines[0].parameters = { ...(props.pipelines[0].parameters || {}), ...resolvedParams };
     }
     const wired: AdfTrigger = { name: body.name, properties: props };
-    const trigger = await upsertTrigger(body.name, wired);
+    const { name } = body;
+    const r = await saveAdfObject(s, 'trigger', name, props, () => upsertTrigger(name, wired)); if ('denied' in r) return r.denied;
+    const trigger = r.saved;
     return NextResponse.json({ ok: true, trigger });
   } catch (e: any) {
     return apiError(e?.message || String(e), e?.status || 502);
@@ -164,8 +177,9 @@ export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string 
   try {
     const adfName = await getAdfName(id, workspaceId);
     if (!adfName) return apiError('Pipeline has no ADF backing', 409);
-    if (action === 'start') await startTrigger(triggerName);
-    else await stopTrigger(triggerName);
+    if (action === 'start') {
+      const refusal = await startAdfTrigger(s, triggerName, () => startTrigger(triggerName)); if (refusal) return refusal;
+    } else await stopTrigger(triggerName);
     return NextResponse.json({ ok: true, triggerName, action });
   } catch (e: any) {
     return apiError(e?.message || String(e), e?.status || 502);

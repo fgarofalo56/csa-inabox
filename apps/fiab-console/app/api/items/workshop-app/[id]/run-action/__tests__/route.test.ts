@@ -27,6 +27,11 @@ vi.mock('@/lib/azure/synapse-sql-client', () => ({
   executeQuery: (...a: any[]) => executeQueryMock(...a),
 }));
 
+// Who may use the shared pool: lib/api/__tests__/shared-object-use-rules.test.ts.
+vi.mock('@/lib/api/shared-pool-access', async (orig) => ({
+  ...(await orig<object>()), mayRunPoolSql: async () => true, mayRunAnySqlAt: async () => true,
+  denyPoolSql: async () => null, admitPoolSql: async () => undefined, denyPoolTable: async () => null, admitPoolTable: async () => undefined,
+}));
 const recordThreadEdgeMock = vi.fn(async () => undefined);
 vi.mock('@/lib/thread/thread-edges', () => ({ recordThreadEdge: (...a: any[]) => recordThreadEdgeMock(...a) }));
 

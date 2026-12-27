@@ -47,6 +47,7 @@ import { useSharedEditorStyles } from './shared-styles';
 import { SqlRefusalOrError, isSqlRefusal, type SqlFailure } from './lakehouse/panes/sql-pane';
 // C19 — shared load-lifecycle + data-loss guard (see use-item-doc-state.tsx).
 import { canPersistItemState, ItemLoadErrorBar, SAVE_REFUSED_UNLOADED, type ItemLoadStatus } from './use-item-doc-state';
+import { refusalText } from '@/lib/util/admin-refusal';
 
 /**
  * v3.28 — Phase 4.5 fix: GeoMap / GeoDataset / GeoPipeline used to render
@@ -143,7 +144,7 @@ function useGeoItemState<T extends Record<string, unknown>>(slug: string, id: st
       // every successful save, so the editor showed an error banner and stayed
       // dirty over a write that had in fact landed. Judge the HTTP status, and
       // an explicit `ok:false` when a route sends one.
-      if (!r.ok || j?.ok === false) { setError(j?.error || `HTTP ${r.status}`); return false; }
+      if (!r.ok || j?.ok === false) { setError(refusalText(j, r.status)); return false; }
       const saved = (j && typeof j === 'object' && 'item' in j ? (j as any).item : j) as any;
       setSavedAt(saved?.updatedAt || new Date().toISOString());
       setDirty(false);
@@ -571,7 +572,7 @@ function useLakehouseContainers() {
       try {
         const r = await clientFetch('/api/lakehouse/containers');
         const j = await r.json();
-        if (!j.ok) { setError(j.error || `HTTP ${r.status}`); setContainers([]); }
+        if (!j.ok) { setError(refusalText(j, r.status)); setContainers([]); }
         else { setContainers(j.containers || []); }
       } catch (e: any) {
         setError(e?.message || String(e));
@@ -936,7 +937,7 @@ export function GeoQueryEditor({ item, id }: { item: FabricItemType; id: string 
         body: JSON.stringify({ kql: H3_ADX_INSTALL }),
       });
       const j = await r.json();
-      if (!j.ok) { setInstallMsg(`Install failed: ${j.error || 'unknown'}`); return; }
+      if (!j.ok) { setInstallMsg(`Install failed: ${refusalText(j, 'unknown')}`); return; }
       setInstallMsg(`Installed h3_* functions (${j.rowCount ?? 5} commands executed).`);
     } catch (e: any) {
       setInstallMsg(`Install failed: ${e?.message || String(e)}`);
@@ -1048,7 +1049,7 @@ function useAdfPipelines() {
       try {
         const r = await clientFetch('/api/items/adf-pipeline');
         const j = await r.json();
-        if (!j.ok) { setError(j.error || `HTTP ${r.status}`); setPipelines([]); }
+        if (!j.ok) { setError(refusalText(j, r.status)); setPipelines([]); }
         else { setPipelines(j.pipelines || []); }
       } catch (e: any) {
         setError(e?.message || String(e));
@@ -1168,7 +1169,7 @@ function GeoPipelineEditorBody({ item, id }: { item: FabricItemType; id: string 
             (skipped.length ? ` Not declared by pipeline (skipped): ${skipped.join(', ')}.` : ''),
         });
       } else {
-        setTriggerMsg({ intent: j?.notDeployed || r.status === 412 ? 'warning' : 'error', text: j?.error || `HTTP ${r.status}` });
+        setTriggerMsg({ intent: j?.notDeployed || r.status === 412 ? 'warning' : 'error', text: refusalText(j, r.status) });
       }
     } catch (e: any) { setTriggerMsg({ intent: 'error', text: e?.message || String(e) }); }
     finally { setTriggering(false); }

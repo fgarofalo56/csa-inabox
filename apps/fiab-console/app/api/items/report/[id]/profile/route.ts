@@ -75,6 +75,8 @@ import {
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import { stripTrailingSemicolons } from '@/lib/util/trim';
 import { ownStoreResponse } from '@/lib/api/loom-own-store-response';
+import { admitReportRead } from '@/lib/report/console-read';
+import type { SqlSourceFrom } from '@/lib/azure/wells-to-sql';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -178,9 +180,9 @@ function baseRelation(
   tables: FieldTable[],
   sqlSource: ReportSqlSource,
   column: string | undefined,
-): { baseSelect: string; target: SynapseTarget } | null {
+): { baseSelect: string; from: SqlSourceFrom; target: SynapseTarget } | null {
   if (sqlSource.mode === 'derived') {
-    return { baseSelect: stripSemicolons(sqlSource.sql), target: sqlSource.target };
+    return { baseSelect: stripSemicolons(sqlSource.sql), from: { kind: 'derived', sql: sqlSource.sql }, target: sqlSource.target };
   }
   // table-map | source-groups → both carry the model-table → base-relation map.
   const tableMap = sqlSource.tableMap;
@@ -201,7 +203,7 @@ function baseRelation(
   }
   const rel = tableMap[chosen];
   if (!rel) return null;
-  return { baseSelect: `SELECT * FROM ${rel.relation}`, target: sqlSource.target };
+  return { baseSelect: `SELECT * FROM ${rel.relation}`, from: { kind: 'table', schema: rel.schema, table: rel.table }, target: sqlSource.target };
 }
 
 /** Best-effort data-type for a probed column, from the resolved model schema. */
@@ -415,9 +417,11 @@ async function handle(
   // ── Probe the resolved/folded relation for its REAL post-transform columns ───
   let probedColumns: string[];
   try {
+    await admitReportRead(target, base.from, item);
     const probe = await executeQuery(target, `SELECT TOP 0 * FROM (${relation}) AS _probe`, PROFILE_TIMEOUT_MS);
     probedColumns = probe.columns;
   } catch (e: any) {
+    const own = ownStoreResponse(e); if (own) return own;
     return err(502, { error: e?.message || String(e), status: 502 });
   }
   if (!probedColumns.length) {

@@ -146,6 +146,23 @@ describe('POST /api/notebook/[id]/assist', () => {
     expect(j.result).toBe('spark.table("bronze.orders").count()');
   });
 
+  it('the model is told the names of all databases for a tenant admin only', async () => {
+    process.env.LOOM_SYNAPSE_WORKSPACE = 'syn';
+    process.env.LOOM_TENANT_ADMIN_OID = 'oid-admin';
+    const { executeQuery } = await import('@/lib/azure/synapse-sql-client');
+    vi.mocked(executeQuery).mockResolvedValue({ columns: ['name'], rows: [['payroll_db']], rowCount: 1, executionMs: 1, truncated: false } as any);
+    const { POST } = await import('@/app/api/notebook/[id]/assist/route');
+    const prompt = async () => {
+      stubAoai('1');
+      expect((await POST(postReq({ mode: 'generate', lang: 'pyspark', prompt: 'count' }), ctx)).status).toBe(200);
+      return JSON.stringify(vi.mocked(fetch).mock.calls);
+    };
+    // Breaking input: a signed-in user who is no admin.
+    expect(await prompt()).not.toContain('payroll_db');
+    getSessionMock.mockReturnValue({ claims: { oid: 'oid-admin', upn: 'a@t.com' }, exp: Date.now() / 1000 + 3600 } as any);
+    expect(await prompt()).toContain('payroll_db');
+  });
+
   it('fix mode returns corrected code from the AOAI call', async () => {
     stubAoai('df = spark.read.parquet("abfss://bronze@acct.dfs.core.windows.net/orders")');
     const { POST } = await import('@/app/api/notebook/[id]/assist/route');

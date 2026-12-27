@@ -34,6 +34,7 @@ vi.mock('@/app/api/items/_lib/item-crud', () => ({
 
 beforeEach(() => {
   process.env.LOOM_SUBSCRIPTION_ID = 'sub-1';
+  process.env.LOOM_TENANT_ADMIN_OID = 'u-1'; // the asker: own query text needs the Scale role
   process.env.LOOM_ADMIN_RG = 'rg-admin';
   process.env.LOOM_ALERT_RG = 'rg-alerts';
   process.env.LOOM_LOG_ANALYTICS_WORKSPACE_ID = 'ws-guid-123';
@@ -64,7 +65,7 @@ async function getTool(name: string) {
   return tool;
 }
 
-const ctx = { userOid: 'u-1', session: { claims: { oid: 'u-1' } } } as any;
+const ctx = { userOid: 'u-1', asker: { tid: 't-1', groups: [], authVia: null } } as any;
 
 describe('activator_author_rule', () => {
   it('maps "failed logins exceed normal" to SigninLogs + GreaterThan', async () => {
@@ -208,7 +209,7 @@ describe('activator_list_rules', () => {
       return { status: 200, body: { value: [] } };
     });
     const tool = await getTool('activator_list_rules');
-    const out: any = await tool.handler({}, ctx);
+    const out: any = await tool.handler({}, { ...ctx, userOid: 'u-2' });
     expect(Array.isArray(out)).toBe(true);
     expect(out[0].name).toBe('r1');
     expect(out[0].enabled).toBe(true);

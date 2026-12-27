@@ -26,6 +26,8 @@ import { resolveAgentInvokeUrl, type DataAgentSource } from './data-agent-client
 import { evalDax, TabularError } from './tabular-eval-client';
 import { resolveOntologyObjectForGrounding } from '@/lib/foundry/ontology-resolver';
 import { stripTrailingSemicolons } from '@/lib/util/trim';
+import { admitPoolSql } from '@/lib/api/shared-pool-access';
+import { requestSession } from '@/lib/azure/endpoint-host-policy';
 
 /** Owner/runtime context threaded from the grounded-chat caller (session oid).
  * Required to run a `semantic-model` DAX query, since the Azure-native tabular
@@ -111,6 +113,7 @@ export async function executeSourceQuery(source: DataAgentSource, query: string,
     switch (source.type) {
       case 'warehouse': {
         assertReadonlySql(query);
+        await admitPoolSql(requestSession());
         const res = await synapseExecute(dedicatedTarget(), capSql(query));
         return { executed: true, columns: res.columns, rows: res.rows.slice(0, MAX_ROWS), rowCount: res.rowCount, truncated: res.rowCount > MAX_ROWS };
       }
@@ -129,6 +132,7 @@ export async function executeSourceQuery(source: DataAgentSource, query: string,
         // model GROUP BYs governed dimensions + selects governed measures (its
         // grounding carries those definitions). Real rows, read-only, capped.
         assertReadonlySql(query);
+        await admitPoolSql(requestSession());
         const res = await synapseExecute(dedicatedTarget(), capSql(query));
         return { executed: true, columns: res.columns, rows: res.rows.slice(0, MAX_ROWS), rowCount: res.rowCount, truncated: res.rowCount > MAX_ROWS };
       }

@@ -52,7 +52,8 @@ vi.mock('@/lib/auth/item-access', () => ({ resolveItemAccessByOid: vi.fn(async (
 // dragging in the gate registry → loom-search → foundry-client (which calls
 // `armScope()` at module scope and blew up against this file's partial
 // cloud-endpoints mock). Same three stubs `sql-security-scope.test.ts` uses.
-vi.mock('@/lib/auth/feature-gate', () => ({ requireTenantAdmin: vi.fn(), enforceCapability: vi.fn(), isTenantAdmin: () => true }));
+const caller = vi.hoisted(() => ({ admin: true }));
+vi.mock('@/lib/auth/feature-gate', () => ({ requireTenantAdmin: vi.fn(), enforceCapability: vi.fn(), isTenantAdmin: () => caller.admin }));
 vi.mock('@/lib/auth/dlz-gate', () => ({ denyIfNoDlzAccess: vi.fn() }));
 vi.mock('@/lib/gates/registry', () => ({ getGate: vi.fn(), gateStatus: vi.fn() }));
 
@@ -144,12 +145,13 @@ const alertRule = vi.hoisted(() => ({
 vi.mock('@/lib/api/recorded-object-access', async (orig) => ({ ...(await orig<object>()), ...alertRule }));
 const no = () => Response.json({ ok: false, error: 'forbidden' }, { status: 403 });
 vi.mock('@/lib/api/databricks-access', () => ({
+  fullTableName: (t: string) => t,
   denyWarehouseUse: async (_s: unknown, id: string) => (id === 'wh-default' ? null : no()),
   usableWarehouse: async (_s: unknown, id = 'wh-default') => (id === 'wh-default' ? { id } : { denied: no() }),
   denyTables: async (_s: unknown, tables: string[]) => (tables.every((t) => t.startsWith('main.')) ? null : no()),
   readableTables: async (_s: unknown, names: string[]) => new Set(names),
 }));
-vi.mock('@/lib/azure/object-claims', () => ({ withObjectClaim: async (_ref: string, work: () => Promise<unknown>) => ({ busy: false, value: await work() }) }));
+vi.mock('@/lib/azure/object-claims', () => ({ withObjectClaim: async (_ref: string, work: (held: () => Promise<void>) => Promise<unknown>) => ({ busy: false, value: await work(async () => undefined) }) }));
 vi.mock('@/lib/azure/created-objects', async (orig) => ({
   ...(await orig<object>()), itemsRecording: async () => [], recordCreatedObject: async () => undefined, forgetObject: async () => undefined,
 }));
@@ -230,6 +232,7 @@ const ALERT_BODY = {
 let savedGov: string | undefined;
 beforeEach(() => {
   vi.clearAllMocks();
+  caller.admin = true;
   session.current = SESSION;
   guard.authorizeItemWorkspace.mockResolvedValue(null as any);
   dbx.databricksConfigGate.mockReturnValue(null as any);
@@ -689,10 +692,12 @@ describe('the backend coordinates of a request', () => {
 
   it('another warehouse is refused', async () => {
     const id = 'someone-elses-warehouse';
+    caller.admin = false; // a tenant admin may use every warehouse
     expect((await secGET(req({}, { catalog: 'main', warehouseId: id }), ctx(DBX))).status).toBe(403);
     expect((await secPOST(req({ ...own(DROP_MASK_BODY), warehouseId: id }), ctx(DBX))).status).toBe(403);
     expect((await monGET(req({}, { warehouseId: id }), ctx(DBX))).status).toBe(403);
     expect((await alertsPOST(req({ ...ALERT_BODY, warehouseId: id }), ctx(DBX))).status).toBe(403);
     noBackendRan();
+    expect((await alertsPOST(req(ALERT_BODY), ctx(DBX))).status).toBe(200);
   });
 });

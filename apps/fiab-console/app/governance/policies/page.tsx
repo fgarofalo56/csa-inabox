@@ -286,6 +286,7 @@ export default function PoliciesPage() {
         return;
       }
       setRstSchemas(j.ok ? (j.schemas || []) : []);
+      if (!j.ok) setRstSchemaGate(refusalText(j, r.status));
     } catch (e: any) { setRstSchemas([]); setRstSchemaGate(e?.message || String(e)); }
   }, []);
 

@@ -46,11 +46,11 @@ export const POST = withWorkspaceOwner('paginated-report', async (req, { session
     return NextResponse.json({ ok: false, error: 'dataSource server and database are required to preview' }, { status: 400 });
   }
   if (ds.type === 'AzureSQL' || ds.type === 'Synapse') {
-    const denied = await denyItemSqlTarget(session, item, ds.server, ds.database);
-    if (denied) return denied;
     // On what every item shares, the SQL needs the same right as rendering it.
-    const refused = isSharedSqlTarget(ds.server, ds.database) ? await denyReportSource(session, null)('sql') : null;
-    if (refused) return refused;
+    const denied = isSharedSqlTarget(ds.server, ds.database)
+      ? await denyReportSource(session, null)('sql')
+      : await denyItemSqlTarget(session, item, ds.server, ds.database);
+    if (denied) return denied;
   }
 
   try {

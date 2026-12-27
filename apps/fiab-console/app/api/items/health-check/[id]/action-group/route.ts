@@ -29,6 +29,7 @@
  * check stays the explicit `loadOwnedItem` below).
  */
 import { NextRequest, NextResponse } from 'next/server';
+import { createForItem, denyUnlessOwnOrScale } from '@/lib/api/recorded-object-access';
 import { apiError } from '@/lib/api/respond';
 import { withSession } from '@/lib/api/route-toolkit';
 import { loadOwnedItem, updateOwnedItem } from '../../../_lib/item-crud';
@@ -38,8 +39,11 @@ import {
   sendActionGroupTestNotification,
   MonitorNotConfiguredError,
   MonitorError,
+  actionGroupKey,
   assertDeploymentActionGroup,
+  readActionGroupReceivers,
 } from '@/lib/azure/monitor-client';
+import { NameInUseError, objectRef } from '@/lib/azure/created-objects';
 import { resolveLogicAppCallback, type TriggerChoice } from '@/lib/azure/logic-app-trigger';
 import { callerArmToken, userArmGateBody } from '@/lib/azure/caller-arm-token';
 import { redactUrlSecrets } from '@/lib/azure/redact-url-secrets';
@@ -57,6 +61,7 @@ import {
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 const ITEM_TYPE = 'health-check';
+const WHAT = 'action group';
 
 interface PersistedActionGroup {
   name: string;
@@ -224,14 +229,17 @@ export const PUT = withSession<{ id: string }>(async (req: NextRequest, { sessio
       ...functionWebhooks,
     ];
 
-    const agId = await upsertActionGroup({
-      name,
-      shortName,
-      emails,
-      smsReceivers: sms,
-      webhookReceivers,
-      logicAppReceivers,
-    });
+    // An existing group is changed only by an editor of the item that created it, or the Scale role.
+    const agId = await createForItem(s, hc, objectRef('action-group', actionGroupKey(name)), WHAT, name,
+      async () => (await readActionGroupReceivers(name)).exists,
+      () => upsertActionGroup({
+        name,
+        shortName,
+        emails,
+        smsReceivers: sms,
+        webhookReceivers,
+        logicAppReceivers,
+      }));
 
     const current: PersistedActionGroup = { name, id: agId, shortName, emails, sms, webhooks, functions, logicApps: logicAppsIn };
     const state = { ...((hc.state || {}) as Record<string, unknown>), actionGroup: current };
@@ -243,6 +251,7 @@ export const PUT = withSession<{ id: string }>(async (req: NextRequest, { sessio
       bindings: { logicApps: logicAppBindings, legacyFunctions: legacyFunctionCount },
     });
   } catch (e: any) {
+    if (e instanceof NameInUseError) return apiError(e.message, e.status, { code: e.code });
     return monitorGate(e) || NextResponse.json({ ok: false, error: redactUrlSecrets(e?.message || String(e)) }, { status: 502 });
   }
 });
@@ -256,6 +265,9 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
   const actionGroupId = String(body?.actionGroupId || current?.id || '').trim();
   if (!actionGroupId) return apiError('no action group to test — save notification channels first', 400);
   try {
+    assertDeploymentActionGroup(actionGroupId);
+    const denied = await denyUnlessOwnOrScale(s, objectRef('action-group', actionGroupKey(actionGroupId)), WHAT, lastSegment(actionGroupId));
+    if (denied) return denied;
     const result = await sendActionGroupTestNotification(actionGroupId, typeof body?.alertType === 'string' ? body.alertType : undefined);
     return NextResponse.json({ ok: true, result });
   } catch (e: any) {

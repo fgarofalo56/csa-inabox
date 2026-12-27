@@ -185,8 +185,8 @@ export const adfPipelineAutoBind: AutoBindProvider = {
    *      the item, or the one discovery (step 3) returns; otherwise this is
    *      `unavailable` until a tenant admin connects the item to it.
    *   2. The env-pinned default (`LOOM_ADF_NAME` + sub + rg) when configured.
-   *   3. DISCOVERY — the first factory Resource Graph can see for this
-   *      identity. Bicep deploys one; this finds it when the env plumbing is
+   *   3. DISCOVERY — the first factory Resource Graph can see in the resource
+   *      groups of this deployment. Bicep deploys one; this finds it when the env plumbing is
    *      missing, instead of gating on `LOOM_ADF_NAME`.
    *
    * Only when all three come up empty is this genuinely `unavailable`, and then
@@ -215,7 +215,12 @@ export const adfPipelineAutoBind: AutoBindProvider = {
     }
 
     const { discoverFirstResourceOfType } = await import('./resource-graph-coords');
-    const found = await discoverFirstResourceOfType({ resourceType: 'Microsoft.DataFactory/factories' });
+    const { adminSubscriptionId, loomResourceGroupScopes } = await import('./loom-subscriptions');
+    const adminSub = adminSubscriptionId();
+    const found = await discoverFirstResourceOfType({
+      resourceType: 'Microsoft.DataFactory/factories',
+      within: adminSub ? loomResourceGroupScopes(adminSub) : [],
+    });
     if (found) {
       const coords = { factoryName: found.name, subscriptionId: found.subscriptionId, resourceGroup: found.resourceGroup };
       return connected || factoryKey(pinned) === factoryKey(coords) ? { ok: true, coords } : notConnected;
@@ -224,9 +229,9 @@ export const adfPipelineAutoBind: AutoBindProvider = {
       ok: false,
       kind: 'unavailable',
       reason:
-        'No Azure Data Factory is visible to the Loom identity in any subscription it can read. '
+        'No Azure Data Factory is visible to the Loom identity in the resource groups of this deployment. '
         + 'Deploy one with platform/fiab/bicep/modules/landing-zone/adf.bicep, or grant the Console '
-        + 'managed identity Reader on the subscription that already holds one.',
+        + 'managed identity Reader on the resource group that holds it.',
       missing: 'Microsoft.DataFactory/factories',
     };
   },

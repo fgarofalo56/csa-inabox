@@ -1,6 +1,7 @@
 'use client';
 
 import { clientFetch } from '@/lib/client-fetch';
+import { typePropertiesOf } from '@/lib/pipeline/linked-service-fields';
 /**
  * ManagePanel — the ADF "Manage" hub surfaced as a dialog from the data
  * pipeline editor ribbon (ADF only).
@@ -65,8 +66,7 @@ const ROUTES = {
 export type ManageBackend = 'adf' | 'synapse';
 
 // Guided linked-service connectors (no raw JSON — see loom_no_freeform_config).
-// Each field maps into ADF/Synapse `typeProperties`; `secret` fields are sent as
-// a SecureString so credentials are encrypted at rest. The CUSTOM option lets an
+// `typePropertiesOf` turns the fields into ADF/Synapse `typeProperties`. The CUSTOM option lets an
 // advanced user add any connector via a structured key/value table (still no
 // freeform JSON blob).
 interface LsField { key: string; label: string; placeholder?: string; hint?: string; secret?: boolean; required?: boolean }
@@ -74,20 +74,29 @@ interface LsForm { value: string; label: string; fields: LsField[] }
 
 const CUSTOM_LS = '__custom__';
 
+const PASSWORD: LsField = { key: 'password', label: 'Password', secret: true, hint: 'Leave blank for a sign-in with an identity, which needs the Scale role.' };
+const ACCOUNT_KEY: LsField = { key: 'accountKey', label: 'Account key', secret: true };
+/** Azure SQL and the dedicated pool of Synapse take the same settings. */
+const AZURE_SQL: LsField[] = [
+  { key: 'connectionString', label: 'Connection string', required: true, placeholder: 'Server=tcp:…;Database=…;User ID=…;', hint: 'Without the password or key, which goes in its own field.' },
+  PASSWORD,
+];
+
 const LS_FORMS: LsForm[] = [
   { value: 'AzureBlobStorage', label: 'Azure Blob Storage', fields: [
-    { key: 'connectionString', label: 'Connection string', secret: true, required: true, placeholder: 'DefaultEndpointsProtocol=https;AccountName=…;AccountKey=…' } ] },
+    { key: 'connectionString', label: 'Connection string', required: true, placeholder: 'DefaultEndpointsProtocol=https;AccountName=…', hint: 'Without the password or key, which goes in its own field.' },
+    ACCOUNT_KEY ] },
   { value: 'AzureBlobFS', label: 'ADLS Gen2 (Data Lake Storage)', fields: [
     { key: 'url', label: 'Endpoint URL', required: true, placeholder: 'https://<account>.dfs.core.windows.net' },
-    { key: 'accountKey', label: 'Account key', secret: true, hint: 'Leave blank to use the Console managed identity (recommended).' } ] },
-  { value: 'AzureSqlDatabase', label: 'Azure SQL Database', fields: [
-    { key: 'connectionString', label: 'Connection string', secret: true, required: true, placeholder: 'Server=tcp:…database.windows.net;Database=…;' } ] },
-  { value: 'AzureSqlDW', label: 'Azure Synapse (dedicated SQL)', fields: [
-    { key: 'connectionString', label: 'Connection string', secret: true, required: true, placeholder: 'Server=tcp:…sql.azuresynapse.net;Database=…;' } ] },
+    { ...ACCOUNT_KEY, hint: 'Leave blank to use the Console managed identity (recommended).' } ] },
+  { value: 'AzureSqlDatabase', label: 'Azure SQL Database', fields: AZURE_SQL },
+  { value: 'AzureSqlDW', label: 'Azure Synapse (dedicated SQL)', fields: AZURE_SQL },
   { value: 'CosmosDb', label: 'Azure Cosmos DB', fields: [
-    { key: 'connectionString', label: 'Connection string', secret: true, required: true, placeholder: 'AccountEndpoint=…;AccountKey=…;Database=…' } ] },
+    { key: 'connectionString', label: 'Connection string', required: true, placeholder: 'AccountEndpoint=…;Database=…', hint: 'Without the password or key, which goes in its own field.' },
+    ACCOUNT_KEY ] },
   { value: 'AzurePostgreSql', label: 'Azure Database for PostgreSQL', fields: [
-    { key: 'connectionString', label: 'Connection string', secret: true, required: true, placeholder: 'host=…;port=5432;database=…;user=…;password=…;sslmode=require' } ] },
+    { key: 'connectionString', label: 'Connection string', required: true, placeholder: 'host=…;port=5432;database=…;user=…;sslmode=require', hint: 'Without the password or key, which goes in its own field.' },
+    PASSWORD ] },
   { value: 'AzureKeyVault', label: 'Azure Key Vault', fields: [
     { key: 'baseUrl', label: 'Vault base URL', required: true, placeholder: 'https://<vault>.vault.azure.net/' } ] },
   { value: 'AzureDatabricks', label: 'Azure Databricks', fields: [
@@ -233,26 +242,20 @@ export function ManagePanel({ open, onOpenChange, backend = 'adf' }: { open: boo
     setLsBusy(true); setLsError(null);
     try {
       let type: string;
-      const typeProperties: Record<string, unknown> = {};
+      let typeProperties: Record<string, unknown>;
       if (lsType === CUSTOM_LS) {
         type = lsCustomType.trim();
         if (!type) { setLsError('Connector type is required.'); setLsBusy(false); return; }
-        for (const { key, value } of lsKv) {
-          if (key.trim()) typeProperties[key.trim()] = value;
-        }
+        typeProperties = typePropertiesOf(type, lsKv.filter((r) => r.key.trim()).map((r) => ({ key: r.key.trim(), value: r.value })));
       } else {
         const form = LS_FORMS.find((f) => f.value === lsType);
         if (!form) { setLsError('Select a connector type.'); setLsBusy(false); return; }
         type = form.value;
-        for (const f of form.fields) {
-          const v = (lsFields[f.key] || '').trim();
-          if (!v) {
-            if (f.required) { setLsError(`${f.label} is required.`); setLsBusy(false); return; }
-            continue;
-          }
-          // Secrets ride as a SecureString so they're encrypted at rest.
-          typeProperties[f.key] = f.secret ? { type: 'SecureString', value: v } : v;
-        }
+        const filled = form.fields.filter((f) => (lsFields[f.key] || '').trim());
+        const missing = form.fields.find((f) => f.required && !filled.includes(f));
+        if (missing) { setLsError(`${missing.label} is required.`); setLsBusy(false); return; }
+        // A password may start or end with a space.
+        typeProperties = typePropertiesOf(type, filled.map((f) => ({ key: f.key, secret: f.secret, value: f === PASSWORD ? lsFields[f.key] : lsFields[f.key].trim() })));
         // REST linked services require an authenticationType; default to Anonymous
         // when the user didn't specify one (matches ADF's "Anonymous" preset).
         if (type === 'RestService' && !('authenticationType' in typeProperties)) {

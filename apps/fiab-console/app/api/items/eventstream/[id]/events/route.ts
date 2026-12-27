@@ -45,7 +45,6 @@ import {
 } from '@/lib/azure/eventhubs-data-client';
 import { admitCallerDatabase } from '@/app/api/items/_lib/adx-caller-databases';
 import { ownStoreResponse } from '@/lib/api/loom-own-store-response';
-import { isLoomKustoCluster } from '@/lib/azure/endpoint-host-policy';
 import { isSharedWorkspaceHubName } from '@/lib/azure/backing-name';
 import { eventHubsNamespaceForItem, isClassifiedEventHubsPlacementError } from '@/lib/azure/eventhubs-allocator';
 import { stampLoomItemId, eventsForItem } from '@/lib/azure/eventstream-item-events';
@@ -144,6 +143,7 @@ async function peekFromAdxSink(
   sink: { database: string; table: string; clusterUri?: string },
   maxEvents: number,
   item: Pick<KustoItem, 'workspaceId' | 'state'>,
+  session: SessionPayload,
 ): Promise<Array<{ body: unknown; enqueuedTime?: string }>> {
   // #5614: the sink's database is eventstream state (user-writable); another
   // workspace's database or a platform database is never read.
@@ -153,7 +153,7 @@ async function peekFromAdxSink(
   }
   const kql = `${qName(sink.table)}\n| extend _ingestedAt = ingestion_time()\n| top ${maxEvents} by _ingestedAt desc`;
   const clusterUri = normalizeClusterUri(sink.clusterUri) || undefined;
-  if (clusterUri && !isLoomKustoCluster(clusterUri)) await admitCallerDatabase({ database: sink.database, clusterUri, item });
+  await admitCallerDatabase({ database: sink.database, clusterUri, item }, session);
   const res = await executeQuery(sink.database, kql, clusterUri ? { clusterUri } : undefined);
   const tsIdx = res.columns.indexOf('_ingestedAt');
   return res.rows.map((row) => {
@@ -211,7 +211,7 @@ export const GET = withSession(async (req, { session, params }) => {
           );
         }
         try {
-          const events = await peekFromAdxSink(sink, maxEvents, r.item);
+          const events = await peekFromAdxSink(sink, maxEvents, r.item, session);
           return NextResponse.json({
             ok: true,
             events,

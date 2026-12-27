@@ -7,15 +7,13 @@
  * needed to change it. The Scale role can also start and stop a job. Every other
  * job needs a tenant admin.
  */
-import type { NextRequest, NextResponse } from 'next/server';
+import type { NextResponse } from 'next/server';
 import type { SessionPayload } from '@/lib/auth/session';
 import { denyIfNoDlzAccess } from '@/lib/auth/dlz-gate';
 import { isTenantAdmin, requireTenantAdmin } from '@/lib/auth/feature-gate';
 import { resolveItemAccessByOid } from '@/lib/auth/item-access';
-import { mayUseRecordedObject } from '@/lib/api/recorded-object-access';
 import { denyItemHub } from '@/lib/api/messaging-entity-access';
-import { pageItemAccess } from '@/lib/api/page-item-access';
-import { objectRef, type OwnerItem } from '@/lib/azure/created-objects';
+import { itemsRecording, objectRef, type OwnerItem } from '@/lib/azure/created-objects';
 import { getJobTags, type AsaInputCreateSpec, type AsaOutputCreateSpec } from '@/lib/azure/stream-analytics-client';
 import { apiError } from '@/lib/api/respond';
 import { admitCallerDatabase } from '@/app/api/items/_lib/adx-caller-databases';
@@ -24,23 +22,26 @@ import { dfsSuffix } from '@/lib/azure/cloud-endpoints';
 import { EndpointRefusedError } from '@/lib/azure/endpoint-host-policy';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 
-async function mayChangeJob(session: SessionPayload, name: string): Promise<boolean> {
-  if (isTenantAdmin(session) || (await mayUseRecordedObject(session, objectRef('asa', name), 'write'))) return true;
-  const owner = (await getJobTags(name))?.loomItemId;
-  return !!owner && !!(await resolveItemAccessByOid(session, owner, 'eventstream'))?.canWrite;
+/** The item that owns the job, when `session` can edit it. */
+export async function editableJobOwner(session: SessionPayload, name: string): Promise<WorkspaceItem | null> {
+  for (const item of await itemsRecording(objectRef('asa', name))) {
+    const access = await resolveItemAccessByOid(session, item.id, item.itemType);
+    if (access?.canWrite) return access.item;
+  }
+  const tagged = (await getJobTags(name))?.loomItemId;
+  const access = tagged ? await resolveItemAccessByOid(session, tagged, 'eventstream') : null;
+  return access?.canWrite ? access.item : null;
 }
 
 /** A refusal, or null when `session` may change the job, or start and stop it (`run`). */
 export async function denyAsaJob(session: SessionPayload, name: string, mode: 'change' | 'run' = 'change'): Promise<NextResponse | null> {
-  if (await mayChangeJob(session, name)) return null;
+  if (isTenantAdmin(session) || (await editableJobOwner(session, name))) return null;
   if (mode === 'run' && !(await denyIfNoDlzAccess(session, 'scaling'))) return null;
   return requireTenantAdmin(session, {
     reason: `Loom has no record that an item you can edit created the Stream Analytics job "${name}", so only a tenant admin can change it.`,
     remediation: 'Use a job that your item created, or ask a tenant admin.',
   });
 }
-
-const ASA_ITEM_TYPES: ReadonlySet<string> = new Set(['stream-analytics-job', 'eventstream']);
 
 type AsaTarget = Partial<Omit<AsaInputCreateSpec, 'datasourceType' | 'authenticationMode'>> & Partial<Omit<AsaOutputCreateSpec, 'datasourceType'>> & { datasourceType: string };
 
@@ -127,10 +128,9 @@ export async function denyAsaTargets(
   return null;
 }
 
-/** `denyAsaTargets` for the item page the request came from. */
+/** `denyAsaTargets` for an existing job, whose targets follow the item that owns it. */
 export async function denyAsaTarget(
-  req: NextRequest, session: SessionPayload, spec: AsaTarget, mode: 'read' | 'write',
+  session: SessionPayload, job: string, spec: AsaTarget, mode: 'read' | 'write',
 ): Promise<NextResponse | null> {
-  const access = await pageItemAccess(req, session, ASA_ITEM_TYPES);
-  return denyAsaTargets(session, access?.canWrite ? access.item : { id: '', workspaceId: '' }, [spec], mode);
+  return denyAsaTargets(session, (await editableJobOwner(session, job)) ?? { id: '', workspaceId: '' }, [spec], mode);
 }

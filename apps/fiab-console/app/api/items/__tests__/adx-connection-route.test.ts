@@ -104,14 +104,14 @@ describe('connecting a database', () => {
 describe('using it', () => {
   // Breaks if the rule runner does not pass the item, or reads a record without comparing the database.
   it("lets a member run the item's rule on that database only", async () => {
-    await expect(triggerMonitorActivatorRule(rule, h.docs.get('i1'))).rejects.toMatchObject({ status: 403, message: expect.stringContaining('connect it to this item') });
+    await expect(triggerMonitorActivatorRule(rule, { item: h.docs.get('i1') })).rejects.toMatchObject({ status: 403, message: expect.stringContaining('connect it to this item') });
     expect(h.run).not.toHaveBeenCalled();
     as('admin');
     await call(POST, 'POST', target);
     as('writer');
-    expect((await triggerMonitorActivatorRule(rule, h.docs.get('i1'))).fired).toBe(true);
+    expect((await triggerMonitorActivatorRule(rule, { item: h.docs.get('i1') })).fired).toBe(true);
     expect(h.run).toHaveBeenCalledWith('Sales', expect.any(String), { clusterUri: CLUSTER });
-    await expect(triggerMonitorActivatorRule({ ...rule, adxDatabase: 'Hr' }, h.docs.get('i1'))).rejects.toMatchObject({ status: 403 });
+    await expect(triggerMonitorActivatorRule({ ...rule, adxDatabase: 'Hr' }, { item: h.docs.get('i1') })).rejects.toMatchObject({ status: 403 });
     expect(h.run).toHaveBeenCalledTimes(1);
   });
   it('matches the cluster too, and does not promise an item where there is none', async () => {

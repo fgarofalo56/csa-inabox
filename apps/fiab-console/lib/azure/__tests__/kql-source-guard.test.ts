@@ -242,7 +242,7 @@ const RUNNERS: Array<[string, (kql: string) => Promise<any>]> = [
   ['a Slate app', async (kql) => json(await SLATE_RUN(req({ query: { id: 'q', type: 'kql', kql, database: 'db1' } }), ctx))],
   ['a schedule, with nobody signed in', async (kql) => {
     h.session = null;
-    const r = await triggerRun({ jobKind: 'adx-command', itemRef: { workspaceId: 'mine' }, jobConfig: { database: 'db1', command: kql } } as any, { claims: { oid: 'owner' } } as any);
+    const r = await triggerRun({ jobKind: 'adx-command', createdBy: 'owner', itemRef: { workspaceId: 'mine' }, jobConfig: { database: 'db1', command: kql } } as any, { claims: { oid: 'owner' } } as any);
     // `denied` would mean the owner check stopped the run before the KQL rule.
     expect(r.denied).toBeUndefined();
     return r;

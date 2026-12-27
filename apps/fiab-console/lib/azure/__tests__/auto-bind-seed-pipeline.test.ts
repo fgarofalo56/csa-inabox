@@ -95,7 +95,16 @@ vi.mock('@/lib/azure/synapse-dev-client', () => ({
 vi.mock('@/lib/azure/adf-factory-context', () => ({
   withFactoryOverride: vi.fn(async (_o: unknown, fn: () => any) => fn()),
   currentFactoryOverride: vi.fn(() => undefined),
+  factoryKey: () => 'factory',
 }));
+
+// What a pipeline may refer to is covered by lib/api/__tests__/shared-object-use-rules.test.ts; here nothing it names exists.
+vi.mock('@/lib/azure/synapse-artifacts-client', async (orig) => ({ ...(await orig<object>()), getSynapseArtifact: async () => null }));
+
+// Databricks activities need the Scale role; what others may use is in the same test file.
+vi.mock('@/lib/azure/object-claims', () => ({ withObjectClaim: async (_ref: string, work: (held: () => Promise<void>) => Promise<unknown>) => ({ busy: false, value: await work(async () => undefined) }) }));
+vi.mock('@/lib/api/shared-pool-access', async (orig) => ({ ...(await orig<object>()), mayRunPoolSql: async () => true }));
+vi.mock('@/lib/azure/shared-synapse-objects', async (orig) => ({ ...(await orig<object>()), installerMayReplace: async () => true, recordSharedSynapseObject: async () => {} }));
 
 import { adfPipelineAutoBind, synapsePipelineAutoBind } from '@/lib/azure/auto-bind-providers';
 import type { AutoBindContext } from '@/lib/azure/auto-bind';

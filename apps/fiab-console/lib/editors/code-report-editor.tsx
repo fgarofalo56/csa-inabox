@@ -28,6 +28,7 @@ import {
   Play20Regular, Save20Regular, Code24Regular, DocumentText20Regular,
 } from '@fluentui/react-icons';
 import { clientFetch } from '@/lib/client-fetch';
+import { refusalText } from '@/lib/util/admin-refusal';
 import { ItemEditorChrome } from './item-editor-chrome';
 import type { RibbonTab } from '@/lib/components/ribbon';
 import { SplitPane } from '@/lib/components/shared/split-pane';
@@ -268,7 +269,7 @@ export function CodeReportEditor({ item, id }: CodeReportEditorProps) {
       const r = await clientFetch(`/api/items/code-report/${id}/render`, { method: 'POST' });
       const j = (await r.json()) as RenderResponse;
       if (!r.ok || j.ok === false) {
-        setRenderError(j.error || `Render failed (HTTP ${r.status})`);
+        setRenderError((j.error && refusalText(j)) || `Render failed (HTTP ${r.status})`);
         setRendered(null);
       } else {
         setRendered(j);

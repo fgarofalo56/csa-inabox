@@ -13,7 +13,7 @@ import { buildDefaultRegistry } from '../copilot-orchestrator';
 
 const write = (container: unknown, path: string) => {
   const tool = buildDefaultRegistry().list().find((t) => t.name === 'lakehouse_write')!;
-  return tool.handler({ container, path, content: 'a' } as any, { userOid: 'admin' } as any) as Promise<{ ok: boolean }>;
+  return tool.handler({ container, path, content: 'a' } as any, { userOid: 'admin', asker: { tid: 't', groups: [], authVia: null } } as any) as Promise<{ ok: boolean }>;
 };
 beforeEach(() => { h.upload.mockReset(); });
 

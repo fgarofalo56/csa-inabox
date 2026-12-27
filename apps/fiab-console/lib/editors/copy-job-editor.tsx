@@ -46,6 +46,7 @@ import { TeachingBanner } from '@/lib/components/shared/teaching-toast';
 import { ToolbarCrossLinks } from '@/lib/components/shared/item-tab-strip';
 import { useRegisterRibbonCommands } from '@/lib/components/shared/ribbon-commands';
 import { loomDocUrl } from '@/lib/learn/content';
+import { refusalText } from '@/lib/util/admin-refusal';
 
 const useStyles = makeStyles({
   tabBar: {
@@ -112,7 +113,7 @@ function useLinkedServices() {
       const r = await clientFetch('/api/adf/linked-services');
       const j = await r.json();
       if (!j.ok) {
-        setError(j.error || `HTTP ${r.status}`);
+        setError(refusalText(j, r.status));
         setHint(j.hint || 'Provision an ADF Linked Service in the Data Factory portal first, then refresh.');
         setLinkedServices([]);
       } else {
@@ -139,7 +140,7 @@ function useItem(itemType: string, id: string) {
     try {
       const r = await clientFetch(`/api/items/${itemType}/${encodeURIComponent(id)}`);
       const j = await r.json();
-      if (!j.ok) throw new Error(j.error || 'load failed');
+      if (!j.ok) throw new Error(refusalText(j, 'load failed'));
       setItem(j.item);
     } catch (e: any) { setError(e?.message || String(e)); }
     finally { setLoading(false); }
@@ -153,7 +154,7 @@ async function saveItem(itemType: string, id: string, state: Record<string, any>
     method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ state }),
   });
   const j = await r.json();
-  if (!j.ok) throw new Error(j.error || 'save failed');
+  if (!j.ok) throw new Error(refusalText(j, 'save failed'));
 }
 
 // ---------------------------------------------------------------------------
@@ -202,7 +203,7 @@ export function CopyJobEditor({ item, id }: { item: FabricItemType; id: string }
       const r = await clientFetch(`/api/items/copy-job/${encodeURIComponent(id)}/runs`);
       const j = await r.json();
       if (j.ok) setRuns(j.runs || []);
-      else if (j.error) setErr(j.error);
+      else if (j.error) setErr(refusalText(j));
     } catch (e: any) { setErr(e?.message || String(e)); }
   }, [id]);
 
@@ -238,7 +239,7 @@ export function CopyJobEditor({ item, id }: { item: FabricItemType; id: string }
         method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
       });
       const j = await r.json();
-      if (!j.ok) throw new Error(j.error || 'run failed');
+      if (!j.ok) throw new Error(refusalText(j, 'run failed'));
       setLastRun(j.runId);
       setTab('runs');
       setTimeout(() => { loadRuns(); loadWatermark(); }, 2500);

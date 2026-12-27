@@ -34,6 +34,7 @@ import { loadOwnedItem } from '@/app/api/items/_lib/item-crud';
 import { cosmosIdFromLoomId } from '@/app/api/items/_lib/loom-content-id';
 import { itemSqlSurface, runOverWorkspaceLakehouses } from '@/app/api/items/synapse-serverless-sql-pool/_lib/reader-run';
 import type { WorkspaceItem } from '@/lib/types/workspace';
+import type { SessionPayload } from '@/lib/auth/session';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -44,12 +45,12 @@ export const dynamic = 'force-dynamic';
  * Throws an Error with an actionable message on a bad query / non-numeric result
  * (surfaced verbatim as an honest gate).
  */
-async function evaluateLoomNativeScalar(sqlQuery: string, database: string | undefined, readerItem: WorkspaceItem | null): Promise<number | null> {
+async function evaluateLoomNativeScalar(sqlQuery: string, database: string | undefined, readerItem: WorkspaceItem | null, session: SessionPayload): Promise<number | null> {
   const guard = readOnlySelect(sqlQuery);
   if (!guard.ok) throw new Error(`Loom-native metric query is not a valid read-only SELECT: ${guard.error}`);
   let res: Awaited<ReturnType<typeof executeQuery>>;
   if (readerItem) {
-    const run = await runOverWorkspaceLakehouses(guard.sql, readerItem, itemSqlSurface('this scorecard'), 30_000);
+    const run = await runOverWorkspaceLakehouses(guard.sql, readerItem, session, itemSqlSurface('this scorecard'), 30_000);
     if ('refused' in run) throw new EndpointRefusedError(run.refused.error, run.refused.status);
     res = run.result;
   } else {
@@ -117,7 +118,7 @@ export const GET = withSession<{ id: string }>(ownAccount(async (req: NextReques
 
   try {
     const value = isLoomNative
-      ? await evaluateLoomNativeScalar(cm.sqlQuery as string, cm.database, readerItem)
+      ? await evaluateLoomNativeScalar(cm.sqlQuery as string, cm.database, readerItem, session)
       : await evaluateDaxScalar(rec.connectedMetric);
     const refreshedAt = new Date().toISOString();
     // Persist the freshest value onto the goal record (best-effort).

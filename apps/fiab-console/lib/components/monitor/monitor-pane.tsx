@@ -60,6 +60,7 @@ import { EmptyState } from '@/lib/components/empty-state';
 import { CopilotUsageInline } from '@/lib/components/admin/copilot-usage';
 import { TeachingBanner } from '@/lib/components/shared/teaching-toast';
 import { LOOM_ACCENT } from '@/lib/components/shared/accent-tokens';
+import { refusalText } from '@/lib/util/admin-refusal';
 
 /**
  * Longer client ceiling for user-triggered Monitor queries / mutations — KQL log
@@ -704,11 +705,12 @@ function LogsTab({ onUnauth }: { onUnauth: () => void }) {
       const r = await actionFetch('/api/monitor/logs', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ query, timespan: span }),
+        // A prepared query goes by its id: own query text needs the Scale role.
+        body: JSON.stringify({ ...(selectedPreset && query === selectedPreset.query ? { preset: selectedPreset.id } : { query }), timespan: span }),
       });
       const j = await r.json();
       if (j.gate) { setGate(j.gate); return; }
-      if (!j.ok) { setErr(j.error || 'Query failed'); return; }
+      if (!j.ok) { setErr(refusalText(j, r.status)); return; }
       setResult(j.data);
       const chart = overrideChart ?? (selectedPreset?.chart as KqlChartType | 'table' | undefined) ?? 'table';
       setResultChart(query === selectedPreset?.query ? chart : 'table');
@@ -739,7 +741,7 @@ function LogsTab({ onUnauth }: { onUnauth: () => void }) {
       {gate && <GateBar gate={gate} subject="Logs (Log Analytics)" />}
       <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
         Prebuilt query library — {presets.length} curated troubleshooting, performance, audit, cost &amp; per-service
-        queries against the Loom Log Analytics workspace. Pick a category, choose a query, then Run (or edit it freely).
+        queries against the Loom Log Analytics workspace. Pick a category, choose a query, then Run. Running your own query needs the Scale role.
       </Text>
       <div className={styles.kqlBox}>
         <div className={styles.toolbar}>

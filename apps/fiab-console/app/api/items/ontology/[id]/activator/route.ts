@@ -116,7 +116,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   // 2. Create the real Azure Monitor scheduledQueryRule for the entity change.
   const act = await loadOwnedItem(activatorId, 'activator', session.claims.oid);
   if (!act) return err('backing activator not found', 404, 'activator_not_found');
-  const query = buildEntityChangeQuery(entityType, sourceKind, sourceItemId);
+  const query = buildEntityChangeQuery(entityType);
   let rule: MonitorRuleRecord;
   try {
     rule = await createMonitorActivatorRule(act.displayName, {
@@ -126,7 +126,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       evaluationFrequency,
       windowSize,
       action,
-    });
+    }, { session, item: act, builtQuery: true });
   } catch (e: any) {
     return monitorGate(e, monitorGateBodies) || NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
   }

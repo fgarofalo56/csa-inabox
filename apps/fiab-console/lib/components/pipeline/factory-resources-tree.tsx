@@ -54,6 +54,7 @@ import {
   type RowKind, type GroupKind, type RowActionKey, type GroupActionKey,
   type RowActionDescriptor, type GroupActionDescriptor,
 } from './factory-resource-actions';
+import { refusalText } from '@/lib/util/admin-refusal';
 
 const useStyles = makeStyles({
   root: { display: 'flex', flexDirection: 'column', gap: tokens.spacingHorizontalS, padding: tokens.spacingHorizontalS, height: '100%', minWidth: '240px' },
@@ -299,7 +300,7 @@ export function FactoryResourcesTree({
       // Any route reporting not_configured gates the whole tree (same factory).
       for (const b of [pr, dr, fr, tr, lr, ir, cr, gpr, mper]) { if (applyGate(b)) { setLoading(false); return; } }
       setGate(null);
-      if (pr.ok) setPipelines(pr.pipelines || []); else setError(pr.error || 'failed to list pipelines');
+      if (pr.ok) setPipelines(pr.pipelines || []); else setError(refusalText(pr, 'failed to list pipelines'));
       if (dr.ok) setDatasets(dr.datasets || []);
       if (fr.ok) setDataflows(fr.dataflows || []);
       if (tr.ok) setTriggers(tr.triggers || []);
@@ -355,7 +356,7 @@ export function FactoryResourcesTree({
       });
       const body = await readJson(res);
       if (applyGate(body)) { setBusy(false); return; }
-      if (!body.ok) { setCreateError(body.error || 'create failed'); setBusy(false); return; }
+      if (!body.ok) { setCreateError(refusalText(body, 'create failed')); setBusy(false); return; }
       const group = createGroup;
       setCreateGroup(null);
       await loadAll();
@@ -376,7 +377,7 @@ export function FactoryResourcesTree({
       });
       const body = await readJson(res);
       if (applyGate(body)) { setBusy(false); return; }
-      if (!body.ok) { setError(body.error || `${action} failed`); setBusy(false); return; }
+      if (!body.ok) { setError(refusalText(body, `${action} failed`)); setBusy(false); return; }
       await loadAll();
     } catch (e: any) { setError(e?.message || String(e)); }
     finally { setBusy(false); }
@@ -392,7 +393,7 @@ export function FactoryResourcesTree({
       });
       const body = await readJson(res);
       if (applyGate(body)) { setBusy(false); return; }
-      if (!body.ok) { setError(body.error || `${action} failed`); setBusy(false); return; }
+      if (!body.ok) { setError(refusalText(body, `${action} failed`)); setBusy(false); return; }
       await loadAll();
     } catch (e: any) { setError(e?.message || String(e)); }
     finally { setBusy(false); }
@@ -450,7 +451,7 @@ export function FactoryResourcesTree({
       const res = await clientFetch(R(GP_ROUTE), { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ parameters: dict }) });
       const body = await readJson(res);
       if (applyGate(body)) { setBusy(false); return; }
-      if (!body.ok) { setGpError(body.error || 'save failed'); setBusy(false); return; }
+      if (!body.ok) { setGpError(refusalText(body, 'save failed')); setBusy(false); return; }
       setGpOpen(false);
       await loadAll();
     } catch (e: any) { setGpError(e?.message || String(e)); }
@@ -466,7 +467,7 @@ export function FactoryResourcesTree({
       const res = await clientFetch(R(MPE_ROUTE), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'create-mvnet' }) });
       const body = await readJson(res);
       if (applyGate(body)) { setBusy(false); return; }
-      if (!body.ok) { setError(body.error || 'failed to create managed virtual network'); setBusy(false); return; }
+      if (!body.ok) { setError(refusalText(body, 'failed to create managed virtual network')); setBusy(false); return; }
       await loadAll();
     } catch (e: any) { setError(e?.message || String(e)); }
     finally { setBusy(false); }
@@ -486,7 +487,7 @@ export function FactoryResourcesTree({
       });
       const body = await readJson(res);
       if (applyGate(body)) { setBusy(false); return; }
-      if (!body.ok) { setMpeError(body.error || 'create failed'); setBusy(false); return; }
+      if (!body.ok) { setMpeError(refusalText(body, 'create failed')); setBusy(false); return; }
       // Honest Pending → approve next step; keep the dialog open to show it, then refresh the list.
       setMpeNote(body?.nextStep?.note || body?.message || 'Managed private endpoint created (Pending approval).');
       await loadAll();
@@ -515,7 +516,7 @@ export function FactoryResourcesTree({
     try {
       const res = await clientFetch(R(`/api/adf/resource-json?type=${encodeURIComponent(type)}&name=${encodeURIComponent(name)}`));
       const body = await readJson(res);
-      if (!body.ok) { setJsonError(body.error || 'failed to load definition'); setJsonLoading(false); return; }
+      if (!body.ok) { setJsonError(refusalText(body, 'failed to load definition')); setJsonLoading(false); return; }
       setJsonView({ title, text: JSON.stringify(body.definition ?? {}, null, 2) });
     } catch (e: any) { setJsonError(e?.message || String(e)); }
     finally { setJsonLoading(false); }
@@ -540,13 +541,13 @@ export function FactoryResourcesTree({
         const res = await clientFetch(R(GP_ROUTE), { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ parameters: next }) });
         const body = await readJson(res);
         if (applyGate(body)) { setBusy(false); return; }
-        if (!body.ok) { setDeleteError(body.error || 'delete failed'); setBusy(false); return; }
+        if (!body.ok) { setDeleteError(refusalText(body, 'delete failed')); setBusy(false); return; }
       } else {
         const route = KIND_ROUTE[kind];
         const res = await clientFetch(R(`${route}?name=${encodeURIComponent(name)}`), { method: 'DELETE' });
         const body = await readJson(res);
         if (applyGate(body)) { setBusy(false); return; }
-        if (!body.ok) { setDeleteError(body.error || 'delete failed'); setBusy(false); return; }
+        if (!body.ok) { setDeleteError(refusalText(body, 'delete failed')); setBusy(false); return; }
       }
       setDeleteTarget(null);
       await loadAll();
@@ -576,18 +577,18 @@ export function FactoryResourcesTree({
       const gres = await clientFetch(R(`/api/adf/resource-json?type=${encodeURIComponent(type)}&name=${encodeURIComponent(name)}`));
       const gbody = await readJson(gres);
       if (applyGate(gbody)) { setBusy(false); return; }
-      if (!gbody.ok) { setCrError(gbody.error || 'failed to load the source definition'); setBusy(false); return; }
+      if (!gbody.ok) { setCrError(refusalText(gbody, 'failed to load the source definition')); setBusy(false); return; }
       const properties = gbody.definition?.properties;
       if (!properties) { setCrError('The source definition has no properties to copy.'); setBusy(false); return; }
       const cres = await clientFetch(R(route), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: newName, properties }) });
       const cbody = await readJson(cres);
       if (applyGate(cbody)) { setBusy(false); return; }
-      if (!cbody.ok) { setCrError(cbody.error || 'create failed'); setBusy(false); return; }
+      if (!cbody.ok) { setCrError(refusalText(cbody, 'create failed')); setBusy(false); return; }
       if (mode === 'rename') {
         const dres = await clientFetch(R(`${route}?name=${encodeURIComponent(name)}`), { method: 'DELETE' });
         const dbody = await readJson(dres);
         if (!dbody.ok) {
-          setCrError(`Copied to "${newName}", but deleting the original "${name}" failed: ${dbody.error || 'delete failed'}. Both now exist — delete one manually.`);
+          setCrError(`Copied to "${newName}", but deleting the original "${name}" failed: ${refusalText(dbody, 'delete failed')}. Both now exist — delete one manually.`);
           setBusy(false); await loadAll(); return;
         }
       }

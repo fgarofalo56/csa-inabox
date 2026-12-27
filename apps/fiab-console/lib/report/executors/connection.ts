@@ -12,6 +12,7 @@
 
 import { NextResponse } from 'next/server';
 import { type DaxVisual } from '@/lib/azure/aas-client';
+import { ownStoreResponse } from '@/lib/api/loom-own-store-response';
 import { type ReportFilterInput } from '@/lib/azure/wells-to-sql';
 import { readReportDataSource, type ResolvedReportModel } from '@/lib/azure/report-model-resolver';
 import { fromLegacyState, hasTransform } from '@/lib/editors/report/report-data-source';
@@ -93,6 +94,7 @@ export async function executeConnectionQueryPath(
         ...(lang === 'kql' ? { kql: query } : { sql: query }),
       });
     } catch (e: any) {
+      const own = ownStoreResponse(e); if (own) return own;
       return NextResponse.json(
         { ok: false, error: e?.message || String(e), status: 502 },
         { status: 502 },
@@ -157,6 +159,7 @@ export async function executeConnectionQueryPath(
         return NextResponse.json({ ok: true, rows: cached.rows, sql: cached.sql });
       }
     } catch (e: any) {
+      const own = ownStoreResponse(e); if (own) return own;
       return NextResponse.json(
         { ok: false, error: e?.message || String(e), status: 502 },
         { status: 502 },
@@ -207,6 +210,7 @@ export async function executeConnectionQueryPath(
       ...(lang === 'kql' ? { kql: query } : { sql: query }),
     });
   } catch (e: any) {
+    const own = ownStoreResponse(e); if (own) return own;
     return NextResponse.json(
       { ok: false, error: e?.message || String(e), status: 502 },
       { status: 502 },

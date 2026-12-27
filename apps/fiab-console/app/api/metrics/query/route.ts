@@ -24,6 +24,7 @@
 
 import type { NextRequest } from 'next/server';
 import { withSession } from '@/lib/api/route-toolkit';
+import { isTenantAdmin } from '@/lib/auth/feature-gate';
 import { apiOk, apiError, apiServerError } from '@/lib/api/respond';
 import { runtimeFlag } from '@/lib/admin/runtime-flags';
 import { METRIC_ENGINES, type MetricEngine, type MetricFilter } from '@/lib/metrics/metric-compiler';
@@ -91,6 +92,7 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
         oid: session.claims.oid,
         who: session.claims.upn || session.claims.oid,
         tenantId: session.claims.tid || session.claims.oid,
+        tenantAdmin: isTenantAdmin(session),
       },
       {
         metric,

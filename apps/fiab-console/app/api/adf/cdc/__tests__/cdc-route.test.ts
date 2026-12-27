@@ -18,6 +18,10 @@ const getSessionMock = vi.fn(() => ({ claims: { oid: 'o', upn: 'a@b.com' }, exp:
 process.env.LOOM_TENANT_ADMIN_OID = 'o'; // access is covered in lib/api/__tests__/arm-access-rules.test.ts
 vi.mock('@/lib/auth/session', () => ({ getSession: () => getSessionMock() }));
 
+// What a caller without the Scale role may save or run is in lib/api/__tests__/shared-object-use-rules.test.ts.
+vi.mock('@/lib/azure/object-claims', () => ({ withObjectClaim: async (_ref: string, work: (held: () => Promise<void>) => Promise<unknown>) => ({ busy: false, value: await work(async () => undefined) }) }));
+vi.mock('@/lib/api/shared-pool-access', async (orig) => ({ ...(await orig<object>()), mayRunPoolSql: async () => true }));
+
 let gateValue: { missing: string } | null = null;
 const listAdfCdcs = vi.fn((..._a: any[]) => Promise.resolve([] as any[]));
 const getAdfCdc = vi.fn((..._a: any[]) => Promise.resolve({} as any));
@@ -138,7 +142,7 @@ describe('/api/adf/cdc', () => {
     expect(body.preview.columns).toEqual(['id', 'amount']);
     expect(body.preview.rows).toHaveLength(2);
     expect(body.preview.entity.name).toBe('dbo.orders');
-    expect(previewAdfCdcTarget).toHaveBeenCalledWith('cdc1', undefined, 100);
+    expect(previewAdfCdcTarget).toHaveBeenCalledWith('cdc1', expect.any(Function), undefined, 100);
     // Preview must NOT fall through to the detail / status paths.
     expect(getAdfCdc).not.toHaveBeenCalled();
     expect(statusAdfCdc).not.toHaveBeenCalled();
@@ -151,7 +155,7 @@ describe('/api/adf/cdc', () => {
     });
     await GET(req('/api/adf/cdc?name=cdc1&preview=1&entity=sales.customers'));
     // entity forwarded; rows defaults to 100 when omitted.
-    expect(previewAdfCdcTarget).toHaveBeenCalledWith('cdc1', 'sales.customers', 100);
+    expect(previewAdfCdcTarget).toHaveBeenCalledWith('cdc1', expect.any(Function), 'sales.customers', 100);
   });
 
   it('GET preview surfaces a 502 when the Delta target read fails', async () => {
@@ -164,6 +168,7 @@ describe('/api/adf/cdc', () => {
   });
 
   it('POST action:start dispatches startAdfCdc', async () => {
+    getAdfCdc.mockResolvedValue(cdcResource('cdc1', 'Stopped'));
     const res = await POST(req('/api/adf/cdc', { method: 'POST', body: JSON.stringify({ name: 'cdc1', action: 'start' }) }));
     const body = await res.json();
     expect(body.ok).toBe(true);

@@ -18,7 +18,7 @@ vi.mock('@/lib/auth/session', () => ({
 
 /** The rule records are covered by lib/api/__tests__/item-scope-rules.test.ts; here the caller is a tenant admin. */
 vi.mock('@/lib/azure/created-objects', async (orig) => ({ ...(await orig<object>()), itemsRecording: async () => [], itemsRecordingAny: async () => [], forgetObject: async () => undefined }));
-vi.mock('@/lib/azure/object-claims', () => ({ withObjectClaim: async (_ref: string, work: () => Promise<unknown>) => ({ busy: false, value: await work() }) }));
+vi.mock('@/lib/azure/object-claims', () => ({ withObjectClaim: async (_ref: string, work: (held: () => Promise<void>) => Promise<unknown>) => ({ busy: false, value: await work(async () => undefined) }) }));
 vi.mock('@/lib/auth/load-domains', () => ({ loadTenantDomains: async () => [] }));
 
 vi.mock('@azure/identity', () => {
@@ -129,7 +129,7 @@ describe('POST /api/monitor/logs', () => {
   it('honest-gates when Log Analytics workspace id unset', async () => {
     delete process.env.LOOM_LOG_ANALYTICS_WORKSPACE_ID;
     const { POST } = await import('@/app/api/monitor/logs/route');
-    const r = await POST(req('POST', 'https://loom.test/api/monitor/logs', { query: 'Heartbeat' }));
+    const r = await POST(req('POST', 'https://loom.test/api/monitor/logs', { preset: 'sec-signins' }));
     const j = await r.json();
     expect(j.ok).toBe(false);
     expect(j.gate.missing).toContain('LOOM_LOG_ANALYTICS_WORKSPACE_ID');

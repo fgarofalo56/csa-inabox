@@ -22,29 +22,19 @@ import { getSession } from '@/lib/auth/session';
 import { authorizeItemWorkspace } from '@/lib/auth/workspace-guard';
 import { itemsContainer } from '@/lib/azure/cosmos-client';
 import { upsertPipeline, adfConfigGate, type AdfPipeline } from '@/lib/azure/adf-client';
+import { itemAdfPipelineName } from '@/lib/azure/backing-name';
 import { pipelineDefinitionFromContent, toAdfWireShape } from '@/lib/azure/pipeline-binding';
 import { prepareItemCreate, isDeployTargetGate } from '@/lib/azure/topology';
+import { withFactoryOverride } from '@/lib/azure/adf-factory-context';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import { apiError } from '@/lib/api/respond';
+import { saveAdfObject } from '@/lib/api/adf-definition-access';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 function err(error: string, status: number, extra?: Record<string, unknown>) {
   return apiError(error, status, extra);
-}
-
-/** ADF pipeline names allow letters/digits/space/_/-/(). Derive a stable, valid
- *  name from the display name + a short id suffix so two pipelines named the
- *  same don't collide. Max 260 chars (we stay well under). */
-function safeAdfPipelineName(displayName: string, id: string): string {
-  const base = (displayName || 'pipeline')
-    .replace(/[^A-Za-z0-9 _()-]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 200) || 'pipeline';
-  const suffix = (id || '').replace(/[^A-Za-z0-9]/g, '').slice(-6) || 'loom';
-  return `${base}_${suffix}`;
 }
 
 export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
@@ -105,7 +95,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       return err('Pipeline has no activity definition to publish. Add at least one activity, then Save.', 400);
     }
 
-    const adfName: string = state?.adfPipelineName || safeAdfPipelineName(resource.displayName, resource.id);
+    const adfName: string = state?.adfPipelineName || itemAdfPipelineName(resource.displayName || '', resource.id);
 
     // Domain routing: publish the pipeline into the ADF that lives in the
     // OWNING workspace's domain DLZ subscription + resource group. A cross-sub
@@ -121,8 +111,11 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
         redeploy: true,
       });
     }
+    const wire = toAdfWireShape(definition.properties);
     try {
-      await upsertPipeline(
+      // The factory of the domain: what the pipeline names is looked up there too.
+      const factory = { subscriptionId: target.subscriptionId, resourceGroup: target.resourceGroup };
+      const r = await withFactoryOverride(factory, () => saveAdfObject(s, 'pipeline', adfName, wire, () => upsertPipeline(
         adfName,
         // #3700 — THE WRITE BOUNDARY. Branch 1 (`body.definition`, the canvas
         // spec the editor's Publish button sends) and branch 2
@@ -133,9 +126,9 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
         // `target: 'adf'`; running every branch through the translator here is
         // what makes the guarantee hold for ALL THREE rather than the one that
         // remembered. Idempotent, so branch 3 is unchanged by it.
-        { name: adfName, properties: toAdfWireShape(definition.properties) },
-        { subscriptionId: target.subscriptionId, resourceGroup: target.resourceGroup },
-      );
+        { name: adfName, properties: wire },
+      )));
+      if ('denied' in r) return r.denied;
     } catch (e: any) {
       return err(`ADF publish failed: ${e?.message || e}`, 502);
     }

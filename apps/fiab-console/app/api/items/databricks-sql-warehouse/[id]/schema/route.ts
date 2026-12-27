@@ -16,48 +16,17 @@
  * a catalog without information_schema, e.g. hive_metastore, simply reports
  * none).
  *
- * ═══════════════════════════════════════════════════════════════════════════
- * GHSA-v2g8-gp3r-rg4r — THE HOLE THIS FILE USED TO BE
- * ═══════════════════════════════════════════════════════════════════════════
- *
- * `GET(req: NextRequest)` took NO `ctx`, so `[id]` was never read. `getSession()`
- * was the entire authorization and `?warehouseId=` was used verbatim.
- *
- * THIS IS THE FAMILY'S ENUMERATION PRIMITIVE, and it is worth naming precisely
- * rather than rating it as "just a read". `SHOW CATALOGS` on a caller-named
- * warehouse returns EVERY Unity Catalog catalog that warehouse's identity can
- * see, then `SHOW SCHEMAS` / `SHOW TABLES` / `SHOW VIEWS` / `SHOW USER FUNCTIONS`
- * walk down into any of them. Loom runs these as the Console identity, so the
- * caller's own UC grants are never consulted. It is the discovery half of the
- * advisory's materialize-then-read pair: this route tells an attacker WHICH
- * table to name, and `[id]/clone` or `[id]/query` fetch it.
- *
- * ── WHAT IS AND IS NOT CLOSED ───────────────────────────────────────────────
- *
- * LAYER 0 — AUTHENTICATION via the route-toolkit `withSession` wrapper, ABOVE
- *   the `id === 'new'` gate. `guardSynapseItemRequest` reads the session itself,
- *   so a gate above it answers 200 to a caller with NO cookie — the regression
- *   review MEASURED on #3655. `apps/fiab-console` has no `middleware.ts`
- *   (verified), so this handler is the only enforcement point.
- *
- * LAYER 1 — OWN THE ROUTE ITEM. `guardSynapseItemRequest`, READ-SCOPED
- *   (`allowReadRoles: true`). The read scope is a DELIBERATE decision, asserted
- *   in `__tests__/ghsa-v2g8-warehouse-reads.test.ts` rather than assumed: every
- *   statement this handler emits is `SHOW …` or `DESCRIBE TABLE`, i.e.
- *   catalog introspection with no write of any kind, and the Explorer tree is
- *   exactly what a shared Viewer needs in order to read. Contrast the sibling
- *   `[id]/query`, which is write-scoped because its `sql` is unrestricted.
- *
- * LAYER 3 — NOT PRESENT, and named. `warehouseId`, `catalog`, `schema` and
- *   `table` stay caller-supplied; no item→warehouse binding exists in this tree
- *   and a state-anchored one could not close it
- *   (`_lib/databricks-resource-binding.ts:12-27`). FLOOR, NOT BOUND — see the
- *   ledger in `check-route-guards.mjs`'s NOW_GUARDED block and #3669.
+ * ACCESS: a session, then a role on the item's workspace (`guardSynapseItemRequest`,
+ * read roles accepted: every statement is SHOW or DESCRIBE), then a warehouse the
+ * caller may use. Lists of names are open to signed-in users. The columns of a table
+ * need an item the caller can open that created the table or its schema, or a
+ * tenant admin.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
 import { withSession } from '@/lib/api/route-toolkit';
 import { guardSynapseItemRequest, UNSAVED_ITEM_ID } from '../../../_lib/synapse-item-scope';
+import { denyTables, denyWarehouseUse } from '@/lib/api/databricks-access';
 import { executeStatement, getWarehouse } from '@/lib/azure/databricks-client';
 import { quoteIdent } from '@/lib/sql/quoting';
 
@@ -143,6 +112,10 @@ export const GET = withSession<{ id: string }>(async (req: NextRequest, { params
   const table = req.nextUrl.searchParams.get('table') || undefined;
   if (!warehouseId) return NextResponse.json({ error: 'warehouseId is required' }, { status: 400 });
 
+  const denied = (await denyWarehouseUse(guard.ctx.session, warehouseId))
+    ?? (catalog && schema && table ? await denyTables(guard.ctx.session, [`${catalog}.${schema}.${table}`], 'read') : null);
+  if (denied) return denied;
+
   const w = await getWarehouse(warehouseId).catch(() => null);
   if (!w || w.state !== 'RUNNING') {
     return NextResponse.json(
@@ -158,7 +131,7 @@ export const GET = withSession<{ id: string }>(async (req: NextRequest, { params
     if (catalog && schema && table) {
       const descRes = await executeStatement(
         warehouseId,
-        `DESCRIBE TABLE \`${catalog}\`.\`${schema}\`.\`${table}\``,
+        `DESCRIBE TABLE ${[catalog, schema, table].map((p) => quoteIdent(p, 'databricks-sql')).join('.')}`,
       );
       const columns: string[] = [];
       for (const r of descRes.rows) {
@@ -181,11 +154,11 @@ export const GET = withSession<{ id: string }>(async (req: NextRequest, { params
 
     if (catalog) {
       // Quote with backticks; users may pass `system`, `main`, `hive_metastore`, etc.
-      const schemasRes = await executeStatement(warehouseId, `SHOW SCHEMAS IN \`${catalog}\``);
+      const schemasRes = await executeStatement(warehouseId, `SHOW SCHEMAS IN ${quoteIdent(catalog, 'databricks-sql')}`);
       schemas = firstColumn(schemasRes.rows);
 
       if (schema) {
-        const ns = `\`${catalog}\`.\`${schema}\``;
+        const ns = `${quoteIdent(catalog, 'databricks-sql')}.${quoteIdent(schema, 'databricks-sql')}`;
         // Tables, views, user functions, and the DLT-backed object-type map
         // enumerate in parallel. Views / functions / information_schema degrade
         // to [] (not a hard failure) if the principal lacks visibility or the

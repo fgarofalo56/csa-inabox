@@ -55,6 +55,9 @@ vi.mock('@/lib/azure/cosmos-client', () => ({
     },
   }),
 }));
+// Who may use the warehouse and the tables: lib/api/__tests__/shared-object-use-rules.test.ts.
+vi.mock('@/lib/api/databricks-access', async (orig) => ({ ...(await orig<object>()), denyWarehouseUse: async () => null, denyTables: async () => null }));
+vi.mock('@/lib/api/databricks-sql-access', async (orig) => ({ ...(await orig<object>()), recordDatabricksSql: async () => undefined }));
 vi.mock('@/lib/azure/databricks-client', () => ({
   getWarehouse: vi.fn(),
   startWarehouse: vi.fn(),
@@ -343,7 +346,7 @@ describe('the admitted path still works', () => {
     expect(res.status).toBe(200);
     expect(j.numCopiedFiles).toBe(0);
     expect((executeStatement as any).mock.calls[0][1])
-      .toBe('CREATE TABLE IF NOT EXISTS main.d.o SHALLOW CLONE main.s.o');
+      .toBe('CREATE TABLE `main`.`d`.`o` SHALLOW CLONE `main`.`s`.`o`');
   });
 
   it('every verb still 400s on a missing warehouseId, AFTER authorization', async () => {

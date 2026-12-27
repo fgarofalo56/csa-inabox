@@ -27,6 +27,8 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 import { NextRequest, NextResponse } from 'next/server';
+import { isTenantAdmin } from '@/lib/auth/feature-gate';
+import type { SessionPayload } from '@/lib/auth/session';
 import { authorizeItemWorkspace } from '@/lib/auth/workspace-guard';
 import {
   resolveAoaiTarget,
@@ -45,7 +47,8 @@ type AssistMode = InCellMode; // 'generate' | 'explain' | 'fix' | 'comments' | '
 const ASSIST_MODES: AssistMode[] = ['generate', 'explain', 'fix', 'comments', 'optimize'];
 
 // ---------- T2 lakehouse schema grounding (soft-fail, never blocks) ----------
-async function buildServerSchemaContext(): Promise<string> {
+/** SQL in a serverless database by name is for a tenant admin, and so are the names. */
+async function buildServerSchemaContext(session: SessionPayload): Promise<string> {
   const parts: string[] = [];
   const bronze = process.env.LOOM_BRONZE_URL;
   const silver = process.env.LOOM_SILVER_URL;
@@ -54,7 +57,7 @@ async function buildServerSchemaContext(): Promise<string> {
   if (silver) parts.push(`Silver ADLS container: ${silver}`);
   if (gold) parts.push(`Gold ADLS container: ${gold}`);
 
-  if (process.env.LOOM_SYNAPSE_WORKSPACE) {
+  if (process.env.LOOM_SYNAPSE_WORKSPACE && isTenantAdmin(session)) {
     try {
       const r = await executeQuery(
         serverlessTarget('master'),
@@ -186,7 +189,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
   // Build schema context: client hint (open notebook / attached pool) + server
   // T2 grounding (bronze/silver/gold + serverless databases). Both soft-fail.
   const clientSchema = String(body?.schemaContext || '');
-  const serverSchema = await buildServerSchemaContext().catch(() => '');
+  const serverSchema = await buildServerSchemaContext(session).catch(() => '');
   const schema = [clientSchema, serverSchema].filter(Boolean).join('\n');
 
   const messages = buildAssistMessages(mode, lang, source, prompt, errorText, schema, runtime);

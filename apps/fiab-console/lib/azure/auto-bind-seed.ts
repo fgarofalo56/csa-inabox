@@ -131,7 +131,9 @@ function errText(e: unknown): string {
  * `state` straight from the request body before calling `autoBindOnCreate`. So
  * the reference stubbing it drives is create-if-absent (see
  * `_seed-dev-pipeline.ensurePipelineReferences`): a name that already belongs to
- * something Loom did not create is used as-is, never overwritten.
+ * something Loom did not create is used as-is, never overwritten. A pipeline is
+ * written only when the item or the signed-in user may use every part of it
+ * (`writeItemPipeline`, `writeAdfObjectOrThrow`).
  *
  * SCOPE OF THAT PROTECTION, stated so it is not read as more than it is. It
  * covers the REFERENCES (linked services and datasets) only. The PIPELINE
@@ -157,7 +159,7 @@ export async function seedPipelineFromContent(
 
   try {
     const { upsertAndRunDevPipeline } = await import('@/lib/install/provisioners/_seed-dev-pipeline');
-    const adapter = backend === 'adf' ? await adfSeedAdapter() : await synapseSeedAdapter();
+    const adapter = backend === 'adf' ? await adfSeedAdapter(ctx) : await synapseSeedAdapter(ctx);
     const seed = await upsertAndRunDevPipeline(adapter, name, content, { skipRun: true });
 
     if (!seed.upserted) {
@@ -189,13 +191,18 @@ export async function seedPipelineFromContent(
 }
 
 /** ADF adapter — the same four calls `lib/install/provisioners/adf-pipeline.ts` wires. */
-async function adfSeedAdapter() {
+async function adfSeedAdapter(ctx: AutoBindContext) {
   const { upsertPipeline, runPipeline, listPipelineRuns, upsertLinkedService, upsertDataset, getLinkedService, getDataset } =
     await import('./adf-client');
   const { nullOn404 } = await import('@/lib/install/provisioners/_seed-dev-pipeline');
   return {
     label: 'ADF',
-    async upsert(n: string, properties: any) { await upsertPipeline(n, { name: n, properties }); },
+    /** The content comes from the item, so every part of it must be one that the signed-in user may use. */
+    async upsert(n: string, properties: any) {
+      const { writeAdfObjectOrThrow } = await import('@/lib/api/adf-definition-access');
+      const { requestSession } = await import('./endpoint-host-policy');
+      await writeAdfObjectOrThrow(requestSession(), 'pipeline', n, properties, () => upsertPipeline(n, { name: n, properties }));
+    },
     async createRun(n: string, params?: Record<string, unknown>) { return (await runPipeline(n, params)).runId; },
     async getRunStatus(runId: string) {
       const runs = await listPipelineRuns(undefined, 1);
@@ -219,13 +226,21 @@ async function adfSeedAdapter() {
 }
 
 /** Synapse adapter — mirrors `lib/install/provisioners/synapse-pipeline.ts`. */
-async function synapseSeedAdapter() {
+async function synapseSeedAdapter(ctx: AutoBindContext) {
   const { upsertPipeline, runPipeline, getPipelineRun, upsertLinkedService, upsertDataset, getLinkedService, getDataset } =
     await import('./synapse-dev-client');
   const { nullOn404 } = await import('@/lib/install/provisioners/_seed-dev-pipeline');
+  const { installerMayReplace, recordSharedSynapseObject } = await import('./shared-synapse-objects');
   return {
     label: 'Synapse',
-    async upsert(n: string, properties: any) { await upsertPipeline(n, { name: n, properties }); },
+    shared: { mayReplace: installerMayReplace, record: recordSharedSynapseObject },
+    /** The content comes from the item, so what it names must be usable by the item or by the signed-in user. */
+    async upsert(n: string, properties: any) {
+      const { writeItemPipeline } = await import('@/lib/api/synapse-access');
+      const { requestSession } = await import('./endpoint-host-policy');
+      await writeItemPipeline(requestSession(), { id: ctx.itemId, workspaceId: ctx.workspaceId, state: ctx.state }, n, properties,
+        () => upsertPipeline(n, { name: n, properties }));
+    },
     async createRun(n: string, params?: Record<string, unknown>) { return (await runPipeline(n, params)).runId; },
     async getRunStatus(runId: string) {
       const run = await getPipelineRun(runId);

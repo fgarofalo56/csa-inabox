@@ -10,6 +10,11 @@
  * Unity Catalog supports informational FOREIGN KEY constraints, so a
  * relationship is a REAL backend object (mirrored to Cosmos so Loom's
  * cardinality / cross-filter survive). NO Power BI / Fabric dependency.
+ *
+ * ACCESS: the item, and a warehouse the caller may use. GET shows the tables, and the
+ * relationships between them, that belong to an item the caller can open. A
+ * constraint is added to or dropped from a table of an item they can edit, and points
+ * to one they can open. A tenant admin can use every table.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
@@ -22,6 +27,11 @@ import {
 } from '../../../_lib/model-store';
 import { escapeSparkSqlLiteral } from '@/lib/sql/quoting';
 import { withSession } from '@/lib/api/route-toolkit';
+import { denyTables, denyWarehouseUse } from '@/lib/api/databricks-access';
+import { readableRecords } from '@/lib/api/recorded-object-access';
+import { isTenantAdmin } from '@/lib/auth/feature-gate';
+import type { SessionPayload } from '@/lib/auth/session';
+import { objectRef } from '@/lib/azure/created-objects';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -41,11 +51,15 @@ function bt(part: string): string {
 }
 
 /** Split a relationship table id (`catalog.schema.table` or `schema.table`) into a UC three-part ref. */
-function tripart(id: string, defCatalog: string, defSchema: string): { catalog: string; schema: string; table: string } {
-  const parts = id.split('.');
+type TableParts = { catalog: string; schema: string; table: string };
+const nameOf = (t: TableParts) => `${t.catalog}.${t.schema}.${t.table}`;
+
+function tripart(id: string, defCatalog: string, defSchema: string): TableParts {
+  // The parts as `bt` writes them, so that the checked table is the one in the statement.
+  const parts = id.replace(/`/g, '').split('.');
   if (parts.length >= 3) return { catalog: parts[0], schema: parts[1], table: parts.slice(2).join('.') };
   if (parts.length === 2) return { catalog: defCatalog, schema: parts[0], table: parts[1] };
-  return { catalog: defCatalog, schema: defSchema, table: id };
+  return { catalog: defCatalog, schema: defSchema, table: parts[0] };
 }
 
 /** First column of each row as a string. SHOW TABLES → [database, tableName, isTemp]. */
@@ -53,9 +67,20 @@ function tableNames(rows: unknown[][]): string[] {
   return rows.map((r) => String(r[1] ?? r[0])).filter(Boolean);
 }
 
-async function readTables(warehouseId: string, catalog: string, schema: string): Promise<ModelTable[]> {
+/** The tables of `names` that `session` may read, by their full names. */
+async function readable(session: SessionPayload, names: string[]): Promise<Set<string>> {
+  if (isTenantAdmin(session)) return new Set(names);
+  const schemaOf = (n: string) => n.split('.').slice(0, 2).join('.');
+  const refs = [...names.map((n) => objectRef('dbx-table', n)), ...[...new Set(names.map(schemaOf))].map((s) => objectRef('dbx-schema', s))];
+  const open = await readableRecords(session, refs);
+  return new Set(names.filter((n) => n.split('.').length === 3 && (open.has(objectRef('dbx-table', n)) || open.has(objectRef('dbx-schema', schemaOf(n))))));
+}
+
+async function readTables(session: SessionPayload, warehouseId: string, catalog: string, schema: string): Promise<ModelTable[]> {
   const showRes = await executeStatement(warehouseId, `SHOW TABLES IN ${bt(catalog)}.${bt(schema)}`);
-  const names = tableNames(showRes.rows).slice(0, MAX_TABLES);
+  const all = tableNames(showRes.rows);
+  const open = await readable(session, all.map((n) => `${catalog}.${schema}.${n}`));
+  const names = all.filter((n) => open.has(`${catalog}.${schema}.${n}`)).slice(0, MAX_TABLES);
   const out: ModelTable[] = [];
   // Primary-key columns (UC informational PKs) for the whole schema, in one pass.
   const pkByTable = new Map<string, Set<string>>();
@@ -163,6 +188,7 @@ export const GET = withSession<{ id: string }>(async (req: NextRequest, { sessio
     });
   }
 
+  const denied = await denyWarehouseUse(session, warehouseId); if (denied) return denied;
   const w = await getWarehouse(warehouseId).catch(() => null);
   if (!w || w.state !== 'RUNNING') {
     return NextResponse.json({
@@ -177,13 +203,14 @@ export const GET = withSession<{ id: string }>(async (req: NextRequest, { sessio
 
   try {
     const [tables, ucRels] = await Promise.all([
-      readTables(warehouseId, catalog, schema),
+      readTables(session, warehouseId, catalog, schema),
       readUcRelationships(warehouseId, catalog, schema),
     ]);
+    const open = await readable(session, [...new Set(ucRels.flatMap((r) => [r.fromTable, r.toTable]))]);
     return NextResponse.json({
       ok: true,
       tables,
-      relationships: mergeRelationships(model.relationships, ucRels),
+      relationships: mergeRelationships(model.relationships, ucRels.filter((r) => open.has(r.fromTable) && open.has(r.toTable))),
       measures: model.measures,
       computeReady: true,
     });
@@ -222,13 +249,16 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
   if (!warehouseId) {
     return NextResponse.json({ ok: false, error: 'warehouseId is required to create a UC constraint' }, { status: 400 });
   }
+  const from = tripart(rel.fromTable, defCatalog, defSchema);
+  const to = tripart(rel.toTable, defCatalog, defSchema);
+  const denied = (await denyWarehouseUse(session, warehouseId))
+    ?? (await denyTables(session, [nameOf(from)], 'write')) ?? (await denyTables(session, [nameOf(to)], 'read'));
+  if (denied) return denied;
   const w = await getWarehouse(warehouseId).catch(() => null);
   if (!w || w.state !== 'RUNNING') {
     return NextResponse.json({ ok: false, error: `Warehouse is ${w?.state || 'UNKNOWN'} — start it before creating a relationship.` }, { status: 409 });
   }
 
-  const from = tripart(rel.fromTable, defCatalog, defSchema);
-  const to = tripart(rel.toTable, defCatalog, defSchema);
   const ddl = `ALTER TABLE ${bt(from.catalog)}.${bt(from.schema)}.${bt(from.table)} `
     + `ADD CONSTRAINT ${bt(rel.name)} FOREIGN KEY (${bt(rel.fromColumn)}) `
     + `REFERENCES ${bt(to.catalog)}.${bt(to.schema)}.${bt(to.table)} (${bt(rel.toColumn)})`;
@@ -255,9 +285,11 @@ export const DELETE = withSession<{ id: string }>(async (req: NextRequest, { ses
 
   const rel = model.relationships.find((r) => r.id === relId);
   // Best-effort drop of the UC constraint when the warehouse is running.
+  let kept = false;
   if (rel && warehouseId) {
     const from = tripart(rel.fromTable, defCatalog, defSchema);
-    try {
+    kept = !!((await denyWarehouseUse(session, warehouseId)) ?? (await denyTables(session, [nameOf(from)], 'write')));
+    if (!kept) try {
       const w = await getWarehouse(warehouseId).catch(() => null);
       if (w?.state === 'RUNNING') {
         await executeStatement(warehouseId, `ALTER TABLE ${bt(from.catalog)}.${bt(from.schema)}.${bt(from.table)} DROP CONSTRAINT IF EXISTS ${bt(rel.name)}`);
@@ -266,5 +298,8 @@ export const DELETE = withSession<{ id: string }>(async (req: NextRequest, { ses
   }
   const next = removeRelationship(model, relId);
   await writeModelState(id, ITEM_TYPE, session.claims.oid, next);
-  return NextResponse.json({ ok: true, model: next });
+  return NextResponse.json({
+    ok: true, model: next,
+    ...(kept ? { constraintKept: true, message: 'The relationship is removed from this item. Its constraint stays in Unity Catalog, because removing it needs an item you can edit that created the table, or a tenant admin.' } : {}),
+  });
 });

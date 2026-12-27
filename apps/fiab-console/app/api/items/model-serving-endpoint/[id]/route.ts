@@ -130,7 +130,7 @@ export const PATCH = withSession<{ id: string }>(async (req: NextRequest, { sess
   if (gate) return NextResponse.json({ ok: false, code: 'not_configured', gate, error: gate.hint }, { status: 503 });
   try {
     const denied = await denyServingEndpoint(session, endpointName); if (denied) return denied;
-    if (!(await adoptUnowned(binding.item, servingEndpointRef(endpointName)))) {
+    if (!(await adoptUnowned(binding.item, await servingEndpointRef(endpointName)))) {
       const busy = new ObjectBusyError('serving endpoint', endpointName);
       return NextResponse.json({ ok: false, code: busy.code, error: busy.message }, { status: busy.status });
     }
@@ -154,7 +154,7 @@ export const DELETE = withSession<{ id: string }>(async (req: NextRequest, { ses
   if (!name) return NextResponse.json({ ok: false, error: 'endpoint query param is required' }, { status: 400 });
   try {
     const denied = await denyServingEndpoint(session, name); if (denied) return denied;
-    await deleteEndpointAndRecord(servingEndpointRef(name), () => deleteServingEndpoint(name));
+    await deleteEndpointAndRecord(await servingEndpointRef(name), () => deleteServingEndpoint(name));
     if (binding.endpointName === name) await persistServingItem(id, session, { endpointName: '' });
     return NextResponse.json({ ok: true, message: `Endpoint "${name}" deletion started.` });
   } catch (e: any) {

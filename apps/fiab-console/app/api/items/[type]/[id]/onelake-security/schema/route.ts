@@ -36,6 +36,7 @@ import { pdpCheck } from '@/lib/auth/pdp/enforce';
 import { KNOWN_CONTAINERS } from '@/lib/azure/adls-client';
 import { downloadFile } from '@/lib/azure/adls-client';
 import { scanLakehouseTables } from '@/lib/azure/synapse-catalog-client';
+import { admitStorageRead, readableTables } from '@/app/api/lakehouse/_lib/storage-read';
 import { parseDeltaSchema } from '@/lib/azure/delta-schema';
 
 export const runtime = 'nodejs';
@@ -92,6 +93,7 @@ export async function GET(req: NextRequest, props: { params: Promise<{ type: str
         return NextResponse.json({ ok: false, error: `unknown container "${container}"` }, { status: 400 });
       }
       try {
+        await admitStorageRead(`${container}/Tables/${name}`, session);
         const { body } = await downloadFile(container, `Tables/${name}/_delta_log/00000000000000000000.json`);
         const fields = parseDeltaSchema(body.toString('utf-8'));
         return NextResponse.json({ ok: true, columns: fields.map((f) => ({ name: f.name, type: f.type })) });
@@ -103,7 +105,7 @@ export async function GET(req: NextRequest, props: { params: Promise<{ type: str
     }
 
     // ── Table list (default) ────────────────────────────────────────────────
-    const tables = await scanLakehouseTables({});
+    const tables = await readableTables(await scanLakehouseTables({}), session);
     return NextResponse.json({
       ok: true,
       tables: tables

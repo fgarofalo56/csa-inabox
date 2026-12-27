@@ -35,14 +35,13 @@
  * 4xx/5xx       → { ok:false, error }  — every unconfigured branch is an honest
  *                 gate naming the exact env/resource (no mock, no silent no-op).
  *
- * Rules: no-vaporware (real listColumns / real SELECT introspection over Synapse;
+ * Rules: no-vaporware (real listColumnsOf / real SELECT introspection over Synapse;
  *   real createOwnedItem Cosmos write), no-fabric-dependency (Azure-native default;
  *   no Power BI/Fabric host), no-freeform-config (table picker; the only free text
  *   is the already-allowed sql-guard'd SELECT escape hatch).
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
 import { createOwnedItem, listOwnedWorkspaces } from '@/app/api/items/_lib/item-crud';
 import {
   dedicatedTarget,
@@ -50,10 +49,13 @@ import {
   executeQuery,
   type SynapseTarget,
 } from '@/lib/azure/synapse-sql-client';
-import { listColumns } from '@/lib/azure/sql-objects-client';
+import { denyPoolSql, denyPoolTable } from '@/lib/api/shared-pool-access';
+import { requireTenantAdmin } from '@/lib/auth/feature-gate';
+import { listColumnsOf } from '@/lib/azure/sql-objects-client';
 import { sqlTypeToPush, inferPushColumnsFromResult, bracket } from '@/lib/thread/sql-to-pushdataset';
 import { readOnlySelect } from '@/lib/thread/sql-guard';
 import type { SemanticModelContent } from '@/lib/apps/content-bundles/types';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -81,14 +83,12 @@ function resolveTarget(kind: SourceKind, database?: string): SynapseTarget {
 }
 
 /** Parse a table selection: "objectId|schema|name" (discovery route) or "schema.name"/"name". */
-function parseTableValue(value: string): { objectId?: number; schema: string; name: string } | null {
+function parseTableValue(value: string): { listed?: boolean; schema: string; name: string } | null {
   const v = (value || '').trim();
   if (!v) return null;
   if (v.includes('|')) {
-    const [objIdStr, schema, name] = v.split('|');
-    const objectId = Number(objIdStr);
-    if (Number.isInteger(objectId) && schema && name) return { objectId, schema, name };
-    return null;
+    const [, schema, name] = v.split('|');
+    return schema && name ? { listed: true, schema, name } : null;
   }
   // "schema.name" or bare "name" (default schema dbo).
   const dot = v.indexOf('.');
@@ -97,8 +97,8 @@ function parseTableValue(value: string): { objectId?: number; schema: string; na
 }
 
 /** Real typed columns from the catalog (sys.columns), mapped to tabular types. Skips computed columns. */
-async function columnsFromCatalog(target: SynapseTarget, objectId: number): Promise<InferredColumn[]> {
-  const cols = await listColumns(target.server, target.database, objectId);
+async function columnsFromCatalog(target: SynapseTarget, schema: string, name: string): Promise<InferredColumn[]> {
+  const cols = await listColumnsOf(target.server, target.database, schema, name);
   return cols
     .filter((c) => !c.isComputed)
     .map((c) => ({ name: c.name, dataType: String(sqlTypeToPush(c.dataType)) }));
@@ -115,9 +115,7 @@ async function columnsFromSample(target: SynapseTarget, derivedSql: string): Pro
   return pushColumns.map((c) => ({ name: c.name, dataType: String(c.dataType) }));
 }
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const POST = withSession(async (req: NextRequest, { session }) => {
   const oid = session.claims.oid;
 
   const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
@@ -165,7 +163,7 @@ export async function POST(req: NextRequest) {
   let sourceSchema = 'dbo';
   let sourceQuery: string | undefined;
   let columns: InferredColumn[];
-  let tableInfo: { schema: string; name: string; objectId?: number } | undefined;
+  let tableInfo: { schema: string; name: string } | undefined;
 
   if (sourceMode === 'query') {
     if (!queryText) {
@@ -173,6 +171,16 @@ export async function POST(req: NextRequest) {
     }
     const guard = readOnlySelect(queryText);
     if (!guard.ok) return NextResponse.json({ ok: false, error: guard.error }, { status: 400 });
+    if (target === 'warehouse') {
+      const denied = await denyPoolSql(session);
+      if (denied) return denied;
+    } else {
+      const denied = requireTenantAdmin(session, {
+        reason: 'Building a model from a query of your own on the serverless endpoint needs a tenant admin.',
+        remediation: 'Pick a table, or ask a tenant admin.',
+      });
+      if (denied) return denied;
+    }
     sourceQuery = guard.sql;
     // The model is a single derived table; name it after the model (sanitized) so
     // the Fields tree reads cleanly, defaulting to 'Query'.
@@ -194,13 +202,15 @@ export async function POST(req: NextRequest) {
     if (!parsed) {
       return NextResponse.json({ ok: false, error: 'pick a table (or pass "objectId|schema|name").' }, { status: 400 });
     }
+    const denied = target === 'warehouse' ? await denyPoolTable(session, synapse.database, parsed.schema, parsed.name, 'read') : null;
+    if (denied) return denied;
     tableName = parsed.name;
     sourceSchema = parsed.schema;
-    tableInfo = { schema: parsed.schema, name: parsed.name, objectId: parsed.objectId };
+    tableInfo = { schema: parsed.schema, name: parsed.name };
     try {
       columns =
-        parsed.objectId != null
-          ? await columnsFromCatalog(synapse, parsed.objectId)
+        parsed.listed
+          ? await columnsFromCatalog(synapse, parsed.schema, parsed.name)
           : await columnsFromSample(synapse, `SELECT * FROM ${bracket(parsed.schema)}.${bracket(parsed.name)}`);
     } catch (e: any) {
       return NextResponse.json(
@@ -296,4 +306,4 @@ export async function POST(req: NextRequest) {
     ...(tableInfo ? { table: { schema: tableInfo.schema, name: tableInfo.name } } : {}),
     columns,
   });
-}
+});

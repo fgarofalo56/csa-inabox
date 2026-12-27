@@ -75,6 +75,8 @@ export interface MetricActor {
   oid: string;
   who: string;
   tenantId: string;
+  /** Whether this person, or the person who made the embed token, is a tenant admin. */
+  tenantAdmin: boolean;
 }
 
 /** A discriminated outcome — the caller maps it to its own envelope (BFF / route). */
@@ -106,6 +108,13 @@ export async function runGovernedMetricQuery(
   const metric = String(req.metric || '').trim();
   if (!metric) return { ok: false, status: 400, error: 'metric is required' };
   const engine: MetricEngine = req.engine ?? 'synapse';
+  // A metric names its tables itself, in a database that every workspace shares.
+  if (!actor.tenantAdmin) {
+    return {
+      ok: false, status: 403, code: 'admin_only',
+      error: 'A governed metric reads shared tables by their name, which needs a tenant admin. Use a report or a semantic model over an item you can open.',
+    };
+  }
 
   // Governed spec from the EXTENDED N9 contract store (owner-scoped).
   const raw = await getSemanticSpec(actor.oid);

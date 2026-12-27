@@ -13,6 +13,7 @@
 import { NextResponse } from 'next/server';
 import { apiHonestGateError } from '@/lib/api/gate-envelope';
 import { withAdfAccess } from '@/lib/api/adf-access';
+import { withoutLineSecrets } from '@/lib/api/linked-service-login';
 import { adfConfigGate, getLinkedService } from '@/lib/azure/adf-client';
 
 export const runtime = 'nodejs';
@@ -35,7 +36,7 @@ export const GET = withAdfAccess<{ name: string }>('read', async (_req, { params
   const { name } = params;
   if (!name) return NextResponse.json({ ok: false, error: 'name is required' }, { status: 400 });
   try {
-    const linkedService = await getLinkedService(name);
+    const linkedService = withoutLineSecrets(await getLinkedService(name));
     return NextResponse.json({ ok: true, linkedService });
   } catch (e: any) {
     const status = /not\s*found|404/i.test(e?.message || '') ? 404 : 502;

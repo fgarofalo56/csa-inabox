@@ -84,6 +84,10 @@ vi.mock('@/lib/azure/synapse-sql-client', () => ({
   dedicatedTarget: () => ({ server: 'ws.sql', database: 'pool1', cacheKey: 'd' }),
 }));
 
+const pool = vi.hoisted(() => ({ admitPoolTable: vi.fn(async (..._a: unknown[]) => {}) }));
+vi.mock('@/lib/api/shared-pool-access', () => pool);
+
+import { EndpointRefusedError } from '@/lib/azure/endpoint-host-policy';
 import { resolveBindingInstances } from '../ontology-resolver';
 import { ontologySqlRefViolation } from '../ontology-binding';
 
@@ -179,6 +183,15 @@ describe('warehouse-table — the same sink on the Dedicated pool', () => {
     const out = await resolveBindingInstances(binding('warehouse-table', 'dbo.orders'), null);
     expect(out.gated).toBe(false);
     expect(synapseExecute).toHaveBeenCalledTimes(1);
+  });
+
+  it('needs an item that recorded the table, and says so', async () => {
+    pool.admitPoolTable.mockRejectedValueOnce(new EndpointRefusedError('no record'));
+    const out = await resolveBindingInstances(binding('warehouse-table', '[gold].payroll'), null);
+    // Breaks when the check is gone, or checks another table than the one that is read.
+    expect(out).toMatchObject({ gated: true, code: 'warehouse_table_not_allowed', hint: 'no record' });
+    expect(pool.admitPoolTable.mock.calls[0].slice(1)).toEqual(['pool1', 'gold', 'payroll', 'read']);
+    expect(synapseExecute).not.toHaveBeenCalled();
   });
 });
 

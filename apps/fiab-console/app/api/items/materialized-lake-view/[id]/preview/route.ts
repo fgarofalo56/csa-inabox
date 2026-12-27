@@ -11,6 +11,7 @@
 import { ownStoreResponse } from '@/lib/api/loom-own-store-response';
 import { withSession } from '@/lib/api/route-toolkit';
 import { NextResponse } from 'next/server';
+import { denyMlvFolder } from '../../_lib/access';
 import { loadMlvItem, specFromItem } from '../../_lib/load';
 import {
   serverlessTarget,
@@ -60,6 +61,8 @@ export const POST = withSession<{ id: string }>(async (req, { session, params })
       { status: 503 },
     );
   }
+  const denied = await denyMlvFolder(session, item.id, spec, 'read');
+  if (denied) return denied;
   const https = abfssToHttps(abfss);
   if (!https) return NextResponse.json({ ok: false, error: 'Could not resolve the Delta https URL.' }, { status: 500 });
 

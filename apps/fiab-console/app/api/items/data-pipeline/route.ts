@@ -14,35 +14,27 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { apiError, apiServerError } from '@/lib/api/respond';
-import { getSession } from '@/lib/auth/session';
-import { itemsContainer, workspacesContainer } from '@/lib/azure/cosmos-client';
-import { listPipelines, upsertPipeline, type AdfPipeline } from '@/lib/azure/adf-client';
-import type { Workspace, WorkspaceItem } from '@/lib/types/workspace';
+import { saveAdfObject } from '@/lib/api/adf-definition-access';
+import { withSession } from '@/lib/api/route-toolkit';
+import { authorizeWorkspace } from '@/lib/auth/workspace-guard';
+import { itemsContainer } from '@/lib/azure/cosmos-client';
+import { adfConfigGate, upsertPipeline } from '@/lib/azure/adf-client';
+import { itemAdfPipelineName } from '@/lib/azure/backing-name';
+import { toAdfWireShape } from '@/lib/azure/pipeline-binding';
+import type { WorkspaceItem } from '@/lib/types/workspace';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-
-
-async function loadWs(id: string, tenantId: string): Promise<Workspace | null> {
-  const c = await workspacesContainer();
-  try {
-    const { resource } = await c.item(id, tenantId).read<Workspace>();
-    return resource?.tenantId === tenantId ? resource : null;
-  } catch (e: any) { if (e?.code === 404) return null; throw e; }
-}
-
-export async function GET(req: NextRequest) {
-  const s = getSession();
-  if (!s) return apiError('unauthenticated', 401);
+export const GET = withSession(async (req: NextRequest, { session: s }) => {
   const workspaceId = req.nextUrl.searchParams.get('workspaceId');
   if (!workspaceId) return apiError('workspaceId required', 400);
   try {
-    const ws = await loadWs(workspaceId, s.claims.oid);
-    if (!ws) return apiError('workspace not found', 404);
+    const denied = await authorizeWorkspace(s, workspaceId, { allowReadRoles: true });
+    if (denied) return denied;
     const items = await itemsContainer();
     const { resources } = await items.items.query<WorkspaceItem>({
-      query: 'SELECT * FROM c WHERE c.workspaceId = @w AND c.itemType = @t ORDER BY c.updatedAt DESC',
+      query: 'SELECT * FROM c WHERE c.workspaceId = @w AND c.itemType = @t AND (NOT IS_DEFINED(c.state._recycled) OR c.state._recycled = null) ORDER BY c.updatedAt DESC',
       parameters: [{ name: '@w', value: workspaceId }, { name: '@t', value: 'data-pipeline' }],
     }, { partitionKey: workspaceId }).fetchAll();
     return NextResponse.json({
@@ -57,43 +49,52 @@ export async function GET(req: NextRequest) {
       })),
     });
   } catch (e: any) { return apiServerError(e); }
-}
+});
 
-export async function POST(req: NextRequest) {
-  const s = getSession();
-  if (!s) return apiError('unauthenticated', 401);
+export const POST = withSession(async (req: NextRequest, { session: s }) => {
   const workspaceId = req.nextUrl.searchParams.get('workspaceId');
   if (!workspaceId) return apiError('workspaceId required', 400);
   const body = await req.json().catch(() => ({}));
   const displayName = String(body?.displayName || '').trim();
   if (!displayName) return apiError('displayName required', 400);
   try {
-    const ws = await loadWs(workspaceId, s.claims.oid);
-    if (!ws) return apiError('workspace not found', 404);
+    const denied = await authorizeWorkspace(s, workspaceId);
+    if (denied) return denied;
 
     // 1. Create the ADF pipeline (real Azure resource)
-    const adfName = `loom_${workspaceId.replace(/-/g, '').slice(0, 8)}_${displayName.replace(/[^a-zA-Z0-9_]/g, '_').slice(0, 40)}`;
-    const adfSpec: AdfPipeline = {
-      name: adfName,
-      properties: body?.definition?.properties || { activities: [] },
-    };
-    try { await upsertPipeline(adfName, adfSpec); } catch { /* permission gate — keep going, surface error in editor */ }
+    const itemId = crypto.randomUUID();
+    const adfName = itemAdfPipelineName(displayName, itemId);
+    const gate = adfConfigGate();
+    if (!gate) {
+      const properties = body?.definition?.properties ? toAdfWireShape(body.definition.properties) : { activities: [] };
+      try {
+        const r = await saveAdfObject(s, 'pipeline', adfName, properties, () => upsertPipeline(adfName, { name: adfName, properties })); if ('denied' in r) return r.denied;
+      } catch (e: any) { return apiError(`ADF write failed: ${e?.message || e}`, 502); }
+    }
 
     // 2. Create the Loom-side Cosmos item
     const items = await itemsContainer();
     const now = new Date().toISOString();
     const item: WorkspaceItem = {
-      id: crypto.randomUUID(),
+      id: itemId,
       workspaceId,
       itemType: 'data-pipeline',
       displayName,
       description: body?.description,
-      state: { adfPipelineName: adfName, definition: body?.definition },
+      state: { ...(gate ? {} : { adfPipelineName: adfName }), definition: body?.definition },
       createdBy: s.claims.upn || s.claims.email || s.claims.oid,
       createdAt: now,
       updatedAt: now,
     };
     const { resource } = await items.items.create(item);
-    return NextResponse.json({ ok: true, pipeline: resource });
+    return NextResponse.json({
+      ok: true, pipeline: resource, adfPublished: !gate,
+      ...(gate ? {
+        gate: {
+          reason: `ADF not configured (missing ${gate.missing}): pipeline saved to Loom only.`,
+          remediation: 'Set LOOM_ADF_NAME, LOOM_DLZ_RG, LOOM_SUBSCRIPTION_ID and grant the Console UAMI Data Factory Contributor to publish.',
+        },
+      } : {}),
+    });
   } catch (e: any) { return apiServerError(e); }
-}
+});

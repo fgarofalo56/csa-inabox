@@ -30,99 +30,18 @@
  * SQL is built server-side by lib/sql/tsql-builders.ts (bracket-quoted
  * identifiers + allowlisted verbs/masks), so there is no injection path.
  *
- * ═══════════════════════════════════════════════════════════════════════════
- * GHSA-v8r7-c2p5-mjf2 — THE HOLE THIS FILE USED TO BE
- * ═══════════════════════════════════════════════════════════════════════════
- *
- * Authorization was `getSession()` and nothing else. `[id]` was destructured and
- * then never used — it reached no ownership call on either verb — while the
- * EXECUTION COORDINATES came straight off the request:
- *
- *   GET   `req.nextUrl.searchParams.get('server')` / `('database')`
- *   POST  `body?.server` / `body?.database`
- *
- * `resolveBackend(type, { server, database })` passed them into
- * `azureSqlExecute(server, database, sql)` — TDS with a Microsoft Entra access
- * token as the Console UAMI. So any authenticated session named a server and a
- * database and this route read that database's FULL SECURITY CATALOG
- * (principals, object grants, masked columns, RLS policies) and executed
- * generated DDL/DCL there — GRANT, DENY, CREATE SECURITY POLICY, ADD MASKED.
- *
- * WHY NO CONTROL SAW IT — and why the allowlist entry is DELETED rather than
- * reworded. `check-route-guards.mjs` carried this path with the reason
- *
- *     "SQL security over a shared Azure backend resolved by item-type gate"
- *
- * which is true of TWO of the branches and false of the one that matters. The
- * Synapse branches genuinely are resolved by item TYPE: they read
- * `LOOM_SYNAPSE_WORKSPACE` / `LOOM_SYNAPSE_DEDICATED_POOL` from the environment
- * and ignore `opts` entirely. The `azure-sql-database` branch took its
- * coordinates from the caller. An inherited reason is not evidence; a reason
- * that is ACCURATE ABOUT A SIBLING BRANCH and wrong about this one is worse,
- * because it reads as verified. A reworded allowlist entry would preserve
- * exactly that failure, so the entry is gone and the route now passes CHECK 2 on
- * a real guard signal.
- *
- * ── THE LAYERS, and which one is doing the work per branch ──────────────────
- *
- * LAYER 1 — OWN THE ROUTE ITEM. Every branch, both verbs. `loadOwnedSqlItem`
- *   runs the canonical `loadOwnedItem(id, type, oid, { session })` owner /
- *   workspace-ACL check per candidate type, so `[id]` finally conveys authority.
- *   404-not-403, matching `withWorkspaceOwner`, so an id cannot be probed for
- *   existence across tenants.
- *
- *   WRITE-SCOPED ON BOTH VERBS — no `allowReadRoles`, deliberately, including on
- *   the GET. The sibling `azure-sql-database/[id]/query` records the rule: this
- *   route reaches the same `executeQuery` TDS executor, and the GET's seven
- *   catalog reads return who holds which grants, which columns are masked and
- *   which RLS predicates are in force — the security posture of the database. A
- *   read-only Viewer of a shared workspace does not get that, and cannot reach
- *   the executor at all.
- *
- * LAYER 2 + LAYER 3 — AZURE SQL BRANCH ONLY. The target is resolved from the
- *   owned item's `state.connection` and admitted against
- *   `sqlAuthorizedSubscriptions()`, by the same `resolveOwnedSqlTarget` that
- *   `[id]/query` and `[id]/copilot` use. The request's `server`/`database` can
- *   now only CAUSE A REFUSAL (403 `server_mismatch` / `database_mismatch`) —
- *   they can never pick the target.
- *
- *   LAYER 2 DOES NOT 409 A LEGITIMATE FLOW HERE, checked against every caller
- *   rather than assumed. `SqlSecurityPanel` has exactly four call sites; only
- *   `unified-sql-database-editor.tsx` reaches this branch, it renders the panel
- *   ONLY when `server && database` are both set, and #3623 gave that editor a
- *   bind-on-selection effect that persists `{family, server, database}` to
- *   `state.connection` the moment the selection changes. The editor does not
- *   hydrate its pickers from item state, so a rendered panel always follows a
- *   fresh pick, which always follows a bind. The other three call sites
- *   (`synapse-sql-editors` ×2, `phase3/warehouse-editor`) are Synapse branches
- *   and never reach Layer 2 at all.
- *
- *   And when the bind has genuinely not landed, the refusal is rendered as the
- *   route's EXISTING honest gate rather than a red error — see `gateOrError`.
- *
- * LAYER 3-EQUIVALENT — SYNAPSE SERVERLESS. `opts.database` is still
- *   caller-influenced: it selects which database on the deployment's OWN
- *   env-derived serverless endpoint the query runs against. That is materially
- *   smaller than the Azure SQL branch (no other estate is reachable, and
- *   `mssql` takes the name as a discrete config field rather than interpolating
- *   it into a connection string) but it is NOT nothing, so it is bounded by
- *   shape here and the residual is stated rather than implied away:
- *
- *   RESIDUAL, RECORDED: after this change an authenticated caller who owns ANY
- *   `synapse-serverless-sql-pool` item can still name any database on this
- *   deployment's own Synapse serverless endpoint. Closing that needs a
- *   per-item binding for serverless pools that does not exist today (the
- *   serverless editor picks its database from a live `sys.databases`
- *   enumeration, not from item state), and is deliberately not attempted here.
- *
- * The Synapse DEDICATED branch (and `warehouse`) takes no caller coordinate at
- * all — pool and workspace are both env-derived — so Layer 1 is the whole fix
- * there, and that is the branch the deleted allowlist reason actually described.
+ * ACCESS: write access to the item on both verbs: the answer names who holds which
+ * grants, which columns are masked and which row predicates apply. For Azure SQL the
+ * server and database come from the item's bound connection; those of the request can
+ * only cause a refusal. Reading or changing the security of the dedicated pool that
+ * every warehouse item shares needs the Scale role; the preview of a statement does
+ * not touch the pool and stays open.
  */
 
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { withSession } from '@/lib/api/route-toolkit';
+import { denyPoolSql } from '@/lib/api/shared-pool-access';
 import { apiError, apiNotFound } from '@/lib/api/respond';
 import type { SessionPayload } from '@/lib/auth/session';
 import type { WorkspaceItem } from '@/lib/types/workspace';
@@ -479,6 +398,9 @@ export const GET = withSession<{ type: string; id: string }>(async (req: NextReq
 
   // Each catalog read is independently try/caught so one failure (e.g. no
   // masked columns yet) degrades to a partial-but-honest result.
+  const denied = resolved.reader.backend === 'synapse-dedicated' ? await denyPoolSql(session) : null;
+  if (denied) return denied;
+
   async function safe(label: string, sql: string) {
     try {
       const r = await backend.run(sql);
@@ -544,6 +466,9 @@ export const POST = withSession<{ type: string; id: string }>(async (req: NextRe
   });
   if (!resolved.ok) return resolved.res;
   const backend = resolved.reader;
+  const runs = action === 'verify' || body?.preview !== true;
+  const denied = runs && backend.backend === 'synapse-dedicated' ? await denyPoolSql(session) : null;
+  if (denied) return denied;
 
   // ---- Verification: run a SELECT as the test principal (EXECUTE AS) ----
   if (action === 'verify') {

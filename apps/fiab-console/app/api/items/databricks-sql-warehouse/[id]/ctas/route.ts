@@ -18,53 +18,16 @@
  * Missing grants surface as a Databricks PERMISSION_DENIED 502 (runtime IAM,
  * not bicep — see deployment runbook).
  *
- * SECURITY — GHSA-v2g8-gp3r-rg4r. `POST(req)` took no `ctx`, so `[id]` was never
- * read; behind `getSession()` alone it ran `CREATE TABLE <caller catalog>.<caller
- * schema>.<caller table> AS <caller SELECT>` on the shared Databricks workspace
- * as the Console identity. The `^select` check bounds the STATEMENT SHAPE and
- * nothing else — the SELECT body is unrestricted, so the pair "SELECT from any
- * UC table → land it in a schema you can read" is the advisory's headline
- * materialize-then-read primitive on Unity Catalog.
- *
- * Layer 1 (`guardSynapseItemRequest`) authorizes the caller against the SQL
- * warehouse item, write-scoped. The guard is backend-agnostic; its
- * Synapse-specific `database` field is unused here.
- *
- * NOT closed, and worth naming precisely because it is the strongest residual in
- * this PR: `warehouseId`, `catalog`, `schema` and the SELECT body all remain
- * caller-supplied. Binding `warehouseId` needs a server-attested owner marker on
- * the warehouse (the `loom_item_id` pattern `_lib/databricks-resource-binding.ts`
- * applies to Jobs and DLT pipelines) — SQL warehouses are never stamped today,
- * and `resolveLegacyClaim`'s exclusivity fallback would 409 every estate that
- * shares one warehouse across items, i.e. all of them. Binding `catalog.schema`
- * needs a UC three-level scoping helper that does not exist. Both are design
- * work with a brownfield migration, not a mechanical adoption. FLOOR, not BOUND.
- *
- * ── EIGHTH PASS — THE UNSAVED-ITEM DEAD END, and why it was NOT a one-liner ──
- *
- * `ctas` was guarded but had NO `id === 'new'` gate, so it 404'd on a freshly
- * created item while its TWIN `[id]/clone` returned the honest gate — the same
- * day-one dead end three PRs in this series shipped (`auto-bind-by-default.md`,
- * `ux-baseline.md` "new-item first-open is clean"). Reachable: `submitCtas`
- * (`sql-warehouse-editor.tsx:833`) gates only on the dialog fields, that file
- * has NO `isNew` anywhere (measured, `grep -c isNew` = 0), and it renders
- * `j.error` verbatim as the Save-as-table dialog's error text.
- *
- * ADDING THE GATE REQUIRED ADOPTING `withSession`, and that is the whole lesson
- * of #3655 rather than an incidental refactor. This handler had no session read
- * of its own — `guardSynapseItemRequest` reads the session INTERNALLY. So a bare
- * `if (id === UNSAVED_ITEM_ID) return …` placed above the guard would have sat
- * ABOVE THE ONLY AUTHENTICATION IN THE FILE, and `…/new/ctas` would have
- * answered 200 to a caller with NO cookie where it previously returned 401.
- * That is precisely the regression review MEASURED on #3655, reproduced by the
- * "obvious" one-line fix. `withSession` puts authentication above the gate and
- * makes it unskippable (the handler is an ARGUMENT); the 401-at-`new` case is
- * asserted in the family suite.
+ * ACCESS. The caller needs write access to the warehouse item, may use the
+ * warehouse, and can open the items that own the tables in the SELECT
+ * (`admitDatabricksSql`). A table that exists is an error. The new table belongs
+ * to this item.
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { withSession } from '@/lib/api/route-toolkit';
 import { executeStatement, getWarehouse, databricksConfigGate } from '@/lib/azure/databricks-client';
 import { stripTrailingSemicolons } from '@/lib/util/trim';
+import { admitDatabricksSql, recordDatabricksSql } from '@/lib/api/databricks-sql-access';
 import { guardSynapseItemRequest, UNSAVED_ITEM_ID } from '../../../_lib/synapse-item-scope';
 
 export const runtime = 'nodejs';
@@ -131,6 +94,12 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { param
   }
   if (sql.length > 65_536) return NextResponse.json({ error: 'sql too large (>64KB)' }, { status: 413 });
 
+  const esc = (x: string) => x.replace(/`/g, '``');
+  const ctasSql =
+    `CREATE TABLE \`${esc(catalog)}\`.\`${esc(schema)}\`.\`${esc(tableName)}\` USING DELTA\nAS\n${sql}`;
+  const admitted = await admitDatabricksSql(session, warehouseId, ctasSql, { catalog, schema });
+  if ('denied' in admitted) return admitted.denied;
+
   // Bail fast with 409 if the warehouse isn't RUNNING so the UI can prompt Start.
   const w = await getWarehouse(warehouseId).catch(() => null);
   if (w && w.state !== 'RUNNING') {
@@ -140,12 +109,9 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { param
     );
   }
 
-  const esc = (x: string) => x.replace(/`/g, '``');
-  const ctasSql =
-    `CREATE TABLE \`${esc(catalog)}\`.\`${esc(schema)}\`.\`${esc(tableName)}\` USING DELTA\nAS\n${sql}`;
-
   try {
     const result = await executeStatement(warehouseId, ctasSql, catalog, schema);
+    await recordDatabricksSql(guard.ctx.item, admitted.scope);
     return NextResponse.json({
       ok: true,
       table: `${catalog}.${schema}.${tableName}`,

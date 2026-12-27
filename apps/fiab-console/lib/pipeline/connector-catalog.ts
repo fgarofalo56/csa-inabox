@@ -395,7 +395,8 @@ export const CONNECTORS: ConnectorDef[] = [
         auth: 'connectionString',
         label: 'Connection string',
         fields: [
-          { key: 'connectionString', label: 'Connection string', kind: 'password', required: true, secret: true, hint: 'Mutually exclusive with SAS URI / service endpoint.' },
+          { key: 'connectionString', label: 'Connection string', kind: 'text', required: true, placeholder: 'DefaultEndpointsProtocol=https;AccountName=…', hint: 'Without the account key, which goes in its own field. Mutually exclusive with SAS URI / service endpoint.' },
+          { key: 'accountKey', label: 'Account key', kind: 'password', required: true, secret: true },
         ],
       },
       {
@@ -834,7 +835,8 @@ export const CONNECTORS: ConnectorDef[] = [
         auth: 'connectionString',
         label: 'Connection string',
         fields: [
-          { key: 'connectionString', label: 'Connection string', kind: 'password', required: true, secret: true, hint: 'AccountEndpoint=…;AccountKey=…;Database=…' },
+          { key: 'connectionString', label: 'Connection string', kind: 'text', required: true, placeholder: 'AccountEndpoint=…;Database=…', hint: 'Without the account key, which goes in its own field.' },
+          { key: 'accountKey', label: 'Account key', kind: 'password', required: true, secret: true },
         ],
       },
       {

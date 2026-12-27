@@ -27,6 +27,8 @@ import { checkSearchIndex } from '../azure/search-index-gate';
 import { AGENT_CONFIG_COPILOT } from '../azure/copilot-personas';
 import { mergeSuggestionIntoSources } from '../editors/_da-config-merge';
 import type { DataAgentSource } from '../azure/data-agent-client';
+import { requestSession } from '@/lib/azure/endpoint-host-policy';
+import { openPoolTables } from '@/lib/api/shared-pool-access';
 import { escapeSqlLiteral } from '@/lib/sql/quoting';
 
 export { NoAoaiDeploymentError };
@@ -65,6 +67,14 @@ function cap(text: string): string {
   return text.length > SCHEMA_CHAR_CAP ? text.slice(0, SCHEMA_CHAR_CAP) + '\n… (schema truncated)' : text;
 }
 
+const NO_OPEN_TABLE = 'No table of the shared SQL pool was created by an item you can open. The Scale role shows all of them.';
+
+/** The rows of a pool list that the signed-in caller may see; the first two columns are schema and name. */
+async function openRows(rows: unknown[][], database: string): Promise<unknown[][]> {
+  const open = await openPoolTables(requestSession(), database, rows.map((r) => ({ schema: String(r[0]), name: String(r[1]) })));
+  return rows.filter((r) => open.has(String(r[0]), String(r[1])));
+}
+
 // ── schema fetch (real backends) ─────────────────────────────────────────────
 
 /**
@@ -77,7 +87,7 @@ export async function fetchSourceSchema(src: DataAgentSource): Promise<SchemaRes
   try {
     switch (src.type) {
       case 'warehouse':
-        return await sqlSchema(dedicatedTarget(), sel, 'warehouse (Synapse dedicated SQL pool)');
+        return await sqlSchema(dedicatedTarget(), sel, 'warehouse (Synapse dedicated SQL pool)', openRows);
       case 'lakehouse': {
         const db = src.name && /^[A-Za-z0-9_]+$/.test(src.name) ? src.name : 'master';
         return await sqlSchema(serverlessTarget(db), sel, `lakehouse (Synapse serverless over ${db})`);
@@ -112,6 +122,7 @@ async function sqlSchema(
   target: ReturnType<typeof dedicatedTarget>,
   sel: string[] | null,
   label: string,
+  listed?: typeof openRows,
 ): Promise<SchemaResult> {
   // INFORMATION_SCHEMA.COLUMNS is read-only metadata — works on both dedicated
   // and serverless SQL. Filter to the selected tables when the author scoped them.
@@ -125,9 +136,11 @@ async function sqlSchema(
   if (!res.rowCount) {
     return { schemaText: '', gate: `No tables/columns found in ${label}${sel ? ' for the selected tables' : ''}.` };
   }
+  const rows = listed ? await listed(res.rows, target.database ?? '') : res.rows;
+  if (!rows.length) return { schemaText: '', gate: NO_OPEN_TABLE };
   // Group rows into table → columns text.
   const byTable = new Map<string, string[]>();
-  for (const row of res.rows) {
+  for (const row of rows) {
     const [schema, table, col, type, len] = row as [string, string, string, string, number | null];
     const key = schema && schema !== 'dbo' ? `${schema}.${table}` : table;
     const typeText = len != null && len > 0 ? `${type}(${len})` : type;
@@ -210,7 +223,7 @@ export async function listSourceObjects(src: DataAgentSource): Promise<SourceObj
   try {
     switch (src.type) {
       case 'warehouse':
-        return await sqlObjects(dedicatedTarget(), 'warehouse (Synapse dedicated SQL pool)');
+        return await sqlObjects(dedicatedTarget(), 'warehouse (Synapse dedicated SQL pool)', openRows);
       case 'lakehouse': {
         const db = src.name && /^[A-Za-z0-9_]+$/.test(src.name) ? src.name : 'master';
         return await sqlObjects(serverlessTarget(db), `lakehouse (Synapse serverless over ${db})`);
@@ -235,7 +248,7 @@ export async function listSourceObjects(src: DataAgentSource): Promise<SourceObj
   }
 }
 
-async function sqlObjects(target: ReturnType<typeof dedicatedTarget>, label: string): Promise<SourceObjectsResult> {
+async function sqlObjects(target: ReturnType<typeof dedicatedTarget>, label: string, listed?: typeof openRows): Promise<SourceObjectsResult> {
   // INFORMATION_SCHEMA.TABLES gives real tables + views (TABLE_TYPE); ROUTINES
   // gives scalar/table functions. Both are read-only metadata on dedicated AND
   // serverless SQL. No Fabric.
@@ -243,8 +256,9 @@ async function sqlObjects(target: ReturnType<typeof dedicatedTarget>, label: str
     target,
     'SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE FROM INFORMATION_SCHEMA.TABLES ORDER BY TABLE_SCHEMA, TABLE_NAME',
   );
+  const keep = async (rows: unknown[][]) => (listed ? listed(rows, target.database ?? '') : rows);
   const objects: SourceObject[] = [];
-  for (const row of res.rows) {
+  for (const row of await keep(res.rows)) {
     const [schema, name, type] = row as [string, string, string];
     if (!name) continue;
     objects.push({ schema: schema || undefined, name, kind: /view/i.test(String(type)) ? 'view' : 'table' });
@@ -255,12 +269,12 @@ async function sqlObjects(target: ReturnType<typeof dedicatedTarget>, label: str
       target,
       "SELECT ROUTINE_SCHEMA, ROUTINE_NAME FROM INFORMATION_SCHEMA.ROUTINES WHERE ROUTINE_TYPE = 'FUNCTION' ORDER BY ROUTINE_SCHEMA, ROUTINE_NAME",
     );
-    for (const row of fres.rows) {
+    for (const row of await keep(fres.rows)) {
       const [schema, name] = row as [string, string];
       if (name) objects.push({ schema: schema || undefined, name, kind: 'function' });
     }
   } catch { /* functions optional */ }
-  if (!objects.length) return { objects: [], gate: `No tables / views / functions found in ${label}.` };
+  if (!objects.length) return { objects: [], gate: listed && res.rows.length ? NO_OPEN_TABLE : `No tables / views / functions found in ${label}.` };
   return { objects };
 }
 

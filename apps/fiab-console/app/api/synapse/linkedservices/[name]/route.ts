@@ -10,8 +10,9 @@
  * LOOM_SYNAPSE_WORKSPACE isn't set. Real Synapse dev-plane REST. No mocks.
  */
 
-import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { NextResponse } from 'next/server';
+import { withSession } from '@/lib/api/route-toolkit';
+import { withoutLineSecrets } from '@/lib/api/linked-service-login';
 import { synapseConfigGate, getLinkedService } from '@/lib/azure/synapse-artifacts-client';
 
 export const runtime = 'nodejs';
@@ -28,17 +29,15 @@ function gate() {
   return null;
 }
 
-export async function GET(_req: NextRequest, ctx: { params: Promise<{ name: string }> }) {
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
+export const GET = withSession<{ name: string }>(async (_req, { params }) => {
   const g = gate(); if (g) return g;
-  const { name } = await ctx.params;
+  const { name } = params;
   if (!name) return NextResponse.json({ ok: false, error: 'name is required' }, { status: 400 });
   try {
-    const linkedService = await getLinkedService(name);
+    const linkedService = withoutLineSecrets(await getLinkedService(name));
     return NextResponse.json({ ok: true, linkedService });
   } catch (e: any) {
     const status = /not\s*found|404/i.test(e?.message || '') ? 404 : 502;
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status });
   }
-}
+});

@@ -14,6 +14,9 @@
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
+const mayUseRecordedObject = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/api/recorded-object-access', async (original) => ({ ...(await original<object>()), mayUseRecordedObject }));
+
 const { resolveUcMirrorTables, createOwnedItem, synapseSqlPoolProvisioner, itemsCreate, itemsReplace } =
   vi.hoisted(() => ({
     resolveUcMirrorTables: vi.fn(),
@@ -55,10 +58,23 @@ beforeEach(() => {
   (getSession as any).mockReturnValue({ claims: { oid: 'u-oid', upn: 'u@x' } });
   itemsCreate.mockResolvedValue({ resource: { id: 'm1', workspaceId: 'ws1', state: {} } });
   itemsReplace.mockResolvedValue({});
+  mayUseRecordedObject.mockResolvedValue(true);
   process.env.LOOM_SYNAPSE_WORKSPACE = 'syn-ws';
 });
 
 describe('POST /api/items/mirrored-databricks create envelope', () => {
+  it('mounts no table that an item of the caller did not create', async () => {
+    resolveUcMirrorTables.mockResolvedValue({
+      ok: true, tables: [{ schema: 'pay', table: 'salaries', storageLocation: 'abfss://u@a.dfs.core.windows.net/s' }], skipped: 0,
+    });
+    mayUseRecordedObject.mockResolvedValue(false);
+    const j = await (await POST(postReq(BODY))).json();
+    expect(j).toMatchObject({ ok: false, created: true, code: 'admin_only' });
+    expect(j.error).toContain('sales.pay.salaries');
+    expect(createOwnedItem).not.toHaveBeenCalled();
+    expect(synapseSqlPoolProvisioner).not.toHaveBeenCalled();
+  });
+
   it('reports ok:false + created:true + gateId when Databricks is not configured', async () => {
     resolveUcMirrorTables.mockResolvedValue({
       ok: false,

@@ -15,7 +15,9 @@
  * are not configured — names the exact vars. No Microsoft Fabric required.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { withSession } from '@/lib/api/route-toolkit';
+import { externalOrigin } from '@/lib/auth/auth-breaker';
+import { saveAdfObject } from '@/lib/api/adf-definition-access';
 import { loadMlvItem, specFromItem } from '../../_lib/load';
 import { adfConfigGate, upsertPipeline, runPipeline, getPipeline } from '@/lib/azure/adf-client';
 import { buildRefreshAdfPipeline, mlvFqn, safeSegment } from '@/lib/azure/materialized-lake-view-model';
@@ -34,7 +36,7 @@ function refreshCallbackUrl(req: NextRequest, id: string): string {
   const base =
     process.env.LOOM_CONSOLE_BASE_URL ||
     process.env.LOOM_PUBLIC_BASE_URL ||
-    req.nextUrl.origin;
+    externalOrigin(req.headers);
   return `${base.replace(/\/$/, '')}/api/items/materialized-lake-view/${encodeURIComponent(id)}/refresh`;
 }
 
@@ -56,11 +58,7 @@ function gate() {
   );
 }
 
-export async function GET(_req: NextRequest, props: { params: Promise<{ id: string }> }) {
-  const { id } = await props.params;
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
-
+export const GET = withSession<{ id: string }>(async (_req: NextRequest, { session, params: { id } }) => {
   const item = await loadMlvItem(id, session.claims.oid).catch(() => null);
   if (!item) return NextResponse.json({ ok: false, error: 'MLV not found' }, { status: 404 });
 
@@ -74,13 +72,9 @@ export async function GET(_req: NextRequest, props: { params: Promise<{ id: stri
   } catch {
     return NextResponse.json({ ok: true, exists: false, pipelineName: name });
   }
-}
+});
 
-export async function POST(req: NextRequest, props: { params: Promise<{ id: string }> }) {
-  const { id } = await props.params;
-  const session = getSession();
-  if (!session) return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
-
+export const POST = withSession<{ id: string }>(async (req: NextRequest, { session, params: { id } }) => {
   const item = await loadMlvItem(id, session.claims.oid).catch(() => null);
   if (!item) return NextResponse.json({ ok: false, error: 'MLV not found' }, { status: 404 });
 
@@ -102,7 +96,10 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
   built.name = name;
 
   try {
-    const created = await upsertPipeline(name, { name, properties: built.properties });
+    // It calls the Console with the identity of the factory, which needs the Scale role.
+    const r = await saveAdfObject(session, 'pipeline', name, built.properties, () => upsertPipeline(name, { name, properties: built.properties }));
+    if ('denied' in r) return r.denied;
+    const created = r.saved;
     let run: { runId: string } | undefined;
     if (body?.run === true) {
       run = await runPipeline(name);
@@ -130,4 +127,4 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
     }
     return NextResponse.json({ ok: false, error: msg.slice(0, 300) }, { status: 502 });
   }
-}
+});

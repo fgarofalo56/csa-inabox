@@ -28,7 +28,7 @@ import { isKqlCommand } from '@/lib/azure/kql-external-sources';
 import { otherDatabaseReference } from '@/lib/azure/kql-database-reference';
 import type { SessionPayload } from '@/lib/auth/session';
 import type { JobKind, ScheduleDoc } from '@/lib/azure/scheduler-store';
-import { mayRunJob, ownerNotConfirmed } from '@/lib/scheduler/schedule-access';
+import { mayRunJob, ownerNotConfirmed, scheduleOwner } from '@/lib/scheduler/schedule-access';
 
 export interface TriggerResult {
   status: 'running' | 'succeeded' | 'failed';
@@ -37,6 +37,8 @@ export interface TriggerResult {
   error?: string;
   /** The runner may not start this job; nothing was sent. */
   denied?: true;
+  /** Nothing was sent, because the service was busy with other changes. */
+  busy?: true;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -105,16 +107,17 @@ async function runAdf(s: ScheduleDoc, runner: SessionPayload | null): Promise<Tr
     const right = runner ? await pipelineRunAccess(runner, s.itemRef, name) : null;
     if (!right?.allowed) return { status: 'failed', denied: true, error: ownerNotConfirmed(s) };
     const { withFactoryOverride } = await import('@/lib/azure/adf-factory-context');
-    return await withFactoryOverride(right.factory, () => startAdfRun(s, name));
+    return await withFactoryOverride(right.factory, () => startAdfRun(s, name, runner!));
   } catch (e) {
     return { status: 'failed', error: safeMessage(e, 'ADF pipeline run failed') };
   }
 }
 
-async function startAdfRun(s: ScheduleDoc, name: string): Promise<TriggerResult> {
+async function startAdfRun(s: ScheduleDoc, name: string, runner: SessionPayload): Promise<TriggerResult> {
   const { runPipeline, listPipelineRuns } = await import('@/lib/azure/adf-client');
+  const { FactoryBusyError, runAdfPipelineOrThrow } = await import('@/lib/api/adf-definition-access');
   try {
-    const { runId } = await runPipeline(name, s.jobConfig.pipelineParameters || {});
+    const { runId } = await runAdfPipelineOrThrow(runner, name, () => runPipeline(name, s.jobConfig.pipelineParameters || {}));
     // ONE status lookup so the run history shows an immediate state, not just
     // "accepted". ADF pipeline runs are async — running is the truthful outcome.
     let status: TriggerResult['status'] = 'running';
@@ -127,12 +130,13 @@ async function startAdfRun(s: ScheduleDoc, name: string): Promise<TriggerResult>
     } catch { /* status lookup best-effort */ }
     return { status, runId, exitValue: `runId ${runId}` };
   } catch (e) {
-    return { status: 'failed', error: safeMessage(e, 'ADF pipeline run failed') };
+    return { status: 'failed', error: safeMessage(e, 'ADF pipeline run failed'), ...(e instanceof FactoryBusyError ? { busy: true } : {}) };
   }
 }
 
 // ── ADX command / query (synchronous) ────────────────────────────────────────
-async function runAdx(s: ScheduleDoc): Promise<TriggerResult> {
+/** The command acts for the schedule's owner, also when someone else starts it. */
+async function runAdx(s: ScheduleDoc, runner: SessionPayload): Promise<TriggerResult> {
   const { executeMgmtCommand, executeQuery, KustoError } = await import('@/lib/azure/kusto-client');
   const db = s.jobConfig.database?.trim();
   const cmd = s.jobConfig.command?.trim();
@@ -146,10 +150,12 @@ async function runAdx(s: ScheduleDoc): Promise<TriggerResult> {
   const otherRef = otherDatabaseReference(cmd, db);
   if (otherRef) return { status: 'failed', error: `The command refers to ${otherRef}, which is not the job's database ("${db}").` };
   try {
+    const reader = runner.claims.oid === (s.savedBy ?? s.createdBy) ? runner : await scheduleOwner(s);
+    if (!reader || (reader !== runner && !(await mayRunJob(reader, s)))) return { status: 'failed', error: ownerNotConfirmed(s) };
     const { admitCallerCommand } = await import('@/lib/azure/kql-source-guard');
-    await admitCallerCommand(cmd);
+    await admitCallerCommand(cmd, reader);
     const isMgmt = isKqlCommand(cmd);
-    const result = isMgmt ? await executeMgmtCommand(db, cmd) : await executeQuery(db, cmd);
+    const result = isMgmt ? await executeMgmtCommand(db, cmd, { reader }) : await executeQuery(db, cmd, { reader });
     return {
       status: 'succeeded',
       exitValue: `${result.rowCount} row(s), ${result.executionMs}ms`,
@@ -258,7 +264,7 @@ export async function triggerRun(schedule: ScheduleDoc, runner: SessionPayload |
   }
   switch (schedule.jobKind) {
     case 'adx-command':
-      return runAdx(schedule);
+      return runAdx(schedule, runner);
     case 'aml-spark':
       return runAmlSpark(schedule);
     case 'synapse-livy':

@@ -15,14 +15,14 @@ const h = vi.hoisted(() => {
     LOOM_ADF_NAME: 'adf-default', LOOM_SYNAPSE_WORKSPACE: 'syn-a', LOOM_SYNAPSE_DEDICATED_POOL: 'pool1',
     LOOM_KUSTO_CLUSTER_NAME: 'adx1', LOOM_AOAI_ACCOUNT: 'aoai-env', LOOM_FOUNDRY_RG: 'rg-foundry',
     LOOM_KUSTO_CLUSTER_URI: 'https://adx.test', LOOM_SYNAPSE_SPARK_POOL: 'sp1', LOOM_AML_SPARK: 'aml-a', LOOM_AML_REGION: 'eastus',
-    LOOM_COSMOS_ENDPOINT: 'https://cosmos.test', LOOM_INTERNAL_TOKEN: 'fixture-not-a-token',
+    LOOM_COSMOS_ENDPOINT: 'https://cosmos.test', LOOM_INTERNAL_TOKEN: 'fixture-not-a-token', SESSION_SECRET: 'x'.repeat(48),
     LOOM_TENANT_ADMIN_OID: 'aaaaaaaa-0000-0000-0000-000000000001', LOOM_TENANT_ADMIN_GROUP_ID: 'g-admins',
   });
   for (const k of ['LOOM_ARM_ENDPOINT', 'AZURE_CLOUD', 'AZURE_ARM_HOST', 'LOOM_ADF_SUB', 'LOOM_ADF_RG', 'LOOM_ADF_FACTORY', 'LOOM_DLZ_SUB',
     'LOOM_AOAI_RG', 'LOOM_AOAI_SUB', 'LOOM_FOUNDRY_SUB', 'LOOM_KUSTO_SUB', 'LOOM_KUSTO_RG', 'LOOM_SYNAPSE_SUB', 'LOOM_SYNAPSE_RG',
     'LOOM_INTERNAL_ALLOWED_OIDS', 'LOOM_FINE_TUNE_BACKEND']) delete process.env[k];
   return {
-    oid: '' as string | null, dlz: false, groupAdmins: [] as string[], fixes: [] as string[], notified: 0,
+    oid: '' as string | null, groups: undefined as string[] | undefined, via: undefined as string | undefined, dlz: false, groupAdmins: [] as string[], fixes: [] as string[], notified: 0, busyClaims: 0,
     items: {} as Record<string, { editors: string[]; viewers?: string[]; state?: Record<string, unknown> }>,
     schedules: {} as Record<string, any>, runs: [] as any[], intentions: {} as Record<string, any>, ft: {} as any, open: '',
   };
@@ -38,7 +38,7 @@ vi.mock('@azure/identity', () => {
   return { ChainedTokenCredential: C, DefaultAzureCredential: C, ManagedIdentityCredential: C };
 });
 vi.mock('@/lib/azure/aca-managed-identity', () => ({ AcaManagedIdentityCredential: class { getToken = async () => ({ token: 't' }); } }));
-vi.mock('@/lib/auth/session', async (orig) => ({ ...(await orig<object>()), getSession: () => (h.oid ? { claims: { oid: h.oid, tid: 't', upn: 'u@t.com' }, exp: 9e9 } : null) }));
+vi.mock('@/lib/auth/session', async (orig) => ({ ...(await orig<object>()), getSession: () => (h.oid ? { claims: { oid: h.oid, tid: 't', upn: 'u@t.com', groups: h.groups }, exp: 9e9, authVia: h.via } : null) }));
 vi.mock('@/lib/auth/item-access', () => ({
   resolveItemAccessByOid: async (s: any, id: string, type: string) => {
     const it = h.items[`${type}/${id}`];
@@ -50,6 +50,7 @@ vi.mock('@/lib/auth/workspace-access', async (orig) => ({ ...(await orig<object>
 vi.mock('@/lib/azure/workspace-roles-client', async (orig) => ({ ...(await orig<object>()), userTransitiveGroupMembership: async (oid: string) => (h.groupAdmins.includes(oid) ? 'member' : 'not-member') }));
 vi.mock('@/lib/auth/dlz-gate', () => ({ denyIfNoDlzAccess: async () => (h.dlz ? null : NextResponse.json({ ok: false, error: 'forbidden' }, { status: 403 })) }));
 vi.mock('@/lib/azure/rate-limiter', () => ({ enforceRateLimit: async () => null }));
+vi.mock('@/lib/azure/object-claims', () => ({ withObjectClaim: async (_ref: string, work: (held: () => Promise<void>) => Promise<unknown>) => (h.busyClaims > 0 && h.busyClaims-- ? { busy: true } : { busy: false, value: await work(async () => undefined) }) }));
 vi.mock('@/lib/admin/self-audit', async (orig) => ({ ...(await orig<object>()), applyFix: async (id: string) => { h.fixes.push(id); return { ok: true }; } }));
 vi.mock('@/lib/azure/aml-spark-client', async (orig) => ({
   ...(await orig<object>()),
@@ -117,11 +118,19 @@ const request = (method: string, body?: unknown, headers: Record<string, string>
 
 describe('Copilot tools', () => {
   const invoke = async (name: string, args: Record<string, unknown>) => (await import('@/app/api/copilot/tools/[name]/invoke/route')).POST(request('POST', { args }), params({ name }));
-  /** The path of the agent runtime: a trust token and an oid, no session. */
-  const invokeInternal = async (name: string, args: Record<string, unknown>, oid: string) => {
+  /** What the Console sends to the agent runtime for a signed-in user. */
+  const signed = async (oid: string, groups: string[] = [], via?: string) => {
+    Object.assign(h, { oid, groups, via });
+    const token = (await import('@/lib/copilot/asker-token')).signedAsker(oid);
+    Object.assign(h, { oid: null, groups: undefined, via: undefined });
+    return token;
+  };
+  /** The path of the agent runtime: a trust token, an oid and the signed claims of that user, no session. */
+  const invokeInternal = async (name: string, args: Record<string, unknown>, oid: string, passed?: unknown) => {
+    const asker = passed === undefined ? await signed(oid) : passed;
     h.oid = null;
     return (await import('@/app/api/internal/copilot/tools/[name]/invoke/route')).POST(
-      request('POST', { args }, { 'x-loom-internal-token': 'fixture-not-a-token', 'x-user-oid': oid }), params({ name }));
+      request('POST', { args, asker }, { 'x-loom-internal-token': 'fixture-not-a-token', 'x-user-oid': oid }), params({ name }));
   };
   const code = async (r: Response) => (await r.json()).result?.code;
 
@@ -195,6 +204,44 @@ describe('Copilot tools', () => {
     expect(h.fixes).toEqual(['f']);
   });
 
+  it('a call without a session needs the claims that the Console signed for that user', async () => {
+    const run = (asker: unknown, oid = EDITOR) => { sent = []; return invokeInternal('adf_run_pipeline', { name: 'nightly', item: 'data-pipeline/mine' }, oid, asker); };
+    const good = (await signed(EDITOR))!;
+    const [payload, mac] = good.split('.');
+    const claims = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+    const packed = (c: object) => Buffer.from(JSON.stringify(c)).toString('base64url');
+    const { createHmac } = await import('node:crypto');
+    // Breaking inputs: no signature check; a key that the agent runtime can derive; no comparison with the oid.
+    const ownKey = `${payload}.${createHmac('sha256', process.env.LOOM_INTERNAL_TOKEN!).update(payload).digest('base64url')}`;
+    for (const asker of [null, '', claims, payload, `${payload}.`, `${packed({ ...claims, groups: ['g-admins'] })}.${mac}`, `${good}.x`, ownKey, await signed(OTHER)]) {
+      const r = await run(asker);
+      expect({ asker, status: r.status, sent }).toEqual({ asker, status: 403, sent: [] });
+    }
+    // Breaking input: no check of the time.
+    vi.spyOn(Date, 'now').mockReturnValue(claims.exp * 1000);
+    expect((await run(good)).status).toBe(403);
+    vi.mocked(Date.now).mockRestore();
+    for (const via of [undefined, 'device_code']) {
+      expect((await run(await signed(EDITOR, [], via))).status).toBe(200);
+      expect(changes()).toEqual([expect.stringMatching(/\/pipelines\/nightly\/createRun$/)]);
+    }
+    // Breaking input: drop the groups on the way.
+    expect(await code(await invokeInternal('loom_heal', { fixId: 'f' }, OTHER, await signed(OTHER, ['g-other'])))).toBe('forbidden');
+    await invokeInternal('loom_heal', { fixId: 'f' }, OTHER, await signed(OTHER, ['g-admins']));
+    expect(h.fixes).toEqual(['f']);
+  });
+
+  it('claims that were passed on count only when all of them are there', async () => {
+    h.oid = null;
+    const { askerSession } = await import('@/lib/copilot/asker-session');
+    const of = (asker: unknown) => askerSession({ userOid: EDITOR, asker } as never);
+    const claims = { tid: 't', groups: [] as unknown[], authVia: null as unknown };
+    for (const asker of [null, {}, { ...claims, tid: undefined }, { ...claims, tid: '' }, { ...claims, groups: undefined }, { ...claims, groups: [1] }, { tid: 't', groups: [] }, { ...claims, authVia: 'other' }]) {
+      expect({ asker, session: of(asker) }).toEqual({ asker, session: null });
+    }
+    expect(of({ ...claims, authVia: 'device_code' })).toMatchObject({ claims: { oid: EDITOR, tid: 't' }, authVia: 'device_code' });
+  });
+
   it('listing pipelines stays open to signed-in users', async () => {
     await invoke('adf_list_pipelines', {});
     expect(sent).toEqual([expect.stringMatching(/^GET .*\/factories\/adf-default\/pipelines$/)]);
@@ -263,6 +310,29 @@ describe('schedules', () => {
     expect(h.runs).toMatchObject([{ status: 'failed', trigger: 'scheduled', error: expect.stringContaining('was not started') }]);
     expect(h.schedules.s1).toMatchObject({ enabled: true, lastStatus: 'failed' });
     expect(h.notified).toBe(1);
+  });
+
+  it('a tick tries a run once more when the factory was busy, and then records it as failed', async () => {
+    h.oid = null;
+    stored();
+    await tick(); // load the modules while the clock is real
+    vi.useFakeTimers({ toFake: ['setTimeout'] });
+    const after = async (busyClaims: number) => {
+      stored();
+      Object.assign(h, { busyClaims, runs: [], notified: 0 });
+      sent = [];
+      const done = tick();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect((await done).status).toBe(200);
+      return { started: changes(), runs: h.runs.map((r) => r.status), notified: h.notified };
+    };
+    try {
+      // One turn asks 20 times. Breaking inputs: no second try; a third one.
+      expect(await after(20)).toEqual({ started: RUN, runs: ['running'], notified: 0 });
+      expect(await after(1000)).toEqual({ started: [], runs: ['failed'], notified: 1 });
+      expect(h.busyClaims).toBe(960);
+      expect(h.runs[0].error).toContain('still finishing another change');
+    } finally { vi.useRealTimers(); h.busyClaims = 0; }
   });
 
   // Breaking inputs: check pipelines only; check on save but not on a run; judge the item by its id alone.

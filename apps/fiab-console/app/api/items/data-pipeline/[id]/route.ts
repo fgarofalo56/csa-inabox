@@ -8,10 +8,12 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { apiError, apiServerError } from '@/lib/api/respond';
+import { saveAdfObject } from '@/lib/api/adf-definition-access';
 import { getSession } from '@/lib/auth/session';
 import { authorizeItemWorkspace } from '@/lib/auth/workspace-guard';
 import { itemsContainer } from '@/lib/azure/cosmos-client';
 import { getPipeline, upsertPipeline, deletePipeline, adfConfigGate, type AdfPipeline } from '@/lib/azure/adf-client';
+import { itemAdfPipelineName } from '@/lib/azure/backing-name';
 import { pipelineDefinitionFromContent, toAdfWireShape } from '@/lib/azure/pipeline-binding';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import { healthTenantDeleteGate } from '@/app/api/items/_lib/health-tenant-delete';
@@ -172,11 +174,8 @@ export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string 
     // When ADF isn't configured we still persist the definition to Cosmos; Run
     // surfaces the honest env-var gate instead.
     if (props && !adfConfigGate()) {
-      if (!adfName) {
-        const base = (body?.displayName?.trim() || existing.displayName || 'pipeline')
-          .replace(/[^A-Za-z0-9 _()-]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200) || 'pipeline';
-        adfName = `${base}_${(existing.id || '').replace(/[^A-Za-z0-9]/g, '').slice(-6) || 'loom'}`;
-      }
+      const wire = toAdfWireShape(props);
+      adfName ||= itemAdfPipelineName(body?.displayName?.trim() || existing.displayName || '', existing.id);
       try {
         // #3700 — the "Save = publish" WRITE BOUNDARY. `props` is
         // `body.definition.properties`, i.e. the CANVAS shape the designer holds
@@ -184,7 +183,7 @@ export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string 
         // `typeProperties` and ignores root keys, so PUT raw this authored a
         // pipeline that saved green and did nothing. `state.definition` below
         // keeps the CANVAS shape deliberately — that is what the editor reloads.
-        await upsertPipeline(adfName, { name: adfName, properties: toAdfWireShape(props) });
+        const r = await saveAdfObject(s, 'pipeline', adfName, wire, () => upsertPipeline(adfName, { name: adfName, properties: wire })); if ('denied' in r) return r.denied;
       } catch (e: any) { return apiError(`ADF write failed: ${e?.message || e}`, 502); }
     }
     const next: WorkspaceItem = {

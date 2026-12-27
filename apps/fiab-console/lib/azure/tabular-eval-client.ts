@@ -34,7 +34,9 @@
  */
 
 import { analysisServicesToken } from '@/lib/auth/service-token';
+import { isTenantAdmin } from '@/lib/auth/feature-gate';
 import { denyOwnDax } from '@/lib/api/own-dax';
+import { tsqlNamedTables } from '@/lib/sql/tsql-named-tables';
 import { requestSession } from './endpoint-host-policy';
 import { fetchWithTimeout } from '@/lib/azure/fetch-with-timeout';
 import { aasScope, aasXmlaUrl } from './cloud-endpoints';
@@ -168,6 +170,30 @@ export async function listMeasures(modelId: string, tenantId: string): Promise<M
 // evalDax
 // ---------------------------------------------------------------------------
 
+/**
+ * A query of a model reads the tables of that model, in the model's database.
+ * Any other table or database needs a tenant admin.
+ */
+function admitModelRead(own: string, tables: string[], sql: string, database: string | undefined): string {
+  const asked = database?.trim() || own;
+  const session = requestSession();
+  if (session && isTenantAdmin(session)) return asked;
+  if (asked.toLowerCase() !== own.toLowerCase()) {
+    throw new TabularError(`This model reads the database "${own}". Another database needs a tenant admin.`, 403, 'loom-native');
+  }
+  const bare = (name: string) => name.toLowerCase().replace(/^dbo\./, '');
+  const mine = new Set(tables.map(bare));
+  const named = tsqlNamedTables(sql);
+  const other = named.tables.find((t) => !mine.has(bare(t)));
+  if (named.problem || other) {
+    throw new TabularError(
+      other ? `The model has no table "${other}". Add it to the model first.` : `Loom cannot tell which tables this query reads: ${named.problem}.`,
+      403, 'loom-native',
+    );
+  }
+  return asked;
+}
+
 export async function evalDax(
   modelId: string,
   daxQuery: string,
@@ -197,12 +223,26 @@ export async function evalDax(
   // and the short default TTL bounds staleness.
   let item: WorkspaceItem | null = null;
   let freshness: string;
+  let sql = '';
+  let db = '';
   if (backend === 'analysis-services') {
     freshness = `aas:${(process.env.LOOM_AAS_SERVER ?? '').trim()}:${aasDatabase()}`;
   } else {
     item = await getModelItem(modelId, tenantId);
     if (!item) throw new TabularError(`Semantic model ${modelId} not found or not owned by you.`, 404, 'loom-native');
     freshness = deriveFreshnessToken({ _ts: (item as { _ts?: number })._ts, state: (item as { state?: unknown }).state });
+    // loom-native: translate → Synapse serverless SQL over the backing warehouse.
+    // FLAG0 (a3-dax-fold-engine, default-ON): the A1/A2/A3 fold engine. Toggling
+    // the flag OFF reverts to the pre-A-chain 3-regex translator — an instant,
+    // roll-free revert if a fold ever mis-plans. Pass the model (measures +
+    // relationships) so the fold can inline measures and join RELATED dims.
+    const useFold = await runtimeFlag('a3-dax-fold-engine', { default: true });
+    const translated = useFold
+      ? translateDaxToSql(daxQuery, buildFoldModel(item))
+      : translateDaxToSqlLegacy(daxQuery);
+    if (!translated) throw unsupportedDaxError();
+    sql = translated;
+    db = admitModelRead(modelBackingDatabase(item) || 'master', extractContent(item).tables.map((t) => t.name), sql, database);
   }
   const cacheKey = buildQueryCacheKey({
     modelId,
@@ -236,25 +276,13 @@ export async function evalDax(
   if (backend === 'analysis-services') {
     out = await aasEvalDax(daxQuery);
   } else {
-    // loom-native: translate → Synapse serverless SQL over the backing warehouse.
-    // FLAG0 (a3-dax-fold-engine, default-ON): the A1/A2/A3 fold engine. Toggling
-    // the flag OFF reverts to the pre-A-chain 3-regex translator — an instant,
-    // roll-free revert if a fold ever mis-plans. Pass the model (measures +
-    // relationships) so the fold can inline measures and join RELATED dims.
-    const useFold = await runtimeFlag('a3-dax-fold-engine', { default: true });
-    const sql = useFold
-      ? translateDaxToSql(daxQuery, buildFoldModel(item!))
-      : translateDaxToSqlLegacy(daxQuery);
-    if (!sql) throw unsupportedDaxError();
-    const db = (database && database.trim()) || modelBackingDatabase(item!);
-
     let result;
     try {
-      result = await executeQuery(serverlessTarget(db || 'master'), sql);
+      result = await executeQuery(serverlessTarget(db), sql);
     } catch (e: any) {
       throw new TabularError(
         `Evaluating DAX against the Synapse serverless pool failed: ${e?.message || e}. ` +
-          "Confirm the model's table maps to a real warehouse/lakehouse table and pass `database` if the table lives in a non-default Synapse database.",
+          "Confirm the model's table maps to a real warehouse/lakehouse table.",
         502,
         'loom-native',
       );

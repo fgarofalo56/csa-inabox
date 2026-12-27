@@ -18,7 +18,10 @@
  *   https://learn.microsoft.com/fabric/data-warehouse/clone-table
  *   https://learn.microsoft.com/azure/databricks/delta/clone
  *
- * Access: write access to the warehouse item. `delta-shallow` also needs both
+ * Access: write access to the warehouse item. All warehouses share the pool, so
+ * mode 'ctas' copies a table that an item the caller can open recorded cloning
+ * here, or any table for the Scale role. The copy is a new table (CREATE TABLE
+ * fails on a name in use) and is recorded on this item. `delta-shallow` needs both
  * folders to be in a lakehouse the caller can open, and edit for the target.
  */
 
@@ -30,21 +33,15 @@ import { usableWarehouse } from '@/lib/api/databricks-access';
 import { databricksConfigGate, executeStatement } from '@/lib/azure/databricks-client';
 import { admitLakePath } from '@/lib/api/dq-access';
 import { cleanTablePath, isKnownContainer } from '@/lib/azure/delta-history';
-import { bracket } from '@/lib/sql/quoting';
+import { bracket, plainSqlName } from '@/lib/sql/quoting';
+import { denyPoolTable, poolTableRef } from '@/lib/api/shared-pool-access';
+import { recordCreatedObject } from '@/lib/azure/created-objects';
 import { guardSynapseItemRequest } from '../../../_lib/synapse-item-scope';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const WAREHOUSE_NOT_FOUND = 'warehouse not found';
-
-// T-SQL identifiers are restricted to name chars; reject anything else early so
-// a bad payload never reaches the (already bracket-quoted) statement builder.
-function safeIdent(v: unknown): string | null {
-  const s = String(v ?? '').trim();
-  if (!s || s.length > 128 || !/^[A-Za-z0-9_ .$#@-]+$/.test(s)) return null;
-  return s;
-}
 
 const DISTRIBUTIONS = new Set(['ROUND_ROBIN', 'HEAP']);
 
@@ -58,7 +55,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     notFound: WAREHOUSE_NOT_FOUND,
   });
   if (guard.res) return guard.res;
-  const { session } = guard.ctx;
+  const { session, item } = guard.ctx;
 
   const body = await req.json().catch(() => ({}));
   const mode = body?.mode === 'delta-shallow' ? 'delta-shallow' : 'ctas';
@@ -106,15 +103,19 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   }
 
   // ── CTAS-as-clone (default) on the Synapse Dedicated SQL pool ─────────────
-  const srcSchema = safeIdent(body?.sourceSchema ?? 'dbo');
-  const srcTable = safeIdent(body?.sourceTable);
-  const tgtSchema = safeIdent(body?.targetSchema ?? 'dbo');
-  const tgtTable = safeIdent(body?.targetTable);
+  const srcSchema = plainSqlName(body?.sourceSchema ?? 'dbo');
+  const srcTable = plainSqlName(body?.sourceTable);
+  const tgtSchema = plainSqlName(body?.targetSchema ?? 'dbo');
+  const tgtTable = plainSqlName(body?.targetTable);
   const distribution = DISTRIBUTIONS.has(String(body?.distribution || '').toUpperCase())
     ? String(body.distribution).toUpperCase()
     : 'ROUND_ROBIN';
   if (!srcSchema || !srcTable) return apiError('sourceSchema and sourceTable are required', 400);
   if (!tgtSchema || !tgtTable) return apiError('targetSchema and targetTable are required', 400);
+
+  let pool: ReturnType<typeof dedicatedTarget>;
+  try { pool = dedicatedTarget(); } catch (e) { return apiServerError(e, 'The Synapse Dedicated SQL pool is not configured', 'pool_not_configured'); }
+  const denied = await denyPoolTable(session, pool.database, srcSchema, srcTable, 'read'); if (denied) return denied;
 
   const state = await getPoolState().catch(() => null);
   if (state && state.state !== 'Online') {
@@ -129,12 +130,14 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   const withClause = distribution === 'HEAP' ? 'HEAP' : 'DISTRIBUTION = ROUND_ROBIN';
   const sql = `CREATE TABLE ${tgt} WITH ( ${withClause} ) AS SELECT * FROM ${src};`;
   try {
-    const result = await executeQuery(dedicatedTarget(), sql, 120_000);
+    const result = await executeQuery(pool, sql, 120_000);
+    const recorded = await recordCreatedObject(item, poolTableRef(pool.database, tgtSchema, tgtTable)).then(() => true, () => false);
     return apiOk({
       mode, engine: 'synapse-dedicated', sql,
       source: `${srcSchema}.${srcTable}`, target: `${tgtSchema}.${tgtTable}`,
       recordsAffected: result.recordsAffected, executionMs: result.executionMs,
       executedBy: session.claims.upn,
+      ...(recorded ? {} : { ownerRecorded: false, message: 'The table was cloned, but Loom did not record that this item owns it.' }),
     });
   } catch (e) {
     return apiServerError(e, 'CTAS clone failed', 'clone_failed');

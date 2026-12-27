@@ -67,6 +67,8 @@ import {
 } from '../../../_lib/pbi-content-fallback';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import { ownStoreResponse } from '@/lib/api/loom-own-store-response';
+import { admitReportRead, reportSelectColumns } from '@/lib/report/console-read';
+import type { SqlSourceFrom } from '@/lib/azure/wells-to-sql';
 import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
@@ -168,11 +170,9 @@ function loomNativeTables(model: WorkspaceItem): FieldTable[] {
  * recordset metadata yields the real column names. Dedicated pool for a
  * warehouse target, serverless for a lakehouse target.
  */
-async function directQueryTables(target: DirectQueryTarget, sql: string): Promise<FieldTable[]> {
+async function directQueryTables(target: DirectQueryTarget, sql: string, item: WorkspaceItem): Promise<FieldTable[]> {
   const tgt = target === 'lakehouse' ? serverlessTarget() : dedicatedTarget();
-  const probe = `SELECT TOP 0 * FROM (\n${sql}\n) AS _loom_probe`;
-  const res = await executeQuery(tgt, probe, 30_000);
-  const columns: FieldColumn[] = res.columns.map((name) => ({
+  const columns: FieldColumn[] = (await reportSelectColumns(tgt, sql, item)).map((name) => ({
     name,
     dataType: 'string',
     summarizeBy: undefined,
@@ -219,11 +219,11 @@ function brkt(ident: string): string {
 function transformBaseRelation(
   ds: ReportDataSource,
   resolved: ResolvedReportModel,
-): { baseSelect: string; target: SynapseTarget } | null {
+): { baseSelect: string; from: SqlSourceFrom; target: SynapseTarget } | null {
   if (resolved.backend === 'loom-native' && ds.kind === 'direct-query' && !ds.modelItemId) {
     const guard = readOnlySelect(ds.sql);
     if (!guard.ok) return null;
-    return { baseSelect: guard.sql, target: ds.target === 'lakehouse' ? serverlessTarget() : dedicatedTarget() };
+    return { baseSelect: guard.sql, from: { kind: 'derived', sql: guard.sql }, target: ds.target === 'lakehouse' ? serverlessTarget() : dedicatedTarget() };
   }
   if (
     resolved.backend === 'connection' &&
@@ -232,17 +232,20 @@ function transformBaseRelation(
   ) {
     const ref = ds.objectRef;
     let baseSelect: string;
+    let from: SqlSourceFrom;
     if (ref.mode === 'table') {
+      from = { kind: 'table', schema: ref.schema, table: ref.table };
       baseSelect = `SELECT * FROM ${ref.schema ? `${brkt(ref.schema)}.${brkt(ref.table)}` : brkt(ref.table)}`;
     } else if (ref.mode === 'query') {
       const guard = readOnlySelect(ref.sql);
       if (!guard.ok) return null;
       baseSelect = guard.sql;
+      from = { kind: 'derived', sql: guard.sql };
     } else {
       return null; // file / kql objects have no plain SQL base relation to fold over
     }
     const target = ds.connType === 'synapse-dedicated' ? dedicatedTarget() : serverlessTarget();
-    return { baseSelect, target };
+    return { baseSelect, from, target };
   }
   return null;
 }
@@ -400,7 +403,7 @@ async function resolveReportModel(item: WorkspaceItem, oid: string): Promise<Res
     return { backend: 'unbound', gate: `Direct-query data source: ${guard.error}` };
   }
   try {
-    const tables = await directQueryTables(ds.target, guard.sql);
+    const tables = await directQueryTables(ds.target, guard.sql, item);
     if (!tables.length) {
       return {
         backend: 'unbound',
@@ -509,6 +512,7 @@ export const GET = withSession<{ id: string }>(async (req: NextRequest, { sessio
           );
         }
         try {
+          await admitReportRead(base.target, base.from, item);
           const tables = await foldedProbeTables(base.target, folded.sql);
           return NextResponse.json({
             ok: true,
@@ -521,6 +525,7 @@ export const GET = withSession<{ id: string }>(async (req: NextRequest, { sessio
             tables,
           });
         } catch (e: any) {
+          const own = ownStoreResponse(e); if (own) return own;
           const status = e instanceof AasError ? e.status : 502;
           return NextResponse.json({ ok: false, error: e?.message || String(e), status }, { status });
         }

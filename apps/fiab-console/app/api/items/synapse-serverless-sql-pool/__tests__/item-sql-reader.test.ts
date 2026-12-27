@@ -11,7 +11,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
   oid: 'member', ran: [] as [string, string, string[]][], tokens: 0, asked: [] as string[],
-  items: {} as Record<string, any>, goal: null as any, saved: [] as any[],
+  items: {} as Record<string, any>, goal: null as any, saved: [] as any[], closed: [] as string[],
 }));
 vi.mock('@/lib/auth/session', async (orig) => ({
   ...(await orig<any>()), getSession: () => (h.oid ? { claims: { oid: h.oid, tid: 't1', upn: 'u' } } : null),
@@ -44,6 +44,7 @@ vi.mock('@/app/api/items/_lib/item-crud', async (orig) => ({
 vi.mock('@/lib/auth/item-access', async (orig) => ({
   ...(await orig<any>()),
   resolveItemAccessByOid: async (s: any, id: string, type: string) => {
+    if (type === 'lakehouse') return h.closed.includes(id) ? null : { item: { id }, role: 'x', via: 'workspace-acl', canWrite: false };
     const item = s.claims.oid === 'stranger' ? null : h.items[`${type}/${id}`];
     return item ? { item, role: 'x', via: 'workspace-acl', canWrite: true } : null;
   },
@@ -94,7 +95,7 @@ const SURFACES: [string, (sql: string, database?: string) => Promise<Answer>][] 
 beforeEach(() => {
   process.env.LOOM_SYNAPSE_WORKSPACE = 'loomsyn';
   process.env.LOOM_TENANT_ADMIN_OID = 'admin';
-  Object.assign(h, { oid: 'member', ran: [], tokens: 0, asked: [], goal: null, saved: [] });
+  Object.assign(h, { oid: 'member', ran: [], tokens: 0, asked: [], goal: null, saved: [], closed: [] });
   h.items = Object.fromEntries(['slate-app', 'scorecard'].map((t) => [`${t}/i1`, { id: 'i1', itemType: t, workspaceId: 'ws1', state: {} }]));
 });
 
@@ -109,6 +110,11 @@ describe.each(SURFACES)('%s', (_name, run) => {
     ['a lakehouse of another workspace', file('lh-ws2')],
     ['another container', OWN.replace('/bronze/', '/gold/')],
     ['a table of another database', 'SELECT * FROM loom_lakehouse.dbo.sales'],
+    ['a view of the database it runs in', 'SELECT * FROM dbo.sales'],
+    ['a view beside an allowed file', `SELECT * FROM (${OWN}) AS f CROSS JOIN sales`],
+    ['a system view', 'SELECT * FROM sys.objects'],
+    // No table is found in this one: the breaking input for a check that looks only at the names it found.
+    ['a view named without its schema', 'SELECT * FROM master..sales'],
   ])('does not run %s', async (_n, sql) => {
     const r = await run(sql, 'loom_lakehouse');
     expect(r.status).toBeGreaterThanOrEqual(400);
@@ -116,6 +122,15 @@ describe.each(SURFACES)('%s', (_name, run) => {
     // The refusal says what a tenant admin can do, or which files can be read.
     expect(r.error!.length).toBeGreaterThan(60);
     expect({ ran: h.ran, tokens: h.tokens, saved: h.saved }).toEqual({ ran: [], tokens: 0, saved: [] });
+  });
+
+  it('reads only the lakehouses that the caller can open, and the information schema', async () => {
+    h.closed = ['lh-ws1'];
+    expect((await run(OWN)).status).toBe(403);
+    expect(h.ran).toEqual([]);
+    // Breaking input: refuse every name in FROM.
+    expect(await run('SELECT COUNT(*) AS n FROM INFORMATION_SCHEMA.TABLES')).toMatchObject({ status: 200, value: 7 });
+    expect(h.ran).toHaveLength(1);
   });
 
   it('runs as written for a tenant admin', async () => {

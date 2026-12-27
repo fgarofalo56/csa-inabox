@@ -15,12 +15,16 @@
  * real inline table-valued functions executed against the live pool. No Power
  * BI / Fabric dependency anywhere on this path.
  *
+ * The pool is shared: creating a measure there, and reading the text of its
+ * functions, needs the Scale role. Others see their own item's measures.
+ *
  * Underscore-prefixed folder — Next.js does not treat this as a route.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth/session';
 import { dedicatedTarget, executeQuery } from '@/lib/azure/synapse-sql-client';
+import { denyPoolSql, mayRunPoolSql } from '@/lib/api/shared-pool-access';
 import { getPoolState } from '@/lib/azure/synapse-pool-arm';
 import {
   readModelState, writeModelState,
@@ -119,7 +123,7 @@ export function makeSynapseModelHandlers(itemType: string) {
     }
 
     try {
-      const [tables, liveMeasures] = await Promise.all([readTables(), readFunctionMeasures()]);
+      const [tables, liveMeasures] = await Promise.all([readTables(), (await mayRunPoolSql(session)) ? readFunctionMeasures() : []]);
       return NextResponse.json({
         ok: true,
         tables,
@@ -143,6 +147,8 @@ export function makeSynapseModelHandlers(itemType: string) {
     if (!itemFound) return NextResponse.json({ ok: false, error: 'item not found' }, { status: 404 });
 
     if (kind === 'measure') {
+      const denied = await denyPoolSql(session);
+      if (denied) return denied;
       let measure: StoredMeasure;
       try { measure = normalizeMeasure(body?.measure, 'tvf'); }
       catch (e: any) { return NextResponse.json({ ok: false, error: e?.message || 'invalid measure' }, { status: 400 }); }

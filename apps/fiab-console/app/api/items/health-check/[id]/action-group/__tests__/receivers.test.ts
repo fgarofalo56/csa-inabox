@@ -64,10 +64,15 @@ vi.mock('@/lib/azure/monitor-client', async () => {
     },
     MonitorNotConfiguredError: arm.MonitorNotConfiguredError,
     upsertActionGroup: (input: any) => upsertMock(input),
+    actionGroupKey: (name: string) => name.toLowerCase(),
+    readActionGroupReceivers: async () => null,
     listActionGroups: vi.fn(async () => []),
     sendActionGroupTestNotification: vi.fn(),
   };
 });
+
+// Who may save the group is covered by lib/api/__tests__/shared-object-use-rules.test.ts.
+vi.mock('@/lib/api/recorded-object-access', async (orig) => ({ ...(await orig<object>()), createForItem: async (...a: any[]) => a[6]() }));
 
 import { GET, PUT } from '../route';
 

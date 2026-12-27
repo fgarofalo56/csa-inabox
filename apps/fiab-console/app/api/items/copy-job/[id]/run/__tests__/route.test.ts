@@ -42,6 +42,10 @@ vi.mock('@/lib/auth/session', () => ({
   getSession: vi.fn(() => ({ claims: { oid: 'oid-1' } })),
 }));
 
+// What a caller without the Scale role may save or run is in lib/api/__tests__/shared-object-use-rules.test.ts.
+vi.mock('@/lib/azure/object-claims', () => ({ withObjectClaim: async (_ref: string, work: (held: () => Promise<void>) => Promise<unknown>) => ({ busy: false, value: await work(async () => undefined) }) }));
+vi.mock('@/lib/api/shared-pool-access', async (orig) => ({ ...(await orig<object>()), mayRunPoolSql: async () => true }));
+
 const loadOwnedItem = vi.fn();
 vi.mock('../../../../_lib/item-crud', async () => {
   const respond = await vi.importActual<any>('@/lib/api/respond');

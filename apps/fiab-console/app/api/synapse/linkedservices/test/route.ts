@@ -20,6 +20,7 @@ import {
   synapseConfigGate, testLinkedService, type SynapseLinkedService,
 } from '@/lib/azure/synapse-artifacts-client';
 import { withSession } from '@/lib/api/route-toolkit';
+import { withoutSecretsOf } from '@/lib/api/linked-service-login';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -42,6 +43,6 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
     await testLinkedService({ name: 'test', properties });
     return NextResponse.json({ ok: true });
   } catch (e: any) {
-    return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });
+    return NextResponse.json({ ok: false, error: withoutSecretsOf(e?.message || String(e), properties) }, { status: 502 });
   }
 });

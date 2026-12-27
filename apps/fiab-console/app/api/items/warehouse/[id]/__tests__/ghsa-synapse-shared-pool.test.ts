@@ -1,48 +1,8 @@
 /**
- * GHSA-v2g8-gp3r-rg4r (round 3) — route-level proof for the SHARED Synapse SQL
- * estate: the `warehouse` and `synapse-dedicated-sql-pool` families both sit on
- * ONE env-pinned dedicated pool (`LOOM_SYNAPSE_DEDICATED_POOL`) reached as the
- * Console UAMI, with no OBO on the default path.
- *
- * WHAT SHIPPED, per route:
- *   `warehouse/[id]/clone`            POST(req) — no ctx. `CREATE TABLE <caller
- *                                     target> AS SELECT * FROM <caller source>`.
- *   `synapse-dedicated-sql-pool/[id]/clone`
- *                                     POST(req) — no ctx. `SELECT * INTO …`.
- *   `warehouse/[id]/copy-into`        withSession — session, no item authz.
- *                                     `COPY INTO <caller target>`.
- *   `warehouse/[id]/query`            withSession — `params.id` read ONLY to tag
- *                                     a FinOps receipt. `body.database`
- *                                     re-pointed the TDS connection.
- *   `synapse-dedicated-sql-pool/[id]/query`
- *                                     getSession only; `[id]` read only to pick
- *                                     an accessMode. Same `body.database`.
- *   `warehouse/[id]/schema`           GET(req) — no ctx. Enumerated the pool AND
- *                                     every database on the SQL server.
- *   `warehouse/[id]/script-out`       GET(req) — no ctx. Any object's verbatim
- *                                     OBJECT_DEFINITION.
- *
- * WHAT THIS SUITE PROVES, AND WHAT IT DELIBERATELY DOES NOT.
- *
- *   PROVED — Layer 1 on every route (a denied caller reaches no backend; the
- *   write routes guard write-scoped, the read routes read-scoped; an id naming
- *   no item fails closed rather than falling through), and Layer 2 on the
- *   `database` coordinate (a caller-named database outside the item's workspace
- *   is refused 403 and never reaches TDS; the picker that feeds it offers
- *   exactly the same set).
- *
- *   NOT PROVED, BECAUSE IT IS NOT TRUE — that the `schema.table` coordinate is
- *   bound. It is not. The shared pool records no item→schema ownership anywhere
- *   in the estate, so on `clone` / `copy-into` / `script-out` / the in-database
- *   half of `schema`, Layer 1 is a FLOOR (any signed-in user → a caller who owns
- *   any warehouse item, which is self-service) and NOT a bound. There is a test
- *   below that ASSERTS that residual explicitly rather than leaving a reader to
- *   infer coverage from a passing suite.
- *
- * MUTATION PROOF — the PR body carries the per-mutation verdicts. Every
- * mutation DELETES a control rather than substituting an equal value: #3614's
- * M1 was inert precisely because `requested === scoped.database` on every
- * admitted path, so a substitution proved nothing.
+ * The routes of the `warehouse` and `synapse-dedicated-sql-pool` items, which share one
+ * dedicated pool that the Console reaches with its own identity: a role on the item, a
+ * database of the item's workspace, and inside the pool the Scale role or an item that
+ * recorded the table.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
@@ -91,6 +51,16 @@ vi.mock('@/lib/azure/cosmos-client', () => ({
       }),
     },
   }),
+}));
+
+/** The Scale role, what other items recorded, and what a request recorded. */
+const owner = vi.hoisted(() => ({ scale: true, open: new Set<string>(), made: [] as string[] }));
+vi.mock('@/lib/auth/dlz-gate', () => ({ denyIfNoDlzAccess: async () => (owner.scale ? null : Response.json({}, { status: 403 })) }));
+vi.mock('@/lib/api/recorded-object-access', async (orig) => ({
+  ...(await orig<object>()), mayUseRecordedObject: async (_s: unknown, ref: string, mode: string) => mode === 'read' && owner.open.has(ref),
+}));
+vi.mock('@/lib/azure/created-objects', async (orig) => ({
+  ...(await orig<object>()), recordCreatedObject: async (item: { id: string }, ref: string) => { owner.made.push(`${item.id} ${ref}`); },
 }));
 
 const synapse = vi.hoisted(() => ({
@@ -152,6 +122,8 @@ vi.mock('@/lib/finops/query-run', () => ({ recordQueryRun: vi.fn(async () => und
 vi.mock('@/lib/azure/sql-access-mode', () => ({ resolveAccessMode: vi.fn(async () => 'service') }));
 vi.mock('@/lib/azure/sql-user-token-store', () => ({ getUserSqlToken: vi.fn(async () => null) }));
 
+import { resolveAccessMode } from '@/lib/azure/sql-access-mode';
+import { getUserSqlToken } from '@/lib/azure/sql-user-token-store';
 import { POST as whClonePOST } from '../clone/route';
 import { GET as copyGET, POST as copyPOST } from '../copy-into/route';
 import { POST as whQueryPOST } from '../query/route';
@@ -186,6 +158,7 @@ async function denyAll() {
 }
 
 beforeEach(() => {
+  Object.assign(owner, { scale: true, open: new Set(), made: [] });
   vi.clearAllMocks();
   guard.authorizeItemWorkspace.mockResolvedValue(null as any);
   rateLimit.enforceRateLimit.mockResolvedValue(null as any);
@@ -376,20 +349,7 @@ describe('a legitimate owner still succeeds', () => {
 
 // ── THE OUTER ERROR ENVELOPE — a regression this PR introduced and closed ───
 
-describe('the outer envelope survives a throw the INNER catch never sees', () => {
-  /**
-   * Dropping `withSession` from `warehouse/[id]/query` also dropped
-   * `route-toolkit`'s `try { … } catch (e) { return apiServerError(e) }`,
-   * leaving `enforceRateLimit` and `dedicatedTarget()` outside any try.
-   * `dedicatedTarget()` throws on an unset `LOOM_SYNAPSE_DEDICATED_POOL` — the
-   * exact state `envPoolDatabase()` exists to tolerate — so the route returned
-   * Next's generic HTML 500 and the editor's `await r.json()` could not parse it.
-   *
-   * The inner catch wraps `executeQuery` ONLY, so it cannot see this. That is
-   * the M22/M23 lesson restated: two overlapping controls hide each other's
-   * absence, and only a test exercising what the inner one does not run will
-   * notice. These are those tests.
-   */
+describe('an error outside the query itself is still answered as JSON', () => {
   it('warehouse/query returns STRUCTURED json when dedicatedTarget() throws', async () => {
     synapse.dedicatedTarget.mockImplementation(() => {
       throw new Error('Missing env var: LOOM_SYNAPSE_DEDICATED_POOL');
@@ -428,41 +388,77 @@ describe('the outer envelope survives a throw the INNER catch never sees', () =>
   });
 });
 
-// ── THE RESIDUAL, ASSERTED — not left for a reader to infer ─────────────────
+// ── Inside the shared pool ──────────────────────────────────────────────────
 
-describe('RESIDUAL: schema.table is NOT bound on the shared pool', () => {
-  /**
-   * This test exists to make an ABSENCE visible. A suite that only proves what
-   * was fixed reads, to the next person, as proof the route is safe. It is not:
-   * an authorized warehouse owner can still clone from a schema/table belonging
-   * to another tenant in the one shared pool, because nothing records who owns
-   * `gold.fact_sales`. If a future change binds the table coordinate, THIS test
-   * must be the one that fails, and its replacement is the receipt.
-   */
-  it('an authorized owner can still clone from a schema this item never created', async () => {
-    const res = await whClonePOST(
-      req({ sourceSchema: 'tenantB_gold', sourceTable: 'payroll', targetSchema: 'dbo', targetTable: 'mine' }),
-      whCtx,
-    );
-    expect(res.status).toBe(200);
-    expect((await res.json()).sql).toContain('[tenantB_gold].[payroll]');
-    expect(synapse.executeQuery).toHaveBeenCalled();
+const POOL_REFUSED = 'Running SQL on the shared pool needs the Scale role';
+describe('SQL of the caller on the shared pool needs the Scale role', () => {
+  const runs: [string, () => Promise<Response>][] = [
+    ['warehouse query', () => whQueryPOST(req({ sql: 'SELECT * FROM gold.payroll' }), whCtx)],
+    ['dedicated pool query', () => dpQueryPOST(req({ sql: 'SELECT * FROM gold.payroll' }), dpCtx)],
+    ['copy-into', () => copyPOST(req(COPY_BODY), whCtx)],
+    ['script-out', () => whScriptGET(req({}, { type: 'view', schema: 'gold', name: 'v', mode: 'create' }), whCtx)],
+  ];
+  it.each(runs)('%s', async (_name, run) => {
+    owner.scale = false;
+    owner.open.add('pool-table:[dwhpool01].[gold].[payroll]');
+    const refused = await run();
+    // Breaks when the check is gone (200, and the pool is called) or says something else.
+    expect(refused.status).toBe(403);
+    expect((await refused.json()).reason).toContain(POOL_REFUSED);
+    expect([synapse.executeQuery.mock.calls.length, scripting.scriptOutSqlObject.mock.calls.length]).toEqual([0, 0]);
+    owner.scale = true;
+    expect((await run()).status).toBe(200);
+    expect(synapse.executeQuery.mock.calls.length + scripting.scriptOutSqlObject.mock.calls.length).toBeGreaterThan(0);
   });
+  it('a run as the signed-in user stays open, and does not continue as the Console', async () => {
+    owner.scale = false;
+    vi.mocked(resolveAccessMode).mockResolvedValue('user');
+    // No token of the user: refused, never run with the Console identity.
+    expect((await dpQueryPOST(req({ sql: 'SELECT 1' }), dpCtx)).status).toBeGreaterThanOrEqual(400);
+    expect(synapse.executeQuery).not.toHaveBeenCalled();
+    expect(synapse.executeQueryAsUser).not.toHaveBeenCalled();
+    vi.mocked(getUserSqlToken).mockResolvedValue('user-token' as never);
+    expect((await dpQueryPOST(req({ sql: 'SELECT 1' }), dpCtx)).status).toBe(200);
+    expect(synapse.executeQueryAsUser).toHaveBeenCalledTimes(1);
+    expect(synapse.executeQuery).not.toHaveBeenCalled();
+    // The user's own run fails: the error is the answer.
+    synapse.executeQueryAsUser.mockRejectedValueOnce(new Error('Login failed for user'));
+    await dpQueryPOST(req({ sql: 'SELECT 1' }), dpCtx);
+    expect(synapse.executeQuery).not.toHaveBeenCalled();
+    vi.mocked(resolveAccessMode).mockResolvedValue('service');
+    vi.mocked(getUserSqlToken).mockResolvedValue(null as never);
+  });
+});
 
-  it('and the in-database schema enumeration is still pool-wide', async () => {
-    /**
-     * REWRITTEN after review. The first version asserted
-     * `expect(await res.json()).toHaveProperty('schemas')`, which **cannot
-     * fail**: a future change narrowing `schemas` to the item's own set still
-     * returns a `schemas` property. It proved response shape, not that the gap
-     * is open — and a RESIDUAL assertion that does not fail when the residual
-     * closes is worse than none, because it makes the block look load-bearing.
-     *
-     * This asserts the actual leak: a schema belonging to ANOTHER tenant, with
-     * its table and row count, comes back to a caller authorized only for THIS
-     * warehouse item. When the ownership model lands, this fails — which is the
-     * point.
-     */
+describe.each([['wh-1', whClonePOST, whCtx], ['dp-1', dpClonePOST, dpCtx]] as const)('a clone of %s copies a recorded table', (id, post, ctx) => {
+  const clone = (sourceSchema: string, sourceTable: string) => post(req({ sourceSchema, sourceTable, targetSchema: 'dbo', targetTable: 'Mine' }), ctx);
+  beforeEach(() => { cosmos.byId = [WH_ITEM, POOL_ITEM].filter((i) => i.id === id); });
+  it('needs an item that recorded the source, or the Scale role, and records the copy', async () => {
+    owner.scale = false;
+    // Breaking inputs: no check; names joined with a dot, so that two tables look the same.
+    owner.open.add('pool-table:[dwhpool01].[gold.fact].[sales]');
+    for (const [schema, table] of [['gold', 'payroll'], ['gold', 'fact.sales']]) {
+      const refused = await clone(schema, table);
+      expect({ status: refused.status, made: owner.made }).toEqual({ status: 403, made: [] });
+      expect((await refused.json()).reason).toContain(`"${schema}.${table}"`);
+    }
+    expect(synapse.executeQuery).not.toHaveBeenCalled();
+    owner.open.add('pool-table:[dwhpool01].[gold].[payroll]');
+    const own = await clone('Gold', 'Payroll');
+    expect({ status: own.status, made: owner.made }).toEqual({ status: 200, made: [`${id} pool-table:[dwhpool01].[dbo].[mine]`] });
+    expect(synapse.executeQuery).toHaveBeenCalledTimes(1);
+    owner.scale = true;
+    expect((await clone('gold', 'other')).status).toBe(200);
+  });
+  it('a clone that fails records nothing', async () => {
+    synapse.executeQuery.mockRejectedValueOnce(new Error('There is already an object named Mine'));
+    expect((await clone('gold', 'x')).status).toBeGreaterThanOrEqual(500);
+    expect(owner.made).toEqual([]);
+  });
+});
+
+describe('the objects of the shared pool are listed for every warehouse', () => {
+  it('names of every schema, with row counts', async () => {
     synapse.executeQuery.mockResolvedValue({
       columns: ['qualified', 'table_name', 'schema_name', 'row_count'],
       rows: [

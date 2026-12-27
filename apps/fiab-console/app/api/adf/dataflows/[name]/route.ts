@@ -26,6 +26,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { apiHonestGateError } from '@/lib/api/gate-envelope';
 import { withAdfAccess } from '@/lib/api/adf-access';
+import { saveAdfObject } from '@/lib/api/adf-definition-access';
 import {
   adfConfigGate, getDataFlow, upsertDataFlow, deleteDataFlow,
   type AdfDataFlow,
@@ -60,7 +61,7 @@ export const GET = withAdfAccess<{ name: string }>('read', async (_req, { params
   }
 });
 
-export const PUT = withAdfAccess<{ name: string }>('write', async (req, { params }) => {
+export const PUT = withAdfAccess<{ name: string }>('write', async (req, { session, params }) => {
   const g = gate(); if (g) return g;
   const { name } = params;
   if (!name || !NAME_RE.test(name)) return NextResponse.json({ ok: false, error: 'invalid data flow name' }, { status: 400 });
@@ -80,7 +81,8 @@ export const PUT = withAdfAccess<{ name: string }>('write', async (req, { params
   if (!Array.isArray(tp.scriptLines)) tp.scriptLines = [];
   properties.typeProperties = tp;
   try {
-    const saved = await upsertDataFlow(name, { name, properties });
+    const r = await saveAdfObject(session, 'dataflow', name, properties, () => upsertDataFlow(name, { name, properties })); if ('denied' in r) return r.denied;
+    const saved = r.saved;
     return NextResponse.json({ ok: true, dataflow: saved });
   } catch (e: any) {
     return NextResponse.json({ ok: false, error: e?.message || String(e) }, { status: 502 });

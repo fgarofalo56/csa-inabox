@@ -26,7 +26,8 @@ vi.mock('@/lib/azure/kusto-client', () => ({
 import { renderCodeReport, type RenderDeps, type RawExecOutcome } from '../render';
 import { CodeReportParseError } from '../parse';
 
-const actor = { oid: 'oid-1', who: 'u@example.com', tenantId: 'tid-1' };
+const actor = { oid: 'oid-1', who: 'u@example.com', tenantId: 'tid-1', tenantAdmin: true };
+const read = { session: { claims: { oid: 'oid-1' } }, item: { id: 'r' } } as unknown as Parameters<typeof renderCodeReport>[0]['read'];
 
 function okMetric() {
   return {
@@ -61,7 +62,7 @@ describe('renderCodeReport — execute-path routing', () => {
       '```',
     ].join('\n');
 
-    const out = await renderCodeReport({ actor, source, engine: 'synapse' }, deps);
+    const out = await renderCodeReport({ actor, source, engine: 'synapse', read }, deps);
 
     // Metric block → N15 path with the compiled args.
     expect(runMetric).toHaveBeenCalledTimes(1);
@@ -70,7 +71,7 @@ describe('renderCodeReport — execute-path routing', () => {
     }));
     // Raw block → engine path with the bound engine + verbatim sql.
     expect(runRaw).toHaveBeenCalledTimes(1);
-    expect(runRaw).toHaveBeenCalledWith('synapse', 'SELECT x FROM t');
+    expect(runRaw).toHaveBeenCalledWith('synapse', 'SELECT x FROM t', read);
 
     const rev = out.results['rev'];
     const raw = out.results['raw_q'];
@@ -84,7 +85,7 @@ describe('renderCodeReport — execute-path routing', () => {
     const runRaw = vi.fn();
     const source = ['```sql loom rev', 'metric: revenue', 'engine: adx', '```'].join('\n');
 
-    await renderCodeReport({ actor, source, engine: 'synapse' }, { runMetric, runRaw });
+    await renderCodeReport({ actor, source, engine: 'synapse', read }, { runMetric, runRaw });
     expect(runMetric).toHaveBeenCalledWith(actor, expect.objectContaining({ engine: 'adx' }));
   });
 
@@ -97,7 +98,7 @@ describe('renderCodeReport — execute-path routing', () => {
     } as RawExecOutcome);
     const source = ['```sql loom m', 'metric: revenue', '```', '```sql r', 'SELECT 1', '```'].join('\n');
 
-    const out = await renderCodeReport({ actor, source, engine: 'synapse' }, { runMetric, runRaw });
+    const out = await renderCodeReport({ actor, source, engine: 'synapse', read }, { runMetric, runRaw });
     expect(out.results['m'].ok).toBe(false);
     expect(out.results['r'].ok).toBe(false);
     const r = out.results['r'];
@@ -107,13 +108,13 @@ describe('renderCodeReport — execute-path routing', () => {
 
   it('propagates a parse error (route maps it to 400)', async () => {
     const deps: RenderDeps = { runMetric: vi.fn(), runRaw: vi.fn() };
-    await expect(renderCodeReport({ actor, source: '```sql\nSELECT 1\n```', engine: 'synapse' }, deps))
+    await expect(renderCodeReport({ actor, source: '```sql\nSELECT 1\n```', engine: 'synapse', read }, deps))
       .rejects.toBeInstanceOf(CodeReportParseError);
   });
 
   it('renders an empty source into an empty AST with no execution', async () => {
     const deps: RenderDeps = { runMetric: vi.fn(), runRaw: vi.fn() };
-    const out = await renderCodeReport({ actor, source: '# just prose\n\nno queries', engine: 'synapse' }, deps);
+    const out = await renderCodeReport({ actor, source: '# just prose\n\nno queries', engine: 'synapse', read }, deps);
     expect(out.counts.total).toBe(0);
     expect(deps.runMetric).not.toHaveBeenCalled();
     expect(deps.runRaw).not.toHaveBeenCalled();

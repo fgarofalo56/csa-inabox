@@ -57,6 +57,7 @@ import { useMinimapShortcut } from '@/lib/components/canvas/use-minimap-shortcut
 // its bounds/storage key (mirrors pipeline-designer.tsx wiring).
 import { ResizableCanvasRegion } from '@/lib/components/canvas/resizable-canvas';
 import { MonacoTextarea } from '@/lib/components/editor/monaco-textarea';
+import { refusalText } from '@/lib/util/admin-refusal';
 
 /**
  * Table-card accent — theme-aware `--loom-accent-blue` (defined light + dark in
@@ -1156,7 +1157,7 @@ export function ModelViewPanel({ engine, id, query, ready, notReadyMessage, meas
       const j = (await r.json()) as ModelResponse;
       if (!j.ok) {
         if (r.status === 409) setGate(j.message || j.error || `Compute is ${j.state || 'offline'}.`);
-        else setLoadErr(j.error || j.message || `HTTP ${r.status}`);
+        else setLoadErr(j.error ? refusalText(j, r.status) : j.message || `HTTP ${r.status}`);
         setData({ tables: [], relationships: [], measures: [] });
         return;
       }
@@ -1180,14 +1181,14 @@ export function ModelViewPanel({ engine, id, query, ready, notReadyMessage, meas
       body: JSON.stringify({ relationship: rel }),
     });
     const j = await r.json();
-    if (!j.ok) throw new Error(j.error || j.message || `HTTP ${r.status}`);
+    if (!j.ok) throw new Error(j.error ? refusalText(j, r.status) : j.message || `HTTP ${r.status}`);
     await load();
   }, [engine, id, query, load]);
 
   const deleteRel = useCallback(async (rel: ModelRelationship) => {
     const r = await fetch(buildUrl(engine, id, query, { relId: rel.id }), { method: 'DELETE' });
     const j = await r.json().catch(() => ({ ok: r.ok }));
-    if (!j.ok) throw new Error(j.error || `HTTP ${r.status}`);
+    if (!j.ok) throw new Error(refusalText(j, r.status));
     await load();
   }, [engine, id, query, load]);
 
@@ -1209,7 +1210,7 @@ export function ModelViewPanel({ engine, id, query, ready, notReadyMessage, meas
         }),
       });
       const j = await r.json();
-      if (!j.ok) throw new Error(j.error || j.message || `HTTP ${r.status}`);
+      if (!j.ok) throw new Error(j.error ? refusalText(j, r.status) : j.message || `HTTP ${r.status}`);
       setMOpen(false);
       await load();
     } catch (e: any) {
