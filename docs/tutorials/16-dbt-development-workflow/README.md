@@ -1099,7 +1099,7 @@ Create `packages.yml` in the project root:
 packages:
     - package: dbt-labs/dbt_utils
       version: [">=1.1.0", "<2.0.0"]
-    - package: calogica/dbt_expectations
+    - package: metaplane/dbt_expectations
       version: [">=0.10.0", "<1.0.0"]
 ```
 
