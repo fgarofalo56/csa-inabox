@@ -1,6 +1,6 @@
 name: risingwave-object-list
 
-# Read-only list of what is saved in the live loom-risingwave engine: the NAMES of
+# Read-only list of what is saved in the live loom-risingwave engine: the number of
 # materialized views, sources, sinks, tables and views. Run it before anything
 # that creates a new revision of that app, because without durable storage a new
 # revision starts an empty engine.
@@ -9,7 +9,8 @@ name: risingwave-object-list
 # runs psql in a throwaway Container App Job in the same environment and reads the
 # result back from Log Analytics. The job is deleted afterwards.
 #
-# Names only: these logs are public and a definition can hold a credential.
+# Counts only: these logs are public. The names are in the estate's Log Analytics
+# workspace, in lines that start with RWLIST and the run id. No definition is read.
 # Exit 0 listed | 1 setup failed | 2 UNKNOWN (never read it as "nothing saved").
 # IL5: supported-in-code, never exercised (cloud-parity.md). GCC deploys no
 # Container Apps, so there is no engine to list there.

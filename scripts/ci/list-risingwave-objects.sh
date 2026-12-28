@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# List the NAMES of the materialized views, sources, sinks, tables and views saved
+# Count the materialized views, sources, sinks, tables and views saved (their names
+# go to Log Analytics only, because this repository's Actions logs are public)
 # in the live loom-risingwave app. Read only.
 #
 # The engine has internal ingress only, so this runs psql in a throwaway Container

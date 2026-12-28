@@ -103,10 +103,14 @@ function oneDb({ rel = 'rw_materialized_views', names = [], count = names.length
   return body;
 }
 
-test('a complete log lists the names', () => {
-  const r = readResult(log(oneDb({ names: ['orders_mv'] })), 'ab12');
+test('a complete log gives the counts and keeps every name out of the public report', () => {
+  const body = oneDb({ names: ['orders_mv'] }).map((l) => (l === 'DB|dev' ? 'DB|contoso_db' : l));
+  const r = readResult(log(body), 'ab12');
   assert.equal(r.exitCode, 0);
-  assert.ok(r.lines.includes('    - public.orders_mv'));
+  assert.ok(r.lines.includes('  materialized views: 1'));
+  // Red when an object, schema or database name reaches the report.
+  assert.doesNotMatch(r.lines.join('\n'), /orders_mv|public\.|contoso_db/);
+  assert.match(r.lines.at(-1), /Log Analytics: lines that start with RWLIST\|ab12\|/);
   assert.ok(r.lines.includes('LISTED: 1 saved object(s) in 1 database(s).'));
 });
 

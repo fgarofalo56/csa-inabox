@@ -109,7 +109,7 @@ keeps in SQLite on the replica filesystem, so setting `stateStore`
 starting, because the data directory already belongs to the previous cluster id.
 
 Before anything that replaces the app, run the **risingwave-object-list**
-workflow. It prints the names of what is saved, never the definitions. The image
+workflow. It prints how many objects are saved and puts their names in Log Analytics, never the definitions. The image
 roll lanes hold `loom-risingwave` on its current image unless its storage is
 durable or `accept_risingwave_view_loss` is set. A full template deploy is not
 covered: it replaces the app if it changes it, and it writes a new root password,

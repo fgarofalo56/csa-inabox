@@ -6,7 +6,9 @@
 //   node risingwave-objects-job.mjs spec <out.json>        job spec from the environment
 //   node risingwave-objects-job.mjs result <lines> <id>    report; 0 listed, 2 unknown, 3 incomplete log
 //
-// NAMES ONLY. Actions logs of this repository are public, and a definition can
+// COUNTS ONLY in the report. Actions logs of this repository are public, and a name
+// can tell who the data is about. The names stay in the Log Analytics workspace of
+// the estate, in the lines that start with RWLIST and the run id. A definition can
 // hold a credential, so no query here reads a definition column.
 
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -158,8 +160,8 @@ export function readResult(text, runId) {
 
   const lines = [];
   let total = 0;
-  for (const db of dbs) {
-    lines.push(`database ${safeName(db.name)}`);
+  for (const [i, db] of dbs.entries()) {
+    lines.push(`database ${i + 1} of ${dbs.length}`);
     for (const [rel, label] of Object.entries(KINDS)) {
       const got = db.kinds.get(rel);
       if (!got) return unknown(`the ${label}s of one database were not read`);
@@ -168,10 +170,10 @@ export function readResult(text, runId) {
       }
       total += got.count;
       lines.push(`  ${label}s: ${got.count}`);
-      for (const n of got.names) lines.push(`    - ${safeName(n)}`);
     }
   }
   lines.push(`LISTED: ${total} saved object(s) in ${dbs.length} database(s).`);
+  if (total) lines.push(`Their names are not printed here. Read them in Log Analytics: lines that start with RWLIST|${runId}|`);
   return { exitCode: 0, lines };
 }
 
