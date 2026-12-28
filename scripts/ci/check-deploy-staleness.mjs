@@ -1115,7 +1115,6 @@ export const WATCHED = [
       'scripts/ci/hold-dormant-apps.mjs',
       // Decides whether the roll updates loom-risingwave, holds it, or goes red.
       'scripts/ci/risingwave-roll-guard.mjs',
-||||||| parent of 363e666c1 (fix(risingwave): keep the existing root password on deploy)
       // The INSTALLER for that same signer (#4156). Same argument one step
       // earlier: if cosign is not on the runner, nothing is signed and nothing
       // is verified — so a commit here can decide whether this lane deploys at
