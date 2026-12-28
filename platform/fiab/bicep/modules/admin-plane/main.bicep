@@ -8550,8 +8550,8 @@ module loomUnity '../compute/loom-unity-app.bicep' = if (loomUnityActive) {
 // KNOWN LIMITATION: the replica filesystem is EPHEMERAL (no volume mount, and
 // RW_STATE_STORE is unset by default), so a revision roll or a platform replica
 // replacement drops the MVs anyway — minReplicas 1 buys continuity WITHIN a
-// revision, not durability. Point RW_STATE_STORE at the ADLS hummock store via
-// the config bag for a durable deployment. The rule's required admin
+// revision, not durability. RW_STATE_STORE alone does NOT change that (see the
+// header of loom-risingwave-aca.bicep). The rule's required admin
 // DISABLE toggle is loomBackends.risingwave='disabled' (opt-OUT, not opt-in) —
 // when set, the app is skipped, LOOM_RISINGWAVE_URL is emitted empty, and the
 // streaming-sql editor renders fully with its honest Fix-it gate.

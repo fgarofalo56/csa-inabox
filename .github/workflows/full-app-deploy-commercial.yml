@@ -44,6 +44,10 @@ on:
         description: 'Roll the Container Apps even though the estate is PAUSED (Estate Power). Default false: while the estate is PAUSING/PAUSED the build phase still runs (the ACR is never paused) but the roll STANDS DOWN, because re-rendering the apps would put the paused apps minReplicas back to 1 (#5111). true = you accept that.'
         type: boolean
         default: false
+      accept_risingwave_view_loss:
+        description: 'Update loom-risingwave although it has no durable storage. This DELETES every view, source, sink and table saved in it. Default false: the app is held on its current image. List them first with risingwave-object-list.'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -1164,6 +1168,7 @@ jobs:
         env:
           ROLLABLE: ${{ needs.verify-images.outputs.rollable }}
           IN_TAG: ${{ inputs.tag }}
+          ACCEPT_RW_LOSS: ${{ inputs.accept_risingwave_view_loss }}
         run: |
           set -e
           RG='${{ needs.resolve.outputs.rg }}'
@@ -1205,7 +1210,7 @@ jobs:
           # An image roll applies no template, so the key that the Console signs
           # its loom-duckdb calls with is put on both apps here first.
           node scripts/csa-loom/ensure-flight-ticket-secret.mjs --rg "$RG" --console loom-console
-          APPS=(loom-console loom-mcp loom-setup-orchestrator loom-activator loom-mirroring loom-direct-lake-shim loom-mcp-bridge loom-wrangler-host loom-dbt-runner loom-transform-runner loom-duckdb loom-migrate loom-prpt-renderer)
+          APPS=(loom-console loom-mcp loom-setup-orchestrator loom-activator loom-mirroring loom-direct-lake-shim loom-mcp-bridge loom-wrangler-host loom-dbt-runner loom-transform-runner loom-duckdb loom-migrate loom-prpt-renderer loom-risingwave)
           # RETRY WITH CLASSIFICATION + AN HONEST EXISTENCE PROBE.
           #
           # This block used to hand-roll its own retry (`for attempt in 1 2 3 4
@@ -1246,6 +1251,12 @@ jobs:
               echo "::error::Refusing to skip it: a roll that silently omits an app reports success having deployed only a subset."
               exit 1
             fi
+            # A new revision of loom-risingwave starts an empty engine unless its
+            # storage is durable. The guard reads the live app and fails closed.
+            if [[ "$app" == "loom-risingwave" ]]; then
+              RW_PLAN=$(node scripts/ci/risingwave-roll-guard.mjs --rg "$RG" --accept-view-loss "$ACCEPT_RW_LOSS") || exit 1
+              [[ "$RW_PLAN" == "roll" ]] || continue
+            fi
             echo "::group::roll $app -> $ACR/$app:$ROLL_TAG"
             # #5876: a dormant app that is already Stopped is NOT updated (the effect
             # of `az containerapp update` on a Stopped app is unmeasured, and a red
@@ -1260,6 +1271,7 @@ jobs:
                 --artifact "$GITHUB_WORKSPACE/deploy-failure.json" \
                 -- az containerapp update -g "$RG" -n "$app" --image "$ACR/$app:$ROLL_TAG" --revision-suffix "$SUFFIX" -o none
               if [[ "$app" == "loom-console" ]]; then CONSOLE_ROLLED=true; fi
+              if [[ "$app" == "loom-risingwave" ]]; then node scripts/ci/risingwave-roll-guard.mjs --rg "$RG" --verify; fi
             else
               echo "dormant+stopped: $app image not rolled (no replicas; roll it when #5799 un-dormants it)"
             fi
