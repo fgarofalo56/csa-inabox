@@ -25,6 +25,19 @@ This file is maintained automatically by
 [Conventional Commits](https://www.conventionalcommits.org/). See
 [RELEASE.md](RELEASE.md) for the release process.
 
+## [0.130.1](https://github.com/fgarofalo56/csa-inabox/compare/csa-inabox-v0.130.0...csa-inabox-v0.130.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* **risingwave:** address internal TCP apps by app name and port ([#6013](https://github.com/fgarofalo56/csa-inabox/issues/6013)) ([5cda247](https://github.com/fgarofalo56/csa-inabox/commit/5cda247241ff7f1b6fa00473f003f37aa1de8aa0))
+* **risingwave:** keep saved views through app updates and deploys, and count them ([#6011](https://github.com/fgarofalo56/csa-inabox/issues/6011)) ([92cb45a](https://github.com/fgarofalo56/csa-inabox/commit/92cb45ac9ce96369b88b0bc98230f4306709e692))
+
+
+### Tests
+
+* **ci:** judge the self-grant attempts of the warehouse probe by their effect ([#6010](https://github.com/fgarofalo56/csa-inabox/issues/6010)) ([8d1f915](https://github.com/fgarofalo56/csa-inabox/commit/8d1f915a8e384e26e1f70b601179ea21e8b6f357))
+
 ## [0.130.0](https://github.com/fgarofalo56/csa-inabox/compare/csa-inabox-v0.129.2...csa-inabox-v0.130.0) (2026-12-27)
 
 
