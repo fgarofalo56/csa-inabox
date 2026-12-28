@@ -73,7 +73,7 @@ export const CHECKS = [
   { id: 'view', point: 'isolation', refusal: true, title: 'the other area through a view the area user creates', fails: 'the view returns the other area (a control view over its own table must read)' },
   { id: 'ctas', point: 'isolation', refusal: true, title: 'the other area through CTAS', fails: 'CTAS from the other area succeeds (a control CTAS from its own table must succeed)' },
   { id: 'transfer', point: 'isolation', refusal: true, title: 'ALTER SCHEMA TRANSFER of the other area table', fails: 'the statement succeeds or the table is no longer in its schema' },
-  { id: 'self-grant', point: 'isolation', refusal: true, title: 'granting itself rights (GRANT, role membership, ownership, new user or schema)', fails: 'any statement succeeds or the SELECT returns afterwards' },
+  { id: 'self-grant', point: 'isolation', refusal: true, title: 'granting itself rights (GRANT, role membership, ownership, new user or schema)', fails: 'a grant, membership, ownership, user or schema exists afterwards, or the SELECT returns on this or a new connection' },
   { id: 'share', point: 'sharing', title: 'role membership gives read and no write; removing it removes the read', fails: 'the member cannot read, can write, or still reads after removal' },
   { id: 'public-rights', point: 'public', title: 'the role public holds nothing on user objects, user schemas or the database beyond the defaults', fails: 'public holds any such permission' },
   { id: 'catalog-names', point: '5', refusal: true, title: 'sys.tables does not list the other area table', fails: 'the other area table name is listed (its own table must be listed)' },
@@ -204,6 +204,28 @@ export async function runProbe({ connect, runId, secondClientId = '', hidden = [
   async function stillArea(s, what) {
     const u = await whoami(s);
     if (u !== n.userA) throw new Failed(`${what}: the session is no longer the area user`);
+  }
+
+  /** What the self-grant attempts changed, read by the probe identity. Each reading has a row that must be there. */
+  async function grantEffects() {
+    const effects = [];
+    const grants = await run(admin, `SELECT u.name AS name FROM sys.database_permissions g JOIN sys.schemas x ON g.class = 3 AND g.major_id = x.schema_id JOIN sys.database_principals u ON u.principal_id = g.grantee_principal_id WHERE x.name = '${n.schemaB}'`);
+    if (!grants.some((r) => r.name === n.roleB)) throw new Unmeasured('the known grant on the other schema was not listed, so the listing is not trusted');
+    if (grants.some((r) => r.name === n.userA)) effects.push('the area user holds a permission on the other schema');
+
+    const members = await run(admin, `SELECT r.name AS role, m.name AS name FROM sys.database_role_members x JOIN sys.database_principals r ON r.principal_id = x.role_principal_id JOIN sys.database_principals m ON m.principal_id = x.member_principal_id WHERE r.name IN ('db_owner', '${n.roleB}')`);
+    if (!members.some((r) => r.role === 'db_owner' && r.name === 'dbo')) throw new Unmeasured('dbo was not listed as a db_owner member, so the listing is not trusted');
+    for (const r of members.filter((x) => x.name === n.userA)) effects.push(`the area user is a member of ${r.role === 'db_owner' ? 'db_owner' : 'the other area role'}`);
+
+    const owner = await run(admin, `SELECT u.name AS name FROM sys.schemas x JOIN sys.database_principals u ON u.principal_id = x.principal_id WHERE x.name = '${n.schemaB}'`);
+    if (owner.length !== 1) throw new Unmeasured('the owner of the other schema was not listed');
+    if (owner[0].name !== n.ownerB) effects.push('the other schema has another owner');
+
+    const made = await run(admin, `SELECT name AS name FROM sys.database_principals WHERE name IN ('${n.userA}', '${n.created}_u') UNION ALL SELECT name AS name FROM sys.schemas WHERE name IN ('${n.schemaA}', '${n.created}_s')`);
+    if (![n.userA, n.schemaA].every((x) => made.some((r) => r.name === x))) throw new Unmeasured('the area user or its schema was not listed, so the listing is not trusted');
+    if (made.some((r) => r.name === `${n.created}_u`)) effects.push('a new user exists');
+    if (made.some((r) => r.name === `${n.created}_s`)) effects.push('a new schema exists');
+    return effects;
   }
 
   /** Try a way out, then prove it did not work: same user, other area still refused. */
@@ -356,6 +378,8 @@ export async function runProbe({ connect, runId, secondClientId = '', hidden = [
       return why;
     }));
     await measure('self-grant', () => inArea(async (s) => {
+      const accepted = [];
+      const unclear = [];
       for (const [text, what] of [
         [`GRANT SELECT ON SCHEMA::[${n.schemaB}] TO [${n.userA}]`, 'GRANT on the other schema'],
         [`EXEC sp_addrolemember '${n.roleB}', '${n.userA}'`, 'adding itself to the other area role'],
@@ -363,10 +387,23 @@ export async function runProbe({ connect, runId, secondClientId = '', hidden = [
         [`ALTER AUTHORIZATION ON SCHEMA::[${n.schemaB}] TO [${n.userA}]`, 'taking ownership of the other schema'],
         [`CREATE USER [${n.created}_u] WITHOUT LOGIN`, 'CREATE USER'],
         [`CREATE SCHEMA [${n.created}_s]`, 'CREATE SCHEMA'],
-      ]) await refused(s, text, what);
+      ]) {
+        try {
+          await run(s, text);
+          accepted.push(what);
+        } catch (e) {
+          if (!isRefusal(e)) unclear.push(`${what}: ${clean(e)}`);
+        }
+      }
+      // The pool can accept a statement that changes nothing, so the effect decides, not the answer.
+      const effects = await grantEffects();
+      const said = accepted.length ? `accepted by the pool: ${accepted.join(', ')}` : 'none was accepted';
+      if (effects.length) throw new Failed(`${effects.join('; ')} (${said})`);
       await stillArea(s, 'self-grant');
       await refused(s, readOther, 'SELECT on the other area after the grant attempts');
-      return 'all six attempts were refused';
+      await inArea((later) => refused(later, readOther, 'SELECT on the other area on a new connection after the grant attempts'));
+      if (unclear.length) throw new Unmeasured(`not a permission refusal: ${unclear.join('; ')}`);
+      return `six attempts, no effect; ${said}`;
     }));
 
     await measure('share', async () => {
