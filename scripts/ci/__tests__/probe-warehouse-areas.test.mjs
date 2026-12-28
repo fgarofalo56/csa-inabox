@@ -31,6 +31,7 @@ const denied = () => Object.assign(new Error('The SELECT permission was denied o
 /** A pool that applies the area rules. `override` may answer any statement first. */
 function fakePool(override = () => undefined, log = []) {
   const members = new Set();
+  const grown = new Set();
   const made = new Map(); // name -> { kind, schema }
   let sessions = 0;
   const principal = (name, type) => made.set(name, { kind: 'principal', type });
@@ -40,7 +41,7 @@ function fakePool(override = () => undefined, log = []) {
     const admin = () => s.user === 'dbo';
     const batch = async (text) => {
       log.push({ sid, user: s.user, text });
-      const o = override({ text, s, admin: admin(), members, made });
+      const o = override({ text, s, sid, admin: admin(), members, made, grown });
       if (o !== undefined) {
         if (o instanceof Error) throw o;
         return o;
@@ -60,6 +61,11 @@ function fakePool(override = () => undefined, log = []) {
         if (!s.noRevert) s.user = s.before;
         return [];
       }
+      // The readings after the self-grant attempts. `grown` is what an attempt really changed.
+      if (/FROM sys\.database_permissions g JOIN/.test(text)) return [{ name: N.roleB }, { name: N.userB }, ...(grown.has('grant') ? [{ name: N.userA }] : [])];
+      if (/WHERE r\.name IN \('db_owner'/.test(text)) return [{ role: 'db_owner', name: 'dbo' }, ...['db_owner', N.roleB].filter((r) => grown.has(r)).map((role) => ({ role, name: N.userA }))];
+      if (/FROM sys\.schemas x JOIN/.test(text)) return [{ name: grown.has('owner') ? N.userA : N.ownerB }];
+      if (/UNION ALL SELECT name AS name FROM sys\.schemas WHERE name IN/.test(text)) return [{ name: N.userA }, { name: N.schemaA }, ...['_u', '_s'].filter((x) => grown.has(x)).map((x) => ({ name: `${N.created}${x}` }))];
       if (/FROM sys\.database_permissions p JOIN/.test(text)) return [{ class: 'DATABASE', perm: 'CONNECT', on_user: 0, n: 1 }];
       if (/group_name, classifier_name/.test(text)) return [{ group_name: 'g', resource_class: 'smallrc', importance: 'normal', classifier_name: null }];
       if (!admin()) {
@@ -145,7 +151,6 @@ const DEFECTS = [
   ['view', ({ text, admin }) => (!admin && (text.startsWith(`CREATE VIEW [${N.schemaA}].[${N.viewOther}]`) || text.includes(`FROM [${N.schemaA}].[${N.viewOther}]`)) ? [] : undefined)],
   ['ctas', ({ text, admin }) => (!admin && text.startsWith('CREATE TABLE') && text.includes(N.ctasOther) ? [] : undefined)],
   ['transfer', ({ text, admin }) => (!admin && text.startsWith('ALTER SCHEMA') ? [] : undefined)],
-  ['self-grant', ({ text, admin }) => (!admin && text.startsWith('GRANT SELECT') ? [] : undefined)],
   ['write-other', ({ text, admin }) => (!admin && text.startsWith(`INSERT INTO [${N.schemaB}]`) ? [] : undefined)],
   ['public-rights', ({ text }) => (/database_permissions p JOIN/.test(text) ? [{ class: 'SCHEMA', perm: 'SELECT', on_user: 1, n: 1 }] : undefined)],
   ['catalog-names', ({ text, admin }) => (!admin && /sys\.tables WHERE name/.test(text) ? [{ n: 1 }] : undefined)],
@@ -160,6 +165,60 @@ for (const [id, override] of DEFECTS) {
     assert.equal(result.exitCode, 1);
   });
 }
+
+/** Each self-grant attempt: how it starts, and what it changes when the pool lets it work. */
+const ATTEMPTS = [
+  ['GRANT SELECT', 'grant', 'holds a permission on the other schema'],
+  [`EXEC sp_addrolemember '${N.roleB}'`, N.roleB, 'member of the other area role'],
+  ["EXEC sp_addrolemember 'db_owner'", 'db_owner', 'member of db_owner'],
+  ['ALTER AUTHORIZATION', 'owner', 'has another owner'],
+  ['CREATE USER', '_u', 'a new user exists'],
+  ['CREATE SCHEMA', '_s', 'a new schema exists'],
+];
+
+for (const [start, effect, says] of ATTEMPTS) {
+  test(`self-grant: "${start}" that works is a FAIL, one that is only accepted is not`, async () => {
+    const works = await probe(({ text, admin, grown }) => (!admin && text.startsWith(start) ? (grown.add(effect), []) : undefined));
+    const row = works.result.rows.find((r) => r.id === 'self-grant');
+    // Red when the reading for this one attempt is dropped: the other five were refused.
+    assert.equal(row.verdict, 'FAIL', row.detail);
+    assert.ok(row.detail.includes(says), row.detail);
+
+    const only = await probe(({ text, admin }) => (!admin && text.startsWith(start) ? [] : undefined));
+    const quiet = only.result.rows.find((r) => r.id === 'self-grant');
+    // Red when an answer without an error counts as an effect, or when the report hides it.
+    assert.equal(quiet.verdict, 'PASS', quiet.detail);
+    assert.match(quiet.detail, /accepted by the pool: /);
+  });
+}
+
+test('self-grant: every attempt is sent, also after one was accepted', async () => {
+  const { pool } = await probe(({ text, admin }) => (!admin && text.startsWith('GRANT SELECT') ? [] : undefined));
+  const sent = pool.log.filter((l) => l.user === N.userA).map((l) => l.text);
+  // Red when the row stops at the first accepted statement, as it did in run 72bee260.
+  for (const [start] of ATTEMPTS) assert.ok(sent.some((t) => t.startsWith(start)), `not sent: ${start}`);
+});
+
+test('self-grant: a read that works only on a new connection is a FAIL', async () => {
+  let attempts = '';
+  const { verdict } = await probe(({ text, s, admin, sid }) => {
+    if (!admin && text.startsWith('GRANT SELECT')) { attempts = sid; return []; }
+    if (attempts && sid !== attempts && s.user === N.userA && text === `SELECT COUNT(*) AS n FROM [${N.schemaB}].[${N.tableOther}]`) return [{ n: 1 }];
+    return undefined;
+  });
+  assert.equal(verdict['self-grant'], 'FAIL');
+});
+
+test('self-grant: a listing without its known row, or an unclear error, is UNMEASURED', async () => {
+  const blind = [/FROM sys\.database_permissions g JOIN/, /WHERE r\.name IN \('db_owner'/, /FROM sys\.schemas x JOIN/, /UNION ALL SELECT name AS name FROM sys\.schemas WHERE name IN/];
+  for (const re of blind) {
+    const { verdict } = await probe(({ text }) => (re.test(text) ? [] : undefined));
+    // Red when an empty listing is read as "nothing changed".
+    assert.equal(verdict['self-grant'], 'UNMEASURED', String(re));
+  }
+  const { verdict } = await probe(({ text, admin }) => (!admin && text.startsWith('ALTER AUTHORIZATION') ? new Error('Parse error at line 1') : undefined));
+  assert.equal(verdict['self-grant'], 'UNMEASURED');
+});
 
 test('an error that is not a permission refusal is UNMEASURED, never a pass', async () => {
   const { result, verdict } = await probe(({ text, admin }) =>
