@@ -57,6 +57,13 @@ describe('config gate', () => {
   });
 });
 
+describe('the deployed address', () => {
+  it('app-name:port parses to that host and port', () => {
+    process.env.LOOM_RISINGWAVE_URL = 'loom-risingwave:4566';
+    expect(resolveRisingWaveTarget()).toMatchObject({ host: 'loom-risingwave', port: 4566 });
+  });
+});
+
 describe('read-only + DDL guards', () => {
   it('admits SELECT / SHOW / EXPLAIN and strips a trailing semicolon', () => {
     expect(assertReadOnlyStreamingSql('SELECT * FROM orders;')).toBe('SELECT * FROM orders');

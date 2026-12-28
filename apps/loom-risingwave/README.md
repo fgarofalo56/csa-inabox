@@ -172,5 +172,5 @@ az deployment group create -g <admin-rg> \
                          "acrLoginServer": "<acr>.azurecr.io", \
                          "image": "<acr>.azurecr.io/loom-risingwave:<tag>", \
                          "lakeStorageAccountName": "<dlz-adls-account>" }'
-# then set LOOM_RISINGWAVE_URL=<this-app-fqdn>:4566 on the Console app.
+# then set LOOM_RISINGWAVE_URL=loom-risingwave:4566 (app name, not FQDN) on the Console app.
 ```

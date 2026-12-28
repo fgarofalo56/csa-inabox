@@ -26,15 +26,34 @@ export const KINDS = Object.freeze({
 /**
  * Runs in the job under POSIX sh with the engine image's psql. Every line it
  * prints is numbered; a stage that fails prints UNKNOWN and stops. psql's own
- * error text is never printed.
+ * error text is never printed, only the class of it.
+ *
+ * It connects by app name first (the documented address for internal TCP
+ * ingress), then by FQDN, and says which one answered.
  */
 export const JOB_SCRIPT = [
   'seq=0',
   'say() { seq=$((seq+1)); printf "RWLIST|%s|%s|%s\\n" "$RUN" "$seq" "$1"; }',
   'stop() { say "UNKNOWN|$1"; say END; exit 0; }',
-  'q() { PGDATABASE="$1" PGCONNECT_TIMEOUT=30 psql -h "$RW_HOST" -p "$RW_PORT" -U root -w -A -t -F "|" -v ON_ERROR_STOP=1 -c "$2" >"$3" 2>/dev/null; }',
+  'q() { PGDATABASE="$1" PGCONNECT_TIMEOUT=30 psql -h "$RW_HOST" -p "$RW_PORT" -U root -w -A -t -F "|" -v ON_ERROR_STOP=1 -c "$2" >"$3" 2>/tmp/err; }',
+  'has() { grep -qiE "$1" /tmp/err; }',
+  'why() {',
+  '  if has "could not translate host name|name or service not known|name does not resolve|no address associated"; then echo "name not resolved"',
+  '  elif has "timeout expired|timed out"; then echo "timeout"',
+  '  elif has "connection refused"; then echo "refused"',
+  '  elif has "password|authentication"; then echo "login rejected"',
+  '  else echo "other"; fi',
+  '}',
   'SYS="\'rw_catalog\',\'pg_catalog\',\'information_schema\'"',
-  'q dev "SELECT name FROM rw_catalog.rw_databases ORDER BY name" /tmp/dbs || stop "connect or list databases, psql exit $?"',
+  'found=""',
+  'for form in name fqdn; do',
+  '  if [ "$form" = name ]; then RW_HOST="$RW_NAME"; else RW_HOST="$RW_FQDN"; fi',
+  '  if q dev "SELECT 1" /tmp/n </dev/null; then found="$form"; break; fi',
+  '  say "TRIED|$form|$(why)"',
+  'done',
+  '[ -n "$found" ] || stop "connect by app name and by FQDN"',
+  'say "ADDRESS|$found"',
+  'q dev "SELECT name FROM rw_catalog.rw_databases ORDER BY name" /tmp/dbs || stop "list databases, psql exit $?"',
   'q dev "SELECT count(*) FROM rw_catalog.rw_databases" /tmp/n || stop "count databases, psql exit $?"',
   'say "DATABASES|$(cat /tmp/n)"',
   'while IFS= read -r db; do',
@@ -66,7 +85,8 @@ export function appSettings(app) {
     REGISTRY_IDENTITY: registry.identity ?? '',
     SECRET_URL: secret.keyVaultUrl ?? '',
     SECRET_IDENTITY: secret.identity ?? '',
-    RW_HOST: ingress.fqdn ?? '',
+    RW_NAME: app?.name ?? '',
+    RW_FQDN: ingress.fqdn ?? '',
     RW_PORT: String(ingress.exposedPort || ingress.targetPort || ''),
   };
   const missing = Object.keys(out).filter((k) => !out[k]);
@@ -106,7 +126,8 @@ export function jobSpec(env) {
           resources: { cpu: 0.5, memory: '1.0Gi' },
           env: [
             { name: 'RUN', value: need('RUN_ID') },
-            { name: 'RW_HOST', value: need('RW_HOST') },
+            { name: 'RW_NAME', value: need('RW_NAME') },
+            { name: 'RW_FQDN', value: need('RW_FQDN') },
             { name: 'RW_PORT', value: need('RW_PORT') },
             { name: 'PGPASSWORD', secretRef: SECRET_NAME },
           ],
@@ -125,6 +146,10 @@ export function safeName(s) {
     .replace(/#(?=#\[)/g, '# ');
 }
 
+// The only words a TRIED line may carry into the public report.
+const FORMS = { name: 'app name', fqdn: 'FQDN' };
+const CLASSES = new Set(['name not resolved', 'timeout', 'refused', 'login rejected', 'other']);
+
 /**
  * A log with a missing line is incomplete (3). A complete log is a listing only
  * when every database reported all five kinds and every count matches its names.
@@ -140,13 +165,16 @@ export function readResult(text, runId) {
   const last = Math.max(0, ...bySeq.keys());
   if (bySeq.get(last) !== 'END' || bySeq.size !== last) return { exitCode: 3, lines: [] };
 
-  const unknown = (why) => ({ exitCode: 2, lines: [`UNKNOWN: ${why}. This is NOT a statement that there are no saved objects.`] });
+  const address = [];
+  const unknown = (why) => ({ exitCode: 2, lines: [...address, `UNKNOWN: ${why}. This is NOT a statement that there are no saved objects.`] });
   let expected = null;
   const dbs = [];
   for (let i = 1; i < last; i++) {
     const [tag, ...rest] = bySeq.get(i).split('|');
     if (tag === 'UNKNOWN') return unknown(`the engine could not be read (${safeName(rest.join('|'))})`);
-    if (tag === 'DATABASES') expected = Number(rest[0]);
+    if (tag === 'TRIED' && FORMS[rest[0]]) address.push(`by ${FORMS[rest[0]]}: ${CLASSES.has(rest[1]) ? rest[1] : 'other'}`);
+    else if (tag === 'ADDRESS' && FORMS[rest[0]]) address.push(`connected by ${FORMS[rest[0]]}`);
+    else if (tag === 'DATABASES') expected = Number(rest[0]);
     else if (tag === 'DB') dbs.push({ name: rest.join('|'), kinds: new Map() });
     else if (tag === 'COUNT' && dbs.length) dbs.at(-1).kinds.set(rest[0], { count: Number(rest[1]), names: [] });
     else if (tag === 'NAME' && dbs.length && dbs.at(-1).kinds.has(rest[0])) {
@@ -158,7 +186,7 @@ export function readResult(text, runId) {
     return unknown(`${dbs.length} database(s) were read and the engine reported ${expected ?? 'no number'}`);
   }
 
-  const lines = [];
+  const lines = [...address];
   let total = 0;
   for (const [i, db] of dbs.entries()) {
     lines.push(`database ${i + 1} of ${dbs.length}`);

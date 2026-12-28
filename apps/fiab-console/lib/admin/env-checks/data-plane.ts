@@ -399,7 +399,7 @@ export const DATA_PLANE_ENV_CHECKS: EnvSpec[] = [
     required: ['LOOM_RISINGWAVE_URL'], warnOnMiss: true,
     remediation:
       'LOOM_RISINGWAVE_URL is set by the deployment itself — admin-plane/main.bicep deploys '
-      + 'data-plane/loom-risingwave-aca.bicep by default and wires <fqdn>:4566. If it is unset, this estate '
+      + 'data-plane/loom-risingwave-aca.bicep by default and wires <app name>:4566. If it is unset, this estate '
       + 'predates that wiring (redeploy), the apps tier has not deployed yet, or an admin opted out with '
       + 'loomBackends.risingwave=\'disabled\'. To set it manually, point it at the internal-ingress FQDN '
       + '(optionally host:port) of the loom-risingwave Container App (single-node RisingWave, Apache-2.0 — '

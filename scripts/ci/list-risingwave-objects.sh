@@ -75,7 +75,7 @@ while IFS='=' read -r key value; do
   printf -v "$key" '%s' "$value"
   export "${key?}"
 done <"$WORK/app.env"
-mask "$RW_HOST"
+mask "$RW_FQDN"
 
 LOCATION="$(az containerapp env show --ids "$ENVIRONMENT_ID" --query location -o tsv | tr -d '\r')" || fail "Could not read the Container Apps environment."
 law="$(az containerapp env show --ids "$ENVIRONMENT_ID" --query properties.appLogsConfiguration.logAnalyticsConfiguration.customerId -o tsv | tr -d '\r')" \

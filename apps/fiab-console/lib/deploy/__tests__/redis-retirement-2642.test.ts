@@ -669,7 +669,8 @@ describe('#4265 nit 1 — the result-cache endpoint is DERIVED, never hand-compo
     // The output must compose the port from the SAME var the ingress uses, so
     // the two cannot diverge inside the module either.
     expect(code).toMatch(
-      /output endpoint string = '\$\{app\.properties\.configuration\.ingress\.fqdn\}:\$\{targetPort\}'/,
+      // App name, not FQDN: the documented address for internal TCP ingress.
+      /output endpoint string = '\$\{app\.name\}:\$\{targetPort\}'/,
     );
     expect(code).toMatch(/var targetPort = int\(redisConfig\.\?targetPort \?\? 6379\)/);
   });

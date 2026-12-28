@@ -5585,11 +5585,12 @@ module appDeployments 'app-deployments.bicep' = if (containerPlatform == 'contai
             // then renders fully with its Fix-it gate and Azure Stream Analytics
             // still covers simple jobs.
             // Constructed, not read from `risingwave.outputs.pgWireEndpoint`, for
-            // the same blast-radius reason as LOOM_MIGRATE_URL above. TCP ingress
-            // is reached in-environment by name + exposed port, and the wildcard
-            // `*.<env-id>` record in the CAE private DNS zone resolves the
-            // `.internal.` form to the same environment IP.
-            { name: 'LOOM_RISINGWAVE_URL', value: risingwaveActive ? 'loom-risingwave.internal.${containerPlatformModule.outputs.caeDefaultDomain}:4566' : '' }
+            // the same blast-radius reason as LOOM_MIGRATE_URL above. APP NAME and
+            // exposed port: that is the address Container Apps documents for
+            // internal TCP ingress from the same environment. The FQDN form is
+            // documented for external TCP ingress only.
+            // https://learn.microsoft.com/azure/container-apps/ingress-overview#tcp
+            { name: 'LOOM_RISINGWAVE_URL', value: risingwaveActive ? 'loom-risingwave:4566' : '' }
             // ── LU (#2681) — Loom Unity, the Unity-Catalog-compatible OSS metastore ──
             // Deployed DEFAULT-ON by this template (compute/loom-unity-app.bicep +
             // its Entra-only Postgres store). Before this change LOOM_UNITY_URL was

@@ -14,8 +14,8 @@
  *
  * RisingWave speaks the PostgreSQL wire protocol on its frontend port (4566), so
  * this client talks to it with the same `pg` driver the Lakebase / Weave paths
- * use — NOT an HTTP API. `LOOM_RISINGWAVE_URL` is the internal FQDN (optionally
- * `host:port`). The container has INTERNAL ingress; the Console BFF is the sole
+ * use — NOT an HTTP API. `LOOM_RISINGWAVE_URL` is the app name and port
+ * (`loom-risingwave:4566`), the address Container Apps documents for internal TCP ingress. The container has INTERNAL ingress; the Console BFF is the sole
  * door and every statement flows through the audited /api/streaming-sql/* routes.
  *
  * ## Honest gate (no-vaporware)
@@ -128,7 +128,7 @@ export function resolveRisingWaveTarget(): RisingWaveTarget {
   if (!raw) {
     throw new RisingWaveError(
       'The RisingWave streaming tier is not deployed in this environment. Set LOOM_RISINGWAVE_URL to the '
-      + 'internal-ingress FQDN of the loom-risingwave Container App (deploy '
+      + 'app name and port of the engine, loom-risingwave:4566 (deploy '
       + 'platform/fiab/bicep/modules/data-plane/loom-risingwave-aca.bicep).',
       503,
       'not_configured',

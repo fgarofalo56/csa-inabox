@@ -1210,6 +1210,9 @@ jobs:
           # An image roll applies no template, so the key that the Console signs
           # its loom-duckdb calls with is put on both apps here first.
           node scripts/csa-loom/ensure-flight-ticket-secret.mjs --rg "$RG" --console loom-console
+          # Env comes from a template deploy, so the address of the streaming
+          # engine is put on the Console here too (app name, as documented).
+          node scripts/csa-loom/ensure-risingwave-address.mjs --rg "$RG" --console loom-console
           APPS=(loom-console loom-mcp loom-setup-orchestrator loom-activator loom-mirroring loom-direct-lake-shim loom-mcp-bridge loom-wrangler-host loom-dbt-runner loom-transform-runner loom-duckdb loom-migrate loom-prpt-renderer loom-risingwave)
           # RETRY WITH CLASSIFICATION + AN HONEST EXISTENCE PROBE.
           #

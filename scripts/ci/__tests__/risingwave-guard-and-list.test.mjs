@@ -3,6 +3,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { ensureAddress, replacement } from '../../csa-loom/ensure-risingwave-address.mjs';
 import { DEFAULT_STORE_DIR, decide, judgeDurability, readApp, verifyRoll } from '../risingwave-roll-guard.mjs';
 import { JOB_SCRIPT, KINDS, appSettings, jobSpec, readResult, safeName } from '../risingwave-objects-job.mjs';
 import { ROLL_APPS } from '../deploy-image-roles.mjs';
@@ -144,11 +146,14 @@ test('a name cannot start a workflow command', () => {
 test('the job reads names only, from every kind, and never prints psql errors', () => {
   for (const rel of RELS) assert.ok(JOB_SCRIPT.includes(rel), rel);
   assert.doesNotMatch(JOB_SCRIPT, /definition|connection_info|SHOW CREATE|DROP |ALTER |CREATE /i);
-  assert.match(JOB_SCRIPT, /2>\/dev\/null/);
+  // psql's own text goes to a file that is only searched, never printed.
+  assert.match(JOB_SCRIPT, /2>\/tmp\/err/);
+  assert.doesNotMatch(JOB_SCRIPT, /(cat|head|tail|sed)[^\n]*\/tmp\/err|<\/tmp\/err/);
   assert.match(JOB_SCRIPT, /PGDATABASE="\$1"/);
 });
 
 const engine = {
+  name: 'loom-risingwave',
   properties: {
     environmentId: '/subscriptions/s/env',
     template: { containers: [{ image: 'acr.azurecr.io/loom-risingwave:v0.1' }] },
@@ -229,4 +234,91 @@ test('no output carries the value, and the module still hands out the reference'
     assert.doesNotMatch(text(id.split('#')[0]), /^output\s[^\n]*\b(rootPassword|risingwaveRootPassword)\b/m, id);
   }
   assert.match(text(WRITERS[1].split('#')[0]), /^output secretUri string = /m);
+});
+
+// ── the address: app name and exposed port ──────────────────────────────────
+test('every writer of the value, and both module outputs, use the app name', () => {
+  const main = text(`${MODULES}/admin-plane/main.bicep`);
+  assert.match(main, /name: 'LOOM_RISINGWAVE_URL', value: risingwaveActive \? 'loom-risingwave:4566' : ''/);
+  assert.match(text(`${MODULES}/data-plane/loom-risingwave-aca.bicep`), /^output pgWireEndpoint string = '\$\{app\.name\}:\$\{frontendPort\}'$/m);
+  assert.match(text(`${MODULES}/shared/redis-oss-aca.bicep`), /^output endpoint string = '\$\{app\.name\}:\$\{targetPort\}'$/m);
+  assert.match(text('.github/workflows/gov-provision-streaming-migrate.yml'), /"LOOM_RISINGWAVE_URL=\$RISINGWAVE_APP:4566"/);
+});
+
+/** Run JOB_SCRIPT under sh with psql replaced by a function that answers per host. */
+function runJob(answers) {
+  const stub = [
+    'psql() {',
+    '  while [ $# -gt 0 ]; do case "$1" in -h) h="$2"; shift ;; -c) c="$2"; shift ;; esac; shift; done',
+    '  case "$h" in',
+    ...Object.entries(answers).map(([host, err]) => (err ? `    ${host}) echo "${err}" >&2; return 2 ;;` : `    ${host}) : ;;`)),
+    '  esac',
+    '  case "$c" in *"count(*) FROM rw_catalog.rw_databases"*) echo 1 ;; *"count(*)"*) echo 0 ;; *rw_databases*) echo dev ;; esac',
+    '}',
+  ].join('\n');
+  const r = spawnSync('sh', ['-c', `${stub}\n${JOB_SCRIPT}`], {
+    encoding: 'utf8',
+    env: { ...process.env, RUN: 'ab12', RW_NAME: 'byname', RW_FQDN: 'byfqdn', RW_PORT: '4566' },
+  });
+  return readResult(r.stdout, 'ab12');
+}
+
+test('the job tries the app name first and says that it answered', () => {
+  const r = runJob({ byname: '', byfqdn: 'connection refused' });
+  assert.equal(r.exitCode, 0);
+  assert.equal(r.lines[0], 'connected by app name');
+});
+
+test('when only the FQDN answers, the report says so and why the name did not', () => {
+  const r = runJob({ byname: 'could not translate host name', byfqdn: '' });
+  assert.equal(r.exitCode, 0);
+  assert.deepEqual(r.lines.slice(0, 2), ['by app name: name not resolved', 'connected by FQDN']);
+});
+
+test('when neither answers it is UNKNOWN, with a class for each and none of psql\'s text', () => {
+  for (const [err, kind] of [
+    ['connection to server failed: timeout expired', 'timeout'],
+    ['connection to server at 10.0.0.9 failed: Connection refused', 'refused'],
+    ['FATAL: password authentication failed for user root', 'login rejected'],
+    ['something else entirely 10.0.0.9', 'other'],
+  ]) {
+    const r = runJob({ byname: err, byfqdn: err });
+    assert.equal(r.exitCode, 2, kind);
+    assert.deepEqual(r.lines.slice(0, 2), [`by app name: ${kind}`, `by FQDN: ${kind}`]);
+    assert.doesNotMatch(r.lines.join('\n'), /10\.0\.0\.9|password authentication|LISTED/);
+  }
+});
+
+test('a TRIED line cannot carry free text into the report', () => {
+  const r = readResult(log(['TRIED|name|host 10.0.0.9 said no', 'UNKNOWN|x']), 'ab12');
+  assert.equal(r.lines[0], 'by app name: other');
+});
+
+test('only the FQDN form of the Console value is rewritten', () => {
+  assert.equal(replacement('loom-risingwave.internal.x.io:4566', engine), 'loom-risingwave:4566');
+  assert.equal(replacement('loom-risingwave.internal.old-env.io:4566', engine), 'loom-risingwave:4566');
+  for (const keep of [undefined, '', 'loom-risingwave:4566', 'rw.contoso.example:4566']) {
+    assert.equal(replacement(keep, engine), null, String(keep));
+  }
+});
+
+test('the roll script writes once, leaves an absent engine alone and fails on an unreadable one', () => {
+  const calls = [];
+  const az = (value, engineAnswer) => (args) => {
+    calls.push(args[1]);
+    if (args[1] === 'update') return { status: 0, stdout: '', stderr: '' };
+    if (args.includes('loom-risingwave')) return engineAnswer ?? { status: 0, stdout: JSON.stringify(engine), stderr: '' };
+    const app = { properties: { template: { containers: [{ env: [{ name: 'LOOM_RISINGWAVE_URL', value }] }] } } };
+    return { status: 0, stdout: JSON.stringify(app), stderr: '' };
+  };
+  ensureAddress(az('loom-risingwave.internal.x.io:4566'), 'rg', 'loom-console', 'loom-risingwave');
+  assert.deepEqual(calls, ['show', 'show', 'update']);
+  calls.length = 0;
+  ensureAddress(az('loom-risingwave:4566'), 'rg', 'loom-console', 'loom-risingwave');
+  ensureAddress(az('x', { status: 3, stdout: '', stderr: '(ResourceNotFound)' }), 'rg', 'loom-console', 'loom-risingwave');
+  assert.ok(!calls.includes('update'));
+  assert.throws(() => ensureAddress(az('x', { status: 1, stdout: '', stderr: '(AuthorizationFailed)' }), 'rg', 'c', 'loom-risingwave'), /could not read/);
+  const roll = parseJobBlock(text('.github/workflows/full-app-deploy-commercial.yml'), 'redeploy-with-apps');
+  const at = roll.indexOf('ensure-risingwave-address.mjs --rg "$RG" --console loom-console');
+  assert.ok(at > 0 && at < roll.indexOf('APPS=('), 'the address is set before the roll');
 });

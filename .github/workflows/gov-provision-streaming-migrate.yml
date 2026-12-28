@@ -726,8 +726,6 @@ jobs:
                risingwaveConfig="{\"environmentId\":\"$CAE_ID\",\"uamiId\":\"$RW_ID\",\"uamiClientId\":\"$RW_CID\",\"acrLoginServer\":\"$ACR_LOGIN\",\"image\":\"$ACR_LOGIN/loom-risingwave:$IMAGE_TAG\",\"lakeStorageAccountName\":\"${LAKE:-}\",\"cpu\":\"2.0\",\"memory\":\"4.0Gi\",\"minReplicas\":1,\"maxReplicas\":1,\"rootPasswordSecretUri\":\"$RW_SECRET_URI\"}" \
                complianceTags="{\"env\":\"gov\",\"boundary\":\"$LOCATION\",\"app\":\"loom-risingwave\"}" \
             --mode Incremental -o none
-          FQDN=$(az containerapp show -n "$RISINGWAVE_APP" -g "$RG" --query properties.configuration.ingress.fqdn -o tsv | tr -d '\r')
-          echo "::notice::loom-risingwave FQDN: $FQDN"
           # The engine boots TWICE (sealed on loopback to install the credential,
           # then serving), so allow ~5 min rather than the previous ~5 x 15s.
           for i in $(seq 1 30); do
@@ -743,5 +741,5 @@ jobs:
             --secrets "loom-risingwave-password=keyvaultref:$RW_SECRET_URI,identityref:$CONSOLE_UAMI" -o none
           # Postgres wire, not HTTP — the client parses host / host:port / postgres://.
           az containerapp update -n "$CONSOLE_APP" -g "$RG" \
-            --set-env-vars "LOOM_RISINGWAVE_URL=$FQDN:4566" "LOOM_RISINGWAVE_PASSWORD=secretref:loom-risingwave-password" -o none
+            --set-env-vars "LOOM_RISINGWAVE_URL=$RISINGWAVE_APP:4566" "LOOM_RISINGWAVE_PASSWORD=secretref:loom-risingwave-password" -o none
           echo "::notice::wired LOOM_MIGRATE_URL + LOOM_RISINGWAVE_URL + the LOOM_RISINGWAVE_PASSWORD secretRef — re-run gov-selfaudit to confirm svc-loom-migrate + svc-loom-risingwave."
