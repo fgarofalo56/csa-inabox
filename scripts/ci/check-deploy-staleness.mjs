@@ -1115,6 +1115,8 @@ export const WATCHED = [
       'scripts/ci/hold-dormant-apps.mjs',
       // Decides whether the roll updates loom-risingwave, holds it, or goes red.
       'scripts/ci/risingwave-roll-guard.mjs',
+      // Sets the Console's address of the streaming engine before the roll.
+      'scripts/csa-loom/ensure-risingwave-address.mjs',
       // The INSTALLER for that same signer (#4156). Same argument one step
       // earlier: if cosign is not on the runner, nothing is signed and nothing
       // is verified — so a commit here can decide whether this lane deploys at

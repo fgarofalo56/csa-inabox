@@ -86,7 +86,7 @@ import type {
   SkippedSubject,
 } from '../../types';
 import { azureResourceNodeId } from '../node-id';
-import { makePopulation } from '../graph';
+import { makePopulation, shortHostPort } from '../graph';
 
 /**
  * What the SAME pull actually discovered, keyed the way a wire's VALUE names it.
@@ -98,6 +98,8 @@ import { makePopulation } from '../graph';
 export interface EstateTargetIndex {
   /** Lowercased ingress FQDNs. How `https://svc.internal.example.io/x` finds its app. */
   readonly fqdns: ReadonlySet<string>;
+  /** Lowercased Container App names, for the `name:port` address of internal TCP ingress. */
+  readonly appNames?: ReadonlySet<string>;
   /**
    * Canonical node ids (i.e. {@link azureResourceNodeId} output), for values that
    * carry a full ARM resource id.
@@ -193,6 +195,7 @@ function looksLikeATarget(value: string): boolean {
     v.startsWith('/subscriptions/') ||
     /^[a-z][a-z0-9+.-]*:\/\//i.test(v) ||
     /\.[a-z]{2,}(:\d+)?(\/|$)/i.test(v) ||
+    shortHostPort(v) !== null ||
     /^[a-z0-9][a-z0-9-]{2,}$/i.test(v)
   );
 }
@@ -234,7 +237,7 @@ function hostOf(raw: string): string | null {
 export function namesADiscoveredTarget(
   value: string,
   targets: EstateTargetIndex | undefined,
-): 'arm-id' | 'fqdn' | null {
+): 'arm-id' | 'fqdn' | 'app-name' | null {
   if (!targets) return null;
   const v = value.trim();
   if (v === '') return null;
@@ -249,6 +252,8 @@ export function namesADiscoveredTarget(
 
   const host = hostOf(v);
   if (host !== null && targets.fqdns.has(host)) return 'fqdn';
+  const short = shortHostPort(v);
+  if (short !== null && targets.appNames?.has(short)) return 'app-name';
   return null;
 }
 
@@ -278,6 +283,8 @@ export function namesSelf(value: string, from: NodeId, selfFqdn: string | undefi
   const v = value.trim();
   if (v === '') return false;
   if (/^\/subscriptions\//i.test(v)) return azureResourceNodeId(v) === from;
+  const short = shortHostPort(v);
+  if (short !== null && from.toLowerCase().endsWith(`/containerapps/${short}`)) return true;
   if (selfFqdn === undefined) return false;
   const self = hostOf(selfFqdn);
   if (self === null) return false;

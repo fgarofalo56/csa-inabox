@@ -132,8 +132,9 @@ To wire it by hand (an already-running estate, or the incremental Gov path in
 `.github/workflows/gov-provision-streaming-migrate.yml`): deploy
 `platform/fiab/bicep/modules/data-plane/loom-risingwave-aca.bicep` **with
 `risingwaveConfig.rootPasswordSecretUri`** (see Authentication below), then set
-`LOOM_RISINGWAVE_URL` on the Console app to the internal-ingress FQDN
-(optionally `host:port`) and `LOOM_RISINGWAVE_PASSWORD` as a Key-Vault-backed
+`LOOM_RISINGWAVE_URL` on the Console app to the app name and port,
+`loom-risingwave:4566` (the address Container Apps documents for
+[internal TCP ingress](https://learn.microsoft.com/azure/container-apps/ingress-overview#tcp)), and `LOOM_RISINGWAVE_PASSWORD` as a Key-Vault-backed
 `secretref`. Optional: `LOOM_RISINGWAVE_DATABASE` (default `dev`),
 `LOOM_RISINGWAVE_USER` (default `root`).
 

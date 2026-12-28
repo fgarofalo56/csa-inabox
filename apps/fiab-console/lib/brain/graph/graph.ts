@@ -165,6 +165,16 @@ function hostOf(raw: string): string | null {
   return clean || null;
 }
 
+/**
+ * The app name in a `name:port` value (optional scheme and user info), else null.
+ * That is how a Container App with internal TCP ingress is addressed. The port is
+ * required: a bare word such as `info` must never become a wire.
+ */
+export function shortHostPort(raw: string): string | null {
+  const m = /^(?:[a-z][a-z0-9+.-]*:\/\/)?(?:[^@/\s]*@)?([a-z][a-z0-9-]*[a-z0-9]):\d{1,5}(?:[/?#]\S*)?$/i.exec(raw.trim());
+  return m ? m[1]!.toLowerCase() : null;
+}
+
 interface Resolution {
   readonly to: NodeId | null;
   readonly reason: DanglingReason | null;
@@ -211,6 +221,16 @@ function resolveTarget(targetRef: string, index: ResolverIndex): Resolution {
   if (host) {
     const byFqdn = index.byFqdn.get(host);
     if (byFqdn) return { to: byFqdn, reason: null };
+  }
+
+  // 3b. `app-name:port`. Only a Container App answers to it, and only when one does.
+  const short = shortHostPort(raw);
+  if (short) {
+    const apps = (index.byResourceName.get(short) ?? []).filter((id) => {
+      const n = index.byId.get(id);
+      return n?.kind === 'azure-resource' && n.resourceType.toLowerCase() === 'microsoft.app/containerapps';
+    });
+    if (apps.length === 1) return { to: apps[0]!, reason: null };
   }
 
   // 4. A repo-relative path (imports, module references).

@@ -43,7 +43,7 @@ export const GET = withSession(async (_req, { session }) => {
       kafkaBootstrap,
       note:
         'The RisingWave stateful-streaming tier is not deployed in this environment. Deploy '
-        + 'platform/fiab/bicep/modules/data-plane/loom-risingwave-aca.bicep and set LOOM_RISINGWAVE_URL to '
+        + 'platform/fiab/bicep/modules/data-plane/loom-risingwave-aca.bicep and set LOOM_RISINGWAVE_URL (loom-risingwave:4566) to '
         + 'author streaming materialized views. Azure Stream Analytics still covers simple streaming jobs '
         + '(the stream-analytics-job item).',
     });

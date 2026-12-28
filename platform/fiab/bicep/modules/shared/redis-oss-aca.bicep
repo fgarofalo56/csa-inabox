@@ -150,7 +150,7 @@
 
 targetScope = 'resourceGroup'
 
-@description('Container App name (DNS-label safe, <= 32 chars). Keep it stable: the Console reaches this app by its internal FQDN `<name>.internal.<cae-default-domain>`, which the orchestrator CONSTRUCTS rather than reading from an output.')
+@description('Container App name (DNS-label safe, <= 32 chars). Keep it stable: clients reach this app by `<name>:<port>`, the address Container Apps documents for internal TCP ingress (see the `endpoint` output).')
 @maxLength(32)
 param name string = 'loom-redis-oss'
 
@@ -561,7 +561,7 @@ output appId string = app.id
 output fqdn string = app.properties.configuration.ingress.fqdn
 
 @description('The LOOM_*_REDIS client contract value: <host>:<port>. Publish THIS rather than composing a port by hand — the three Redis backends listen on three different ports (OSS 6379, classic 6380, Azure Managed Redis 10000).')
-output endpoint string = '${app.properties.configuration.ingress.fqdn}:${targetPort}'
+output endpoint string = '${app.name}:${targetPort}'
 
 @description('TCP port Valkey listens on.')
 output port int = targetPort

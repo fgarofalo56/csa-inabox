@@ -710,3 +710,40 @@ describe('the extractor declines a SELF-advertised address at the source', () =>
     expect(live.env.entriesMatchedByValue).toBe(0);
   });
 });
+
+// ---------------------------------------------------------------------------
+// `app-name:port`, the address of internal TCP ingress
+// ---------------------------------------------------------------------------
+
+describe('a wire written as app-name:port is still a wire', () => {
+  const rows = (value: string) => [
+    containerAppRow({ name: 'loom-console', external: true, env: [{ name: 'LOOM_RISINGWAVE_URL', value }] }),
+    containerAppRow({ name: 'loom-risingwave', minReplicas: 1, fqdn: RISINGWAVE_FQDN }),
+  ];
+  const named = (): EstateTargetIndex => ({ ...targets([RISINGWAVE_FQDN]), appNames: new Set(['loom-risingwave']) });
+  const graphFor = (value: string) =>
+    buildGraph([
+      extractFromResourceGraph(rows(value)),
+      extractFromContainerAppEnv([
+        { appResourceId: CONSOLE_ARM, ...NAME_LIST, estateTargets: named(), env: [{ name: 'LOOM_RISINGWAVE_URL', value }] },
+      ]),
+    ]);
+
+  it('resolves to the app, which is therefore not unreachable', () => {
+    for (const value of ['loom-risingwave:4566', 'postgres://root@loom-risingwave:4566/dev']) {
+      expect(graphFor(value).inboundEdges(RISINGWAVE_ID, 'configured').result, value).toHaveLength(1);
+    }
+  });
+
+  it('the live graph finds it from the estate pull alone', () => {
+    const live = buildLiveGraph(rows('loom-risingwave:4566'));
+    expect(live.env.entriesMatchedByValue).toBe(1);
+  });
+
+  it('a bare word, an unknown name and a self-address produce nothing', () => {
+    expect(namesADiscoveredTarget('loom-risingwave', named())).toBeNull();
+    expect(namesADiscoveredTarget('some-other-app:4566', named())).toBeNull();
+    expect(namesSelf('loom-risingwave:4566', RISINGWAVE_ID, undefined)).toBe(true);
+    expect(namesSelf('loom-risingwave:4566', azureResourceNodeId(CONSOLE_ARM), undefined)).toBe(false);
+  });
+});

@@ -257,6 +257,7 @@ export function buildLiveGraph(
   //     objects, so an admitted value resolves rather than dangling.
   const fqdns = new Set<string>();
   const resourceIds = new Set<string>();
+  const appNames = new Set<string>();
   // Node id -> that node's OWN ingress FQDN. `EstateTargetIndex.fqdns` is a flat
   // set with no attribution, so it can say a value names SOMETHING discovered but
   // not WHICH something. The extractor needs the latter to reject SELF-reference,
@@ -275,9 +276,10 @@ export function buildLiveGraph(
     if (n.resourceType.toLowerCase() === CONTAINER_APP_TYPE) {
       appsJudged += 1;
       if (fqdn) appsAddressable += 1;
+      appNames.add(n.displayName.trim().toLowerCase());
     }
   }
-  const estateTargets: EstateTargetIndex = { fqdns, resourceIds };
+  const estateTargets: EstateTargetIndex = { fqdns, resourceIds, appNames };
 
   // ── live `configured` wires ──────────────────────────────────────────────
   const envInputs: ContainerAppEnvInput[] = [];

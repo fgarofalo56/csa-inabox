@@ -146,7 +146,7 @@
 //   #   az containerapp secret set -n <console> -g <admin-rg> --secrets \
 //   #     loom-risingwave-password=keyvaultref:<same-secret-uri>,identityref:<console-uami-id>
 //   #   az containerapp update -n <console> -g <admin-rg> --set-env-vars \
-//   #     LOOM_RISINGWAVE_URL=<this-app-fqdn>:4566 \
+//   #     LOOM_RISINGWAVE_URL=<this-app-name>:4566 \
 //   #     LOOM_RISINGWAVE_PASSWORD=secretref:loom-risingwave-password
 
 targetScope = 'resourceGroup'
@@ -459,11 +459,11 @@ resource app 'Microsoft.App/containerApps@2025-02-02-preview' = {
   }
 }
 
-@description('Internal FQDN — set on the Console app as LOOM_RISINGWAVE_URL (append :<frontendPort>).')
+@description('Internal ingress FQDN. NOT the client address: internal TCP ingress is reached by app name, see pgWireEndpoint.')
 output fqdn string = app.properties.configuration.ingress.fqdn
 
 @description('The Postgres-wire endpoint the Console BFF connects to (LOOM_RISINGWAVE_URL).')
-output pgWireEndpoint string = '${app.properties.configuration.ingress.fqdn}:${frontendPort}'
+output pgWireEndpoint string = '${app.name}:${frontendPort}'
 
 @description('Container App resource id.')
 output appId string = app.id

@@ -399,10 +399,10 @@ export const DATA_PLANE_ENV_CHECKS: EnvSpec[] = [
     required: ['LOOM_RISINGWAVE_URL'], warnOnMiss: true,
     remediation:
       'LOOM_RISINGWAVE_URL is set by the deployment itself — admin-plane/main.bicep deploys '
-      + 'data-plane/loom-risingwave-aca.bicep by default and wires <fqdn>:4566. If it is unset, this estate '
+      + 'data-plane/loom-risingwave-aca.bicep by default and wires <app name>:4566. If it is unset, this estate '
       + 'predates that wiring (redeploy), the apps tier has not deployed yet, or an admin opted out with '
-      + 'loomBackends.risingwave=\'disabled\'. To set it manually, point it at the internal-ingress FQDN '
-      + '(optionally host:port) of the loom-risingwave Container App (single-node RisingWave, Apache-2.0 — '
+      + 'loomBackends.risingwave=\'disabled\'. To set it manually, set it to the app name and port, '
+      + 'loom-risingwave:4566 (single-node RisingWave, Apache-2.0 — '
       + 'authors streaming materialized views in SQL over Azure Event Hubs via its Kafka endpoint, sinking to '
       + 'Delta/Iceberg on the DLZ lake or the Postgres wire). The tier is NEVER public — every statement goes '
       + 'through the audited BFF at /api/streaming-sql/*. COST: a streaming engine cannot scale to zero without '
