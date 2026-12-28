@@ -101,6 +101,9 @@ export const ROLL_APPS = Object.freeze([
   'loom-migrate',
   // #5524 — bicep-owned paginated-report renderer (replaces hand-made loom-prpt-r3).
   'loom-prpt-renderer',
+  // Held on its current image unless its storage is durable or the loss is
+  // accepted (scripts/ci/risingwave-roll-guard.mjs).
+  'loom-risingwave',
 ]);
 
 /**

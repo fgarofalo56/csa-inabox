@@ -102,11 +102,23 @@
 // (learn.microsoft.com/azure/container-apps/billing); a single-node engine
 // running meta heartbeats, barriers and periodic compaction does not qualify, so
 // planning against an "idle" number would understate the bill.
-// DURABILITY CAVEAT: minReplicas 1 buys continuity WITHIN a revision, not
-// durability. There is no volume mount and stateStore is empty by default, so the
-// replica filesystem is ephemeral — an ACA revision roll or a platform replica
-// replacement drops the MVs regardless. Set stateStore (RW_STATE_STORE) to the
-// ADLS hummock store for a genuinely durable deployment.
+// NOT DURABLE, AND NO SETTING HERE MAKES IT SO. minReplicas 1 buys continuity
+// WITHIN a revision only. A revision roll or a platform replica replacement
+// drops every view, source, sink and table. Read from RisingWave v2.1.3 source:
+//   - DEFINITIONS live in the META store. The entrypoint keeps it in SQLite on
+//     the replica filesystem; stateStore moves only the streaming STATE.
+//   - Setting stateStore alone is WORSE than leaving it empty: the engine writes
+//     its cluster id into the data directory, a replacement replica has a new
+//     empty meta store and so a new id, and it refuses to start ("Data directory
+//     is already used by another cluster").
+//   - The azblob state store cannot use a managed identity here: AZBLOB_ENDPOINT
+//     (required) is also taken as the token endpoint by the storage library, and
+//     only the IMDS address is otherwise tried, not Container Apps' identity
+//     endpoint. An account key is the way in that the source leaves open.
+// Until a durable design exists, scripts/ci/risingwave-roll-guard.mjs keeps the
+// image roll lanes from replacing a live app. A full template deploy is NOT
+// covered: it replaces the app if it changes it. It keeps an existing root
+// password (keyvault.bicep), so it does not restart the app for that.
 // Raise to 4.0 vCPU / 8.0 GiB (the Consumption ceiling) via the config bag for
 // heavier topologies.
 //
@@ -175,8 +187,9 @@ Optional keys:
                          rejected it with ContainerAppInvalidResourceTotal. For a
                          heavier streaming workload use 4.0 vCPU / 8Gi (the next
                          valid step up, and the profile ceiling), not 2.0/8Gi.
-  stateStore             Optional RW_STATE_STORE override (e.g. hummock+... on ADLS) for a
-                         durable, scaled deployment; empty => single-node local state.
+  stateStore             Optional RW_STATE_STORE override; empty => single-node local state.
+                         Does NOT make the app durable (definitions stay in the local meta
+                         store), and alone it stops the next replica from starting.
   dataDirectory          Optional RW_DATA_DIRECTORY when stateStore is set.
   rootPasswordSecretUri  REQUIRED (or the @secure() rootPassword param). Key Vault secret URI
                          https://<vault>.vault.azure.net/secrets/<name> holding the Postgres-wire

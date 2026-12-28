@@ -1,0 +1,87 @@
+name: risingwave-object-list
+
+# Read-only list of what is saved in the live loom-risingwave engine: the number of
+# materialized views, sources, sinks, tables and views. Run it before anything
+# that creates a new revision of that app, because without durable storage a new
+# revision starts an empty engine.
+#
+# The engine has internal ingress only, so scripts/ci/list-risingwave-objects.sh
+# runs psql in a throwaway Container App Job in the same environment and reads the
+# result back from Log Analytics. The job is deleted afterwards.
+#
+# Counts only: these logs are public. The names are in the estate's Log Analytics
+# workspace, in lines that start with RWLIST and the run id. No definition is read.
+# Exit 0 listed | 1 setup failed | 2 UNKNOWN (never read it as "nothing saved").
+# IL5: supported-in-code, never exercised (cloud-parity.md). GCC deploys no
+# Container Apps, so there is no engine to list there.
+
+on:
+  workflow_dispatch:
+    inputs:
+      boundary:
+        description: 'Which estate to read'
+        type: choice
+        required: true
+        options: [Commercial, GCC-High, IL5]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: risingwave-object-list-${{ inputs.boundary }}
+  cancel-in-progress: false
+
+jobs:
+  list:
+    name: 'List RisingWave objects (${{ inputs.boundary }})'
+    runs-on: ${{ fromJSON(startsWith(vars.CI_RUNNER, '[') && vars.CI_RUNNER || '["ubuntu-latest"]') }}
+    timeout-minutes: 60
+    permissions:
+      id-token: write   # OIDC token for azure/login (Commercial)
+      contents: read
+    steps:
+      # The job reads the engine with its root password.
+      - name: Refuse a ref other than main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Dispatch this workflow from main. Nothing was read."
+          exit 1
+
+      - uses: actions/checkout@v7.0.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+
+      - name: Azure login (Commercial, OIDC)
+        if: inputs.boundary == 'Commercial'
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Azure login (Gov)
+        if: inputs.boundary != 'Commercial'
+        uses: Azure/login@v2
+        with:
+          creds: |
+            {
+              "clientId": "${{ secrets.AZURE_GOV_CLIENT_ID }}",
+              "clientSecret": "${{ secrets.AZURE_GOV_CLIENT_SECRET }}",
+              "tenantId": "${{ secrets.AZURE_GOV_TENANT_ID }}",
+              "subscriptionId": "${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}",
+              "activeDirectoryEndpointUrl": "https://login.microsoftonline.us",
+              "resourceManagerEndpointUrl": "https://management.usgovcloudapi.net/",
+              "sqlManagementEndpointUrl": "https://management.core.usgovcloudapi.net:8443/",
+              "galleryEndpointUrl": "https://gallery.usgovcloudapi.net/",
+              "managementEndpointUrl": "https://management.core.usgovcloudapi.net/"
+            }
+          environment: AzureUSGovernment
+
+      - name: List saved objects
+        env:
+          BOUNDARY: ${{ inputs.boundary }}
+          # Commercial: the repo variable, or discovered. Gov: the estate's admin group.
+          ADMIN_RG: ${{ inputs.boundary != 'Commercial' && 'rg-csa-loom-admin-usgovvirginia' || vars.LOOM_ADMIN_RG }}
+        run: bash scripts/ci/list-risingwave-objects.sh

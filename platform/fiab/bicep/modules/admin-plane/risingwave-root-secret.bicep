@@ -22,9 +22,10 @@
 // the Console can resolve it as a Container Apps secretRef, and grants read to
 // exactly those two identities and nothing else.
 //
-// Idempotent: re-running writes a new VERSION of the same secret. Both consumers
-// reference the versionless URI, so they converge — but roll the engine and the
-// Console together (the workflow does) so they never present different values.
+// CREATE ONLY. Re-running leaves an existing secret as it is (@onlyIfNotExists).
+// Both consumers reference the versionless URI, so a new version would make
+// Container Apps restart the engine, which empties it. Rotation is therefore a
+// deliberate act: set a new secret version yourself, from inside the VNet.
 
 targetScope = 'resourceGroup'
 
@@ -48,6 +49,7 @@ resource vault 'Microsoft.KeyVault/vaults@2024-11-01' existing = {
   name: vaultName
 }
 
+@onlyIfNotExists()
 resource secret 'Microsoft.KeyVault/vaults/secrets@2024-11-01' = {
   parent: vault
   name: secretName

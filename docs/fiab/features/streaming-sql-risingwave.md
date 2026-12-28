@@ -101,12 +101,21 @@ qualify — planning against an "idle" figure understates the bill. Raise it to
 the 4.0 vCPU / 8.0 GiB ceiling through the module's config bag for heavier
 topologies.
 
-**Durability caveat.** `minReplicas: 1` buys continuity *within a revision*, not
-durability. The Container App has no volume mount and `RW_STATE_STORE` is unset
-by default, so the replica filesystem is ephemeral: an ACA revision roll or a
-platform replica replacement drops the materialized views regardless. Set
-`stateStore` (→ `RW_STATE_STORE`) to the ADLS hummock store through the config
-bag for a genuinely durable deployment.
+**Not durable.** `minReplicas: 1` buys continuity *within a revision* only. A
+revision roll or a platform replica replacement drops every materialized view,
+source, sink and table. View definitions live in the meta store, which this image
+keeps in SQLite on the replica filesystem, so setting `stateStore`
+(`RW_STATE_STORE`) does not help. Set alone, it also stops the next replica from
+starting, because the data directory already belongs to the previous cluster id.
+
+Before anything that replaces the app, run the **risingwave-object-list**
+workflow. It prints how many objects are saved and puts their names in Log Analytics, never the definitions. The image
+roll lanes hold `loom-risingwave` on its current image unless its storage is
+durable or `accept_risingwave_view_loss` is set. A full template deploy is not
+covered: it replaces the app if it changes it. It keeps an existing root
+password, so it does not restart the app for that. To rotate the password, set a
+new version of `loom-risingwave-root-password` from inside the VNet. Container
+Apps then restarts the app within 30 minutes, which empties it.
 
 **Admin opt-out (a disable toggle, never an enablement wizard).** Set
 `observabilityConfig.backendOverrides.risingwave = 'disabled'` at the root

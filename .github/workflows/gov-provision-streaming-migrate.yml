@@ -63,6 +63,10 @@ on:
         description: 'Deploy tag to push AND deploy. MUST match appImageTags.{loomMigrate,risingwave} in the boundary .bicepparam (default v0.1).'
         type: string
         default: v0.1
+      accept_risingwave_view_loss:
+        description: 'Redeploy loom-risingwave although it has no durable storage. This DELETES every view, source, sink and table saved in it. Default false: an existing app is left as it is. List them first with risingwave-object-list.'
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       mode:
@@ -74,6 +78,9 @@ on:
       image_tag:
         type: string
         default: v0.1
+      accept_risingwave_view_loss:
+        type: boolean
+        default: false
 permissions:
   contents: read
   # SC1: keyless cosign signing exchanges the Actions OIDC token for a
@@ -492,8 +499,20 @@ jobs:
       # parameter (ARM redacts it from deployment history), and never printed.
       - name: Provision the RisingWave root credential in Key Vault
         if: ${{ env.MODE == 'build-and-deploy' }}
+        env:
+          ACCEPT_RW_LOSS: ${{ inputs.accept_risingwave_view_loss }}
         run: |
           set -euo pipefail
+          # A new revision starts an empty engine unless the storage is durable.
+          # On hold nothing about the app is written, this secret included. The
+          # module below creates the secret only when it does not exist.
+          RW_PLAN=$(node scripts/ci/risingwave-roll-guard.mjs --rg "$RG" --app "$RISINGWAVE_APP" --accept-view-loss "$ACCEPT_RW_LOSS")
+          echo "RW_PLAN=$RW_PLAN" >> "$GITHUB_ENV"
+          if [ "$RW_PLAN" != "roll" ]; then
+            KV_URI=$(az keyvault show -n "$KV" -g "$RG" --query properties.vaultUri -o tsv | tr -d '\r')
+            echo "RW_SECRET_URI=${KV_URI}secrets/loom-risingwave-root-password" >> "$GITHUB_ENV"
+            exit 0
+          fi
           RW_PID=$(az identity show -n "uami-loom-risingwave-$LOCATION" -g "$RG" --query principalId -o tsv | tr -d '\r')
           READERS="[\"$RW_PID\"]"
           if [ -n "${CONSOLE_UAMI:-}" ]; then
@@ -699,7 +718,9 @@ jobs:
         run: |
           set -euo pipefail
           [ -n "${RW_SECRET_URI:-}" ] || { echo "::error::RW_SECRET_URI is empty — the credential step did not run. loom-risingwave will not start without it (by design)."; exit 1; }
-          az deployment group create -g "$RG" -n "loom-risingwave-$(date -u +%Y%m%d%H%M%S)" \
+          # On hold (decided in the credential step) the app is left as it is and
+          # only the Console is wired.
+          [ "$RW_PLAN" != "roll" ] || az deployment group create -g "$RG" -n "loom-risingwave-$(date -u +%Y%m%d%H%M%S)" \
             -f platform/fiab/bicep/modules/data-plane/loom-risingwave-aca.bicep \
             -p location="$LOCATION" \
                risingwaveConfig="{\"environmentId\":\"$CAE_ID\",\"uamiId\":\"$RW_ID\",\"uamiClientId\":\"$RW_CID\",\"acrLoginServer\":\"$ACR_LOGIN\",\"image\":\"$ACR_LOGIN/loom-risingwave:$IMAGE_TAG\",\"lakeStorageAccountName\":\"${LAKE:-}\",\"cpu\":\"2.0\",\"memory\":\"4.0Gi\",\"minReplicas\":1,\"maxReplicas\":1,\"rootPasswordSecretUri\":\"$RW_SECRET_URI\"}" \

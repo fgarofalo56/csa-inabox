@@ -46,7 +46,8 @@
 # routable ports become ONE, and that one requires a password.
 #
 # Identity: the container carries a user-assigned managed identity (AZURE_CLIENT_ID
-# injected by bicep) for the state store / lake hops — NO storage keys, NO SAS in
+# injected by bicep) for the lake hops (NOT for an azblob state store, which this
+# engine version cannot reach with a managed identity) — NO storage keys, NO SAS in
 # the image. Source/sink credentials that a specific connector still needs are
 # supplied per-DDL as Key-Vault-resolved values by the BFF, never baked here.
 #
@@ -186,8 +187,8 @@ RUN set -eu; \
 # Extra `risingwave standalone` flags only — that is the subcommand the
 # entrypoint runs (`single_node` cannot bind meta/compute/compactor anywhere but
 # 0.0.0.0, so it is no longer used). The entrypoint supplies the binary, every
-# per-node listen address and the store paths. Override the state store to ADLS
-# with RW_STATE_STORE / RW_DATA_DIRECTORY for a durable deployment — under
-# `standalone` those env vars now actually take effect, where `single_node`
-# silently overwrote them with the local-filesystem store.
+# per-node listen address and the store paths. RW_STATE_STORE / RW_DATA_DIRECTORY
+# take effect under `standalone` (`single_node` overwrote them), but they move only
+# streaming state: view definitions stay in the local SQLite meta store, so they do
+# not make the app durable (see loom-risingwave-aca.bicep).
 CMD []

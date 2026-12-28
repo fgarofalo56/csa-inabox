@@ -33737,7 +33737,7 @@
             "declaredSinkCount": 32,
             "sinks": [
               {
-                "id": "console:member:2272",
+                "id": "console:member:2274",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -33747,7 +33747,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2276",
+                "id": "console:member:2278",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -33757,7 +33757,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2283",
+                "id": "console:member:2285",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -33767,17 +33767,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2291",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:2292",
+                "id": "console:member:2293",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -33797,7 +33787,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2300",
+                "id": "console:member:2296",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -33807,7 +33797,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2313",
+                "id": "console:member:2302",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -33817,17 +33807,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2316",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:2317",
+                "id": "console:member:2315",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -33847,7 +33827,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2323",
+                "id": "console:member:2319",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -33857,7 +33837,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2326",
+                "id": "console:member:2320",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -33867,7 +33847,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2327",
+                "id": "console:member:2325",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -33877,7 +33857,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2332",
+                "id": "console:member:2328",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -33887,7 +33867,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2333",
+                "id": "console:member:2329",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -33907,7 +33887,17 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2339",
+                "id": "console:member:2335",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:2336",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -33927,16 +33917,6 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2342",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
                 "id": "console:member:2343",
                 "surface": "console",
                 "accessPath": "member",
@@ -33947,7 +33927,17 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2348",
+                "id": "console:member:2344",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:2345",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -33958,16 +33948,6 @@
               },
               {
                 "id": "console:member:2350",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:2351",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -33997,7 +33977,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2355",
+                "id": "console:member:2354",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -34007,7 +33987,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:2356",
+                "id": "console:member:2355",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -34048,6 +34028,26 @@
               },
               {
                 "id": "console:member:2360",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:2361",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:2362",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -49253,7 +49253,7 @@
             "declaredSinkCount": 7,
             "sinks": [
               {
-                "id": "console:member:280",
+                "id": "console:member:283",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -49263,7 +49263,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:285",
+                "id": "console:member:288",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -49273,7 +49273,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:293",
+                "id": "console:member:296",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -49283,7 +49283,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:304",
+                "id": "console:member:307",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -49293,7 +49293,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:310",
+                "id": "console:member:313",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -49303,7 +49303,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:315",
+                "id": "console:member:318",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -49313,7 +49313,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:320",
+                "id": "console:member:323",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -52295,6 +52295,132 @@
               },
               {
                 "id": "console:member:210",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              }
+            ]
+          }
+        },
+        {
+          "id": "sec:publication:scripts/ci/risingwave-objects-job.mjs#module",
+          "kind": "publication",
+          "provenance": "declared",
+          "label": "scripts/ci/risingwave-objects-job.mjs",
+          "facet": {
+            "kind": "publication",
+            "module": "scripts/ci/risingwave-objects-job.mjs",
+            "declaredSinkCount": 4,
+            "sinks": [
+              {
+                "id": "console:member:182",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:191",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:194",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:202",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              }
+            ]
+          }
+        },
+        {
+          "id": "sec:publication:scripts/ci/risingwave-roll-guard.mjs#module",
+          "kind": "publication",
+          "provenance": "declared",
+          "label": "scripts/ci/risingwave-roll-guard.mjs",
+          "facet": {
+            "kind": "publication",
+            "module": "scripts/ci/risingwave-roll-guard.mjs",
+            "declaredSinkCount": 6,
+            "sinks": [
+              {
+                "id": "console:member:145",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:148",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:153",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:158",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:160",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:168",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -67230,6 +67356,16 @@
           "reason": "CI guard script — executes on a GitHub Actions runner, not in any deployed Azure resource. Painting it onto a Container App would assert an edge that does not exist."
         },
         {
+          "nodeId": "sec:publication:scripts/ci/risingwave-objects-job.mjs#module",
+          "codeModuleId": "code:scripts/ci/risingwave-objects-job.mjs",
+          "reason": "CI guard script — executes on a GitHub Actions runner, not in any deployed Azure resource. Painting it onto a Container App would assert an edge that does not exist."
+        },
+        {
+          "nodeId": "sec:publication:scripts/ci/risingwave-roll-guard.mjs#module",
+          "codeModuleId": "code:scripts/ci/risingwave-roll-guard.mjs",
+          "reason": "CI guard script — executes on a GitHub Actions runner, not in any deployed Azure resource. Painting it onto a Container App would assert an edge that does not exist."
+        },
+        {
           "nodeId": "sec:publication:scripts/ci/role-policy-probe.mjs#module",
           "codeModuleId": "code:scripts/ci/role-policy-probe.mjs",
           "reason": "CI guard script — executes on a GitHub Actions runner, not in any deployed Azure resource. Painting it onto a Container App would assert an edge that does not exist."
@@ -68689,6 +68825,14 @@
         {
           "subject": "scripts/ci/resolve-smoke-console-url.mjs",
           "reason": "module declares no PUBLICATION-SINKS marker, so C4's declared-count drift check is INERT for it (declaredSinkCount is set to the observed 7). Recorded so the inertness is countable rather than invisible — a check that cannot fail must not be mistaken for a check that passed."
+        },
+        {
+          "subject": "scripts/ci/risingwave-objects-job.mjs",
+          "reason": "module declares no PUBLICATION-SINKS marker, so C4's declared-count drift check is INERT for it (declaredSinkCount is set to the observed 4). Recorded so the inertness is countable rather than invisible — a check that cannot fail must not be mistaken for a check that passed."
+        },
+        {
+          "subject": "scripts/ci/risingwave-roll-guard.mjs",
+          "reason": "module declares no PUBLICATION-SINKS marker, so C4's declared-count drift check is INERT for it (declaredSinkCount is set to the observed 6). Recorded so the inertness is countable rather than invisible — a check that cannot fail must not be mistaken for a check that passed."
         },
         {
           "subject": "scripts/ci/role-policy-probe.mjs",

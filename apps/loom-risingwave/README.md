@@ -105,6 +105,14 @@ Side effect worth knowing: under `single_node`, `RW_STATE_STORE` /
 local-filesystem store, so the module's `stateStore` knob was inert. Under
 `standalone` they take effect.
 
+## Not durable
+
+A replica replacement drops every view, source, sink and table. The definitions
+are in the SQLite meta store on the replica filesystem, and `RW_STATE_STORE`
+moves only the streaming state (set alone, it also stops the next replica from
+starting). List what is saved with the `risingwave-object-list` workflow before
+replacing the app.
+
 ## Identity & sovereignty
 
 The app carries a user-assigned managed identity (bicep grants it *Storage Blob
