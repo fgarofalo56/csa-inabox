@@ -2,7 +2,7 @@
 //   node --test scripts/ci/__tests__/risingwave-guard-and-list.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { DEFAULT_STORE_DIR, decide, judgeDurability, readApp, verifyRoll } from '../risingwave-roll-guard.mjs';
 import { JOB_SCRIPT, KINDS, appSettings, jobSpec, readResult, safeName } from '../risingwave-objects-job.mjs';
 import { ROLL_APPS } from '../deploy-image-roles.mjs';
@@ -172,4 +172,61 @@ test('an inline password cannot be referenced, so the settings are refused', () 
   const inline = structuredClone(engine);
   inline.properties.configuration.secrets = [{ name: 'risingwave-root-password' }];
   assert.throws(() => appSettings(inline), /SECRET_URL/);
+});
+
+// ── the root credential ──────────────────────────────────────────────────────
+// Both references are versionless, so a new secret version makes Container Apps
+// restart the engine, and that empties it. A deploy must only ever CREATE it.
+const MODULES = 'platform/fiab/bicep/modules';
+const WRITERS = [
+  `${MODULES}/admin-plane/keyvault.bicep#risingwaveRootPasswordSecret`,
+  `${MODULES}/admin-plane/risingwave-root-secret.bicep#secret`,
+];
+const ROOT = new URL('../../../', import.meta.url);
+
+function walk(dir, ext) {
+  return readdirSync(new URL(`${dir}/`, ROOT), { withFileTypes: true }).flatMap((e) => {
+    const rel = `${dir}/${e.name}`;
+    if (e.isDirectory()) return e.name === 'node_modules' || e.name === '__tests__' ? [] : walk(rel, ext);
+    return ext.test(e.name) ? [rel] : [];
+  });
+}
+
+/** Key Vault secrets any bicep file DEPLOYS for this engine, with their decorators. */
+function engineSecrets() {
+  return walk('platform', /\.bicep$/).flatMap((rel) => {
+    const lines = text(rel).split('\n');
+    return lines.flatMap((line, i) => {
+      const m = /^\s*resource\s+(\w+)\s+'Microsoft\.KeyVault\/vaults\/secrets@[^']+'\s*=/.exec(line);
+      if (!m || !(/risingwave/i.test(m[1]) || rel.includes('risingwave-root-secret'))) return [];
+      const decorators = [];
+      for (let j = i - 1; j >= 0 && /^\s*(@|\/\/)/.test(lines[j]); j--) decorators.push(lines[j].trim());
+      return [{ id: `${rel}#${m[1]}`, decorators }];
+    });
+  });
+}
+
+test('the two known bicep writers, and no third, deploy the root credential', () => {
+  assert.deepEqual(engineSecrets().map((s) => s.id).sort(), WRITERS);
+});
+
+test('every writer creates it only when it does not exist', () => {
+  for (const s of engineSecrets()) assert.ok(s.decorators.includes('@onlyIfNotExists()'), s.id);
+});
+
+test('no workflow or script writes it on the data plane', () => {
+  const offenders = [...walk('.github/workflows', /\.ya?ml$/), ...walk('scripts', /\.(sh|py|ps1)$/)].filter((rel) =>
+    text(rel)
+      .replace(/\\\n/g, ' ')
+      .split('\n')
+      .some((l) => !/^\s*#/.test(l) && /keyvault\s+secret\s+set\b/.test(l) && /risingwave|RW_PASSWORD/i.test(l)),
+  );
+  assert.deepEqual(offenders, []);
+});
+
+test('no output carries the value, and the module still hands out the reference', () => {
+  for (const id of WRITERS) {
+    assert.doesNotMatch(text(id.split('#')[0]), /^output\s[^\n]*\b(rootPassword|risingwaveRootPassword)\b/m, id);
+  }
+  assert.match(text(WRITERS[1].split('#')[0]), /^output secretUri string = /m);
 });

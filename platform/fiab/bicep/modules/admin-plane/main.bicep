@@ -1712,6 +1712,8 @@ var loomUnityPostgresActive = loomUnityActive && postgresStoresAllowed
 // dedicated environment; only a credential they do not hold can. It is written
 // to Key Vault (below) and bound on BOTH the engine and the Console as a
 // KEY-VAULT-BACKED Container Apps secretRef — never a plain env literal.
+// The value below is used ONLY when the secret does not exist yet
+// (keyvault.bicep, @onlyIfNotExists).
 var risingwaveRootPasswordSecretName = 'loom-risingwave-root-password'
 var risingwaveRootPassword = 'Rw7${uniqueString(loomGeneratedSecretSeed, 'loom-risingwave-root-v1')}!Qz'
 var risingwaveRootPasswordSecretUri = '${keyvault.outputs.keyVaultUri}secrets/${risingwaveRootPasswordSecretName}'

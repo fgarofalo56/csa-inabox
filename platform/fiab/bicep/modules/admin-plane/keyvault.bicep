@@ -310,6 +310,13 @@ resource builtinMcpKeySecret 'Microsoft.KeyVault/vaults/secrets@2024-11-01' = if
 // The secret is written here, and BOTH the engine and the Console bind it as a
 // Key-Vault-backed Container Apps secretRef — the value never becomes an env
 // literal on either app.
+//
+// CREATE ONLY. The orchestrator derives a new value on every deploy (newGuid()
+// seed), and both references are versionless, so a new secret version makes
+// Container Apps restart the engine, which empties it. @onlyIfNotExists() has
+// ARM leave an existing secret alone. It is a control-plane check, so the vault
+// firewall does not apply and no workflow has to read anything first.
+@onlyIfNotExists()
 resource risingwaveRootPasswordSecret 'Microsoft.KeyVault/vaults/secrets@2024-11-01' = if (!empty(risingwaveRootPasswordSecretName)) {
   parent: keyVault
   name: empty(risingwaveRootPasswordSecretName) ? 'placeholder-risingwave' : risingwaveRootPasswordSecretName
@@ -368,4 +375,3 @@ output keyVaultId string = keyVault.id
 output keyVaultName string = keyVault.name
 output keyVaultUri string = keyVault.properties.vaultUri
 output managedHsmId string = hsmIsolated ? hsm.id : ''
-

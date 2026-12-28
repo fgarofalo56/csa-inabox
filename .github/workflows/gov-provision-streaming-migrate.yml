@@ -503,9 +503,9 @@ jobs:
           ACCEPT_RW_LOSS: ${{ inputs.accept_risingwave_view_loss }}
         run: |
           set -euo pipefail
-          # A new revision starts an empty engine unless the storage is durable,
-          # and so does a new password: the reference is versionless, so Container
-          # Apps restarts the app to pick it up. On hold, neither is written.
+          # A new revision starts an empty engine unless the storage is durable.
+          # On hold nothing about the app is written, this secret included. The
+          # module below creates the secret only when it does not exist.
           RW_PLAN=$(node scripts/ci/risingwave-roll-guard.mjs --rg "$RG" --app "$RISINGWAVE_APP" --accept-view-loss "$ACCEPT_RW_LOSS")
           echo "RW_PLAN=$RW_PLAN" >> "$GITHUB_ENV"
           if [ "$RW_PLAN" != "roll" ]; then

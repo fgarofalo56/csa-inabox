@@ -117,9 +117,8 @@
 //     endpoint. An account key is the way in that the source leaves open.
 // Until a durable design exists, scripts/ci/risingwave-roll-guard.mjs keeps the
 // image roll lanes from replacing a live app. A full template deploy is NOT
-// covered: it replaces the app if it changes it, and it writes a new root
-// password (seeded by newGuid()). The secret reference is versionless, so
-// Container Apps restarts the app within 30 minutes to pick that up.
+// covered: it replaces the app if it changes it. It keeps an existing root
+// password (keyvault.bicep), so it does not restart the app for that.
 // Raise to 4.0 vCPU / 8.0 GiB (the Consumption ceiling) via the config bag for
 // heavier topologies.
 //

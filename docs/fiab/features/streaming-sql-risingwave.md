@@ -112,8 +112,10 @@ Before anything that replaces the app, run the **risingwave-object-list**
 workflow. It prints how many objects are saved and puts their names in Log Analytics, never the definitions. The image
 roll lanes hold `loom-risingwave` on its current image unless its storage is
 durable or `accept_risingwave_view_loss` is set. A full template deploy is not
-covered: it replaces the app if it changes it, and it writes a new root password,
-after which Container Apps restarts the app within 30 minutes.
+covered: it replaces the app if it changes it. It keeps an existing root
+password, so it does not restart the app for that. To rotate the password, set a
+new version of `loom-risingwave-root-password` from inside the VNet. Container
+Apps then restarts the app within 30 minutes, which empties it.
 
 **Admin opt-out (a disable toggle, never an enablement wizard).** Set
 `observabilityConfig.backendOverrides.risingwave = 'disabled'` at the root
