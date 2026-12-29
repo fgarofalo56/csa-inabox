@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.47.16.16243",
-      "templateHash": "13212631188434714130"
+      "templateHash": "7468404017343988500"
     }
   },
   "definitions": {
@@ -2777,7 +2777,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.47.16.16243",
-              "templateHash": "9794166775734794280"
+              "templateHash": "5558877324649393556"
             }
           },
           "definitions": {
@@ -33323,7 +33323,10 @@
             },
             "loomPrincipalIds": {
               "type": "string",
-              "value": "[reference('identity').outputs.allPrincipalIds.value]"
+              "metadata": {
+                "description": "Every identity a Loom app runs as, comma separated. The security guard watches these."
+              },
+              "value": "[join(filter(createArray(reference('identity').outputs.allPrincipalIds.value, if(variables('scriptRunnerActive'), reference('scriptRunnerUami').principalId, ''), if(variables('wranglerActive'), reference('wranglerUami').principalId, ''), if(variables('loomMigrateActive'), reference('loomMigrateUami').principalId, ''), if(variables('prptRendererActive'), reference('prptRendererUami').principalId, ''), if(variables('loomUnityActive'), reference('loomUnityUami').principalId, ''), if(variables('risingwaveActive'), reference('risingwaveUami').principalId, ''), if(variables('redisOssActive'), reference('redisOssUami').principalId, ''), if(variables('directLakeSvcActive'), reference('directLakeUami').principalId, '')), lambda('id', not(empty(lambdaVariables('id'))))), ',')]"
             },
             "uamiConsoleId": {
               "type": "string",

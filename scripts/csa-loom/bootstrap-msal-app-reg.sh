@@ -782,6 +782,11 @@ if [ "${REUSED}" -ne 1 ]; then
   _login_host="$(az cloud show --query endpoints.activeDirectory -o tsv 2>&1)" || _login_host=''
   case "${_login_host}" in https://*) : ;; *) _login_host='https://login.microsoftonline.com' ;; esac
   _login_host="${_login_host%/}"
+  # Microsoft Graph has its own address in each cloud too.
+  _graph="$(az cloud show --query endpoints.microsoftGraphResourceId -o tsv 2>&1)" || _graph=''
+  _graph="${_graph%$'\r'}"
+  case "${_graph}" in https://*) : ;; *) _graph='https://graph.microsoft.com' ;; esac
+  _graph="${_graph%/}"
   if [ -z "${_tenant:-}" ]; then
     echo "    ERROR: could not resolve the tenant id from the current az context, so the new secret cannot be validated. Refusing to write an unproven secret to Key Vault." >&2
     exit 1
@@ -790,7 +795,7 @@ if [ "${REUSED}" -ne 1 ]; then
   for _i in 1 2 3 4 5 6 7 8; do
     _resp="$(curl -s -X POST "${_login_host}/${_tenant}/oauth2/v2.0/token" \
       -d "client_id=${APP_ID}" --data-urlencode "client_secret=${SECRET}" \
-      -d "scope=https://graph.microsoft.com/.default" -d "grant_type=client_credentials" --max-time 30)"
+      -d "scope=${_graph}/.default" -d "grant_type=client_credentials" --max-time 30)"
     if printf '%s' "${_resp}" | grep -q '"access_token"'; then _ok=1; break; fi
     echo "      attempt ${_i}: $(printf '%s' "${_resp}" | grep -oE 'AADSTS[0-9]+' | sort -u | tr '\n' ' ')— retrying in $((_i * 10))s"
     sleep "$((_i * 10))"

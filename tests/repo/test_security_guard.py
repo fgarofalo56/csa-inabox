@@ -76,6 +76,15 @@ def test_the_guard_watches_every_loom_identity() -> None:
     assert made == set(re.findall(r"(uami\w+)\.properties\.principalId", listed.group(1)))
     assert len(made) >= 16
 
+    # Apps with an identity of their own are declared in the admin plane itself.
+    plane = (BICEP / "modules/admin-plane/main.bicep").read_text(encoding="utf-8")
+    own = set(re.findall(r"^resource (\w+) 'Microsoft\.ManagedIdentity/userAssignedIdentities@", plane, re.MULTILINE))
+    output = re.search(r"output loomPrincipalIds string = join\(filter\(\[(.*?)\], id", plane, re.DOTALL)
+    assert output
+    assert "identity.outputs.allPrincipalIds" in output.group(1)
+    assert own == set(re.findall(r"(\w+)!\.properties\.principalId", output.group(1)))
+    assert len(own) >= 8
+
 
 def test_the_alerts_read_what_the_guard_writes() -> None:
     alerts = (BICEP / "modules/admin-plane/monitoring-security-alerts.bicep").read_text(encoding="utf-8")

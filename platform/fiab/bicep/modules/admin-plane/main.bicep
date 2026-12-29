@@ -9921,7 +9921,18 @@ output caeId string = containerPlatformModule.outputs.caeId
 
 @description('Resource id of the privatelink.postgres.<sovereign-suffix> private DNS zone the DuckLake catalog store created (empty when the Postgres quota gate skipped it). ZONE-COLLISION CONTRACT: any other module standing up a Postgres Flexible Server behind a private endpoint on the hub VNet — notably LU-1\'s data-plane/loom-unity-postgres.bicep — must pass THIS id as its `privateDnsZoneId` instead of creating a second same-named zone, which Azure rejects when both link the same VNet.')
 output ducklakePrivateDnsZoneId string = ducklakeCatalogActive ? ducklakeCatalog!.outputs.privateDnsZoneId : ''
-output loomPrincipalIds string = identity.outputs.allPrincipalIds
+@description('Every identity a Loom app runs as, comma separated. The security guard watches these.')
+output loomPrincipalIds string = join(filter([
+  identity.outputs.allPrincipalIds
+  scriptRunnerActive ? scriptRunnerUami!.properties.principalId : ''
+  wranglerActive ? wranglerUami!.properties.principalId : ''
+  loomMigrateActive ? loomMigrateUami!.properties.principalId : ''
+  prptRendererActive ? prptRendererUami!.properties.principalId : ''
+  loomUnityActive ? loomUnityUami!.properties.principalId : ''
+  risingwaveActive ? risingwaveUami!.properties.principalId : ''
+  redisOssActive ? redisOssUami!.properties.principalId : ''
+  directLakeSvcActive ? directLakeUami!.properties.principalId : ''
+], id => !empty(id)), ',')
 output uamiConsoleId string = identity.outputs.uamiConsoleId
 output uamiConsolePrincipalId string = identity.outputs.uamiConsolePrincipalId
 output uamiConsoleName string = identity.outputs.uamiConsoleName
