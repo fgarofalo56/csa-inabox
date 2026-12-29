@@ -104,7 +104,7 @@ export async function runSources(): Promise<RunSource[]> {
   if (synapse) {
     const suffix = process.env.LOOM_SYNAPSE_DEV_SUFFIX || 'dev.azuresynapse.net';
     const devBase = `https://${synapse}.${suffix}`;
-    sources.push({ kind: 'synapse', base: devBase, token: await tokenFor(devBase) });
+    sources.push({ kind: 'synapse', base: devBase, token: await tokenFor(`https://${suffix}`) });
   }
   return sources;
 }
