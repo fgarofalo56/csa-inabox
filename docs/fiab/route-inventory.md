@@ -2667,7 +2667,7 @@ silently downgrading the route.
 
 ## Backend signals (derived)
 
-495 module(s) ORIGINATE a backend label — the derivation read an
+493 module(s) ORIGINATE a backend label — the derivation read an
 Azure identifier out of them. Every other route/module below inherits through the
 call graph. Nothing in this section is a Loom module name someone typed: the
 modules are derived, and only the Microsoft-owned identifier vocabulary is seeded.
@@ -3068,7 +3068,6 @@ caps the NUMBER of cuts at three; it does not bound what one cut can hide.
 | `apps/fiab-console/lib/azure/agent-memory-client.ts` | Cosmos |
 | `apps/fiab-console/lib/azure/aisearch-admin.ts` | AI Search |
 | `apps/fiab-console/lib/azure/aisearch-client.ts` | AI Search |
-| `apps/fiab-console/lib/azure/aisearch-knowledge.ts` | AI Search |
 | `apps/fiab-console/lib/azure/aks-arm-client.ts` | AKS |
 | `apps/fiab-console/lib/azure/alert-dispatch.ts` | Azure Monitor |
 | `apps/fiab-console/lib/azure/aml-automl-client.ts` | AML |
@@ -3123,7 +3122,6 @@ caps the NUMBER of cuts at three; it does not bound what one cut can hide.
 | `apps/fiab-console/lib/azure/fabric-client.ts` | Fabric |
 | `apps/fiab-console/lib/azure/fine-tuning-client.ts` | Azure OpenAI |
 | `apps/fiab-console/lib/azure/foundry-account-selection.ts` | Azure AI Services |
-| `apps/fiab-console/lib/azure/foundry-agent-client.ts` | AI Foundry |
 | `apps/fiab-console/lib/azure/foundry-client.ts` | AML |
 | `apps/fiab-console/lib/azure/foundry-compute-gate.ts` | AML |
 | `apps/fiab-console/lib/azure/foundry-connections-client.ts` | AML |
