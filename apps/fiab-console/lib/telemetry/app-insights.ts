@@ -118,17 +118,19 @@ export async function configureTelemetry(): Promise<void> {
 
   try {
     const { useAzureMonitor } = await import('@azure/monitor-opentelemetry');
+    const { resourceFromAttributes } = await import('@opentelemetry/resources');
     useAzureMonitor({
       azureMonitorExporterOptions: { connectionString: conn },
-      resource: {
-        attributes: {
-          'service.name': 'loom-console',
-          'service.version': process.env.npm_package_version || '0.1.0',
-          'deployment.environment': process.env.CSA_LOOM_BOUNDARY || 'Unknown',
-          'csa-loom.tier': 'console',
-          'csa-loom.app': 'fiab-console',
-        },
-      } as any,
+      // A real Resource, not `{ attributes }`: the SDK Object.assign()s this onto
+      // its own Resource, whose `attributes` is getter-only, so a plain object
+      // throws and telemetry never starts.
+      resource: resourceFromAttributes({
+        'service.name': 'loom-console',
+        'service.version': process.env.npm_package_version || '0.1.0',
+        'deployment.environment': process.env.CSA_LOOM_BOUNDARY || 'Unknown',
+        'csa-loom.tier': 'console',
+        'csa-loom.app': 'fiab-console',
+      }),
       // Live Metrics' native channel is the historical SIGSEGV source on
       // Container Apps (#1382). Distributed traces + metrics + logs still flow
       // to App Insights; only the real-time "Live Metrics" stream is dropped.
