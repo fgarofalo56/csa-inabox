@@ -17,7 +17,7 @@ def _nested(name: str) -> dict[str, Any]:
     """One nested deployment of the compiled root template."""
     template = json.loads((ROOT / "apps/fiab-console/deploy-templates/main.json").read_text(encoding="utf-8"))
     resources = template["resources"]
-    found = [
+    found: list[dict[str, Any]] = [
         r
         for r in (resources.values() if isinstance(resources, dict) else resources)
         if r["type"] == "Microsoft.Resources/deployments" and r["name"] == name
