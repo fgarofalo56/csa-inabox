@@ -117,13 +117,17 @@ fi
 
 # Every lookup is best-effort and independent: one service being absent must not
 # suppress the others.
+# `az databricks` is an extension. Without this, an az that is not set up yet prints an install
+# prompt on stdout, and that text ended up in the plan as the workspace name.
+export AZURE_EXTENSION_USE_DYNAMIC_INSTALL=yes_without_prompt
 q() { az "$@" 2>/dev/null | tr -d '\r' || true; }
 
 SA="$(q storage account list --subscription "$DLZ_SUB" -g "$DLZ_RG" --query "[?isHnsEnabled]|[0].name" -o tsv)"
-EH="$(q eventhubs namespace list --subscription "$DLZ_SUB" -g "$DLZ_RG" --query "[0].name" -o tsv)"
+# eventhubs.bicep also creates "<name>-spill<n>" overflow namespaces. The main one is wanted here.
+EH="$(q eventhubs namespace list --subscription "$DLZ_SUB" -g "$DLZ_RG" --query "[?!contains(name, '-spill')] | [0].name" -o tsv)"
 # Region of the adopted namespace (#5614 5c): spill namespaces deploy "beside" it, i.e. in
 # its region. Empty when unreadable; the deploy then uses the hub region (and says so).
-EH_LOC="$(q eventhubs namespace list --subscription "$DLZ_SUB" -g "$DLZ_RG" --query "[0].location" -o tsv)"
+EH_LOC="$(q eventhubs namespace list --subscription "$DLZ_SUB" -g "$DLZ_RG" --query "[?!contains(name, '-spill')] | [0].location" -o tsv)"
 SYN="$(q synapse workspace list --subscription "$DLZ_SUB" -g "$DLZ_RG" --query "[0].name" -o tsv)"
 DBX_N="$(q databricks workspace list --subscription "$DLZ_SUB" -g "$DLZ_RG" --query "[0].name" -o tsv)"
 DBX_H="$(q databricks workspace list --subscription "$DLZ_SUB" -g "$DLZ_RG" --query "[0].workspaceUrl" -o tsv)"
