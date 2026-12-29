@@ -755,7 +755,7 @@ permissions that Loom requests (`Azure Service Management` and `Azure SQL`). The
   The features that act as the signed-in user (the subscription picker, landing-zone discovery and SQL with
   the user's identity) use Loom's identity or show what is missing.
 
-None of these block the deploy or sign-in. Each unlocks a specific surface, and
+None of these block the deploy. Each unlocks a specific surface, and
 until it is done that surface shows an honest gate rather than a broken screen.
 They are one-time and idempotent.
 
