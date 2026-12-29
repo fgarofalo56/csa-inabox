@@ -37,7 +37,29 @@ import {
 interface DeploymentCache {
   at: number;
   region: string;
+  /** Host labels of the account the list was read from; see {@link listIsFor}. */
+  hosts: string[];
   deployments: AvailableDeployment[];
+}
+
+/** `https://Acct.openai.azure.us/` -> `acct`. */
+function hostLabel(endpoint: string | undefined): string {
+  try {
+    return new URL(endpoint ?? '').hostname.split('.')[0].toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * The list is about ONE account, and calls may go to another: an estate can hold
+ * both the hub's account (`LOOM_AOAI_ACCOUNT`) and the agent account
+ * (`LOOM_AOAI_ENDPOINT`). Judging the second by the first's list replaced a
+ * deployment that exists with one that does not, and every call answered 404.
+ */
+function listIsFor(cache: DeploymentCache, endpoint: string): boolean {
+  const label = hostLabel(endpoint);
+  return !!label && cache.hosts.includes(label);
 }
 
 let _cache: DeploymentCache | null = null;
@@ -84,6 +106,9 @@ function refresh(): void {
       _cache = {
         at: Date.now(),
         region: account?.location ?? process.env.LOOM_REGION ?? '',
+        hosts: [account?.name, account?.customSubDomainName, hostLabel(account?.endpoint)]
+          .filter((h): h is string => !!h)
+          .map((h) => h.toLowerCase()),
         deployments: deployments.map((d) => ({ name: d.name, modelName: d.modelName })),
       };
     } catch {
@@ -106,22 +131,23 @@ export function _resetAvailabilityCache(seed?: DeploymentCache | null): void {
 }
 
 /**
- * The account's LIVE model deployments, for callers that need to resolve a
+ * The LIVE model deployments of the account at `endpoint`, for callers that need to resolve a
  * deployment themselves rather than degrade an existing target (the AIF-12 tier
  * router's last-resort mini/strong resolution).
  *
  * SYNCHRONOUS + non-blocking, exactly like {@link applyAvailabilityFallback}:
  * a cold/stale cache kicks off a background refresh and returns `null` for THIS
- * call, so it can never add latency to a turn. Returns `null` when the
+ * call, so it can never add latency to a turn. Returns `null` when the list was
+ * read from a different account than `endpoint`, and when the
  * availability check is opted out (`LOOM_AOAI_AVAILABILITY_CHECK=false`) so one
  * switch disables every live-deployment behaviour.
  */
-export function peekLiveDeployments(): { deployments: AvailableDeployment[]; region: string } | null {
+export function peekLiveDeployments(endpoint: string): { deployments: AvailableDeployment[]; region: string } | null {
   if (!availabilityCheckEnabled()) return null;
 
   const fresh = _cache && Date.now() - _cache.at < ttlMs();
   if (!fresh) refresh(); // background; does not block this call.
-  if (!_cache || _cache.deployments.length === 0) return null;
+  if (!_cache || _cache.deployments.length === 0 || !listIsFor(_cache, endpoint)) return null;
 
   return { deployments: _cache.deployments, region: _cache.region };
 }
@@ -142,7 +168,7 @@ export function applyAvailabilityFallback(target: AoaiTarget): AoaiTarget {
 
   const fresh = _cache && Date.now() - _cache.at < ttlMs();
   if (!fresh) refresh(); // background; does not block this call.
-  if (!_cache || _cache.deployments.length === 0) return target;
+  if (!_cache || _cache.deployments.length === 0 || !listIsFor(_cache, target.endpoint)) return target;
 
   const res: DeploymentAvailabilityResult = ensureDeploymentAvailable(
     target.deployment,

@@ -166,9 +166,9 @@ async function withApimFallback<T>(
  * a cold cache returns `undefined` and this turn simply routes as it did
  * before, while a background refresh warms the next one. Never throws.
  */
-function liveTierResolution(): TierResolutionContext | undefined {
+function liveTierResolution(endpoint: string): TierResolutionContext | undefined {
   try {
-    const live = peekLiveDeployments();
+    const live = peekLiveDeployments(endpoint);
     if (!live) return undefined;
     return { liveDeployments: live.deployments, cloud: detectLoomCloud(), region: live.region };
   } catch {
@@ -294,7 +294,7 @@ function routeTurn(
     // Explicit target = per-call override; never re-route (unchanged).
     return { target: base, tier: opts.tier ?? (opts.taskClass ? DEFAULT_TASK_TIER_MAP[opts.taskClass] : 'standard') };
   }
-  const resolution = liveTierResolution();
+  const resolution = liveTierResolution(base.endpoint);
   logTierPosture(base, opts.cfg, resolution);
   const sel = routeTurnTier({
     cfg: opts.cfg ?? null,
