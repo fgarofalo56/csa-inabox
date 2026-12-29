@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.47.16.16243",
-      "templateHash": "6592766261001684039"
+      "templateHash": "1776700633417902674"
     }
   },
   "definitions": {
@@ -2777,7 +2777,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.47.16.16243",
-              "templateHash": "13691081569917179250"
+              "templateHash": "10057496403155194445"
             }
           },
           "definitions": {
@@ -5547,7 +5547,7 @@
             "ducklakeCatalogActive": "[and(and(and(variables('ducklakeCatalogEnabled'), equals(parameters('containerPlatform'), 'containerApps')), parameters('deployAppsEnabled')), variables('postgresStoresAllowed'))]",
             "ducklakePgPassword": "[format('Dl7{0}!Qz', uniqueString(parameters('loomGeneratedSecretSeed'), 'loom-ducklake-pg-v1'))]",
             "ducklakeCatalogUrlSecretName": "loom-ducklake-catalog-url",
-            "s3GatewayEnabled": true,
+            "s3GatewayEnabled": "[not(equals(coalesce(tryGet(parameters('loomBackends'), 's3Gateway'), 'enabled'), 'disabled'))]",
             "s3GatewayActive": "[and(and(and(and(variables('s3GatewayEnabled'), equals(parameters('containerPlatform'), 'containerApps')), parameters('deployAppsEnabled')), not(empty(parameters('loomStorageAccount')))), variables('loomStorageWillBeGranted'))]",
             "duckdbTierEnabled": true,
             "duckdbTierActive": "[and(and(variables('duckdbTierEnabled'), equals(parameters('containerPlatform'), 'containerApps')), parameters('deployAppsEnabled'))]",
@@ -9127,7 +9127,7 @@
                     "_generator": {
                       "name": "bicep",
                       "version": "0.47.16.16243",
-                      "templateHash": "18186148822937228858"
+                      "templateHash": "8735422171698132916"
                     }
                   },
                   "parameters": {
@@ -9565,6 +9565,9 @@
                     },
                     "redisOssPasswordSecret": {
                       "condition": "[not(empty(parameters('redisOssPasswordSecretName')))]",
+                      "@options": {
+                        "onlyIfNotExists": []
+                      },
                       "type": "Microsoft.KeyVault/vaults/secrets",
                       "apiVersion": "2024-11-01",
                       "name": "[format('{0}/{1}', variables('kvName'), if(empty(parameters('redisOssPasswordSecretName')), 'placeholder-redis-oss', parameters('redisOssPasswordSecretName')))]",

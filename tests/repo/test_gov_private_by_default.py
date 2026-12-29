@@ -52,6 +52,11 @@ def test_gcc_high_is_private_by_default() -> None:
     assert p["hubFirewallEnabled"] is True
     overrides = p["observabilityConfig"]["backendOverrides"]  # type: ignore[index]
     assert overrides["publicEndpoints"] == "disabled"
+    # Its image is not in the Gov registry, so 'enabled' fails the deployment. The template must read the switch.
+    assert overrides["s3Gateway"] == "disabled"
+    assert "var s3GatewayEnabled = (loomBackends.?s3Gateway ?? 'enabled') != 'disabled'" in _src(
+        "modules/admin-plane/main.bicep"
+    )
     single_sub = _params("single-sub-params/gcc-high-single-sub.bicepparam")
     assert single_sub["privateEstate"] is True
     # Must follow gcc-high.bicepparam, or the data part asks for a PostgreSQL server Azure may refuse.

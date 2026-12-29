@@ -549,6 +549,8 @@ describe('#2642 — AUTO-BIND: the deploy produces the value, the operator does 
   it('mints the credential into Key Vault and grants ONLY the two identities that need it', () => {
     const kv = read(KEYVAULT);
     expect(kv).toMatch(/resource redisOssPasswordSecret 'Microsoft\.KeyVault\/vaults\/secrets@/);
+    // Without the decorator each deploy replaces the password under running clients.
+    expect(kv).toMatch(/@onlyIfNotExists\(\)\r?\nresource redisOssPasswordSecret /);
     expect(kv).toMatch(/resource redisOssKvSecretsUserRole 'Microsoft\.Authorization\/roleAssignments@/);
     // 4633458b-… = Key Vault Secrets User (read values), a global built-in GUID.
     expect(kv).toMatch(/4633458b-17de-408a-b874-0445c86b69e6/);

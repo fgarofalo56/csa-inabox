@@ -512,6 +512,9 @@ param observabilityConfig = {
     publicEndpoints: publicEdge ? 'enabled' : 'disabled'
     // A Windows VM that only a Power BI tenant can use. Set LOOM_PBI_GATEWAY=enabled to deploy it.
     powerBiGateway: readEnvironmentVariable('LOOM_PBI_GATEWAY', 'disabled')
+    // The S3-compatible door to the lake. Its pinned image is not in this registry until a newer one is mirrored
+    // and scanned. Set LOOM_S3_GATEWAY=enabled after that.
+    s3Gateway: readEnvironmentVariable('LOOM_S3_GATEWAY', 'disabled')
     // Set when a soft-deleted vault, API Management service or AI workspace still holds the default name.
     keyVaultNameSalt: readEnvironmentVariable('LOOM_KEY_VAULT_NAME_SALT', '')
   }

@@ -212,6 +212,7 @@ point-to-site VPN ([VPN access](../vpn-access.md)).
 | `LOOM_KEY_VAULT_NAME_SALT` | empty | Changes the names of the Key Vault, the API Management service and the AI workspace. Use it when a soft-deleted resource from an earlier deployment still holds the default name. Keep the same value for every later deployment. |
 | `LOOM_APIM_SKU` | `Premium` | `Developer` costs less and has no uptime guarantee. |
 | `LOOM_PBI_GATEWAY` | `disabled` | `enabled` deploys the Windows VM for the Power BI data gateway. |
+| `LOOM_S3_GATEWAY` | `disabled` | `enabled` deploys the S3-compatible door to the lake. Mirror and scan its image first. |
 
 The GitHub workflows read these from the repository variables `LOOM_GOV_PUBLIC_EDGE_ENABLED`,
 `LOOM_GOV_KEY_VAULT_NAME_SALT`, `LOOM_GOV_APIM_SKU` and `LOOM_GOV_PBI_GATEWAY`.

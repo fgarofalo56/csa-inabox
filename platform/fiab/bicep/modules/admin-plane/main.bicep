@@ -1621,7 +1621,7 @@ var ducklakeCatalogUrlSecretName = 'loom-ducklake-catalog-url'
 // patches LOOM_S3_GATEWAY_URL onto the already-running Console). Container Apps
 // only (an AKS boundary deploys this workload via the cluster GitOps path) and
 // only once the apps tier is on.
-var s3GatewayEnabled = true
+var s3GatewayEnabled = (loomBackends.?s3Gateway ?? 'enabled') != 'disabled'
 // BINDING vs GRANTING — the two were conflated here, and the conflation is what
 // left this capability with NO deploy path at all on the live estate (#3337).
 //
