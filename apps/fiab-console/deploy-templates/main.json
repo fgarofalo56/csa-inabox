@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.47.16.16243",
-      "templateHash": "16310147256329952602"
+      "templateHash": "10769907569749204160"
     }
   },
   "definitions": {
@@ -33871,7 +33871,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.47.16.16243",
-              "templateHash": "17426969214353783620"
+              "templateHash": "1169473236475023328"
             }
           },
           "functions": [
@@ -35320,7 +35320,7 @@
                     "_generator": {
                       "name": "bicep",
                       "version": "0.47.16.16243",
-                      "templateHash": "10862239639698176342"
+                      "templateHash": "17563668702526438562"
                     }
                   },
                   "parameters": {
@@ -35448,7 +35448,7 @@
                         },
                         "publicNetworkAccess": "Disabled",
                         "requiredNsgRules": "NoAzureDatabricksRules",
-                        "enhancedSecurityCompliance": "[if(variables('isGov'), createObject('complianceSecurityProfile', createObject('value', 'Enabled', 'complianceStandards', createArray('NONE')), 'enhancedSecurityMonitoring', createObject('value', 'Enabled'), 'automaticClusterUpdate', createObject('value', 'Enabled')), null())]"
+                        "enhancedSecurityCompliance": "[if(variables('isGov'), createObject('complianceSecurityProfile', createObject('value', 'Enabled', 'complianceStandards', createArray(if(equals(parameters('boundary'), 'IL5'), 'FEDRAMP_IL5', 'FEDRAMP_HIGH'))), 'enhancedSecurityMonitoring', createObject('value', 'Enabled'), 'automaticClusterUpdate', createObject('value', 'Enabled')), null())]"
                       }
                     },
                     {
@@ -44270,7 +44270,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.47.16.16243",
-              "templateHash": "17426969214353783620"
+              "templateHash": "1169473236475023328"
             }
           },
           "functions": [
@@ -45719,7 +45719,7 @@
                     "_generator": {
                       "name": "bicep",
                       "version": "0.47.16.16243",
-                      "templateHash": "10862239639698176342"
+                      "templateHash": "17563668702526438562"
                     }
                   },
                   "parameters": {
@@ -45847,7 +45847,7 @@
                         },
                         "publicNetworkAccess": "Disabled",
                         "requiredNsgRules": "NoAzureDatabricksRules",
-                        "enhancedSecurityCompliance": "[if(variables('isGov'), createObject('complianceSecurityProfile', createObject('value', 'Enabled', 'complianceStandards', createArray('NONE')), 'enhancedSecurityMonitoring', createObject('value', 'Enabled'), 'automaticClusterUpdate', createObject('value', 'Enabled')), null())]"
+                        "enhancedSecurityCompliance": "[if(variables('isGov'), createObject('complianceSecurityProfile', createObject('value', 'Enabled', 'complianceStandards', createArray(if(equals(parameters('boundary'), 'IL5'), 'FEDRAMP_IL5', 'FEDRAMP_HIGH'))), 'enhancedSecurityMonitoring', createObject('value', 'Enabled'), 'automaticClusterUpdate', createObject('value', 'Enabled')), null())]"
                       }
                     },
                     {

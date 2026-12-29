@@ -147,6 +147,8 @@ def test_databricks_in_gov_asks_for_the_compliance_security_profile() -> None:
     block = src[src.index("enhancedSecurityCompliance: isGov ? {") :]
     block = block[: block.index("} : null")]
     assert "complianceSecurityProfile: { value: 'Enabled'" in block
+    assert "'NONE'" not in block
+    assert "'FEDRAMP_HIGH'" in block
     assert "enhancedSecurityMonitoring: { value: 'Enabled' }" in block
     assert "automaticClusterUpdate: { value: 'Enabled' }" in block
 

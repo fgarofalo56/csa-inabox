@@ -51,7 +51,7 @@ var managedRgName = 'rg-mng-${workspaceName}-${uniqueString(resourceGroup().id)}
 var ucSupported = boundary == 'Commercial' || boundary == 'GCC'
 
 // Azure Government refuses a workspace without the compliance security profile (measured:
-// ComplianceSecurityProfileIsRequired). It cannot be turned off later. 'NONE' claims no compliance standard.
+// ComplianceSecurityProfileIsRequired, and it refuses 'NONE'). The profile and the standard are permanent.
 // https://learn.microsoft.com/azure/databricks/security/privacy/gov-cloud#compliance-security-profile
 var isGov = boundary == 'GCC-High' || boundary == 'IL5'
 
@@ -75,7 +75,7 @@ resource workspace 'Microsoft.Databricks/workspaces@2024-09-01-preview' = {
     publicNetworkAccess: 'Disabled'
     requiredNsgRules: 'NoAzureDatabricksRules'
     enhancedSecurityCompliance: isGov ? {
-      complianceSecurityProfile: { value: 'Enabled', complianceStandards: [ 'NONE' ] }
+      complianceSecurityProfile: { value: 'Enabled', complianceStandards: [ boundary == 'IL5' ? 'FEDRAMP_IL5' : 'FEDRAMP_HIGH' ] }
       enhancedSecurityMonitoring: { value: 'Enabled' }
       automaticClusterUpdate: { value: 'Enabled' }
     } : null

@@ -364,6 +364,8 @@ param postgresQuotaAvailable = bool(readEnvironmentVariable('LOOM_POSTGRES_QUOTA
 
 // MSAL — Gov tenant client id+secret via env (don't commit)
 param loomMsalClientId = readEnvironmentVariable('LOOM_MSAL_CLIENT_ID', '')
+// The running estate owns this value: resolve it first (scripts/csa-loom/resolve-internal-token.sh). Empty = a new one.
+param loomInternalTokenValue = readEnvironmentVariable('LOOM_INTERNAL_TOKEN', '')
 param loomMsalClientSecret = readEnvironmentVariable('LOOM_MSAL_CLIENT_SECRET', '')
 
 // Multi-sub (one sub per DLZ for production federal)
