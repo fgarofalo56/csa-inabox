@@ -52,7 +52,11 @@ def test_gcc_high_is_private_by_default() -> None:
     assert p["hubFirewallEnabled"] is True
     overrides = p["observabilityConfig"]["backendOverrides"]  # type: ignore[index]
     assert overrides["publicEndpoints"] == "disabled"
-    assert _params("single-sub-params/gcc-high-single-sub.bicepparam")["privateEstate"] is True
+    single_sub = _params("single-sub-params/gcc-high-single-sub.bicepparam")
+    assert single_sub["privateEstate"] is True
+    # Must follow gcc-high.bicepparam, or the data part asks for a PostgreSQL server Azure may refuse.
+    assert single_sub["postgresQuotaAvailable"] is False
+    assert p["postgresQuotaAvailable"] is False
 
 
 @needs_az
@@ -75,6 +79,7 @@ def test_public_only_parts_are_left_out_of_a_private_estate() -> None:
         found = re.search(rf"^module {module} '[^']+' = if \((.*)\) \{{$", dlz, re.M)
         assert found, module
         assert "!privateEstate" in found.group(1), module
+    assert re.search(r"^var weavePgActive = .*&& !privateEstate\r?$", dlz, re.M)
     planner = _src("single-sub.bicep")
     for module in ("dpEventGrid", "dpBatch", "dpContentSafety"):
         found = re.search(rf"^module {module} '[^']+' = if \((.*)\) \{{$", planner, re.M)

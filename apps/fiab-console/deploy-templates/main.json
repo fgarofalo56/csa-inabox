@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.47.16.16243",
-      "templateHash": "7468404017343988500"
+      "templateHash": "11764869098807399986"
     }
   },
   "definitions": {
@@ -33783,7 +33783,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.47.16.16243",
-              "templateHash": "16856777338939342924"
+              "templateHash": "3235594773253115696"
             }
           },
           "functions": [
@@ -34313,7 +34313,7 @@
             "provisionEventHub": "[and(parameters('loomEventHubEnabled'), empty(parameters('existingEventHubNamespaceName')))]",
             "adfOn": "[and(and(parameters('adfEnabled'), parameters('loomDataFactoryEnabled')), not(empty(parameters('consolePrincipalId'))))]",
             "shirOn": "[and(and(and(parameters('selfHostedIrEnabled'), parameters('loomSelfHostedIrEnabled')), variables('adfOn')), not(empty(parameters('shirAdminPassword'))))]",
-            "weavePgActive": "[and(parameters('weaveOntologyEnabled'), parameters('postgresQuotaAvailable'))]"
+            "weavePgActive": "[and(and(parameters('weaveOntologyEnabled'), parameters('postgresQuotaAvailable')), not(parameters('privateEstate')))]"
           },
           "resources": {
             "network": {
@@ -44180,7 +44180,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.47.16.16243",
-              "templateHash": "16856777338939342924"
+              "templateHash": "3235594773253115696"
             }
           },
           "functions": [
@@ -44710,7 +44710,7 @@
             "provisionEventHub": "[and(parameters('loomEventHubEnabled'), empty(parameters('existingEventHubNamespaceName')))]",
             "adfOn": "[and(and(parameters('adfEnabled'), parameters('loomDataFactoryEnabled')), not(empty(parameters('consolePrincipalId'))))]",
             "shirOn": "[and(and(and(parameters('selfHostedIrEnabled'), parameters('loomSelfHostedIrEnabled')), variables('adfOn')), not(empty(parameters('shirAdminPassword'))))]",
-            "weavePgActive": "[and(parameters('weaveOntologyEnabled'), parameters('postgresQuotaAvailable'))]"
+            "weavePgActive": "[and(and(parameters('weaveOntologyEnabled'), parameters('postgresQuotaAvailable')), not(parameters('privateEstate')))]"
           },
           "resources": {
             "network": {
