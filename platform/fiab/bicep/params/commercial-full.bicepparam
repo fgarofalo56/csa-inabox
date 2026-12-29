@@ -530,6 +530,8 @@ param observabilityConfig = {
   programBudgetStartDate: readEnvironmentVariable('LOOM_PROGRAM_BUDGET_START_DATE', '')
   // Extra mail address for the Loom alerts, besides the subscription owners.
   alertEmail: readEnvironmentVariable('LOOM_ALERT_EMAIL', '')
+  // true = the SQL pool stays paused until someone needs it, and the monitor does not call that a failure.
+  sqlPoolPausesWhenIdle: readEnvironmentVariable('LOOM_SQL_POOL_PAUSES_WHEN_IDLE', 'false') == 'true'
   // Health console bind (#5346): resolved from the deployed estate by
   // scripts/csa-loom/resolve-health-console-binding.sh so a bicep re-render of loom-console does not blank them.
   // Unset = empty = the vars render empty (deploy-health.yml binds them after the fact).

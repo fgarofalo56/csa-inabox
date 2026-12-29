@@ -82,6 +82,9 @@ param alertActionGroupId string = ''
 @description('Object id baked into the minted automation session (LOOM_AUTOMATION_OID). Empty → the runner\'s sentinel automation oid.')
 param automationOid string = ''
 
+@description('This estate keeps its dedicated SQL pool paused when nobody uses it: a paused pool is a known limit, not a failure (LOOM_SQL_POOL_PAUSES_WHEN_IDLE).')
+param sqlPoolPausesWhenIdle bool = false
+
 @description('Max seconds one journey run may take before the execution is terminated. 20 min — well under the 15-min cadence x2.')
 param replicaTimeout int = 1200
 
@@ -171,6 +174,7 @@ resource syntheticMonitorJob 'Microsoft.App/jobs@2025-02-02-preview' = {
               { name: 'LOOM_STORAGE_BLOB_SUFFIX', value: resultsBlobSuffix }
               { name: 'LOOM_UAMI_CLIENT_ID', value: consoleUamiClientId }
               { name: 'LOOM_ALERT_ACTION_GROUP_ID', value: alertActionGroupId }
+              { name: 'LOOM_SQL_POOL_PAUSES_WHEN_IDLE', value: string(sqlPoolPausesWhenIdle) }
               { name: 'LOOM_AUTOMATION_UPN', value: 'loom-synthetic@automation.local' }
               { name: 'LOOM_AUTOMATION_NAME', value: 'Loom Synthetic Monitor [automation]' }
             ],

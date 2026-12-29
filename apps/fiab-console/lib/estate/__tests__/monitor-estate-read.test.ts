@@ -38,6 +38,14 @@ describe('classifyWarehouseQuery', () => {
     expect(unknown.note).toContain('estate pause state unknown');
   });
 
+  it('gates a paused pool in a running estate only when the deployment says it pauses when idle', () => {
+    expect(classifyWarehouseQuery(409, POOL_PAUSED, RUNNING, true).outcome).toBe('gate');
+    expect(classifyWarehouseQuery(409, POOL_PAUSED, RUNNING, false).outcome).toBe('fail');
+    // The setting excuses a pause, not a pool that is stuck or a query that breaks.
+    expect(classifyWarehouseQuery(409, { error: 'x', state: 'Resuming' }, RUNNING, true).outcome).toBe('fail');
+    expect(classifyWarehouseQuery(409, { error: 'x' }, RUNNING, true).outcome).toBe('fail');
+  });
+
   it('a 409 with another cause fails even while paused, whatever its text says', () => {
     expect(classifyWarehouseQuery(409, { error: 'compute is paused' }, PAUSED).outcome).toBe('fail');
     expect(classifyWarehouseQuery(409, { error: 'disabled', state: 'Scaling' }, PAUSED).outcome).toBe('fail');

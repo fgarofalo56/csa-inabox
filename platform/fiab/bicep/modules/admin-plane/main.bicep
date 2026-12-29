@@ -387,6 +387,9 @@ type observabilityConfigT = {
   @description('Cron for the synthetic-journey runs. Default every 15 minutes.')
   syntheticMonitorCron: string?
 
+  @description('This estate keeps its dedicated SQL pool paused when nobody uses it. The synthetic monitor then reports a paused pool as a known limit, not a failure. Default false.')
+  sqlPoolPausesWhenIdle: bool?
+
   @description('Blob container the UAT/synthetic runners upload run artifacts to (LOOM_UAT_RESULTS_CONTAINER). Default uat-results, on the DLZ ADLS account.')
   uatResultsContainer: string?
 
@@ -9046,6 +9049,7 @@ module syntheticMonitor 'synthetic-monitor-job.bicep' = if (syntheticMonitorActi
     acrLoginServer: registry.outputs.acrLoginServer
     loomUrl: fdOn ? frontDoor.outputs.frontDoorPublicUrl : 'http://loom-console'
     cronExpression: syntheticMonitorCron
+    sqlPoolPausesWhenIdle: observabilityConfig.?sqlPoolPausesWhenIdle ?? false
     // SESSION_SECRET — the SAME source precedence as the console app's own
     // session-secret (KV-backed when the entra-app-registration bootstrap wrote
     // it; else the stable per-RG literal), so minted sessions always validate.

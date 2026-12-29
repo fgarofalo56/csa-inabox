@@ -362,7 +362,7 @@ test('synthetic J4 — query data (warehouse SELECT over Synapse TDS)', async ()
       data: { sql: 'SELECT 1 AS one', workspaceId },
     });
     const body = await safeJson(res);
-    const v = classifyWarehouseQuery(res.status(), body, estate);
+    const v = classifyWarehouseQuery(res.status(), body, estate, process.env.LOOM_SQL_POOL_PAUSES_WHEN_IDLE?.toLowerCase() === 'true');
     if (v.outcome !== 'other') return { outcome: v.outcome, note: v.note };
     const g = gateFor(res.status(), body);
     return g ? { outcome: 'gate', note: g } : { outcome: 'fail', note: `query ${res.status()}: ${trunc(body)}` };

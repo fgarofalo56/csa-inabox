@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.47.16.16243",
-      "templateHash": "1820003627943791478"
+      "templateHash": "6535315823749697762"
     }
   },
   "definitions": {
@@ -2768,7 +2768,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.47.16.16243",
-              "templateHash": "2226576665795891435"
+              "templateHash": "10196767446510677008"
             }
           },
           "definitions": {
@@ -3199,6 +3199,13 @@
                   "nullable": true,
                   "metadata": {
                     "description": "Cron for the synthetic-journey runs. Default every 15 minutes."
+                  }
+                },
+                "sqlPoolPausesWhenIdle": {
+                  "type": "bool",
+                  "nullable": true,
+                  "metadata": {
+                    "description": "This estate keeps its dedicated SQL pool paused when nobody uses it. The synthetic monitor then reports a paused pool as a known limit, not a failure. Default false."
                   }
                 },
                 "uatResultsContainer": {
@@ -27398,6 +27405,9 @@
                   "cronExpression": {
                     "value": "[variables('syntheticMonitorCron')]"
                   },
+                  "sqlPoolPausesWhenIdle": {
+                    "value": "[coalesce(tryGet(parameters('observabilityConfig'), 'sqlPoolPausesWhenIdle'), false())]"
+                  },
                   "sessionSecretKeyVaultSecretUri": "[if(variables('sessionSecretKvBacked'), createObject('value', format('{0}secrets/session-secret', reference('keyvault').outputs.keyVaultUri.value)), createObject('value', ''))]",
                   "sessionSecretValue": "[if(empty(parameters('loomSessionSecret')), createObject('value', guid(parameters('loomGeneratedSecretSeed'), 'loom-session-secret-v1')), createObject('value', parameters('loomSessionSecret')))]",
                   "resultsAccount": "[if(variables('uatResultsStoreActive'), createObject('value', reference('uatResultsStore').outputs.accountName.value), createObject('value', ''))]",
@@ -27426,7 +27436,7 @@
                     "_generator": {
                       "name": "bicep",
                       "version": "0.47.16.16243",
-                      "templateHash": "1329152980443280059"
+                      "templateHash": "7906311517518830851"
                     }
                   },
                   "parameters": {
@@ -27543,6 +27553,13 @@
                         "description": "Object id baked into the minted automation session (LOOM_AUTOMATION_OID). Empty → the runner's sentinel automation oid."
                       }
                     },
+                    "sqlPoolPausesWhenIdle": {
+                      "type": "bool",
+                      "defaultValue": false,
+                      "metadata": {
+                        "description": "This estate keeps its dedicated SQL pool paused when nobody uses it: a paused pool is a known limit, not a failure (LOOM_SQL_POOL_PAUSES_WHEN_IDLE)."
+                      }
+                    },
                     "replicaTimeout": {
                       "type": "int",
                       "defaultValue": 1200,
@@ -27609,7 +27626,7 @@
                                 "cpu": "[json('2.0')]",
                                 "memory": "4.0Gi"
                               },
-                              "env": "[concat(createArray(createObject('name', 'LOOM_URL', 'value', parameters('loomUrl')), createObject('name', 'SESSION_SECRET', 'secretRef', 'session-secret'), createObject('name', 'LOOM_UAT_RESULTS_ACCOUNT', 'value', parameters('resultsAccount')), createObject('name', 'LOOM_UAT_RESULTS_CONTAINER', 'value', parameters('resultsContainer')), createObject('name', 'LOOM_STORAGE_BLOB_SUFFIX', 'value', parameters('resultsBlobSuffix')), createObject('name', 'LOOM_UAMI_CLIENT_ID', 'value', parameters('consoleUamiClientId')), createObject('name', 'LOOM_ALERT_ACTION_GROUP_ID', 'value', parameters('alertActionGroupId')), createObject('name', 'LOOM_AUTOMATION_UPN', 'value', 'loom-synthetic@automation.local'), createObject('name', 'LOOM_AUTOMATION_NAME', 'value', 'Loom Synthetic Monitor [automation]')), if(not(empty(parameters('automationOid'))), createArray(createObject('name', 'LOOM_AUTOMATION_OID', 'value', parameters('automationOid'))), createArray()), if(variables('loginProbeWired'), createArray(createObject('name', 'SYNTHETIC_LOGIN_UPN', 'value', parameters('syntheticLoginUpn')), createObject('name', 'SYNTHETIC_LOGIN_SECRET', 'secretRef', 'synthetic-login-secret')), createArray()))]"
+                              "env": "[concat(createArray(createObject('name', 'LOOM_URL', 'value', parameters('loomUrl')), createObject('name', 'SESSION_SECRET', 'secretRef', 'session-secret'), createObject('name', 'LOOM_UAT_RESULTS_ACCOUNT', 'value', parameters('resultsAccount')), createObject('name', 'LOOM_UAT_RESULTS_CONTAINER', 'value', parameters('resultsContainer')), createObject('name', 'LOOM_STORAGE_BLOB_SUFFIX', 'value', parameters('resultsBlobSuffix')), createObject('name', 'LOOM_UAMI_CLIENT_ID', 'value', parameters('consoleUamiClientId')), createObject('name', 'LOOM_ALERT_ACTION_GROUP_ID', 'value', parameters('alertActionGroupId')), createObject('name', 'LOOM_SQL_POOL_PAUSES_WHEN_IDLE', 'value', string(parameters('sqlPoolPausesWhenIdle'))), createObject('name', 'LOOM_AUTOMATION_UPN', 'value', 'loom-synthetic@automation.local'), createObject('name', 'LOOM_AUTOMATION_NAME', 'value', 'Loom Synthetic Monitor [automation]')), if(not(empty(parameters('automationOid'))), createArray(createObject('name', 'LOOM_AUTOMATION_OID', 'value', parameters('automationOid'))), createArray()), if(variables('loginProbeWired'), createArray(createObject('name', 'SYNTHETIC_LOGIN_UPN', 'value', parameters('syntheticLoginUpn')), createObject('name', 'SYNTHETIC_LOGIN_SECRET', 'secretRef', 'synthetic-login-secret')), createArray()))]"
                             }
                           ]
                         }
