@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.47.16.16243",
-      "templateHash": "1776700633417902674"
+      "templateHash": "397623020799402260"
     }
   },
   "definitions": {
@@ -2777,7 +2777,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.47.16.16243",
-              "templateHash": "10057496403155194445"
+              "templateHash": "15495291960979386876"
             }
           },
           "definitions": {
@@ -6453,7 +6453,7 @@
                     "_generator": {
                       "name": "bicep",
                       "version": "0.47.16.16243",
-                      "templateHash": "13397473731237456611"
+                      "templateHash": "6264821110841140076"
                     }
                   },
                   "parameters": {
@@ -6718,18 +6718,64 @@
                     },
                     {
                       "copy": {
-                        "name": "spillAdfDataSenderRole",
+                        "name": "spillAdfDataSender",
                         "count": "[length(range(0, parameters('spillNamespaceCount')))]"
                       },
                       "condition": "[variables('adfGrantActive')]",
-                      "type": "Microsoft.Authorization/roleAssignments",
-                      "apiVersion": "2022-04-01",
-                      "scope": "[resourceId('Microsoft.EventHub/namespaces', format('{0}-spill{1}', variables('spillBase'), add(range(0, parameters('spillNamespaceCount'))[range(0, parameters('spillNamespaceCount'))[copyIndex()]], 1)))]",
-                      "name": "[guid(resourceId('Microsoft.EventHub/namespaces', format('{0}-spill{1}', variables('spillBase'), add(range(0, parameters('spillNamespaceCount'))[range(0, parameters('spillNamespaceCount'))[copyIndex()]], 1))), format('{0}/{1}/{2}', variables('effAdfSub'), variables('effAdfRg'), parameters('adfFactoryName')), '2b629674-e913-4c01-ae53-ef4638d8f975')]",
+                      "type": "Microsoft.Resources/deployments",
+                      "apiVersion": "2025-04-01",
+                      "name": "[take(format('eh-spill-adf-sender-{0}-{1}', range(0, parameters('spillNamespaceCount'))[copyIndex()], uniqueString(resourceId('Microsoft.EventHub/namespaces', format('{0}-spill{1}', variables('spillBase'), add(range(0, parameters('spillNamespaceCount'))[range(0, parameters('spillNamespaceCount'))[copyIndex()]], 1))))), 64)]",
                       "properties": {
-                        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '2b629674-e913-4c01-ae53-ef4638d8f975')]",
-                        "principalId": "[if(variables('adfGrantActive'), reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', variables('effAdfSub'), variables('effAdfRg')), 'Microsoft.DataFactory/factories', parameters('adfFactoryName')), '2018-06-01', 'full').identity.principalId, '')]",
-                        "principalType": "ServicePrincipal"
+                        "expressionEvaluationOptions": {
+                          "scope": "inner"
+                        },
+                        "mode": "Incremental",
+                        "parameters": {
+                          "namespaceName": {
+                            "value": "[format('{0}-spill{1}', variables('spillBase'), add(range(0, parameters('spillNamespaceCount'))[range(0, parameters('spillNamespaceCount'))[copyIndex()]], 1))]"
+                          },
+                          "adfPrincipalId": {
+                            "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', variables('effAdfSub'), variables('effAdfRg')), 'Microsoft.DataFactory/factories', parameters('adfFactoryName')), '2018-06-01', 'full').identity.principalId]"
+                          }
+                        },
+                        "template": {
+                          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+                          "contentVersion": "1.0.0.0",
+                          "metadata": {
+                            "_generator": {
+                              "name": "bicep",
+                              "version": "0.47.16.16243",
+                              "templateHash": "14890456109623503939"
+                            }
+                          },
+                          "parameters": {
+                            "namespaceName": {
+                              "type": "string",
+                              "metadata": {
+                                "description": "Spill Event Hubs namespace, in this module's resource group."
+                              }
+                            },
+                            "adfPrincipalId": {
+                              "type": "string",
+                              "metadata": {
+                                "description": "Principal id of the Data Factory's system-assigned identity."
+                              }
+                            }
+                          },
+                          "resources": [
+                            {
+                              "type": "Microsoft.Authorization/roleAssignments",
+                              "apiVersion": "2022-04-01",
+                              "scope": "[resourceId('Microsoft.EventHub/namespaces', parameters('namespaceName'))]",
+                              "name": "[guid(resourceId('Microsoft.EventHub/namespaces', parameters('namespaceName')), parameters('adfPrincipalId'), '2b629674-e913-4c01-ae53-ef4638d8f975')]",
+                              "properties": {
+                                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '2b629674-e913-4c01-ae53-ef4638d8f975')]",
+                                "principalId": "[parameters('adfPrincipalId')]",
+                                "principalType": "ServicePrincipal"
+                              }
+                            }
+                          ]
+                        }
                       },
                       "dependsOn": [
                         "[resourceId('Microsoft.EventHub/namespaces', format('{0}-spill{1}', variables('spillBase'), add(range(0, parameters('spillNamespaceCount'))[range(0, parameters('spillNamespaceCount'))[copyIndex()]], 1)))]",

@@ -2259,8 +2259,6 @@ const CROSS_SUB_STORAGE_GRANT_REGISTER = {
     "#5614 5c. Scoped to `spillNs[i]` (an Event Hubs namespace loop symbol). Console UAMI Event Hubs Data Receiver for the AMQP preview path on the spill namespace.",
   [`${PLATFORM_PREFIX}modules/admin-plane/eventhubs-spill-adopted.bicep spillAdxEhDataReceiverRole`]:
     "#5614 5c. Scoped to `spillNs[i]` (an Event Hubs namespace loop symbol). ADX cluster MI Event Hubs Data Receiver so KQL data connections can read a hub placed in a spill namespace.",
-  [`${PLATFORM_PREFIX}modules/admin-plane/eventhubs-spill-adopted.bicep spillAdfDataSenderRole`]:
-    "#5614 5c. Scoped to `spillNs[i]` (an Event Hubs namespace loop symbol). The adopted ADF factory MI (resolved from adopt.adf) Event Hubs Data Sender on each spill namespace so CDC source pipelines can write; mirror of landing-zone/eventhubs.bicep spillAdfDataSenderRole.",
   [`${PLATFORM_PREFIX}modules/landing-zone/mirror-staging.bicep consoleBlobDelegator`]:
     'Blob delegator on the mirror staging account, for SAS delegation.',
   [`${PLATFORM_PREFIX}modules/landing-zone/mirror-staging.bicep consoleBlobContributor`]:

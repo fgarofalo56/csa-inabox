@@ -220,7 +220,7 @@ test('the spill module is deployed ONLY under that variable, at the adopted name
   for (const g of ['f526a384-b230-433a-b45c-95f59c4a2dec', 'b24988ac-6180-42a0-ab88-20f7382dd24c', 'a638d3c7-ab3a-418d-83e6-5f17a39d4fde']) {
     assert.ok(roleGuids.some((r) => r.includes(g)), `spill namespaces must carry role ${g}`);
   }
-  assert.equal(roleGuids.length, 5, 'three Console grants + ADX receiver + ADF Data Sender, nothing extra');
+  assert.equal(roleGuids.length, 4, 'three Console grants + ADX receiver, nothing extra (the ADF grant is a nested module)');
 });
 
 test('the ADOPTED ADF factory MI gets Event Hubs Data Sender on every spill namespace (CDC sources)', () => {
@@ -228,14 +228,19 @@ test('the ADOPTED ADF factory MI gets Event Hubs Data Sender on every spill name
   // no assignment carries 2b629674-..., and CDC pipelines 403 writing to a spill hub.
   const m = admin.resources.eventHubsSpillAdopted;
   const res = m.properties.template.resources;
-  const sender = res.filter((r) => r.type === 'Microsoft.Authorization/roleAssignments'
-    && String(r.properties.roleDefinitionId).includes('2b629674-e913-4c01-ae53-ef4638d8f975'));
-  assert.equal(sender.length, 1, 'exactly one (looped) Data Sender assignment');
-  assert.ok(sender[0].copy, 'looped over every spill namespace');
+  const nested = res.filter((r) => String(r.name).includes('eh-spill-adf-sender'));
+  assert.equal(nested.length, 1, 'exactly one (looped) grant module');
+  assert.ok(nested[0].copy, 'looped over every spill namespace');
   // Conditional on a factory being named: with none there is nothing to grant to (no grant, no lookup).
-  assert.match(sender[0].condition, /adfGrantActive|adfFactoryName/);
+  assert.match(nested[0].condition, /adfGrantActive|adfFactoryName/);
   // The principal is the FACTORY's system-assigned identity, resolved from the adopted coordinates.
-  assert.match(JSON.stringify(sender[0].properties.principalId), /Microsoft\.DataFactory\/factories/);
+  assert.match(JSON.stringify(nested[0].properties.parameters.adfPrincipalId), /Microsoft.DataFactory.factories/);
+  const grants = nested[0].properties.template.resources.filter((r) => r.type === 'Microsoft.Authorization/roleAssignments');
+  assert.equal(grants.length, 1);
+  assert.ok(grants[0].properties.roleDefinitionId.includes('2b629674-e913-4c01-ae53-ef4638d8f975'));
+  // Named from the principal id, as landing-zone does. Any other name is refused with RoleAssignmentExists
+  // once the landing zone has made the same grant (Gov, 2026-12-29).
+  assert.ok(grants[0].name.includes("parameters('adfPrincipalId'), '2b629674-e913-4c01-ae53-ef4638d8f975'"), grants[0].name);
   // The admin plane feeds it the adopted factory (adopt.adf), not an empty string.
   assert.match(JSON.stringify(m.properties.parameters.adfFactoryName), /existingAdfFactory/);
 });
