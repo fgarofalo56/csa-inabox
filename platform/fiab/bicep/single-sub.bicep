@@ -576,32 +576,13 @@ module singleDlzAdfKeyVaultRbac 'modules/admin-plane/adf-keyvault-rbac.bicep' = 
   }
 }
 
-// Console UAMI at the Admin Plane RG + each DLZ RG, so one-click resource
-// attaches can assign the apps UAMI its data-plane roles (see the module
-// header for the exact allowed-role ABAC constraint). Shipped imperatively
-// 2026-07-18; encoded here for from-scratch parity.
-//
-// COLLISION GATING (2026-08-07). ARM enforces uniqueness on the (scope,
-// principalId, roleDefinitionId) TRIPLE, and workspace-rbac.bicep grants the
-// SAME RBAC-Admin role to the SAME Console UAMI at `loomDlzRg` — which is
-// `useSingleDlz ? singleDlzRg.name : adminPlaneRgName` (see the admin-plane
-// params above). So exactly one of the two may exist per scope:
-//
-//   useSingleDlz = true  → workspaceRbac lands on singleDlzRg
-//                          ⇒ admin RG is free  → deploy adminAppResourcesRbac
-//                          ⇒ singleDlz RG taken → SKIP singleDlzAppResourcesRbac
-//   useSingleDlz = false → workspaceRbac lands on adminPlaneRgName
-//                          ⇒ admin RG taken    → SKIP adminAppResourcesRbac
-//                          (per-domain DLZ RGs are untouched by workspaceRbac,
-//                           so the multi-DLZ loop below still deploys)
-//
-// In every skipped case the roles are NOT lost — workspace-rbac.bicep carries
-// them in its union ABAC condition. Before this gating the app-resources leaf
-// failed RoleAssignmentExists on EVERY deploy in BOTH topologies; it only ever
-// "worked" because the grant was created imperatively on 2026-07-18.
-module adminAppResourcesRbac 'modules/admin-plane/app-resources-rbac.bicep' = {
-  name: 'admin-app-resources-rbac'
-  scope: resourceGroup(adminPlaneRgName)
+// Lets the Console assign the apps identity its data-plane roles when a user attaches a resource
+// (allowed roles: see the module header). This resource group only: the tenant deployment already
+// grants the same role on the admin resource group (workspace-rbac.bicep), and a second assignment
+// for the same identity, role and scope fails with RoleAssignmentExists.
+module dlzAppResourcesRbac 'modules/admin-plane/app-resources-rbac.bicep' = {
+  name: 'dlz-single-app-resources-rbac'
+  scope: singleDlzRg
   params: {
     consolePrincipalId: hub.consolePrincipalId
     skipRoleGrants: skipRoleGrants

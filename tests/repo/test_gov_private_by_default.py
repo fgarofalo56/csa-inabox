@@ -139,3 +139,21 @@ def test_the_internal_app_domain_resolves_in_gov() -> None:
     assert re.search(r"name: defaultDomain\r?$", dns, re.M)
     assert "virtualNetwork: { id: defaultDomainVnetId }" in dns
     assert "? network.outputs.hubVnetId : ''" in _src("modules/admin-plane/main.bicep")
+
+
+def test_databricks_in_gov_asks_for_the_compliance_security_profile() -> None:
+    # Azure Government refuses the workspace without all three. Dropping one turns this red.
+    src = _src("modules/landing-zone/databricks.bicep")
+    block = src[src.index("enhancedSecurityCompliance: isGov ? {") :]
+    block = block[: block.index("} : null")]
+    assert "complianceSecurityProfile: { value: 'Enabled'" in block
+    assert "enhancedSecurityMonitoring: { value: 'Enabled' }" in block
+    assert "automaticClusterUpdate: { value: 'Enabled' }" in block
+
+
+def test_the_data_part_does_not_repeat_the_admin_role() -> None:
+    # Scoping this back to the admin resource group turns it red, and fails the deploy with RoleAssignmentExists.
+    src = _src("single-sub.bicep")
+    calls = re.findall(r"^module \w+ 'modules/admin-plane/app-resources-rbac\.bicep' = \{(.*?)^\}", src, re.M | re.S)
+    assert len(calls) == 1
+    assert "adminPlaneRgName" not in calls[0]

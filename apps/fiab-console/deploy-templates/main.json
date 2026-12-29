@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.47.16.16243",
-      "templateHash": "6656328636719581322"
+      "templateHash": "16310147256329952602"
     }
   },
   "definitions": {
@@ -33871,7 +33871,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.47.16.16243",
-              "templateHash": "3235594773253115696"
+              "templateHash": "17426969214353783620"
             }
           },
           "functions": [
@@ -35320,7 +35320,7 @@
                     "_generator": {
                       "name": "bicep",
                       "version": "0.47.16.16243",
-                      "templateHash": "6883596126196463341"
+                      "templateHash": "10862239639698176342"
                     }
                   },
                   "parameters": {
@@ -35411,7 +35411,8 @@
                   "variables": {
                     "workspaceName": "[format('adb-loom-{0}-{1}', parameters('domainName'), parameters('location'))]",
                     "managedRgName": "[format('rg-mng-{0}-{1}', variables('workspaceName'), uniqueString(resourceGroup().id))]",
-                    "ucSupported": "[or(equals(parameters('boundary'), 'Commercial'), equals(parameters('boundary'), 'GCC'))]"
+                    "ucSupported": "[or(equals(parameters('boundary'), 'Commercial'), equals(parameters('boundary'), 'GCC'))]",
+                    "isGov": "[or(equals(parameters('boundary'), 'GCC-High'), equals(parameters('boundary'), 'IL5'))]"
                   },
                   "resources": [
                     {
@@ -35446,7 +35447,8 @@
                           }
                         },
                         "publicNetworkAccess": "Disabled",
-                        "requiredNsgRules": "NoAzureDatabricksRules"
+                        "requiredNsgRules": "NoAzureDatabricksRules",
+                        "enhancedSecurityCompliance": "[if(variables('isGov'), createObject('complianceSecurityProfile', createObject('value', 'Enabled', 'complianceStandards', createArray('NONE')), 'enhancedSecurityMonitoring', createObject('value', 'Enabled'), 'automaticClusterUpdate', createObject('value', 'Enabled')), null())]"
                       }
                     },
                     {
@@ -44268,7 +44270,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.47.16.16243",
-              "templateHash": "3235594773253115696"
+              "templateHash": "17426969214353783620"
             }
           },
           "functions": [
@@ -45717,7 +45719,7 @@
                     "_generator": {
                       "name": "bicep",
                       "version": "0.47.16.16243",
-                      "templateHash": "6883596126196463341"
+                      "templateHash": "10862239639698176342"
                     }
                   },
                   "parameters": {
@@ -45808,7 +45810,8 @@
                   "variables": {
                     "workspaceName": "[format('adb-loom-{0}-{1}', parameters('domainName'), parameters('location'))]",
                     "managedRgName": "[format('rg-mng-{0}-{1}', variables('workspaceName'), uniqueString(resourceGroup().id))]",
-                    "ucSupported": "[or(equals(parameters('boundary'), 'Commercial'), equals(parameters('boundary'), 'GCC'))]"
+                    "ucSupported": "[or(equals(parameters('boundary'), 'Commercial'), equals(parameters('boundary'), 'GCC'))]",
+                    "isGov": "[or(equals(parameters('boundary'), 'GCC-High'), equals(parameters('boundary'), 'IL5'))]"
                   },
                   "resources": [
                     {
@@ -45843,7 +45846,8 @@
                           }
                         },
                         "publicNetworkAccess": "Disabled",
-                        "requiredNsgRules": "NoAzureDatabricksRules"
+                        "requiredNsgRules": "NoAzureDatabricksRules",
+                        "enhancedSecurityCompliance": "[if(variables('isGov'), createObject('complianceSecurityProfile', createObject('value', 'Enabled', 'complianceStandards', createArray('NONE')), 'enhancedSecurityMonitoring', createObject('value', 'Enabled'), 'automaticClusterUpdate', createObject('value', 'Enabled')), null())]"
                       }
                     },
                     {
