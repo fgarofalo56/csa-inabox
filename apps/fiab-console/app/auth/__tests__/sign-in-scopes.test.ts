@@ -16,7 +16,7 @@ vi.mock('next/headers', () => ({ cookies: () => ({ get: () => undefined }) }));
 
 import { GET } from '@/app/auth/sign-in/route';
 
-const BASE = ['openid', 'profile', 'email', 'offline_access', 'User.Read'];
+const BASE = ['openid', 'profile', 'email', 'offline_access'];
 const scopesFor = async (setting: string): Promise<string[]> => {
   vi.stubEnv('LOOM_SIGN_IN_AZURE_ACCESS', setting);
   await GET(new NextRequest('https://loom.example.test/auth/sign-in'));

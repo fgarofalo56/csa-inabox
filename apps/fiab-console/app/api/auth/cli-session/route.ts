@@ -89,7 +89,7 @@ import { clientIp, enforceRateLimitForKey } from '@/lib/azure/rate-limiter';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const LOGIN_SCOPES = ['openid', 'profile', 'email', 'User.Read'];
+const LOGIN_SCOPES = ['openid', 'profile', 'email'];
 
 const BAD_TENANT =
   "tenantId must be this deployment's Entra tenant id (the one the Console runs in); omit it to use that tenant";

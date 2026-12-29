@@ -81,7 +81,7 @@ export async function POST() {
     // only need the proof (and, when sliding is OFF, its expiry).
     let silentExpiresOn: Date | null = null;
     try {
-      const res = await client.acquireTokenSilent({ account, scopes: ['User.Read'] });
+      const res = await client.acquireTokenSilent({ account, scopes: ['openid', 'profile'] });
       if (!res?.accessToken) return NextResponse.json(REAUTH, { status: 401 });
       silentExpiresOn = res.expiresOn ?? null;
     } catch {

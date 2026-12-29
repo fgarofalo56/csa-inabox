@@ -74,7 +74,8 @@ const ARM_SCOPE = `${armBase()}/user_impersonation`;
 // The same consent rule applies as for the ARM scope above. Without it the query
 // route surfaces an honest "sign in again / grant consent" gate.
 const SQL_USER_SCOPE = `https://${process.env.LOOM_SYNAPSE_SQL_TOKEN_SCOPE || getSqlSuffix()}/user_impersonation`;
-const BASE_SCOPES = ['openid', 'profile', 'email', 'offline_access', 'User.Read'];
+// No User.Read: the id token carries all that Loom reads, and some tenants need an admin for that scope.
+const BASE_SCOPES = ['openid', 'profile', 'email', 'offline_access'];
 
 /** Sign-in needs only the base scopes. The two Azure scopes let Loom act as the user, and are optional. */
 function signInScopes(): string[] {
