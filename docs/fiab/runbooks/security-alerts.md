@@ -2,7 +2,7 @@
 
 Every Loom deployment, Commercial and Government, creates six alerts that look for signs of an attack, and two about the security guard, which stops Loom by itself when one of its own identities is misused. They tell the same people as the other Loom alerts: the owners of the subscription, plus anyone you add to the `loom-default-alerts` action group. An alert stays open until a person closes it.
 
-The rules are in `platform/fiab/bicep/modules/admin-plane/monitoring-security-alerts.bicep`. The first six run in Azure Government since December 29, 2026, and the privileged-role alert has fired there on a deployment. They have not been deployed to Commercial.
+The rules are in `platform/fiab/bicep/modules/admin-plane/monitoring-security-alerts.bicep`. All eight run in Azure Government since December 29, 2026. The privileged-role alert has fired there on deployments, and in a test the guard removed the roles of one identity and stopped every app. They have not been deployed to Commercial.
 
 | Alert | Fires when | Check first |
 |---|---|---|
