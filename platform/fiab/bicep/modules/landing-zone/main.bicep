@@ -241,6 +241,7 @@ module databricks 'databricks.bicep' = if (loomDatabricksEnabled) {
     // instead of "403 Unauthorized network access to workspace".
     privateEndpointSubnetId: network.outputs.privateEndpointSubnetId
     databricksPrivateDnsZoneId: string(adminPlanePrivateDnsZoneIds.?databricks ?? '')
+    databricksUsgovPrivateDnsZoneId: string(adminPlanePrivateDnsZoneIds.?databricksUsgov ?? '')
     complianceTags: complianceTags
   }
 }

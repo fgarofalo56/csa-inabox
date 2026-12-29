@@ -41,6 +41,9 @@ param privateEndpointSubnetId string = ''
 @description('Admin Plane / hub private DNS zone id for privatelink.azuredatabricks.net (Commercial) or privatelink.databricks.azure.us (Gov). Linked to the hub VNet so the Console resolves the workspace host to the PE private IP. Empty skips the PE DNS group (the A record must then be wired manually).')
 param databricksPrivateDnsZoneId string = ''
 
+@description('Azure Government only: zone id for privatelink.usgov.databricks.azure.us, used by workspaces in the newer Government environment. Empty = not registered there.')
+param databricksUsgovPrivateDnsZoneId string = ''
+
 var workspaceName = 'adb-loom-${domainName}-${location}'
 
 // The MRG (managed resource group) name must be globally unique and
@@ -140,12 +143,17 @@ resource peUiApiDnsGroup 'Microsoft.Network/privateEndpoints/privateDnsZoneGroup
   parent: peUiApi
   name: 'default'
   properties: {
-    privateDnsZoneConfigs: [
+    privateDnsZoneConfigs: concat([
       {
         name: 'privatelink-azuredatabricks-net'
         properties: { privateDnsZoneId: databricksPrivateDnsZoneId }
       }
-    ]
+    ], empty(databricksUsgovPrivateDnsZoneId) ? [] : [
+      {
+        name: 'privatelink-usgov-databricks'
+        properties: { privateDnsZoneId: databricksUsgovPrivateDnsZoneId }
+      }
+    ])
   }
 }
 

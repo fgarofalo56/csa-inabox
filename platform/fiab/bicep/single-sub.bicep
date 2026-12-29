@@ -526,6 +526,22 @@ module singleDlz 'modules/landing-zone/main.bicep' = {
   }
 }
 
+// The other half of the network peering: the data zone creates only its own side, and the Console
+// cannot reach any private data service until both exist.
+module singleDlzHubPeering 'modules/landing-zone/hub-side-peering.bicep' = if (!empty(hub.hubVnetId)) {
+  name: 'dlz-single-hub-peering'
+  scope: resourceGroup(adminPlaneRgName)
+  params: {
+    hubVnetName: last(split(hub.hubVnetId, '/'))
+    dlzSpokeVnetId: singleDlz!.outputs.spokeVnetId
+    domainName: 'default'
+    spokeLinkedDnsZoneNames: map(filter([
+      string(hubPrivateDnsZoneIds.?databricks ?? '')
+      string(hubPrivateDnsZoneIds.?databricksUsgov ?? '')
+    ], id => !empty(id)), id => last(split(id, '/')))
+  }
+}
+
 // F16 (Notebook AI functions) — grant the DLZ Spark identities (Synapse
 // workspace MSI + Databricks Access Connector MSI) Cognitive Services OpenAI
 // User on the admin-plane AOAI account, so ai.summarize / classify / extract /

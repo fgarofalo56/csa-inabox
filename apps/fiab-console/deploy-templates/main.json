@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.47.16.16243",
-      "templateHash": "13283730867277826370"
+      "templateHash": "6592766261001684039"
     }
   },
   "definitions": {
@@ -2777,7 +2777,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.47.16.16243",
-              "templateHash": "3215938919977600018"
+              "templateHash": "13691081569917179250"
             }
           },
           "definitions": {
@@ -7800,7 +7800,7 @@
                     "_generator": {
                       "name": "bicep",
                       "version": "0.47.16.16243",
-                      "templateHash": "8683750227571660715"
+                      "templateHash": "15807263573725387505"
                     }
                   },
                   "parameters": {
@@ -8071,7 +8071,7 @@
                     "firewallSku": "[if(or(equals(parameters('boundary'), 'IL5'), equals(parameters('boundary'), 'GCC-High')), 'Premium', 'Standard')]",
                     "firewallPolicyName": "[format('fwpol-csa-loom-{0}', parameters('location'))]",
                     "firewallPolicyId": "[if(parameters('firewallPolicyReconcile'), resourceId('Microsoft.Network/firewallPolicies', variables('firewallPolicyName')), resourceId('Microsoft.Network/firewallPolicies', variables('firewallPolicyName')))]",
-                    "dnsZones": [
+                    "baseDnsZones": [
                       "[format('privatelink.vaultcore.{0}', if(or(equals(parameters('boundary'), 'GCC-High'), equals(parameters('boundary'), 'IL5')), 'usgovcloudapi.net', 'azure.net'))]",
                       "[format('privatelink.azurecr.{0}', if(or(equals(parameters('boundary'), 'GCC-High'), equals(parameters('boundary'), 'IL5')), 'us', 'io'))]",
                       "[format('privatelink.blob.{0}', environment().suffixes.storage)]",
@@ -8100,6 +8100,8 @@
                       "privatelink.redis.azure.net",
                       "[format('privatelink.file.{0}', environment().suffixes.storage)]"
                     ],
+                    "isGovCloud": "[or(equals(parameters('boundary'), 'GCC-High'), equals(parameters('boundary'), 'IL5'))]",
+                    "dnsZones": "[concat(variables('baseDnsZones'), if(variables('isGovCloud'), createArray('privatelink.usgov.databricks.azure.us'), createArray()))]",
                     "vnetDiagLogs": "[if(or(equals(parameters('boundary'), 'GCC-High'), equals(parameters('boundary'), 'IL5')), createArray(), createArray(createObject('category', 'VMProtectionAlerts', 'enabled', true())))]"
                   },
                   "resources": [
@@ -8492,6 +8494,7 @@
                         "purview": "[resourceId('Microsoft.Network/privateDnsZones', variables('dnsZones')[21])]",
                         "purviewStudio": "[resourceId('Microsoft.Network/privateDnsZones', variables('dnsZones')[22])]",
                         "databricks": "[resourceId('Microsoft.Network/privateDnsZones', variables('dnsZones')[23])]",
+                        "databricksUsgov": "[if(variables('isGovCloud'), resourceId('Microsoft.Network/privateDnsZones', variables('dnsZones')[27]), '')]",
                         "redis": "[resourceId('Microsoft.Network/privateDnsZones', variables('dnsZones')[24])]",
                         "redisManaged": "[resourceId('Microsoft.Network/privateDnsZones', variables('dnsZones')[25])]",
                         "file": "[resourceId('Microsoft.Network/privateDnsZones', variables('dnsZones')[26])]"
@@ -33871,7 +33874,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.47.16.16243",
-              "templateHash": "1169473236475023328"
+              "templateHash": "2533739384181617510"
             }
           },
           "functions": [
@@ -35309,6 +35312,9 @@
                   "databricksPrivateDnsZoneId": {
                     "value": "[string(coalesce(tryGet(parameters('adminPlanePrivateDnsZoneIds'), 'databricks'), ''))]"
                   },
+                  "databricksUsgovPrivateDnsZoneId": {
+                    "value": "[string(coalesce(tryGet(parameters('adminPlanePrivateDnsZoneIds'), 'databricksUsgov'), ''))]"
+                  },
                   "complianceTags": {
                     "value": "[parameters('complianceTags')]"
                   }
@@ -35320,7 +35326,7 @@
                     "_generator": {
                       "name": "bicep",
                       "version": "0.47.16.16243",
-                      "templateHash": "17563668702526438562"
+                      "templateHash": "3158721889014983504"
                     }
                   },
                   "parameters": {
@@ -35405,6 +35411,13 @@
                       "defaultValue": "",
                       "metadata": {
                         "description": "Admin Plane / hub private DNS zone id for privatelink.azuredatabricks.net (Commercial) or privatelink.databricks.azure.us (Gov). Linked to the hub VNet so the Console resolves the workspace host to the PE private IP. Empty skips the PE DNS group (the A record must then be wired manually)."
+                      }
+                    },
+                    "databricksUsgovPrivateDnsZoneId": {
+                      "type": "string",
+                      "defaultValue": "",
+                      "metadata": {
+                        "description": "Azure Government only: zone id for privatelink.usgov.databricks.azure.us, used by workspaces in the newer Government environment. Empty = not registered there."
                       }
                     }
                   },
@@ -35495,14 +35508,7 @@
                       "apiVersion": "2024-03-01",
                       "name": "[format('{0}/{1}', format('pe-adb-loom-{0}-uiapi', parameters('domainName')), 'default')]",
                       "properties": {
-                        "privateDnsZoneConfigs": [
-                          {
-                            "name": "privatelink-azuredatabricks-net",
-                            "properties": {
-                              "privateDnsZoneId": "[parameters('databricksPrivateDnsZoneId')]"
-                            }
-                          }
-                        ]
+                        "privateDnsZoneConfigs": "[concat(createArray(createObject('name', 'privatelink-azuredatabricks-net', 'properties', createObject('privateDnsZoneId', parameters('databricksPrivateDnsZoneId')))), if(empty(parameters('databricksUsgovPrivateDnsZoneId')), createArray(), createArray(createObject('name', 'privatelink-usgov-databricks', 'properties', createObject('privateDnsZoneId', parameters('databricksUsgovPrivateDnsZoneId'))))))]"
                       },
                       "dependsOn": [
                         "[resourceId('Microsoft.Network/privateEndpoints', format('pe-adb-loom-{0}-uiapi', parameters('domainName')))]"
@@ -44182,7 +44188,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.47.16.16243",
-              "templateHash": "1169473236475023328"
+              "templateHash": "2533739384181617510"
             }
           },
           "functions": [
@@ -45620,6 +45626,9 @@
                   "databricksPrivateDnsZoneId": {
                     "value": "[string(coalesce(tryGet(parameters('adminPlanePrivateDnsZoneIds'), 'databricks'), ''))]"
                   },
+                  "databricksUsgovPrivateDnsZoneId": {
+                    "value": "[string(coalesce(tryGet(parameters('adminPlanePrivateDnsZoneIds'), 'databricksUsgov'), ''))]"
+                  },
                   "complianceTags": {
                     "value": "[parameters('complianceTags')]"
                   }
@@ -45631,7 +45640,7 @@
                     "_generator": {
                       "name": "bicep",
                       "version": "0.47.16.16243",
-                      "templateHash": "17563668702526438562"
+                      "templateHash": "3158721889014983504"
                     }
                   },
                   "parameters": {
@@ -45716,6 +45725,13 @@
                       "defaultValue": "",
                       "metadata": {
                         "description": "Admin Plane / hub private DNS zone id for privatelink.azuredatabricks.net (Commercial) or privatelink.databricks.azure.us (Gov). Linked to the hub VNet so the Console resolves the workspace host to the PE private IP. Empty skips the PE DNS group (the A record must then be wired manually)."
+                      }
+                    },
+                    "databricksUsgovPrivateDnsZoneId": {
+                      "type": "string",
+                      "defaultValue": "",
+                      "metadata": {
+                        "description": "Azure Government only: zone id for privatelink.usgov.databricks.azure.us, used by workspaces in the newer Government environment. Empty = not registered there."
                       }
                     }
                   },
@@ -45806,14 +45822,7 @@
                       "apiVersion": "2024-03-01",
                       "name": "[format('{0}/{1}', format('pe-adb-loom-{0}-uiapi', parameters('domainName')), 'default')]",
                       "properties": {
-                        "privateDnsZoneConfigs": [
-                          {
-                            "name": "privatelink-azuredatabricks-net",
-                            "properties": {
-                              "privateDnsZoneId": "[parameters('databricksPrivateDnsZoneId')]"
-                            }
-                          }
-                        ]
+                        "privateDnsZoneConfigs": "[concat(createArray(createObject('name', 'privatelink-azuredatabricks-net', 'properties', createObject('privateDnsZoneId', parameters('databricksPrivateDnsZoneId')))), if(empty(parameters('databricksUsgovPrivateDnsZoneId')), createArray(), createArray(createObject('name', 'privatelink-usgov-databricks', 'properties', createObject('privateDnsZoneId', parameters('databricksUsgovPrivateDnsZoneId'))))))]"
                       },
                       "dependsOn": [
                         "[resourceId('Microsoft.Network/privateEndpoints', format('pe-adb-loom-{0}-uiapi', parameters('domainName')))]"
@@ -54024,7 +54033,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.47.16.16243",
-              "templateHash": "4480780608253960158"
+              "templateHash": "2902530021038798064"
             }
           },
           "parameters": {
@@ -54045,6 +54054,13 @@
               "metadata": {
                 "description": "Domain name of the attached DLZ — used to name the peering deterministically so re-attaching another domain does not collide."
               }
+            },
+            "spokeLinkedDnsZoneNames": {
+              "type": "array",
+              "defaultValue": [],
+              "metadata": {
+                "description": "Private DNS zones in this resource group to link to the DLZ network too. Databricks clusters run there and must find the workspace on its private address."
+              }
             }
           },
           "resources": [
@@ -54060,6 +54076,22 @@
                 "allowForwardedTraffic": true,
                 "allowGatewayTransit": false,
                 "useRemoteGateways": false
+              }
+            },
+            {
+              "copy": {
+                "name": "spokeDnsLinks",
+                "count": "[length(parameters('spokeLinkedDnsZoneNames'))]"
+              },
+              "type": "Microsoft.Network/privateDnsZones/virtualNetworkLinks",
+              "apiVersion": "2024-06-01",
+              "name": "[format('{0}/link-dlz-{1}', parameters('spokeLinkedDnsZoneNames')[copyIndex()], parameters('domainName'))]",
+              "location": "global",
+              "properties": {
+                "registrationEnabled": false,
+                "virtualNetwork": {
+                  "id": "[parameters('dlzSpokeVnetId')]"
+                }
               }
             }
           ],

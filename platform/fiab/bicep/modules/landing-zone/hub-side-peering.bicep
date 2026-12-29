@@ -26,6 +26,9 @@ param dlzSpokeVnetId string
 @description('Domain name of the attached DLZ — used to name the peering deterministically so re-attaching another domain does not collide.')
 param domainName string
 
+@description('Private DNS zones in this resource group to link to the DLZ network too. Databricks clusters run there and must find the workspace on its private address.')
+param spokeLinkedDnsZoneNames array = []
+
 // Existing hub VNet (in the hub subscription / admin RG — this module's scope).
 resource hubVnet 'Microsoft.Network/virtualNetworks@2024-05-01' existing = {
   name: hubVnetName
@@ -45,6 +48,15 @@ resource peerToDlz 'Microsoft.Network/virtualNetworks/virtualNetworkPeerings@202
     useRemoteGateways: false
   }
 }
+
+resource spokeDnsLinks 'Microsoft.Network/privateDnsZones/virtualNetworkLinks@2024-06-01' = [for zone in spokeLinkedDnsZoneNames: {
+  name: '${zone}/link-dlz-${domainName}'
+  location: 'global'
+  properties: {
+    registrationEnabled: false
+    virtualNetwork: { id: dlzSpokeVnetId }
+  }
+}]
 
 output peeringName string = peerToDlz.name
 output peeringId string = peerToDlz.id

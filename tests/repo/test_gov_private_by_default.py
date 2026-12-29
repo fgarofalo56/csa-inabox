@@ -169,3 +169,23 @@ def test_the_console_gets_one_admin_role_on_the_lake() -> None:
         if "resource consoleRbacAdmin 'Microsoft.Authorization/roleAssignments" in p.read_text(encoding="utf-8")
     ]
     assert hits == ["storage-rbac-admin.bicep"]
+
+
+def test_the_data_network_is_peered_from_both_sides() -> None:
+    # The data zone makes only its own half. Without this module the peering stays Initiated and nothing connects.
+    src = _src("single-sub.bicep")
+    block = src[src.index("module singleDlzHubPeering 'modules/landing-zone/hub-side-peering.bicep'") :]
+    block = block[: block.index("\n}\n")]
+    assert "scope: resourceGroup(adminPlaneRgName)" in block
+    assert "hubPrivateDnsZoneIds.?databricksUsgov" in block
+
+
+def test_gov_databricks_has_the_zone_its_name_points_to() -> None:
+    # Moving an entry in the base list shifts the indexes, and the output below then names another zone.
+    src = _src("modules/admin-plane/network.bicep")
+    base = src[src.index("var baseDnsZones = [") :]
+    base = base[: base.index("\n]\n")]
+    zones = re.findall(r"^  '([^\n]+)'$", base, re.M)
+    assert len(zones) == 27
+    assert "[ 'privatelink.usgov.databricks.azure.us' ]" in src
+    assert "databricksUsgov: isGovCloud ? privateDnsZones[27].id" in src
