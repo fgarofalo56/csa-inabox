@@ -210,7 +210,7 @@ async function deployCatalogServer(
       entry,
       'LOOM_MCP_CATALOG_UAMI_ID',
       'No managed identity configured for catalog-deployed MCP servers. Set LOOM_MCP_CATALOG_UAMI_ID ' +
-        'to the uami-loom-mcp resource id (identity.bicep output uamiMcpId) so the deployed container ' +
+        'to the uami-loom-secret-reader resource id (identity.bicep output uamiSecretReaderId) so the deployed container ' +
         'can resolve its Key Vault secrets, and grant that identity "Key Vault Secrets User" on the vault.',
       appName,
     );

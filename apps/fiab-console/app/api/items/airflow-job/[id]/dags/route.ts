@@ -18,7 +18,7 @@ import { authorizeItemWorkspace } from '@/lib/auth/workspace-guard';
 import { itemsContainer } from '@/lib/azure/cosmos-client';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import { apiServerError, apiError } from '@/lib/api/respond';
-import { resolveAirflowConn, airflowAuthHeaders, AIRFLOW_NO_WEBSERVER_HINT } from '@/lib/airflow/endpoint';
+import { resolveAirflowConn, airflowAuthHeaders, assertAirflowTarget, AIRFLOW_NO_WEBSERVER_HINT } from '@/lib/airflow/endpoint';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -54,6 +54,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
       });
     }
 
+    await assertAirflowTarget(conn);
     const headers = airflowAuthHeaders(conn);
 
     let url: URL;
@@ -127,6 +128,7 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
         hint: AIRFLOW_NO_WEBSERVER_HINT,
       });
     }
+    await assertAirflowTarget(conn);
     const headers = airflowAuthHeaders(conn, { 'content-type': 'application/json' });
 
     let url: URL;

@@ -20,6 +20,7 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth/session';
+import { requireTenantAdmin } from '@/lib/auth/feature-gate';
 import { authorizeWorkspace } from '@/lib/auth/workspace-guard';
 import {
   sparkConfigGate,
@@ -112,6 +113,12 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       return NextResponse.json({ ok: true, config: config.environment });
     }
     if (body.action === 'install' || body.action === 'uninstall') {
+      // A cluster is shared: a package installed on it runs in every user's session.
+      const denied = requireTenantAdmin(guard.session!, {
+        reason: 'Installing a package on a shared cluster affects every user of it.',
+        remediation: 'Ask a tenant admin, or use session-level packages.',
+      });
+      if (denied) return denied;
       if (!body.clusterId) {
         return NextResponse.json(
           { ok: false, error: 'clusterId is required to install/uninstall live libraries' },

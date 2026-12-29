@@ -142,6 +142,7 @@ export const ESTATE_ID_SUB8 = 'substring(';
  */
 export const NON_TAGGABLE = new Map([
   ['Microsoft.Authorization/roleAssignments', 'BCP187 — RBAC assignments have no tags property (254 in this template).'],
+  ['Microsoft.Authorization/roleDefinitions', 'BCP187 — a custom role has no tags property (deployed by console-operator-role.bicep).'],
   ['Microsoft.Authorization/policyAssignments', 'BCP187 — policy assignments carry identity/location but no tags (deployed by single-sub.bicep dpPolicy).'],
   ['Microsoft.Insights/diagnosticSettings', 'BCP187 — an extension resource on its target; no tags property.'],
   ['Microsoft.SecurityInsights/alertRules', 'BCP187 — Sentinel extension resource on the LAW; no tags property.'],

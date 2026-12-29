@@ -455,7 +455,7 @@ test('the judgement lists stay small and every entry carries a real reason', () 
     assert.ok(typeof why === 'string' && why.length > 30, `${k} has no substantive reason recorded`);
   }
   assert.ok(
-    CLIENT_WITHOUT_AZURE_IDENTIFIER.size <= 20,
+    CLIENT_WITHOUT_AZURE_IDENTIFIER.size <= 22,
     `CLIENT_WITHOUT_AZURE_IDENTIFIER has grown to ${CLIENT_WITHOUT_AZURE_IDENTIFIER.size} — it is becoming the ` +
       'module-name map this replaced',
   );

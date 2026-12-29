@@ -205,16 +205,17 @@ class TestHealthAndCapabilities:
         self, monkeypatch: pytest.MonkeyPatch, client: TestClient
     ) -> None:
         monkeypatch.setenv("LOOM_FLIGHT_PORT", "9999")
-        monkeypatch.setenv("LOOM_FLIGHT_TICKET_SECRET", "s3cret")
         flight = client.get("/capabilities").json()["flight"]
         assert flight["port"] == 9999
         assert flight["ticketSigned"] is True
 
-    def test_an_unsigned_deployment_says_so_instead_of_claiming_signed(
+    def test_a_deployment_without_a_key_refuses_instead_of_answering(
         self, monkeypatch: pytest.MonkeyPatch, client: TestClient
     ) -> None:
         monkeypatch.delenv("LOOM_FLIGHT_TICKET_SECRET", raising=False)
-        assert client.get("/capabilities").json()["flight"]["ticketSigned"] is False
+        response = client.get("/capabilities")
+        assert (response.status_code, response.json()["code"]) == (503, "caller_key_missing")
+        assert "flight" not in response.json()
 
 
 # ── POST /query — JSON ───────────────────────────────────────────────────────

@@ -10,6 +10,9 @@
  * For Databricks: submits the run, returns its ID.
  */
 import { replaceItem } from '@/lib/azure/item-state-update';
+import { ownSparkSessionName } from '@/lib/api/synapse-access';
+import { mayUseNotebookSession, recordSparkSession, savedSparkSession, signRunId } from '@/lib/notebook/run-ownership';
+import { resolveAuthorizedClusterId } from '../../../databricks-notebook/_lib/notebook-exec-scope';
 import { runWithUatRunTag, parseUatRunTag, UAT_RUN_HEADER } from '@/lib/azure/spark-run-marker';
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth/session';
@@ -250,7 +253,7 @@ async function postNotebookRun(req: NextRequest, ctx: { params: Promise<{ id: st
       }
       return NextResponse.json({
         ok: true,
-        runId: `aml-ci:${job.name}`,
+        runId: signRunId(nb.id, `aml-ci:${job.name}`),
         status: job.status || 'NotStarted',
         autoStarted,
         compute: usedServerless
@@ -317,16 +320,17 @@ async function postNotebookRun(req: NextRequest, ctx: { params: Promise<{ id: st
       let freshSession = false; // fresh cold-create OR a warm pool hand-off — both need the preamble
       let fromPool = false;
       let poolLeaseId: string | undefined;
+      let leased: { name?: string } | undefined;
       let sessionReceipt: Record<string, unknown> | null = null;
-      const saved = state.sparkSession;
+      const saved = savedSparkSession(s, state);
       const savedKey = saved && typeof saved.sizingKey === 'string' ? saved.sizingKey : '';
       if (saved && saved.pool === pool && saved.kind === effectiveSessKind && typeof saved.id === 'number' && savedKey === sizingKey) {
         try {
           const live = await getLivySession(pool, saved.id);
-          if (['idle', 'busy', 'starting', 'not_started'].includes(live.state)) {
+          if (mayUseNotebookSession(s, state, pool, saved.id, live) && ['idle', 'busy', 'starting', 'not_started'].includes(live.state)) {
             sessionId = saved.id; sessState = live.state; reused = true;
             sessionReceipt = saved.request || null;
-            displayLoaded = (saved as any).displayLoaded === true;
+            displayLoaded = saved.displayLoaded === true;
           }
         } catch { /* stale/expired → fall through to create */ }
       }
@@ -340,7 +344,7 @@ async function postNotebookRun(req: NextRequest, ctx: { params: Promise<{ id: st
       // below exactly as before (pure accelerator, no hard dependency).
       if (sessionId === undefined) {
         try {
-          const { sparkPoolEnabled, acquireWarmSession } = await import('@/lib/azure/spark-session-pool');
+          const { sparkPoolEnabled, acquireWarmSession, releaseSession } = await import('@/lib/azure/spark-session-pool');
           if (sparkPoolEnabled()) {
             const lease = await acquireWarmSession({
               backend: 'synapse', poolName: pool, kind: effectiveSessKind, sizingKey, sizing, userOid: s.claims?.oid,
@@ -355,16 +359,23 @@ async function postNotebookRun(req: NextRequest, ctx: { params: Promise<{ id: st
               ...(sparkEnv.applied && sparkEnv.environmentId ? { environmentId: sparkEnv.environmentId } : {}),
             });
             if (lease && typeof lease.sessionId === 'number') {
-              sessionId = lease.sessionId; sessState = 'idle';
-              fromPool = true; freshSession = true; poolLeaseId = lease.leaseId;
-              sessionReceipt = lease.request || null;
+              // The lease is recorded against the session's name. Without a name the poll
+              // would refuse the run, so the user gets a new session instead.
+              const live = await getLivySession(pool, lease.sessionId).catch(() => null);
+              if (live?.name) {
+                sessionId = lease.sessionId; sessState = 'idle'; leased = live;
+                fromPool = true; freshSession = true; poolLeaseId = lease.leaseId;
+                sessionReceipt = lease.request || null;
+              } else {
+                releaseSession(lease.leaseId);
+              }
             }
           }
         } catch { /* pool best-effort — fall through to cold create */ }
       }
 
       if (sessionId === undefined) {
-        const sess = await createLivySessionAsync(pool, effectiveSessKind, undefined, sizing);
+        const sess = await createLivySessionAsync(pool, effectiveSessKind, `${ownSparkSessionName(s)}nb-${Date.now()}`, sizing);
         sessionId = sess.id; sessState = sess.state;
         sessionReceipt = sess.request;
         freshSession = true;
@@ -459,7 +470,7 @@ async function postNotebookRun(req: NextRequest, ctx: { params: Promise<{ id: st
           state: {
             ...state,
             pendingRuns,
-            sparkSession: { pool, id: sessionId, kind: effectiveSessKind, sizingKey, request: redactReceiptSecrets(sessionReceipt), displayLoaded, ...(poolLeaseId ? { poolLeaseId } : {}) },
+            ...recordSparkSession(s, state, { pool, id: sessionId, kind: effectiveSessKind, sizingKey, request: redactReceiptSecrets(sessionReceipt), displayLoaded, ...(poolLeaseId ? { poolLeaseId } : {}) }, leased),
             ...(rawCfg ? { sparkSessionSizing: rawCfg } : {}),
           },
           updatedAt: new Date().toISOString(),
@@ -501,7 +512,9 @@ async function postNotebookRun(req: NextRequest, ctx: { params: Promise<{ id: st
     }
 
     if (compute.startsWith('databricks:')) {
-      const clusterId = compute.slice('databricks:'.length);
+      const cluster = await resolveAuthorizedClusterId(compute.slice('databricks:'.length), { autoStart: false });
+      if (!cluster.ok) return err(cluster.error, cluster.status);
+      const clusterId = cluster.clusterId;
       const { runOneTimeNotebook } = await import('@/lib/azure/databricks-client');
       const dbLang =
         effectiveStmtKind === 'spark' ? 'SCALA' :
@@ -532,7 +545,7 @@ async function postNotebookRun(req: NextRequest, ctx: { params: Promise<{ id: st
       });
       return NextResponse.json({
         ok: true,
-        runId: `databricks:${runRes.run_id}`,
+        runId: signRunId(nb.id, `databricks:${runRes.run_id}`),
         status: 'PENDING',
         compute: { kind: 'databricks-cluster', clusterId },
         runUrl: runRes.run_page_url,

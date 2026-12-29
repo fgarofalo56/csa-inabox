@@ -129,7 +129,8 @@ param topology = 'tenant'
 // EnableAPIServerVnetIntegrationPreview feature to use it).
 param containerPlatform = 'containerApps' // ACA GA in USGov Virginia/Arizona/Texas (GOV-3)
 param functionsHostSku = 'EP1'            // Flex not in Gov
-param apimSku = 'Premium'                 // v2 not confirmed in Gov
+// v2 not confirmed in Gov. LOOM_APIM_SKU=Developer is the low-cost tier (same internal VNet mode, no SLA).
+param apimSku = readEnvironmentVariable('LOOM_APIM_SKU', 'Premium')
 
 // Catalog (Gov-IL4)
 param catalogPrimary = 'purview'          // UC managed not yet in Gov
@@ -376,7 +377,9 @@ param dlzDomainNames = [
 ]
 
 // Feature flags — Gov defaults. AI Search OFF (region capacity TBD).
-// Front Door NOT certified for IL5 but is for GCC-H — enabled here.
+// PRIVATE BY DEFAULT. No Front Door, no Application Gateway and no other public endpoint: the Console is reached over
+// the VPN gateway only. LOOM_PUBLIC_EDGE_ENABLED=true publishes Loom to the internet.
+var publicEdge = bool(readEnvironmentVariable('LOOM_PUBLIC_EDGE_ENABLED', 'false'))
 param deployAppsEnabled = true
 param aiFoundryEnabled = true
 // Azure AI Content Safety IS available in GCC-High (USGovArizona / USGovVirginia)
@@ -432,8 +435,11 @@ param setupTemplateUri = readEnvironmentVariable('LOOM_SETUP_TEMPLATE_URI', '')
 // is selected automatically from boundary='GCC-High'.
 param cosmosGraphVectorEnabled = true
 param vpnGatewayEnabled = true
-param appGatewayEnabled = true
-param frontDoorEnabled = true
+param appGatewayEnabled = publicEdge
+param frontDoorEnabled = publicEdge
+// Managed Grafana and the report e-mail Logic App have public addresses and no private endpoint wiring.
+param managedGrafanaEnabled = publicEdge
+param reportSubscriptionsEnabled = publicEdge
 
 // Tags
 param complianceTags = {
@@ -497,6 +503,13 @@ param loomIqMcpEnabled = true
 // and because the deployment is incremental a live budget is left untouched and
 // still alerting. Without this line that export is INERT.
 param observabilityConfig = {
+  backendOverrides: {
+    publicEndpoints: publicEdge ? 'enabled' : 'disabled'
+    // A Windows VM that only a Power BI tenant can use. Set LOOM_PBI_GATEWAY=enabled to deploy it.
+    powerBiGateway: readEnvironmentVariable('LOOM_PBI_GATEWAY', 'disabled')
+    // Set when a soft-deleted vault, API Management service or AI workspace still holds the default name.
+    keyVaultNameSalt: readEnvironmentVariable('LOOM_KEY_VAULT_NAME_SALT', '')
+  }
   // API Gateway Plane W1-2 - GatewayLlmLogs. W0-9: GCC-High lacks the category; IL5 / GCC / DoD are unmeasured, so false.
   apiplaneLlmLogs: false
   programBudgetStartDate: readEnvironmentVariable('LOOM_PROGRAM_BUDGET_START_DATE', '')

@@ -658,19 +658,21 @@ test('a workflow_run consumer must gate on the upstream CONCLUSION', () => {
   assert.ok(gated >= 1, `expected the surviving workflow_run consumer to be gated; found ${gated}`);
 });
 
-test('no triggered lane runs in a protected ENVIRONMENT (the #4233 waiting-run trap)', () => {
+test('a triggered lane runs in commercial-deploy and no other environment (the #4233 waiting-run trap)', () => {
   // MEASURED 2026-09-01: `gh api repos/fgarofalo56/csa-inabox/environments`
   // reports required_reviewers on il5-deploy, gcc-high-deploy and prod. An
   // automatic trigger on a job in one of those produces runs that park at
   // `waiting` and execute NOTHING, one per firing, forever — which is why
-  // deploy-fiab-il5 got a declaration instead of a schedule. The checkable
-  // proxy is that these three lanes name no environment at all.
+  // deploy-fiab-il5 got a declaration instead of a schedule. The Azure sign-in
+  // is bound to an environment now, so these lanes must name one. This pins WHICH
+  // one: commercial-deploy, whose rule is a branch policy. It cannot see whether a
+  // reviewer was added there; docs/fiab/runbooks/ci-oidc-setup.md says what that costs.
   let jobs = 0;
   for (const wf of TRIGGERED) {
     const doc = docFor(wf);
     for (const jobName of Object.keys(doc.jobs || {})) {
-      assert.equal(doc.jobs[jobName].environment, undefined,
-        `${wf}: job "${jobName}" declares an environment. If it is reviewer-gated, every automatic run parks `
+      assert.equal(doc.jobs[jobName].environment?.v, 'commercial-deploy',
+        `${wf}: job "${jobName}" must run in commercial-deploy. In a reviewer-gated one, every automatic run parks `
         + 'at `waiting` and deploys nothing — an honest stale row replaced by a queue of runs that measure nothing.');
       jobs++;
     }

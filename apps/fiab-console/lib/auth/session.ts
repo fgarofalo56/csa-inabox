@@ -28,6 +28,7 @@
 import { cookies, type UnsafeUnwrappedCookies } from 'next/headers';
 import crypto from 'node:crypto';
 import type { UserClaims } from './msal';
+import { FOREIGN_TENANT_LOG, namesForeignTenant } from './tenant-boundary';
 
 export const COOKIE_NAME = 'loom_session';
 /**
@@ -203,6 +204,10 @@ export function decodeSessionCookie(value: string): SessionPayload | null {
     const plaintext = Buffer.concat([decipher.update(encrypted), decipher.final()]);
     const payload = JSON.parse(plaintext.toString('utf-8')) as SessionPayload;
     if (payload.exp < Date.now() / 1000) return null;
+    if (namesForeignTenant(payload.claims?.tid)) {
+      console.error(FOREIGN_TENANT_LOG, 'with a session');
+      return null;
+    }
     return payload;
   } catch {
     return null;

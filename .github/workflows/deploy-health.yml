@@ -100,13 +100,12 @@ jobs:
         env:
           BOUNDARY: ${{ inputs.boundary }}
           C: ${{ inputs.boundary == 'GCC-High' && secrets.AZURE_GOV_CLIENT_ID || secrets.AZURE_CLIENT_ID }}
-          S: ${{ inputs.boundary == 'GCC-High' && secrets.AZURE_GOV_CLIENT_SECRET || secrets.AZURE_CLIENT_SECRET }}
           T: ${{ inputs.boundary == 'GCC-High' && secrets.AZURE_GOV_TENANT_ID || secrets.AZURE_TENANT_ID }}
           U: ${{ inputs.boundary == 'GCC-High' && secrets.AZURE_GOV_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
         run: |
-          if [[ -z "$C" || -z "$S" || -z "$T" || -z "$U" ]]; then
+          if [[ -z "$C" || -z "$T" || -z "$U" ]]; then
             echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "::error::The $BOUNDARY deploy credentials (client id, secret, tenant, subscription) are not all configured, so nothing can be read or deployed. Bootstrap per docs/fiab/runbooks/secrets-bootstrap.md."
+            echo "::error::The $BOUNDARY deploy credentials (client id, tenant, subscription) are not all configured, so nothing can be read or deployed. Bootstrap per docs/fiab/runbooks/secrets-bootstrap.md."
             exit 1
           fi
           echo "configured=true" >> "$GITHUB_OUTPUT"
@@ -179,6 +178,9 @@ jobs:
     name: Estate pause gate
     needs: [precheck, stamp-scope]
     if: ${{ needs.precheck.outputs.configured == 'true' && needs.stamp-scope.result == 'success' }}
+    permissions:
+      contents: read
+      id-token: write   # the called job signs in to Azure with OIDC
     uses: ./.github/workflows/estate-pause-gate.yml
     secrets: inherit
     with:
@@ -207,6 +209,10 @@ jobs:
     # approve-gov is skipped on Commercial and on what-if; a REJECTED approval fails it.
     if: ${{ !cancelled() && needs.precheck.result == 'success' && (needs.approve-gov.result == 'success' || needs.approve-gov.result == 'skipped') }}
     runs-on: ubuntu-latest
+    environment: ${{ inputs.boundary == 'GCC-High' && 'gcc-high-deploy' || 'commercial-deploy' }}
+    permissions:
+      contents: read
+      id-token: write
     timeout-minutes: 120
     env:
       BOUNDARY: ${{ inputs.boundary }}
@@ -226,33 +232,23 @@ jobs:
 
       - name: Azure login (Commercial)
         if: ${{ inputs.boundary == 'Commercial' }}
-        uses: Azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_SUBSCRIPTION_ID }}"
-            }
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
       - name: Azure login (Gov)
         if: ${{ inputs.boundary == 'GCC-High' }}
-        uses: Azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_GOV_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_GOV_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_GOV_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}",
-              "activeDirectoryEndpointUrl": "https://login.microsoftonline.us",
-              "resourceManagerEndpointUrl": "https://management.usgovcloudapi.net/",
-              "sqlManagementEndpointUrl": "https://management.core.usgovcloudapi.net:8443/",
-              "galleryEndpointUrl": "https://gallery.usgovcloudapi.net/",
-              "managementEndpointUrl": "https://management.core.usgovcloudapi.net/"
-            }
+          client-id: ${{ secrets.AZURE_GOV_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_GOV_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}
           environment: AzureUSGovernment
+
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
 
       - name: Set Azure cloud to Gov
         if: ${{ inputs.boundary == 'GCC-High' }}

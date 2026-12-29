@@ -161,8 +161,11 @@ def health() -> dict[str, bool]:
     return {"ok": True}
 
 
-@app.get("/capabilities")
-def capabilities() -> dict[str, object]:
+@app.get("/capabilities", response_model=None)
+async def capabilities(request: Request) -> dict[str, object] | Response:
+    refusal = await _refuse_caller(request)
+    if refusal is not None:
+        return refusal
     caps = ENGINE.capabilities()
     configured = env_enabled(FLIGHT_ENABLED_FLAG)
     running = FLIGHT.running()

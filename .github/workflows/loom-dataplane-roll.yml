@@ -270,6 +270,9 @@ jobs:
       github.event_name != 'workflow_run'
       || (github.event.workflow_run.conclusion == 'success'
           && github.event.workflow_run.event == 'push')
+    permissions:
+      contents: read
+      id-token: write   # the called job signs in to Azure with OIDC
     uses: ./.github/workflows/estate-pause-gate.yml
     secrets: inherit
     with:
@@ -296,6 +299,11 @@ jobs:
               && github.event.workflow_run.event == 'push'))
       && (github.event_name == 'schedule' && needs.estate-gate.result == 'success' && needs.estate-gate.outputs.standdown == 'false' || github.event_name != 'schedule' && needs.estate-gate.outputs.standdown != 'true')
     runs-on: ${{ fromJSON(startsWith(vars.CI_RUNNER, '[') && vars.CI_RUNNER || '["ubuntu-latest"]') }}
+    environment: ${{ inputs.boundary == 'il5' && 'il5-deploy' || inputs.boundary == 'gcc-high' && 'gcc-high-deploy' || 'commercial-deploy' }}
+    permissions:
+      contents: read
+      issues: write
+      id-token: write
     # ── #4823 — THE LEASE WAITS MUST FIT INSIDE THIS NUMBER ──────────────────
     #
     # Three steps take the ACR firewall lease (preflight, digest re-assertion,
@@ -461,33 +469,23 @@ jobs:
       #       resolve inside a sovereign boundary.
       - name: Azure login (Commercial)
         if: steps.resolve.outputs.boundary == 'commercial'
-        uses: azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_SUBSCRIPTION_ID }}"
-            }
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
       - name: Azure login (Gov)
         if: steps.resolve.outputs.boundary != 'commercial'
-        uses: Azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_GOV_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_GOV_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_GOV_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}",
-              "activeDirectoryEndpointUrl": "https://login.microsoftonline.us",
-              "resourceManagerEndpointUrl": "https://management.usgovcloudapi.net/",
-              "sqlManagementEndpointUrl": "https://management.core.usgovcloudapi.net:8443/",
-              "galleryEndpointUrl": "https://gallery.usgovcloudapi.net/",
-              "managementEndpointUrl": "https://management.core.usgovcloudapi.net/"
-            }
+          client-id: ${{ secrets.AZURE_GOV_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_GOV_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}
           environment: AzureUSGovernment
+
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
 
       - name: Set Azure cloud to Gov
         if: steps.resolve.outputs.boundary != 'commercial'

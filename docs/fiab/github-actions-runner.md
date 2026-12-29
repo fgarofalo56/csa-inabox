@@ -341,9 +341,9 @@ Contributor covers `Microsoft.App/jobs/start/action`, which is far broader than
 this lane needs. A least-privilege identity would hold only job read, start,
 and execution read on `gh-aca-runner`, through the built-in *Container Apps
 Jobs Operator* role (check its action list before adopting it) or a custom
-role. That narrowing needs a dedicated identity and has not been done. The OIDC
-federated credential is pinned to `refs/heads/main`, so a dispatch from a branch
-fails at `AADSTS700213`. Use `kick: false` from `main` to observe without
+role. That narrowing needs a dedicated identity and has not been done. The job
+runs in the `commercial-deploy` environment, which accepts protected branches
+only, so a dispatch from another branch is refused. Use `kick: false` from `main` to observe without
 starting anything.
 
 ### Manual remedy

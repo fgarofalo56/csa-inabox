@@ -86,6 +86,8 @@ export const TOOLKIT_RE = /\bwith(?:Session|WorkspaceOwner|BackendGate|TenantAdm
 // reason (e.g. a prologue the codemod legitimately can't transform yet). Keep
 // this SHORT — prefer running the codemod.
 const TOUCH_EXEMPT = new Map([
+  ['apps/fiab-console/app/api/iq/mcp/route.ts',
+   'accepts a session OR an external bearer token and answers in JSON-RPC; withSession would refuse the token caller'],
   ['apps/fiab-console/app/api/items/[type]/[id]/onelake-security/schema/route.ts',
    'the access rule of the route changed; auth prologue untouched; codemod SKIPS (body declares its own `params` (collision))'],
   ['apps/fiab-console/app/api/items/ai-enrichment/[id]/preview/route.ts',

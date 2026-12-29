@@ -28,6 +28,7 @@
  * Failure → { ok:false, error, code?, gate?:{reason,remediation} }  (honest
  *           infra gate when ADX / Synapse env is unset — never a mock array).
  */
+import { assertEgressAllowed, EgressError, hostOfUrl, parseAllowSuffixes } from '@/lib/azure/egress-ssrf';
 import { NextRequest, NextResponse } from 'next/server';
 import { withSession } from '@/lib/api/route-toolkit';
 import { isTenantAdmin } from '@/lib/auth/feature-gate';
@@ -284,21 +285,14 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
   }
 
   // ── SSRF / credential-forwarding guard (adversarial-audit finding) ─────────
-  // The caller's session cookie + Authorization header are forwarded ONLY when
-  // the resolved URL's origin is trusted: this console itself (same-origin /api
-  // DAB) or the deployment-configured DAB runtime (LOOM_DAB_PREVIEW_URL / the
-  // item's published serviceUrl). Any other absolute host is fetched WITHOUT
+  // The app's author chose this URL, and the person who opens the app runs it. So the
+  // runner's session cookie + Authorization header go to this console only, and only on
+  // a GET: with a POST, an author could act as whoever opens the app. No host named in
+  // the item's own state is trusted. Any other host is fetched WITHOUT
   // credentials — a rest-dab query configured with an external URL must never
   // exfiltrate the runner's Loom session cookie. Literal private / link-local
   // hosts are refused outright unless same-origin (no VNet SSRF probing).
   const sameOrigin = url.origin === selfOrigin;
-  const trustedOrigins = new Set<string>([selfOrigin]);
-  for (const base of [process.env.LOOM_DAB_PREVIEW_URL, String(state.serviceUrl || '')]) {
-    const v = (base || '').trim();
-    if (!v) continue;
-    try { trustedOrigins.add(new URL(v).origin); } catch { /* unparseable base — ignore */ }
-  }
-  const forwardCredentials = trustedOrigins.has(url.origin);
   if (!sameOrigin && isPrivateHost(url.hostname)) {
     return err(
       `REST query target "${url.hostname}" is a private/link-local address and not this console — refusing the request.`,
@@ -306,20 +300,33 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     );
   }
 
+  if (!sameOrigin) {
+    try {
+      await assertEgressAllowed(url.toString(), {
+        allowSuffixes: parseAllowSuffixes(process.env.LOOM_DAB_PREVIEW_URL ? hostOfUrl(process.env.LOOM_DAB_PREVIEW_URL) ?? undefined : undefined).filter((h) => h === url.hostname.toLowerCase()),
+        allowListName: 'LOOM_DAB_PREVIEW_URL',
+        makeError: (m) => new EgressError(m),
+      });
+    } catch (e) {
+      return err(`REST query target refused: ${e instanceof Error ? e.message : String(e)}`, 400, 'private_host_blocked');
+    }
+  }
+
   const method = String(q.method || 'GET').toUpperCase() === 'POST' ? 'POST' : 'GET';
+  const forwardCredentials = sameOrigin && method === 'GET';
   const started = Date.now();
   try {
     const upstream = await fetch(url.toString(), {
       method,
       headers: {
         accept: 'application/json',
-        // Forward the caller's session ONLY to trusted origins (this console's
-        // own /api DAB or the configured DAB runtime) so a same-origin call
-        // authenticates as this user — never to an arbitrary external host.
+        // This console only, GET only: see the guard above.
         ...(forwardCredentials && req.headers.get('cookie') ? { cookie: req.headers.get('cookie') as string } : {}),
         ...(forwardCredentials && req.headers.get('authorization') ? { authorization: req.headers.get('authorization') as string } : {}),
       },
       cache: 'no-store',
+      // A redirect could lead where the checks above refused to go.
+      redirect: 'manual',
     });
     const text = await upstream.text();
     if (!upstream.ok) {

@@ -37,19 +37,38 @@ on:
 jobs:
   grant:
     runs-on: [self-hosted, loom-aca]
+    environment: commercial-deploy
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Azure login (deploy SP)
-        uses: azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: '{"clientId":"${{ secrets.AZURE_CLIENT_ID }}","clientSecret":"${{ secrets.AZURE_CLIENT_SECRET }}","subscriptionId":"e093f4fd-5047-4ee4-968d-a56942c665f3","tenantId":"${{ secrets.AZURE_TENANT_ID }}"}'
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: e093f4fd-5047-4ee4-968d-a56942c665f3
+
+      - name: Fetch the sign-in refresher
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: scripts/ci
+          persist-credentials: false
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
 
       - name: Grant CAN_USE on the warehouse
         shell: bash
+        env:
+          IN_WORKSPACE_HOST: ${{ inputs.workspace_host }}
+          IN_WAREHOUSE_ID: ${{ inputs.warehouse_id }}
+          IN_CONSOLE_UAMI_CLIENT_ID: ${{ inputs.console_uami_client_id }}
+          IN_GRANT_USERS_GROUP: ${{ inputs.grant_users_group }}
         run: |
           set -euo pipefail
-          HOST='${{ inputs.workspace_host }}'
-          WH='${{ inputs.warehouse_id }}'
-          UAMI='${{ inputs.console_uami_client_id }}'
+          HOST="${IN_WORKSPACE_HOST}"
+          WH="${IN_WAREHOUSE_ID}"
+          UAMI="${IN_CONSOLE_UAMI_CLIENT_ID}"
           TOK=$(az account get-access-token --resource 2ff814a6-3304-4ab8-85cb-cd0e6f879c1d --query accessToken -o tsv)
 
           echo "--- current permissions ---"
@@ -57,7 +76,7 @@ jobs:
           echo
 
           ACL='[{"service_principal_name":"'"$UAMI"'","permission_level":"CAN_USE"}'
-          if [ '${{ inputs.grant_users_group }}' = 'true' ]; then
+          if [ "${IN_GRANT_USERS_GROUP}" = 'true' ]; then
             ACL="$ACL"',{"group_name":"users","permission_level":"CAN_USE"}'
           fi
           ACL="$ACL"']'

@@ -227,10 +227,9 @@ export interface GrantItemPermissionInput {
  * Grant permission types to a principal on an item:
  *   1. Upsert the Cosmos row (source of truth).
  *   2. Mirror an ADLS POSIX ACL entry on the item's path (data-plane types).
- *   3. Grant Storage Blob Data Reader/Contributor at the container scope (ARM).
- *   4. OPT-IN: additively POST to the Fabric item /share endpoint.
+ *   3. OPT-IN: additively POST to the Fabric item /share endpoint.
  *
- * Steps 2-4 are best-effort: failures are captured as mirrorNotes on the
+ * Steps 2-3 are best-effort: failures are captured as mirrorNotes on the
  * returned row (and a hint), but the Cosmos grant always persists so the
  * "Manage permissions" list reflects the user's intent. Read always implied.
  */
@@ -269,29 +268,8 @@ export async function grantItemPermission(input: GrantItemPermissionInput): Prom
     notes.push('No ADLS storage path resolved for this item — granted Loom-side permission only (no POSIX ACL to mirror).');
   }
 
-  // 3. ARM Storage data-plane RBAC at the container scope.
-  const role = rbacRoleFor(types);
-  if (role && input.adlsContainer) {
-    try {
-      const ra = await grantContainerRole(
-        input.adlsContainer,
-        input.principalId,
-        role,
-        input.principalType === 'group' ? 'Group' : 'User',
-      );
-      doc.rbacGranted = true;
-      doc.rbacRoleName = ra.roleName || role;
-      doc.rbacRoleAssignmentId = ra.id;
-    } catch (e: any) {
-      // 409 = role already assigned at scope — treat as success (idempotent).
-      if (e?.status === 409) {
-        doc.rbacGranted = true;
-        doc.rbacRoleName = role;
-      } else {
-        notes.push(`Storage RBAC (${role}) grant failed on container '${input.adlsContainer}': ${e?.message || String(e)}`);
-      }
-    }
-  }
+  // 3. No storage role. The container is shared by many workspaces, and a role on it
+  //    would open all of their folders. The ACL above covers this item's path.
 
   // 4. Opt-in Fabric /share (additive — never the default path).
   const fab = await maybeFabricShare({

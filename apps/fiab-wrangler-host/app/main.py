@@ -23,6 +23,7 @@ in the request, the result in the response. The assigned managed identity
 therefore needs only AcrPull. Internal ingress only; the Console BFF is the
 sole caller over the CAE VNet.
 """
+
 from __future__ import annotations
 
 from typing import Any
@@ -32,7 +33,10 @@ import pandas as pd
 from fastapi import FastAPI
 from pydantic import BaseModel, Field
 
+from .caller import ConsoleOnly, take_key
+
 app = FastAPI(title="loom-wrangler-host", version="1.0.0")
+app.add_middleware(ConsoleOnly, key=take_key())
 
 # Guardrails on the sample the panel sends (defense-in-depth; the panel already
 # samples). These mirror Fabric's "sample for preview" model — the wrangler
@@ -98,61 +102,160 @@ def operations() -> dict[str, Any]:
 # Each entry documents the op id, label, category, and the parameter fields the
 # panel collects. Kept in sync with the appliers + code generators below.
 OPERATION_CATALOG: list[dict[str, Any]] = [
-    {"op": "drop_columns", "label": "Drop columns", "category": "Schema",
-     "fields": [{"name": "columns", "type": "columns", "label": "Columns"}]},
-    {"op": "select_columns", "label": "Keep columns", "category": "Schema",
-     "fields": [{"name": "columns", "type": "columns", "label": "Columns to keep"}]},
-    {"op": "rename_column", "label": "Rename column", "category": "Schema",
-     "fields": [{"name": "column", "type": "column", "label": "Column"},
-                {"name": "newName", "type": "text", "label": "New name"}]},
-    {"op": "cast_type", "label": "Change type", "category": "Schema",
-     "fields": [{"name": "column", "type": "column", "label": "Column"},
-                {"name": "dtype", "type": "select", "label": "New type",
-                 "options": ["int", "float", "str", "bool", "datetime"]}]},
-    {"op": "filter_rows", "label": "Filter rows", "category": "Rows",
-     "fields": [{"name": "column", "type": "column", "label": "Column"},
-                {"name": "operator", "type": "select", "label": "Condition",
-                 "options": ["eq", "ne", "gt", "ge", "lt", "le", "contains",
-                             "startswith", "notnull", "isnull"]},
-                {"name": "value", "type": "text", "label": "Value"}]},
-    {"op": "sort", "label": "Sort", "category": "Rows",
-     "fields": [{"name": "column", "type": "column", "label": "Column"},
-                {"name": "ascending", "type": "bool", "label": "Ascending"}]},
-    {"op": "drop_duplicates", "label": "Drop duplicate rows", "category": "Rows",
-     "fields": [{"name": "columns", "type": "columns", "label": "Subset (optional)"}]},
-    {"op": "drop_missing", "label": "Drop rows with missing values", "category": "Missing",
-     "fields": [{"name": "columns", "type": "columns", "label": "Columns (optional)"},
-                {"name": "how", "type": "select", "label": "Drop when",
-                 "options": ["any", "all"]}]},
-    {"op": "fill_missing", "label": "Fill missing values", "category": "Missing",
-     "fields": [{"name": "column", "type": "column", "label": "Column"},
-                {"name": "strategy", "type": "select", "label": "Strategy",
-                 "options": ["value", "mean", "median", "mode", "ffill", "bfill"]},
-                {"name": "value", "type": "text", "label": "Value (for 'value')"}]},
-    {"op": "one_hot_encode", "label": "One-hot encode", "category": "Formulas",
-     "fields": [{"name": "columns", "type": "columns", "label": "Columns"}]},
-    {"op": "split_column", "label": "Split column by delimiter", "category": "Formulas",
-     "fields": [{"name": "column", "type": "column", "label": "Column"},
-                {"name": "delimiter", "type": "text", "label": "Delimiter"}]},
-    {"op": "replace_text", "label": "Find and replace", "category": "Text",
-     "fields": [{"name": "column", "type": "column", "label": "Column"},
-                {"name": "find", "type": "text", "label": "Find"},
-                {"name": "replace", "type": "text", "label": "Replace with"}]},
-    {"op": "change_case", "label": "Change text case", "category": "Text",
-     "fields": [{"name": "column", "type": "column", "label": "Column"},
-                {"name": "mode", "type": "select", "label": "Case",
-                 "options": ["lower", "upper", "title"]}]},
-    {"op": "strip_whitespace", "label": "Trim whitespace", "category": "Text",
-     "fields": [{"name": "column", "type": "column", "label": "Column"}]},
-    {"op": "scale_minmax", "label": "Min-max scale", "category": "Numeric",
-     "fields": [{"name": "column", "type": "column", "label": "Column"},
-                {"name": "min", "type": "text", "label": "New min"},
-                {"name": "max", "type": "text", "label": "New max"}]},
-    {"op": "group_by", "label": "Group by and aggregate", "category": "Aggregate",
-     "fields": [{"name": "by", "type": "columns", "label": "Group by"},
-                {"name": "column", "type": "column", "label": "Aggregate column"},
-                {"name": "func", "type": "select", "label": "Aggregation",
-                 "options": ["sum", "mean", "min", "max", "count", "median"]}]},
+    {
+        "op": "drop_columns",
+        "label": "Drop columns",
+        "category": "Schema",
+        "fields": [{"name": "columns", "type": "columns", "label": "Columns"}],
+    },
+    {
+        "op": "select_columns",
+        "label": "Keep columns",
+        "category": "Schema",
+        "fields": [{"name": "columns", "type": "columns", "label": "Columns to keep"}],
+    },
+    {
+        "op": "rename_column",
+        "label": "Rename column",
+        "category": "Schema",
+        "fields": [
+            {"name": "column", "type": "column", "label": "Column"},
+            {"name": "newName", "type": "text", "label": "New name"},
+        ],
+    },
+    {
+        "op": "cast_type",
+        "label": "Change type",
+        "category": "Schema",
+        "fields": [
+            {"name": "column", "type": "column", "label": "Column"},
+            {
+                "name": "dtype",
+                "type": "select",
+                "label": "New type",
+                "options": ["int", "float", "str", "bool", "datetime"],
+            },
+        ],
+    },
+    {
+        "op": "filter_rows",
+        "label": "Filter rows",
+        "category": "Rows",
+        "fields": [
+            {"name": "column", "type": "column", "label": "Column"},
+            {
+                "name": "operator",
+                "type": "select",
+                "label": "Condition",
+                "options": ["eq", "ne", "gt", "ge", "lt", "le", "contains", "startswith", "notnull", "isnull"],
+            },
+            {"name": "value", "type": "text", "label": "Value"},
+        ],
+    },
+    {
+        "op": "sort",
+        "label": "Sort",
+        "category": "Rows",
+        "fields": [
+            {"name": "column", "type": "column", "label": "Column"},
+            {"name": "ascending", "type": "bool", "label": "Ascending"},
+        ],
+    },
+    {
+        "op": "drop_duplicates",
+        "label": "Drop duplicate rows",
+        "category": "Rows",
+        "fields": [{"name": "columns", "type": "columns", "label": "Subset (optional)"}],
+    },
+    {
+        "op": "drop_missing",
+        "label": "Drop rows with missing values",
+        "category": "Missing",
+        "fields": [
+            {"name": "columns", "type": "columns", "label": "Columns (optional)"},
+            {"name": "how", "type": "select", "label": "Drop when", "options": ["any", "all"]},
+        ],
+    },
+    {
+        "op": "fill_missing",
+        "label": "Fill missing values",
+        "category": "Missing",
+        "fields": [
+            {"name": "column", "type": "column", "label": "Column"},
+            {
+                "name": "strategy",
+                "type": "select",
+                "label": "Strategy",
+                "options": ["value", "mean", "median", "mode", "ffill", "bfill"],
+            },
+            {"name": "value", "type": "text", "label": "Value (for 'value')"},
+        ],
+    },
+    {
+        "op": "one_hot_encode",
+        "label": "One-hot encode",
+        "category": "Formulas",
+        "fields": [{"name": "columns", "type": "columns", "label": "Columns"}],
+    },
+    {
+        "op": "split_column",
+        "label": "Split column by delimiter",
+        "category": "Formulas",
+        "fields": [
+            {"name": "column", "type": "column", "label": "Column"},
+            {"name": "delimiter", "type": "text", "label": "Delimiter"},
+        ],
+    },
+    {
+        "op": "replace_text",
+        "label": "Find and replace",
+        "category": "Text",
+        "fields": [
+            {"name": "column", "type": "column", "label": "Column"},
+            {"name": "find", "type": "text", "label": "Find"},
+            {"name": "replace", "type": "text", "label": "Replace with"},
+        ],
+    },
+    {
+        "op": "change_case",
+        "label": "Change text case",
+        "category": "Text",
+        "fields": [
+            {"name": "column", "type": "column", "label": "Column"},
+            {"name": "mode", "type": "select", "label": "Case", "options": ["lower", "upper", "title"]},
+        ],
+    },
+    {
+        "op": "strip_whitespace",
+        "label": "Trim whitespace",
+        "category": "Text",
+        "fields": [{"name": "column", "type": "column", "label": "Column"}],
+    },
+    {
+        "op": "scale_minmax",
+        "label": "Min-max scale",
+        "category": "Numeric",
+        "fields": [
+            {"name": "column", "type": "column", "label": "Column"},
+            {"name": "min", "type": "text", "label": "New min"},
+            {"name": "max", "type": "text", "label": "New max"},
+        ],
+    },
+    {
+        "op": "group_by",
+        "label": "Group by and aggregate",
+        "category": "Aggregate",
+        "fields": [
+            {"name": "by", "type": "columns", "label": "Group by"},
+            {"name": "column", "type": "column", "label": "Aggregate column"},
+            {
+                "name": "func",
+                "type": "select",
+                "label": "Aggregation",
+                "options": ["sum", "mean", "min", "max", "count", "median"],
+            },
+        ],
+    },
 ]
 
 
@@ -167,7 +270,7 @@ def _pyrepr(v: Any) -> str:
         return "None"
     if isinstance(v, bool):
         return "True" if v else "False"
-    if isinstance(v, (int, float)):
+    if isinstance(v, int | float):
         return repr(v)
     # try numeric coercion so filter value 5 renders as 5, not '5'
     sv = str(v)
@@ -187,8 +290,7 @@ def _collist(cols: Any) -> list[str]:
 
 
 _PANDAS_DTYPE = {"int": "'Int64'", "float": "float", "str": "str", "bool": "bool"}
-_SPARK_DTYPE = {"int": "'int'", "float": "'double'", "str": "'string'",
-                "bool": "'boolean'", "datetime": "'timestamp'"}
+_SPARK_DTYPE = {"int": "'int'", "float": "'double'", "str": "'string'", "bool": "'boolean'", "datetime": "'timestamp'"}
 
 
 # ── Appliers: REAL pandas execution per op ───────────────────────────────────
@@ -240,8 +342,7 @@ def _apply(df: pd.DataFrame, step: dict[str, Any]) -> pd.DataFrame:
         return pd.concat([df, parts], axis=1)
     if op == "replace_text":
         col = step["column"]
-        df[col] = df[col].astype("str").str.replace(
-            _s(step.get("find")), _s(step.get("replace")), regex=False)
+        df[col] = df[col].astype("str").str.replace(_s(step.get("find")), _s(step.get("replace")), regex=False)
         return df
     if op == "change_case":
         col, mode = step["column"], step.get("mode", "lower")
@@ -283,8 +384,14 @@ def _filter(df: pd.DataFrame, step: dict[str, Any]) -> pd.DataFrame:
     except (ValueError, TypeError):
         val = _s(raw)
         series = df[col].astype("str")
-    cmp = {"eq": series == val, "ne": series != val, "gt": series > val,
-           "ge": series >= val, "lt": series < val, "le": series <= val}
+    cmp = {
+        "eq": series == val,
+        "ne": series != val,
+        "gt": series > val,
+        "ge": series >= val,
+        "lt": series < val,
+        "le": series <= val,
+    }
     return df[cmp.get(opr, series == val)]
 
 
@@ -359,11 +466,17 @@ def _pandas_line(step: dict[str, Any], v: str) -> list[str]:
         return [f"    {v} = pd.get_dummies({v}, columns={_collist(step.get('columns'))!r})"]
     if op == "split_column":
         col, d = step["column"], step.get("delimiter", ",")
-        return [f"    {v}[[c for c in ({v}[{col!r}].astype('str').str.split({d!r}, expand=True)"
-                f".add_prefix({col + '_'!r})).columns]] = {v}[{col!r}].astype('str').str.split({d!r}, expand=True)"]
+        return [
+            (
+                f"    {v}[[c for c in ({v}[{col!r}].astype('str').str.split({d!r}, expand=True)"
+                f".add_prefix({col + '_'!r})).columns]] = {v}[{col!r}].astype('str').str.split({d!r}, expand=True)"
+            )
+        ]
     if op == "replace_text":
         col = step["column"]
-        return [f"    {v}[{col!r}] = {v}[{col!r}].astype('str').str.replace({_s(step.get('find'))!r}, {_s(step.get('replace'))!r}, regex=False)"]
+        return [
+            f"    {v}[{col!r}] = {v}[{col!r}].astype('str').str.replace({_s(step.get('find'))!r}, {_s(step.get('replace'))!r}, regex=False)"
+        ]
     if op == "change_case":
         col, mode = step["column"], step.get("mode", "lower")
         meth = {"lower": "lower", "upper": "upper", "title": "title"}.get(mode, "lower")
@@ -374,8 +487,10 @@ def _pandas_line(step: dict[str, Any], v: str) -> list[str]:
     if op == "scale_minmax":
         col = step["column"]
         lo, hi = _pyrepr(step.get("min", 0)), _pyrepr(step.get("max", 1))
-        return [f"    _s = pd.to_numeric({v}[{col!r}], errors='coerce')",
-                f"    {v}[{col!r}] = {lo} + (_s - _s.min()) * ({hi} - {lo}) / (_s.max() - _s.min())"]
+        return [
+            f"    _s = pd.to_numeric({v}[{col!r}], errors='coerce')",
+            f"    {v}[{col!r}] = {lo} + (_s - _s.min()) * ({hi} - {lo}) / (_s.max() - _s.min())",
+        ]
     if op == "group_by":
         by, col, func = _collist(step.get("by")), step.get("column"), step.get("func", "sum")
         return [f"    {v} = {v}.groupby({by!r}, as_index=False)[{col!r}].agg({func!r})"]
@@ -401,8 +516,10 @@ def _pandas_fill(step: dict[str, Any], v: str) -> list[str]:
     if strat == "value":
         return [f"    {v}[{col!r}] = {v}[{col!r}].fillna({_pyrepr(step.get('value'))})"]
     if strat in ("mean", "median"):
-        return [f"    _num = pd.to_numeric({v}[{col!r}], errors='coerce').astype('float64')",
-                f"    {v}[{col!r}] = _num.fillna(_num.{strat}())"]
+        return [
+            f"    _num = pd.to_numeric({v}[{col!r}], errors='coerce').astype('float64')",
+            f"    {v}[{col!r}] = _num.fillna(_num.{strat}())",
+        ]
     if strat == "mode":
         return [f"    {v}[{col!r}] = {v}[{col!r}].fillna({v}[{col!r}].mode().iloc[0])"]
     return [f"    {v}[{col!r}] = {v}[{col!r}].{strat}()"]  # ffill / bfill
@@ -454,8 +571,12 @@ def _spark_line(step: dict[str, Any], v: str) -> list[str]:
         return [f"    {v} = {v}.withColumn({col + '_parts'!r}, F.split(F.col({col!r}), {d!r}))"]
     if op == "replace_text":
         col = step["column"]
-        return [f"    {v} = {v}.withColumn({col!r}, F.regexp_replace(F.col({col!r}).cast('string'), "
-                f"{_s(step.get('find'))!r}, {_s(step.get('replace'))!r}))"]
+        return [
+            (
+                f"    {v} = {v}.withColumn({col!r}, F.regexp_replace(F.col({col!r}).cast('string'), "
+                f"{_s(step.get('find'))!r}, {_s(step.get('replace'))!r}))"
+            )
+        ]
     if op == "change_case":
         col, mode = step["column"], step.get("mode", "lower")
         fn = {"lower": "lower", "upper": "upper", "title": "initcap"}.get(mode, "lower")
@@ -498,16 +619,18 @@ def _spark_fill(step: dict[str, Any], v: str) -> list[str]:
     if strat in ("mean", "median"):
         agg = "F.avg" if strat == "mean" else "F.percentile_approx"
         arg = f"F.col({col!r})" + (", 0.5" if strat == "median" else "")
-        return [f"    _val = {v}.agg({agg}({arg})).first()[0]",
-                f"    {v} = {v}.fillna({{{col!r}: _val}})"]
+        return [f"    _val = {v}.agg({agg}({arg})).first()[0]", f"    {v} = {v}.fillna({{{col!r}: _val}})"]
     # ffill/bfill/mode need a window — emit an honest note + a simple fallback.
-    return [f"    # {strat} fill needs a Window in PySpark; using column mode as a portable fallback",
-            f"    _val = {v}.groupBy({col!r}).count().orderBy(F.desc('count')).first()[0]",
-            f"    {v} = {v}.fillna({{{col!r}: _val}})"]
+    return [
+        f"    # {strat} fill needs a Window in PySpark; using column mode as a portable fallback",
+        f"    _val = {v}.groupBy({col!r}).count().orderBy(F.desc('count')).first()[0]",
+        f"    {v} = {v}.fillna({{{col!r}: _val}})",
+    ]
 
 
 def _gen_code(steps: list[dict[str, Any]], df_var: str, out_var: str) -> dict[str, str]:
     """Generate the pandas + PySpark clean_data() functions (Fabric parity)."""
+
     def _comment(step: dict[str, Any]) -> str:
         cat = next((o["label"] for o in OPERATION_CATALOG if o["op"] == step.get("op")), step.get("op"))
         return f"    # {cat}"
@@ -525,17 +648,13 @@ def _gen_code(steps: list[dict[str, Any]], df_var: str, out_var: str) -> dict[st
 
     pandas_code = (
         "import pandas as pd\n\n"
-        "def clean_data(df):\n"
-        + "\n".join(pd_body)
-        + "\n    return df\n\n"
+        "def clean_data(df):\n" + "\n".join(pd_body) + "\n    return df\n\n"
         f"{out_var} = clean_data({df_var}.copy())\n"
         f"{out_var}.head()\n"
     )
     pyspark_code = (
         "from pyspark.sql import functions as F\n\n"
-        "def clean_data(df):\n"
-        + "\n".join(sp_body)
-        + "\n    return df\n\n"
+        "def clean_data(df):\n" + "\n".join(sp_body) + "\n    return df\n\n"
         f"{out_var} = clean_data({df_var})\n"
         f"{out_var}.show()\n"
     )
@@ -550,9 +669,7 @@ def _summary(df: pd.DataFrame) -> list[ColumnSummary]:
             uniq = int(col.nunique(dropna=True))
         except TypeError:
             uniq = int(col.astype("str").nunique())
-        out.append(ColumnSummary(
-            name=str(c), dtype=str(col.dtype),
-            missing=int(col.isna().sum()), unique=uniq))
+        out.append(ColumnSummary(name=str(c), dtype=str(col.dtype), missing=int(col.isna().sum()), unique=uniq))
     return out
 
 
@@ -562,9 +679,14 @@ def _jsonable_rows(df: pd.DataFrame, limit: int = 200) -> list[dict[str, Any]]:
     records = head.to_dict(orient="records")
     safe: list[dict[str, Any]] = []
     for rec in records:
-        safe.append({str(k): (v.item() if isinstance(v, np.generic)
-                              else (None if (isinstance(v, float) and pd.isna(v)) else v))
-                     for k, v in rec.items()})
+        safe.append(
+            {
+                str(k): (
+                    v.item() if isinstance(v, np.generic) else (None if (isinstance(v, float) and pd.isna(v)) else v)
+                )
+                for k, v in rec.items()
+            }
+        )
     return safe
 
 

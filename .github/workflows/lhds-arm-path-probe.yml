@@ -37,8 +37,7 @@ name: lhds ARM path probe
 # `loom-aca` fleet exists only in the Commercial DMLZ subscription
 # (cloud-parity.md: disclosed gap; the Gov path of #5380 is not covered).
 #
-# NOTE: login uses the client-secret `creds:` form, copied from the
-# seed-automation-grant job. No OIDC is used, so no `id-token` permission is granted.
+# NOTE: login is GitHub OIDC through the `commercial-deploy` environment.
 
 on:
   workflow_dispatch:
@@ -71,6 +70,10 @@ jobs:
   probe:
     name: ARM GET of the stamp deployment from the in-VNet runner
     runs-on: [self-hosted, loom-aca]
+    environment: commercial-deploy
+    permissions:
+      contents: read
+      id-token: write
     timeout-minutes: 20
     env:
       STAMP_ID: ${{ inputs.stamp_id }}
@@ -95,15 +98,14 @@ jobs:
           if [ -z "$SUB" ]; then echo "::error::AZURE_SUBSCRIPTION_ID secret is empty"; exit 1; fi
 
       - name: Azure login (Commercial - limitlessdata_deploy SP)
-        uses: azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_CLIENT_SECRET }}",
-              "subscriptionId": "${{ env.SUB }}",
-              "tenantId": "${{ secrets.AZURE_TENANT_ID }}"
-            }
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ env.SUB }}
+
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
 
       - name: Locate the stamp resource group (subscription of record)
         run: |

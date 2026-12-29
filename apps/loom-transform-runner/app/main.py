@@ -24,6 +24,7 @@ Auth to every data backend is the container's user-assigned MANAGED IDENTITY
 in app settings. Internal ingress only — the Console reaches it over the
 Container Apps VNet.
 """
+
 from __future__ import annotations
 
 import tempfile
@@ -34,9 +35,11 @@ from fastapi import FastAPI
 from pydantic import BaseModel
 
 from . import dbt_engine, sqlmesh_engine
+from .caller import ConsoleOnly, take_key
 from .project import GeneratedFile, write_project
 
 app = FastAPI(title="loom-transform-runner", version="1.0.0")
+app.add_middleware(ConsoleOnly, key=take_key())
 
 Backend = Literal["dbt", "sqlmesh"]
 
@@ -60,7 +63,7 @@ EXPECTED_DBT_ADAPTERS = {
 
 def _installed_dbt_adapters() -> tuple[list[str], list[str]]:
     """(importable, missing) — probed, never asserted."""
-    import importlib.util  # noqa: PLC0415
+    import importlib.util
 
     installed, missing = [], []
     for name, module in EXPECTED_DBT_ADAPTERS.items():
@@ -84,15 +87,15 @@ class TransformRequest(BaseModel):
     """Per-run env the runner injects before invoking the engine."""
     env: dict[str, str] = {}
     """dbt plan only: the deployed-state manifest/catalog to diff against."""
-    previousManifest: dict[str, Any] | None = None
-    previousCatalog: dict[str, Any] | None = None
+    previousManifest: dict[str, Any] | None = None  # noqa: N815 (the Console sends this name)
+    previousCatalog: dict[str, Any] | None = None  # noqa: N815 (the Console sends this name)
 
 
 class DiffRequest(BaseModel):
     files: list[GeneratedFile]
     model: str
-    sourceEnvironment: str = "dev"
-    targetEnvironment: str = "prod"
+    sourceEnvironment: str = "dev"  # noqa: N815 (the Console sends this name)
+    targetEnvironment: str = "prod"  # noqa: N815 (the Console sends this name)
     gateway: str | None = None
     env: dict[str, str] = {}
 
@@ -107,11 +110,14 @@ def capabilities() -> dict[str, Any]:
     """Honest capability report — what this image can actually execute."""
     engines: dict[str, Any] = {}
     try:
-        import dbt.version  # noqa: PLC0415
+        import dbt.version
 
         installed, missing = _installed_dbt_adapters()
-        engines["dbt"] = {"available": True, "version": dbt.version.get_installed_version().to_version_string(),
-                          "adapters": installed}
+        engines["dbt"] = {
+            "available": True,
+            "version": dbt.version.get_installed_version().to_version_string(),
+            "adapters": installed,
+        }
         if missing:
             # Honest gate, not a silent omission: the image was built without an
             # adapter it is supposed to carry.
@@ -121,13 +127,13 @@ def capabilities() -> dict[str, Any]:
                 f"{', '.join(missing)}. Projects targeting them will fail. Check "
                 "apps/loom-transform-runner/requirements.txt."
             )
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         engines["dbt"] = {"available": False, "error": str(exc)}
     try:
-        import sqlmesh  # noqa: PLC0415
+        import sqlmesh
 
         engines["sqlmesh"] = {"available": True, "version": getattr(sqlmesh, "__version__", "unknown")}
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         engines["sqlmesh"] = {"available": False, "error": str(exc)}
     return {"ok": True, "engines": engines, "defaultBackend": "dbt"}
 
@@ -141,7 +147,7 @@ def _materialize(req: TransformRequest | DiffRequest, tmp: str) -> Path | dict[s
     return project_dir
 
 
-from .redact import redact  # dependency-free; see redact.py
+from .redact import redact  # noqa: E402 (dependency-free; see redact.py)
 
 
 def _fail(exc: Exception, action: str, env: dict[str, str] | None = None) -> dict[str, Any]:
@@ -164,7 +170,7 @@ def plan(req: TransformRequest) -> dict[str, Any]:
             if req.backend == "sqlmesh":
                 return sqlmesh_engine.plan(project_dir, req.environment, req.gateway, req.env)
             return dbt_engine.plan(project_dir, req.env, req.previousManifest, req.previousCatalog)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             return _fail(exc, f"{req.backend} plan", req.env)
 
 
@@ -181,7 +187,7 @@ def apply(req: TransformRequest) -> dict[str, Any]:
             # which materializes the modified models and their downstream.
             commands = req.commands or ["dbt deps", "dbt build"]
             return dbt_engine.execute(project_dir, commands, req.env)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             return _fail(exc, f"{req.backend} apply", req.env)
 
 
@@ -196,7 +202,7 @@ def run(req: TransformRequest) -> dict[str, Any]:
                 return sqlmesh_engine.run(project_dir, req.environment, req.gateway, req.env)
             commands = req.commands or ["dbt deps", "dbt build"]
             return dbt_engine.execute(project_dir, commands, req.env)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             return _fail(exc, f"{req.backend} run", req.env)
 
 
@@ -205,7 +211,10 @@ def environments(req: TransformRequest) -> dict[str, Any]:
     """Virtual environments. dbt has none — that is stated, not simulated."""
     if req.backend != "sqlmesh":
         return {
-            "ok": True, "exitCode": 0, "engine": "dbt", "environments": [],
+            "ok": True,
+            "exitCode": 0,
+            "engine": "dbt",
+            "environments": [],
             "note": "dbt has no virtual data environments. Switch the project backend to SQLMesh to get environment-scoped view swaps; dbt targets (dev/prod profiles) are configured on the project's target instead.",
         }
     with tempfile.TemporaryDirectory(prefix="loom-transform-") as tmp:
@@ -214,7 +223,7 @@ def environments(req: TransformRequest) -> dict[str, Any]:
             return project_dir
         try:
             return sqlmesh_engine.environments(project_dir, req.gateway, req.env)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             return _fail(exc, "sqlmesh environments", req.env)
 
 
@@ -226,8 +235,12 @@ def diff(req: DiffRequest) -> dict[str, Any]:
             return project_dir
         try:
             return sqlmesh_engine.table_diff(
-                project_dir, req.model, req.sourceEnvironment, req.targetEnvironment,
-                req.gateway, req.env,
+                project_dir,
+                req.model,
+                req.sourceEnvironment,
+                req.targetEnvironment,
+                req.gateway,
+                req.env,
             )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             return _fail(exc, "sqlmesh table diff", req.env)

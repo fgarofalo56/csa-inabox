@@ -60,7 +60,7 @@ run-name: >-
 #
 # RE-ENABLING is an operator decision and is cheap NOW in a way it was not on
 # 08-08: #3219 (merged 2026-08-11, after the disablement) made a SCHEDULED run
-# with the secrets absent emit `::error::` naming all four and exit 1. So
+# with the secrets absent emit `::error::` naming the missing ids and exit 1. So
 # re-enabling converts a silent state into a daily, correctly-attributed RED —
 # read the `schedule:` and the Teardown `if:` first regardless.
 
@@ -130,15 +130,13 @@ jobs:
       - id: check
         env:
           C: ${{ secrets.AZURE_GCC_CLIENT_ID }}
-          S: ${{ secrets.AZURE_GCC_CLIENT_SECRET }}
           T: ${{ secrets.AZURE_GCC_TENANT_ID }}
           U: ${{ secrets.AZURE_GCC_SUBSCRIPTION_ID }}
         run: |
-          if [[ -z "$C" || -z "$S" || -z "$T" || -z "$U" ]]; then
+          if [[ -z "$C" || -z "$T" || -z "$U" ]]; then
             echo "configured=false" >> "$GITHUB_OUTPUT"
             MISSING=""
             [[ -z "$C" ]] && MISSING="$MISSING AZURE_GCC_CLIENT_ID"
-            [[ -z "$S" ]] && MISSING="$MISSING AZURE_GCC_CLIENT_SECRET"
             [[ -z "$T" ]] && MISSING="$MISSING AZURE_GCC_TENANT_ID"
             [[ -z "$U" ]] && MISSING="$MISSING AZURE_GCC_SUBSCRIPTION_ID"
             # A CRON that can never do anything is not a no-op, it is a defect
@@ -163,6 +161,9 @@ jobs:
     name: Estate pause gate
     needs: precheck
     if: needs.precheck.outputs.configured == 'true'
+    permissions:
+      contents: read
+      id-token: write   # the called job signs in to Azure with OIDC
     uses: ./.github/workflows/estate-pause-gate.yml
     secrets: inherit
     with:
@@ -176,6 +177,11 @@ jobs:
     # 'false'); every other event fails OPEN (`!= 'true'`). whatif-only applies nothing.
     if: ${{ !cancelled() && needs.precheck.outputs.configured == 'true' && ((github.event_name == 'schedule' && needs.estate-gate.result == 'success' && needs.estate-gate.outputs.standdown == 'false' || github.event_name != 'schedule' && needs.estate-gate.outputs.standdown != 'true') || (github.event_name == 'workflow_dispatch' && inputs.run_mode != 'full')) }}
     runs-on: ubuntu-latest
+    environment: commercial-deploy
+    permissions:
+      contents: read
+      issues: write
+      id-token: write
     timeout-minutes: 90
     # Coordinates exported for the chained Gov post-deploy bootstrap (rel-T32).
     outputs:
@@ -187,15 +193,14 @@ jobs:
       - uses: actions/checkout@v7.0.1
 
       - name: Azure login (GCC sub)
-        uses: Azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_GCC_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_GCC_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_GCC_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_GCC_SUBSCRIPTION_ID }}"
-            }
+          client-id: ${{ secrets.AZURE_GCC_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_GCC_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_GCC_SUBSCRIPTION_ID }}
+
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
 
       - name: Setup Bicep
         run: az bicep install
@@ -1082,6 +1087,9 @@ jobs:
     name: Post-deploy bootstrap (GCC)
     needs: deploy-validate
     if: ${{ inputs.keep_resources && (github.event_name == 'schedule' || inputs.run_mode == 'full') && needs.deploy-validate.result == 'success' }}
+    permissions:
+      contents: read
+      id-token: write   # the called job signs in to Azure with OIDC
     uses: ./.github/workflows/csa-loom-post-deploy-bootstrap.yml
     secrets: inherit
     with:

@@ -27,6 +27,8 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 import { NextRequest, NextResponse } from 'next/server';
+import { getLivySession } from '@/lib/azure/synapse-dev-client';
+import { mayUseNotebookSession, savedSparkSession } from '@/lib/notebook/run-ownership';
 import { isTenantAdmin } from '@/lib/auth/feature-gate';
 import type { SessionPayload } from '@/lib/auth/session';
 import { authorizeItemWorkspace } from '@/lib/auth/workspace-guard';
@@ -83,15 +85,18 @@ async function buildServerSchemaContext(session: SessionPayload): Promise<string
  * return an honest "run the cell first" gate instead of throwing. Azure-native:
  * Synapse Livy is the default backend; no Fabric workspace is required.
  */
-async function liveLivyErrorText(notebookId: string, workspaceId: string): Promise<string> {
+async function liveLivyErrorText(session: SessionPayload, notebookId: string, workspaceId: string): Promise<string> {
   if (!workspaceId) return '';
   try {
     const items = await itemsContainer();
     const { resource } = await items.item(notebookId, workspaceId).read<any>();
-    const spark = resource?.state?.sparkSession;
+    const state = resource?.state || {};
+    const spark = savedSparkSession(session, state);
     const pool = typeof spark?.pool === 'string' ? spark.pool : '';
     const sid = typeof spark?.id === 'number' ? spark.id : Number(spark?.id);
     if (!pool || !Number.isFinite(sid) || sid <= 0) return '';
+    // An error message quotes data, so only the user's own session is read.
+    if (!mayUseNotebookSession(session, state, pool, sid, await getLivySession(pool, sid))) return '';
     const e = await getLastLivyError(pool, sid);
     if (!e) return '';
     return [e.ename, e.evalue, ...(e.traceback ?? [])].filter(Boolean).join('\n');
@@ -147,7 +152,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     // (cold-loaded notebook), pull the REAL last error from the live Livy
     // session for this notebook (Azure-native Synapse Spark, no Fabric needed).
     const notebookId = params.id;
-    errorText = await liveLivyErrorText(notebookId, workspaceId);
+    errorText = await liveLivyErrorText(session, notebookId, workspaceId);
     if (!errorText.trim()) {
       return NextResponse.json(
         {

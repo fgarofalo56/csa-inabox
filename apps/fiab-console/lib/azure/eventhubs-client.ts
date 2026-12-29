@@ -1239,7 +1239,7 @@ export async function rejectPrivateEndpointConnection(
 // for each subscription queried. The existing EH "Contributor" grant is
 // resource-group-scoped and is NOT sufficient for cross-RG Resource Graph
 // queries. The subscription-scoped Reader is granted in
-// platform/fiab/bicep/modules/admin-plane/scaling-rbac.bicep.
+// platform/fiab/bicep/modules/admin-plane/console-operator-role.bicep.
 //
 // Sovereign cloud: the ARM/Resource Graph endpoint defaults to Commercial.
 // Override per cloud with LOOM_ARG_URL (the full …/Microsoft.ResourceGraph/

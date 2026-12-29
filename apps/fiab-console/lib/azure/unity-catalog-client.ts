@@ -33,6 +33,7 @@
  * through the single {@link ucFetch} below (lib/azure/unity-audit.ts).
  */
 import { fetchWithTimeout } from '@/lib/azure/fetch-with-timeout';
+import { databricksRunToken, runsUserCode } from '@/lib/azure/databricks-run-identity';
 import {
   ChainedTokenCredential,
   DefaultAzureCredential,
@@ -205,7 +206,8 @@ export async function assertUcHost(host: string): Promise<string> {
   return isOssUc() ? host : admittedHost(host);
 }
 
-async function dbxToken(): Promise<string> {
+async function dbxToken(path: string): Promise<string> {
+  if (runsUserCode(path)) return databricksRunToken(DBX_SCOPE);
   const t = await credential.getToken(DBX_SCOPE);
   if (!t?.token) throw new UnityCatalogError('Failed to acquire Databricks AAD token', 401);
   return t.token;
@@ -288,7 +290,7 @@ async function ucFetch<T = any>(
     } else {
       // Checked before the token is requested; the checked host is the one used.
       const workspace = await admittedHost(host, init?.registering);
-      const token = await dbxToken();
+      const token = await dbxToken(path);
       url = `https://${workspace}${path}`;
       authHeaders.authorization = `Bearer ${token}`;
     }

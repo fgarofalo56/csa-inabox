@@ -19,7 +19,7 @@
 #   az acr build --registry <acr> --image loom-copilot-evaluator:latest \
 #     --file azure-functions/copilot-evaluator/Dockerfile .
 
-FROM node:20-bookworm-slim AS build
+FROM node:22-bookworm-slim AS build
 WORKDIR /repo/azure-functions/copilot-evaluator
 COPY azure-functions/copilot-evaluator/package*.json azure-functions/copilot-evaluator/tsconfig.json ./
 RUN npm ci
@@ -47,7 +47,7 @@ COPY apps/fiab-console/lib/azure/cloud-boundary.ts /repo/apps/fiab-console/lib/a
 COPY content/evals /repo/content/evals
 RUN npm run build && node scripts/stage-evals.mjs
 
-FROM node:20-bookworm-slim AS runtime
+FROM node:22-bookworm-slim AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
 COPY azure-functions/copilot-evaluator/package*.json ./

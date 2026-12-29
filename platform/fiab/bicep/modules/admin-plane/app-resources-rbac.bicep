@@ -35,11 +35,10 @@ param skipRoleGrants bool = false
 // registry in apps/fiab-console/lib/apps/app-resources.ts.
 var storageBlobDataContributor = 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'
 var eventHubsDataOwner = 'f526a384-b230-433a-b45c-95f59c4a2dec'
-var keyVaultSecretsUser = '4633458b-17de-408a-b874-0445c86b69e6'
 var searchIndexDataReader = '1407120a-92aa-4202-b7e9-c0e197c71c8f'
 var cognitiveServicesOpenAiUser = '5e0bd9bd-7b93-4f28-af87-19fc36ad61bd'
 
-var allowedRoles = '{${storageBlobDataContributor}, ${eventHubsDataOwner}, ${keyVaultSecretsUser}, ${searchIndexDataReader}, ${cognitiveServicesOpenAiUser}}'
+var allowedRoles = '{${storageBlobDataContributor}, ${eventHubsDataOwner}, ${searchIndexDataReader}, ${cognitiveServicesOpenAiUser}}'
 
 resource consoleAppResourcesRbacAdmin 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!empty(consolePrincipalId) && !skipRoleGrants) {
   name: guid(resourceGroup().id, consolePrincipalId, 'app-resources-rbac-admin')

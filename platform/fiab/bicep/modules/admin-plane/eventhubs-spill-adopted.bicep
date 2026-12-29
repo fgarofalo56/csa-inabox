@@ -159,7 +159,7 @@ resource spillDataReceiverRole 'Microsoft.Authorization/roleAssignments@2022-04-
 
 resource spillAdxEhDataReceiverRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for i in range(0, spillNamespaceCount): if (!empty(adxClusterPrincipalId) && !skipRoleGrants) {
   scope: spillNs[i]
-  name: guid(spillNs[i].id, adxClusterPrincipalId, 'a638d3c7-ab3a-418d-83e6-5f17a39d4fde')
+  name: guid(spillNs[i].id, empty(adxClusterPrincipalId) ? 'adxClusterPrincipalId' : adxClusterPrincipalId, 'a638d3c7-ab3a-418d-83e6-5f17a39d4fde')
   properties: {
     // Azure Event Hubs Data Receiver
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'a638d3c7-ab3a-418d-83e6-5f17a39d4fde')

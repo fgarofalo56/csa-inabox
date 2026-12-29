@@ -86,6 +86,7 @@ function livyErrorDetail(sess: { errorInfo?: Array<{ message?: string; errorCode
 }
 import { defaultSynapseSizing as computeDefaultSynapseSizing } from '@/lib/spark/spark-sizing';
 import { groupKey, environmentIdFromGroupKey } from '@/lib/spark/spark-environment-pool-key'; // #5614 warm-pool keys
+import { endWhenLast, heldOnlyBy } from './spark-lease-end';
 import {
   leaseStoreMode,
   leaseStoreStatus,
@@ -120,7 +121,7 @@ import {
 export type SparkPoolBackend = 'synapse' | 'databricks';
 type SlotState = 'warming' | 'warm' | 'leased' | 'shared' | 'dead';
 
-interface PooledSlot {
+export interface PooledSlot {
   /** Stable id for this slot (also the shared-store doc id). */
   leaseId: string;
   backend: SparkPoolBackend;
@@ -1435,7 +1436,7 @@ async function acquireWarmSessionInner(req: AcquireRequest): Promise<Lease | nul
   // Concurrent read-only run: first try to SHARE an already-live shared session.
   if (shareable) {
     const shared = slotsForGroup(key).filter(
-      (s) => s.state === 'shared' && s.leases.length < cfg.maxLeasesPerSession,
+      (s) => s.state === 'shared' && s.leases.length < cfg.maxLeasesPerSession && heldOnlyBy(s.leases, req.userOid),
     );
     for (const slot of shared) {
       const rec = mkLeaseRec(req.userOid, true);
@@ -1478,13 +1479,10 @@ async function acquireWarmSessionInner(req: AcquireRequest): Promise<Lease | nul
 }
 
 /**
- * Return a lease. Drops this sub-lease; when the LAST sub-lease is returned the
- * session goes back to `warm` (idle clock reset via Livy keepalive) so it can be
- * re-leased. `{ dead:true }` evicts the whole session (used when the notebook's
- * session died / was recreated). Unknown leaseIds are ignored. The shared store
- * is updated so a cross-replica claim releases correctly.
+ * Return a lease. The last return ENDS the session, which still holds the user's variables.
+ * `{ unused: true }` (no code ran) puts it back; `{ dead: true }` drops it whoever holds it.
  */
-export function releaseSession(leaseId: string, opts?: { dead?: boolean }): void {
+export function releaseSession(leaseId: string, opts?: { dead?: boolean; unused?: boolean }): void {
   const slot = store.slots.find((s) => s.leaseId === leaseId || s.leases.some((l) => l.id === leaseId));
   if (!slot) return;
   if (opts?.dead) {
@@ -1495,13 +1493,17 @@ export function releaseSession(leaseId: string, opts?: { dead?: boolean }): void
   // Drop just this sub-lease (a shared session may keep other read-only leases).
   slot.leases = slot.leases.filter((l) => l.id !== leaseId);
   slot.lastActivityAt = Date.now();
+  if (!opts?.unused) {
+    void endWhenLast(slot, leaseId).then(pruneDead);
+    return;
+  }
   slot.state = slot.leases.length === 0 ? 'warm' : slot.leases.every((l) => l.readOnly) ? 'shared' : 'leased';
   if (slot.backend === 'synapse' && typeof slot.sessionId === 'number') {
     void keepaliveLivySession(slot.poolName, slot.sessionId).catch(() => {});
   }
   // Reflect in the shared store: fromStore slots read-modify-write the doc; owner
   // slots republish (no-downgrade publish preserves any concurrent claim).
-  if (slot.fromStore) void releaseInStore(slot.leaseId, slot.groupKey, leaseId, opts);
+  if (slot.fromStore) void releaseInStore(slot.leaseId, slot.groupKey, leaseId, { unused: true });
   else void publishWarmSlot(slot);
 }
 

@@ -20,7 +20,9 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'node:crypto';
-import { getSession } from '@/lib/auth/session';
+import type { SessionPayload } from '@/lib/auth/session';
+import { withSession } from '@/lib/api/route-toolkit';
+import { isTenantAdmin } from '@/lib/auth/feature-gate';
 import { uamiArmCredential } from '@/lib/azure/arm-credential';
 import { graphBase, graphScope } from '@/lib/azure/cloud-endpoints';
 import { resolveAoaiTarget, NoAoaiDeploymentError } from '@/lib/azure/copilot-orchestrator';
@@ -38,14 +40,14 @@ const persona = OPS_COPILOT_PERSONAS[OPS_PERSONA_ID];
 
 /**
  * True when `callerOid` is a transitive member of LOOM_OPS_ADMIN_ENTRA_GROUP.
- * Unset env → true (any signed-in admin). Uses Microsoft Graph transitiveMembers
+ * Unset env → tenant admins only. Uses Microsoft Graph transitiveMembers
  * (covered by the Console UAMI's existing Group.Read.All AppRole). A Graph
  * outage is fail-CLOSED for a configured group (returns false) so we never let
  * an unverified caller through.
  */
-async function callerIsOpsAdmin(callerOid: string): Promise<boolean> {
+async function callerIsOpsAdmin(session: SessionPayload, callerOid: string): Promise<boolean> {
   const groupId = (process.env.LOOM_OPS_ADMIN_ENTRA_GROUP || '').trim();
-  if (!groupId) return true;
+  if (!groupId) return isTenantAdmin(session);
   if (!callerOid) return false;
   let token: string;
   try {
@@ -93,11 +95,7 @@ function rbacGateMessage(): string {
   );
 }
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) {
-    return NextResponse.json({ ok: false, error: 'unauthenticated' }, { status: 401 });
-  }
+export const POST = withSession(async (req: NextRequest, { session }) => {
   const callerOid = session.claims.oid || session.claims.upn || session.claims.email || '';
 
   let body: { prompt?: string } = {};
@@ -108,7 +106,7 @@ export async function POST(req: NextRequest) {
   }
 
   // RBAC gate (honest, names the group + role).
-  if (!(await callerIsOpsAdmin(callerOid))) {
+  if (!(await callerIsOpsAdmin(session, callerOid))) {
     return NextResponse.json({ ok: false, rbacGate: rbacGateMessage() }, { status: 403 });
   }
 
@@ -167,4 +165,4 @@ export async function POST(req: NextRequest) {
     diffSummary: cls.diffSummary,
     diff: cls.diff || [],
   });
-}
+});

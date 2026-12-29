@@ -27,7 +27,7 @@
 #     --workspace-id 7405613013893759 \
 #     --uami-app-id  00000000-0000-0000-0000-00000000000b \
 #     [--workspace-host adb-7405613013893759.19.azuredatabricks.net] \
-#     [--default-catalog main] \
+#     [--default-catalog main] [--run-app-id <client id of uami-loom-spark>] \
 #     [--account-host accounts.azuredatabricks.net] \
 #     [--metastore-name loom-eastus2] [--storage-root abfss://uc@acct.dfs.core.windows.net/]
 #
@@ -52,7 +52,7 @@ set -euo pipefail
 ACCOUNT_HOST="${DATABRICKS_ACCOUNT_HOST:-accounts.azuredatabricks.net}"
 DBX_RESOURCE="2ff814a6-3304-4ab8-85cb-cd0e6f879c1d"   # Azure Databricks AAD app
 REGION="" WORKSPACE_ID="" UAMI_APP_ID="" METASTORE_NAME="" STORAGE_ROOT=""
-WORKSPACE_HOST="" DEFAULT_CATALOG="main"
+WORKSPACE_HOST="" DEFAULT_CATALOG="main" RUN_APP_ID=""
 ACCOUNT_ID="${DATABRICKS_ACCOUNT_ID:-}"
 
 while [[ $# -gt 0 ]]; do
@@ -61,6 +61,7 @@ while [[ $# -gt 0 ]]; do
     --region)          REGION="$2"; shift 2 ;;
     --workspace-id)    WORKSPACE_ID="$2"; shift 2 ;;
     --uami-app-id)     UAMI_APP_ID="$2"; shift 2 ;;
+    --run-app-id)      RUN_APP_ID="$2"; shift 2 ;;
     --workspace-host)  WORKSPACE_HOST="$2"; shift 2 ;;
     --default-catalog) DEFAULT_CATALOG="$2"; shift 2 ;;
     --account-host)    ACCOUNT_HOST="$2"; shift 2 ;;
@@ -141,6 +142,19 @@ if [[ -n "$WORKSPACE_HOST" ]]; then
     curl -s "${auth[@]}" -X PUT "${API}/workspaces/${WORKSPACE_ID}/metastore" \
       -d "$(jq -n --arg m "$METASTORE_ID" --arg c "$DEFAULT_CATALOG" '{metastore_id:$m, default_catalog_name:$c}')" >/dev/null
     echo "    default catalog pinned."
+    # Notebooks and jobs run as this identity, not as the Console, so it needs the data.
+    # The list is RUN_CATALOG_PRIVILEGES in apps/fiab-console/lib/azure/databricks-run-identity.ts,
+    # which the Console grants on the catalogs it creates. It cannot grant, drop or own.
+    if [[ -n "$RUN_APP_ID" ]]; then
+      RUN_CODE="$(curl -s -o /tmp/uc_run_grant.json -w '%{http_code}' --max-time 60 \
+        "${auth[@]}" -X PATCH "${WS_API}/permissions/catalog/${DEFAULT_CATALOG}" \
+        -d "$(jq -n --arg p "$RUN_APP_ID" '{changes:[{principal:$p, add:["USE_CATALOG","USE_SCHEMA","SELECT","MODIFY","CREATE_TABLE","CREATE_FUNCTION","EXECUTE","READ_VOLUME","WRITE_VOLUME"]}]}')")" || true
+      if [[ "$RUN_CODE" == "200" ]]; then
+        echo "    notebooks can use catalog '${DEFAULT_CATALOG}' as ${RUN_APP_ID}."
+      else
+        echo "    WARN: notebooks cannot use catalog '${DEFAULT_CATALOG}' yet: the grant to ${RUN_APP_ID} returned HTTP ${RUN_CODE:-000} ($(head -c 160 /tmp/uc_run_grant.json 2>/dev/null))." >&2
+      fi
+    fi
   fi
 else
   echo ">>> No --workspace-host supplied — relying on the account's auto-created"

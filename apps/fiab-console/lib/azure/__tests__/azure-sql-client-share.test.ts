@@ -43,9 +43,9 @@ beforeEach(() => { process.env.LOOM_SUBSCRIPTION_ID = 'sub-1'; });
 afterEach(() => { global.fetch = realFetch; vi.restoreAllMocks(); });
 
 describe('SQL_DATABASE_ROLES', () => {
-  it('exposes exactly the three constrained roles with the canonical GUIDs', () => {
+  it('exposes exactly the two constrained roles with the canonical GUIDs', () => {
     expect(SQL_DATABASE_ROLES['Reader']).toBe('acdd72a7-3385-48ef-bd42-f606fba81ae7');
-    expect(SQL_DATABASE_ROLES['Contributor']).toBe('b24988ac-6180-42a0-ab88-20f7382dd24c');
+    expect(Object.keys(SQL_DATABASE_ROLES)).toEqual(['Reader', 'SQL DB Contributor']);
     expect(SQL_DATABASE_ROLES['SQL DB Contributor']).toBe('9b7fa17d-e63e-47b0-bb0a-15c516ac86ec');
   });
 });

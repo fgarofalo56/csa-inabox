@@ -394,6 +394,12 @@ jobs:
     # scripts/ci/__tests__/roll-race.test.mjs.
     name: Roll image + validate live URL
     runs-on: ${{ fromJSON(startsWith(vars.CI_RUNNER, '[') && vars.CI_RUNNER || '["ubuntu-latest"]') }}
+    environment: commercial-deploy
+    permissions:
+      contents: read
+      issues: write
+      checks: read
+      id-token: write
     needs: gate
     if: ${{ needs.gate.outputs.proceed == 'true' }}
     # Published for the `reindex-loom-docs` job at the bottom of this file: the
@@ -416,19 +422,24 @@ jobs:
           node-version: '20'
 
       - name: Azure login
-        uses: azure/login@v2.3.0
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_SUBSCRIPTION_ID }}"
-            }
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
 
       - name: Resolve inputs
         id: vars
         env:
+          GH_EVENT_WORKFLOW_RUN_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          IN_IMAGE_TAG: ${{ inputs.image_tag }}
+          IN_EXPECTED_SHA: ${{ inputs.expected_sha }}
+          IN_URL: ${{ inputs.url }}
+          IN_SKIP_UAT: ${{ inputs.skip_uat }}
+          IN_SKIP_SIGNATURE_VERIFY: ${{ inputs.skip_signature_verify }}
           # #2819: this step calls `gh api` to list recent image builds and had
           # NO token, so the call failed, `2>/dev/null` ate the error, the
           # candidate loop ran ZERO times, and the workflow announced
@@ -439,11 +450,11 @@ jobs:
           set -e
           if [[ "${{ github.event_name }}" == "workflow_run" ]]; then
             # Upstream image-build runs on push-to-main; use that SHA.
-            TAG="${{ github.event.workflow_run.head_sha }}"
+            TAG="${GH_EVENT_WORKFLOW_RUN_HEAD_SHA}"
             EXPECTED="${TAG:0:8}"
           else
-            TAG="${{ inputs.image_tag }}"
-            EXPECTED="${{ inputs.expected_sha }}"
+            TAG="${IN_IMAGE_TAG}"
+            EXPECTED="${IN_EXPECTED_SHA}"
             # ':latest' is NOT deterministic — it races the ACR image build (a roll
             # dispatched minutes after a merge re-deploys the PREVIOUS image and
             # reports success; happened live 2026-07-22). Resolve 'latest' to the
@@ -526,7 +537,7 @@ jobs:
             exit 1
           fi
 
-          URL="${{ inputs.url }}"
+          URL="${IN_URL}"
           [[ -z "$URL" ]] && URL='https://csa-loom.limitlessdata.ai'
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "expected=$EXPECTED" >> "$GITHUB_OUTPUT"
@@ -540,7 +551,7 @@ jobs:
           #    else fall back to the checked-out ref (a "latest"/prefix tag can't
           #    be resolved to a commit — the vitest gate degrades to a warning).
           if [[ "${{ github.event_name }}" == "workflow_run" ]]; then
-            COMMIT_SHA="${{ github.event.workflow_run.head_sha }}"
+            COMMIT_SHA="${GH_EVENT_WORKFLOW_RUN_HEAD_SHA}"
           elif [[ "$TAG" =~ ^[0-9a-f]{40}$ ]]; then
             COMMIT_SHA="$TAG"
           else
@@ -551,7 +562,7 @@ jobs:
           # Emergency valve: skip the test gates (vitest + UAT) when the dispatch
           # input OR the repo variable LOOM_ROLL_SKIP_UAT is set true.
           SKIP_UAT="false"
-          if [[ "${{ inputs.skip_uat }}" == "true" || "${{ vars.LOOM_ROLL_SKIP_UAT }}" == "true" ]]; then
+          if [[ "${IN_SKIP_UAT}" == "true" || "${{ vars.LOOM_ROLL_SKIP_UAT }}" == "true" ]]; then
             SKIP_UAT="true"
           fi
           echo "skip_uat=$SKIP_UAT" >> "$GITHUB_OUTPUT"
@@ -560,7 +571,7 @@ jobs:
           # when the dispatch input OR the repo variable LOOM_ROLL_SKIP_VERIFY
           # is set true (mirrors skip_uat).
           SKIP_VERIFY="false"
-          if [[ "${{ inputs.skip_signature_verify }}" == "true" || "${{ vars.LOOM_ROLL_SKIP_VERIFY }}" == "true" ]]; then
+          if [[ "${IN_SKIP_SIGNATURE_VERIFY}" == "true" || "${{ vars.LOOM_ROLL_SKIP_VERIFY }}" == "true" ]]; then
             SKIP_VERIFY="true"
           fi
           echo "skip_verify=$SKIP_VERIFY" >> "$GITHUB_OUTPUT"

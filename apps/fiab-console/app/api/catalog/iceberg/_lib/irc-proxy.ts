@@ -17,6 +17,7 @@
  * here can be called anonymously.
  */
 
+import { requireTenantAdmin } from '@/lib/auth/feature-gate';
 import { NextResponse, type NextRequest } from 'next/server';
 import type { SessionPayload } from '@/lib/auth/session';
 import { getApiSession, enforcePatAccess } from '@/lib/auth/api-session';
@@ -62,6 +63,15 @@ export function withIrcCaller(handler: IrcHandler) {
     if (!session) return apiUnauthorized();
     const scopeDenied = enforcePatAccess(session, req.method || 'GET');
     if (scopeDenied) return scopeDenied;
+    // The catalog has one identity and no owner per table. A user who could register a
+    // name could point one that other engines trust at data of their own.
+    if ((req.method || 'GET') !== 'GET') {
+      const denied = requireTenantAdmin(session, {
+        reason: 'The Iceberg catalog is shared by every workspace.',
+        remediation: 'Ask a tenant admin to register or remove the table.',
+      });
+      if (denied) return denied;
+    }
     if (icebergCatalogConfigGate()) return icebergGateResponse();
 
     const ctx: IrcCallerContext = {

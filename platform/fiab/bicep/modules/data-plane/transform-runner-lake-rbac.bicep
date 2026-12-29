@@ -35,7 +35,7 @@ targetScope = 'resourceGroup'
 @description('ADLS Gen2 account holding the transform artifacts container. MUST exist in THIS module\'s resource group / subscription — the caller supplies that via `scope:`.')
 param storageAccountName string
 
-@description('PRINCIPAL (object) id of the identity the transform runner runs as. Today that is the Console UAMI; a future dedicated runner identity drops in here unchanged.')
+@description('PRINCIPAL (object) id of the identity the transform runner runs as. That is uami-loom-runner.')
 param principalId string
 
 @description('Set false to skip the grant when an estate assigns lake roles out-of-band (a PIM-managed grant process). Artifact writes then 403 until that grant lands — fail-closed, by design, never a silent downgrade to local-only artifacts.')

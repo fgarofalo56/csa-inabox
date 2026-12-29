@@ -129,10 +129,8 @@ export function extractStepEnv(src, stepName) {
 
 /** GitHub expressions this harness knows how to stand in for. */
 const SUBSTITUTIONS = [
-  [/\$\{\{ inputs\.skip_supply_chain \}\}/g, 'false'],
   [/\$\{\{ needs\.resolve\.outputs\.acr_name \}\}/g, 'acrtest'],
   [/\$\{\{ needs\.resolve\.outputs\.acr_login_server \}\}/g, 'acrtest.azurecr.io'],
-  [/\$\{\{ inputs\.tag \|\| 'v0\.1' \}\}/g, 'v0.1'],
   [/\$\{\{ github\.repository \}\}/g, 'Azure/csa-inabox'],
 ];
 
@@ -259,6 +257,8 @@ exit 0
     STUB_DATAPLANE_DENIED: dataplaneDenied ? '1' : '0',
     CONTRACT_REFS: refs,
     BUILD_RESULT: buildResult,
+    IN_SKIP_SUPPLY_CHAIN: 'false',
+    EXPR_TAG: 'v0.1',
     STUB_ABSENT: absent.join(' '),
     STUB_UNREADABLE: unreadable.join(' '),
     STUB_UNSIGNED: unsigned.join(' '),

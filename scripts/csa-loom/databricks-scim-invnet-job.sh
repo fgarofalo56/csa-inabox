@@ -17,24 +17,24 @@
 #   scripts/csa-loom/databricks-scim-patch-existing-sp.sh for the 409 path. The
 #   container exits non-zero unless it READS BACK all four entitlements.
 #
-# AUTH: the job logs in as the DEPLOY SP (a workspace admin). Its secret reaches
-#   the job as a container-app secret, and this script DELETES the job on every
-#   exit and exits non-zero if it could not. `az containerapp job secret set`
-#   takes the value on its command line (no file/stdin option), so it is visible
-#   in this process's argv on the runner while that command runs; it is never
-#   echoed and the script never runs with `set -x`.
+# AUTH: the job acts as the DEPLOY SP (a workspace admin) through a short-lived
+#   access token for the Databricks API only, minted here from the runner's own
+#   sign-in. The token reaches the job as a container-app secret, and this script
+#   DELETES the job on every exit and exits non-zero if it could not.
+#   `az containerapp job secret set` takes the value on its command line (no
+#   file/stdin option), so it is visible in this process's argv on the runner while
+#   that command runs; the script never runs with `set -x`.
 #
 # EXIT: 0 only when the execution is confirmed Succeeded (or DRY_RUN=1 and the
 #   environment resolved). Non-zero on: unresolvable environment, create/start
 #   failure, Failed/Degraded/Stopped execution, poll timeout, or a job (and its
-#   secret) that could not be removed.
+#   token) that could not be removed.
 #
-# REQUIRES (caller env):
+# REQUIRES `az` signed in as the deploy SP of THIS cloud, and (caller env):
 #   ADMIN_RG / ADMIN_SUB     hub admin RG + subscription (holds the CAE)
 #   CAE                      console Container App Environment name (VNet-integrated)
 #   DBX_HOST                 workspace host (adb-<id>.<n>.azuredatabricks.net or the Gov host)
 #   CONSOLE_UAMI_CLIENT      Console UAMI application (client) id - the SCIM applicationId
-#   DEPLOY_SP_CLIENT_ID / DEPLOY_SP_SECRET / DEPLOY_SP_TENANT  deploy SP for THIS cloud
 #   CONSOLE_SQL_UAMI (opt)   display name for the SP
 #   AZ_CLOUD (opt)           AzureCloud (default) | AzureUSGovernment
 #   DRY_RUN (opt)            1 = resolve and report; create, start and delete nothing
@@ -46,9 +46,6 @@ ADMIN_SUB="${ADMIN_SUB:?set ADMIN_SUB to the hub admin subscription id}"
 CAE="${CAE:?set CAE to the console Container App Environment name (VNet-integrated)}"
 DBX_HOST="${DBX_HOST:?set DBX_HOST to the Databricks workspace host}"
 CONSOLE_UAMI_CLIENT="${CONSOLE_UAMI_CLIENT:?set CONSOLE_UAMI_CLIENT to the Console UAMI client id}"
-DEPLOY_SP_CLIENT_ID="${DEPLOY_SP_CLIENT_ID:?set DEPLOY_SP_CLIENT_ID (deploy SP app id, workspace admin)}"
-DEPLOY_SP_SECRET="${DEPLOY_SP_SECRET:?set DEPLOY_SP_SECRET (deploy SP client secret)}"
-DEPLOY_SP_TENANT="${DEPLOY_SP_TENANT:?set DEPLOY_SP_TENANT (AAD tenant id)}"
 
 AZ_CLOUD="${AZ_CLOUD:-AzureCloud}"
 case "$AZ_CLOUD" in
@@ -62,6 +59,10 @@ POLLS="${POLLS:-40}"
 POLL_SECONDS="${POLL_SECONDS:-10}"
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=scripts/csa-loom/_deploy-token.sh
+. "$HERE/_deploy-token.sh"
+# AzureDatabricks first-party application id: the token audience in every cloud.
+DBX_RESOURCE="2ff814a6-3304-4ab8-85cb-cd0e6f879c1d"
 REPO_ROOT="$(cd "$HERE/../.." && pwd)"
 mkdir -p "$REPO_ROOT/temp"
 ERRF="$(mktemp "$REPO_ROOT/temp/dbx-scim-err.XXXXXX")"
@@ -74,13 +75,13 @@ cleanup() {
   [ -n "$TMP" ] && rm -f "$TMP"
   if [ "$JOB_TOUCHED" = 1 ]; then
     if az containerapp job delete -n "$JOB_NAME" -g "$ADMIN_RG" --subscription "$ADMIN_SUB" --yes -o none 2>"$ERRF"; then
-      echo "Removed job '$JOB_NAME' (and the deploy SP secret it held)."
+      echo "Removed job '$JOB_NAME' (and the access token it held)."
     elif az containerapp job show -n "$JOB_NAME" -g "$ADMIN_RG" --subscription "$ADMIN_SUB" -o none 2>"$ERRF.show" \
          || ! grep -qiE 'ResourceNotFound|could not be found|not found' "$ERRF.show"; then
-      echo "::error::Could not remove job '$JOB_NAME' in $ADMIN_RG: $(head -c 300 "$ERRF"). It still holds the deploy service principal secret. Remove it: az containerapp job delete -n $JOB_NAME -g $ADMIN_RG --subscription <admin subscription> --yes"
+      echo "::error::Could not remove job '$JOB_NAME' in $ADMIN_RG: $(head -c 300 "$ERRF"). It still holds a deploy access token, valid for about an hour. Remove it: az containerapp job delete -n $JOB_NAME -g $ADMIN_RG --subscription <admin subscription> --yes"
       [ "$rc" = 0 ] && rc=1
     else
-      echo "Job '$JOB_NAME' is already absent; no secret remains."
+      echo "Job '$JOB_NAME' is already absent; no token remains."
     fi
   fi
   rm -f "$ERRF" "$ERRF.show"
@@ -120,6 +121,11 @@ if [ -z "$SCIM_B64" ] || [ -z "$PATCH_B64" ]; then
   echo "::error::Could not encode the SCIM container scripts. Nothing was changed."; exit 1
 fi
 
+if ! mint_deploy_token "$DBX_RESOURCE"; then
+  echo "::error::$DEPLOY_TOKEN_ERROR. Nothing was changed."
+  exit 1
+fi
+
 TMP="$REPO_ROOT/temp/loom-dbx-scim-job-$$.yaml"
 TMP_AZ="$(cygpath -w "$TMP" 2>/dev/null || echo "$TMP")"
 cat > "$TMP" <<YAML
@@ -134,7 +140,7 @@ properties:
       parallelism: 1
       replicaCompletionCount: 1
     secrets:
-      - name: sp-secret
+      - name: access-token
         value: "PLACEHOLDER"
   template:
     containers:
@@ -143,13 +149,10 @@ properties:
         command: ["/bin/bash", "-c", "echo \"\$SCIM_B64\" | base64 -d > /tmp/scim.sh && bash /tmp/scim.sh"]
         resources: { cpu: 0.5, memory: 1.0Gi }
         env:
-          - { name: SP_CLIENT_ID, value: "${DEPLOY_SP_CLIENT_ID}" }
-          - { name: SP_TENANT, value: "${DEPLOY_SP_TENANT}" }
-          - { name: SP_SECRET, secretRef: sp-secret }
+          - { name: DBX_TOKEN, secretRef: access-token }
           - { name: DBX_HOST, value: "${DBX_HOST}" }
           - { name: CONSOLE_UAMI_CLIENT, value: "${CONSOLE_UAMI_CLIENT}" }
           - { name: CONSOLE_SQL_UAMI, value: "${CONSOLE_SQL_UAMI:-}" }
-          - { name: AZ_CLOUD, value: "${AZ_CLOUD}" }
           - { name: SCIM_B64, value: "${SCIM_B64}" }
           - { name: PATCH_B64, value: "${PATCH_B64}" }
 YAML
@@ -173,19 +176,19 @@ SECRET_OK=0
 SECRET_ERR=""
 for attempt in 1 2 3; do
   if az containerapp job secret set -n "$JOB_NAME" -g "$ADMIN_RG" --subscription "$ADMIN_SUB" \
-       --secrets "sp-secret=$DEPLOY_SP_SECRET" -o none 2>"$ERRF"; then
+       --secrets "access-token=$DEPLOY_TOKEN" -o none 2>"$ERRF"; then
     SECRET_OK=1; break
   fi
   SECRET_ERR="$(tr '\r' '\n' <"$ERRF" | sed -E 's/[-/|\\] Running \.*//g' | tr '\n' ' ' | tail -c 400 | sed -E 's/^ +//; s/ +$//')"
   if [ "$attempt" -lt 3 ] && printf '%s' "$SECRET_ERR" | grep -qE "$SECRET_TRANSIENT"; then
-    echo "::warning::Setting the deploy credential on job '$JOB_NAME' hit a transient error (attempt $attempt/3), retrying: $SECRET_ERR"
+    echo "::warning::Setting the access token on job '$JOB_NAME' hit a transient error (attempt $attempt/3), retrying: $SECRET_ERR"
     sleep "$(( attempt * ${SECRET_RETRY_SECONDS:-5} ))"
     continue
   fi
   break
 done
 if [ "$SECRET_OK" != 1 ]; then
-  echo "::error::Could not set the deploy credential on job '$JOB_NAME' after $attempt attempt(s): ${SECRET_ERR:-no stderr captured}. The SCIM registration did not run."
+  echo "::error::Could not set the access token on job '$JOB_NAME' after $attempt attempt(s): ${SECRET_ERR:-no stderr captured}. The SCIM registration did not run."
   exit 1
 fi
 

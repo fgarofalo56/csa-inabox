@@ -417,6 +417,24 @@ export const PROPAGATION_CUTS = new Map([
  */
 export const CLIENT_WITHOUT_AZURE_IDENTIFIER = new Map([
   [
+    `${CONSOLE_ROOT}/lib/azure/spark-identity.ts`,
+    {
+      backend: null,
+      why:
+        'returns a token for the identity that Spark code runs as. The service the token is spent on is ' +
+        'attributed at the client that spends it.',
+    },
+  ],
+  [
+    `${CONSOLE_ROOT}/lib/azure/databricks-run-identity.ts`,
+    {
+      backend: 'Databricks',
+      why:
+        'sets permissions on Databricks clusters, warehouses, notebooks and catalogs through the fetch its ' +
+        'caller passes in. The workspace host is configuration, so no identifier appears here.',
+    },
+  ],
+  [
     `${CONSOLE_ROOT}/lib/azure/arm-credential.ts`,
     {
       backend: null,

@@ -90,6 +90,7 @@ jobs:
   resolve:
     name: Resolve ACR + admin RG
     runs-on: ubuntu-latest
+    environment: commercial-deploy
     outputs:
       acr_name: ${{ steps.acr.outputs.acr_name }}
       acr_login_server: ${{ steps.acr.outputs.acr_login_server }}
@@ -110,7 +111,6 @@ jobs:
       - name: Azure login with retry
         env:
           AZ_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-          AZ_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
           AZ_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
           AZ_SUBSCRIPTION_ID: ${{ inputs.subscription || secrets.AZURE_SUBSCRIPTION_ID }}
         run: bash scripts/ci/az-login-retry.sh
@@ -268,6 +268,7 @@ jobs:
     needs: resolve
     if: ${{ !inputs.skip_build }}
     runs-on: ubuntu-latest
+    environment: commercial-deploy
     steps:
       # Needed for scripts/csa-loom/acr-firewall-lease.sh (#2603).
       - uses: actions/checkout@v7.0.1
@@ -278,7 +279,6 @@ jobs:
       - name: Azure login with retry
         env:
           AZ_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-          AZ_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
           AZ_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
           AZ_SUBSCRIPTION_ID: ${{ inputs.subscription || secrets.AZURE_SUBSCRIPTION_ID }}
         run: bash scripts/ci/az-login-retry.sh
@@ -400,6 +400,7 @@ jobs:
     needs: [resolve, open-acr]
     if: ${{ !inputs.skip_build }}
     runs-on: ubuntu-latest
+    environment: commercial-deploy
     strategy:
       fail-fast: false
       max-parallel: 3
@@ -533,7 +534,6 @@ jobs:
       - name: Azure login with retry
         env:
           AZ_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-          AZ_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
           AZ_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
           AZ_SUBSCRIPTION_ID: ${{ inputs.subscription || secrets.AZURE_SUBSCRIPTION_ID }}
         run: bash scripts/ci/az-login-retry.sh
@@ -559,10 +559,11 @@ jobs:
       - name: Build + push via ACR Tasks (az acr build)
         shell: bash
         env:
+          EXPR_TAG: ${{ inputs.tag || 'v0.1' }}
           CONTRACT_REFS: ${{ needs.resolve.outputs.contract_refs }}
         run: |
           ACR_NAME="${{ needs.resolve.outputs.acr_name }}"
-          APP="${{ matrix.app }}"; CTX="${{ matrix.ctx }}"; TAG="${{ inputs.tag || 'v0.1' }}"
+          APP="${{ matrix.app }}"; CTX="${{ matrix.ctx }}"; TAG="${EXPR_TAG}"
           # The tag the apps-enabled DEPLOY will pull for this app, derived in
           # the resolve job from params/commercial.bicepparam. Stamped IN
           # ADDITION to :$TAG so a dispatch that passes an explicit tag still
@@ -730,13 +731,13 @@ jobs:
     needs: [resolve, build]
     if: ${{ always() && !inputs.skip_build && needs.resolve.result == 'success' }}
     runs-on: ubuntu-latest
+    environment: commercial-deploy
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v7.0.1
       - name: Azure login with retry
         env:
           AZ_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-          AZ_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
           AZ_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
           AZ_SUBSCRIPTION_ID: ${{ inputs.subscription || secrets.AZURE_SUBSCRIPTION_ID }}
         run: bash scripts/ci/az-login-retry.sh
@@ -779,6 +780,7 @@ jobs:
     needs: [resolve, build]
     if: ${{ !cancelled() && !inputs.skip_build && needs.resolve.result == 'success' }}
     runs-on: ubuntu-latest
+    environment: commercial-deploy
     outputs:
       # #5524: the rolled apps whose IMMUTABLE commit-SHA tag this run pushed.
       rollable: ${{ steps.rolltags.outputs.rollable }}
@@ -795,7 +797,6 @@ jobs:
       - name: Azure login with retry
         env:
           AZ_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-          AZ_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
           AZ_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
           AZ_SUBSCRIPTION_ID: ${{ inputs.subscription || secrets.AZURE_SUBSCRIPTION_ID }}
         run: bash scripts/ci/az-login-retry.sh
@@ -824,17 +825,19 @@ jobs:
         run: bash scripts/ci/cosign-install-retry.sh --version v2.6.1
       - name: Verify every image the roll ships is signed by a trusted workflow
         env:
+          IN_SKIP_SUPPLY_CHAIN: ${{ inputs.skip_supply_chain }}
+          EXPR_TAG: ${{ inputs.tag || 'v0.1' }}
           CONTRACT_REFS: ${{ needs.resolve.outputs.contract_refs }}
           BUILD_RESULT: ${{ needs.build.result }}
         run: |
           set -uo pipefail
-          if [[ "${{ inputs.skip_supply_chain }}" == "true" ]]; then
+          if [[ "${IN_SKIP_SUPPLY_CHAIN}" == "true" ]]; then
             echo "::warning::skip_supply_chain is set — SKIPPING the SC1 verify-before-roll gate. The roll ships images WITHOUT supply-chain verification."
             exit 0
           fi
           ACR_NAME="${{ needs.resolve.outputs.acr_name }}"
           ACR_LOGIN="${{ needs.resolve.outputs.acr_login_server }}"
-          TAG="${{ inputs.tag || 'v0.1' }}"
+          TAG="${EXPR_TAG}"
           # #3210 — probe the registry on cosign's own HTTP path before trusting
           # `az acr login`, which can return 0 against a still-denying data plane.
           if ! bash "${LOOM_ACR_DATAPLANE_READY_SCRIPT:-scripts/ci/acr-dataplane-ready.sh}" --acr "$ACR_NAME" --timeout-seconds 180; then
@@ -973,10 +976,12 @@ jobs:
       - name: Resolve the immutable roll tag per rolled app (#5524)
         id: rolltags
         if: ${{ !cancelled() }}
+        env:
+          EXPR_TAG: ${{ inputs.tag || 'v0.1' }}
         run: |
           set -uo pipefail
           ACR_NAME="${{ needs.resolve.outputs.acr_name }}"
-          TAG="${{ inputs.tag || 'v0.1' }}"
+          TAG="${EXPR_TAG}"
           SHA="${{ github.sha }}"
           if ! ROLL_SET=$(node scripts/ci/deploy-image-roles.mjs --print roll-apps) || [ -z "${ROLL_SET// /}" ]; then
             echo "::error::scripts/ci/deploy-image-roles.mjs produced no roll set. Refusing to hand the roll an empty list: that would report success having rolled nothing."
@@ -1061,6 +1066,7 @@ jobs:
     # registry name just adds a confusing red job to an already-failed run.
     if: always() && !inputs.skip_build && needs.resolve.result == 'success'
     runs-on: ubuntu-latest
+    environment: commercial-deploy
     steps:
       # Needed for scripts/csa-loom/acr-firewall-lease.sh (#2603).
       - uses: actions/checkout@v7.0.1
@@ -1071,7 +1077,6 @@ jobs:
       - name: Azure login with retry
         env:
           AZ_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-          AZ_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
           AZ_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
           AZ_SUBSCRIPTION_ID: ${{ inputs.subscription || secrets.AZURE_SUBSCRIPTION_ID }}
         run: bash scripts/ci/az-login-retry.sh
@@ -1120,6 +1125,9 @@ jobs:
     name: Estate pause gate
     needs: [close-acr, verify-images]
     if: ${{ !cancelled() && inputs.enable_apps_after }}
+    permissions:
+      contents: read
+      id-token: write   # the called job signs in to Azure with OIDC
     uses: ./.github/workflows/estate-pause-gate.yml
     secrets: inherit
     with:
@@ -1144,6 +1152,7 @@ jobs:
     # cancelled run now actually stops.
     if: ${{ !cancelled() && inputs.enable_apps_after && (needs.close-acr.result == 'success' || inputs.skip_build) && (needs.verify-images.result == 'success' || inputs.skip_build) && (github.event_name == 'schedule' && needs.estate-gate.result == 'success' && needs.estate-gate.outputs.standdown == 'false' || github.event_name != 'schedule' && needs.estate-gate.outputs.standdown != 'true') }}
     runs-on: ubuntu-latest
+    environment: commercial-deploy
     steps:
       - uses: actions/checkout@v7.0.1
       # #5885: bounded-retry login (scripts/ci/az-login-retry.sh). azure/login
@@ -1153,7 +1162,6 @@ jobs:
       - name: Azure login with retry
         env:
           AZ_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-          AZ_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
           AZ_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
           AZ_SUBSCRIPTION_ID: ${{ inputs.subscription || secrets.AZURE_SUBSCRIPTION_ID }}
         run: bash scripts/ci/az-login-retry.sh
@@ -1166,6 +1174,7 @@ jobs:
       # pulls the updated tag, which is all the app-roll needs.
       - name: Roll Container Apps
         env:
+          IN_SKIP_BUILD: ${{ inputs.skip_build }}
           ROLLABLE: ${{ needs.verify-images.outputs.rollable }}
           IN_TAG: ${{ inputs.tag }}
           ACCEPT_RW_LOSS: ${{ inputs.accept_risingwave_view_loss }}
@@ -1180,7 +1189,7 @@ jobs:
           #  - built in this run: the `<app>:<github.sha>` tag the build pushed,
           #    for the apps verify-images proved carry it (ROLLABLE).
           #  - skip_build: the `tag` input, which must itself be a commit SHA.
-          if [[ "${{ inputs.skip_build }}" == "true" ]]; then
+          if [[ "${IN_SKIP_BUILD}" == "true" ]]; then
             echo "::warning::skip_build=true — rolling PRE-EXISTING images that were NOT signature-verified by this run (the SC1 verify-images gate only covers images built in-run). Use loom-roll-and-validate for a verified roll of an existing tag."
             ROLL_TAG="$(printf '%s' "$IN_TAG" | tr -d '[:space:]')"
             if ! node scripts/ci/check-container-app-image-immutable.mjs --assert-tag "$ROLL_TAG"; then
@@ -1236,7 +1245,7 @@ jobs:
               echo "::warning::loom-duckdb was not rolled, because loom-console was not rolled in this run. It stays on the image it runs now. Roll both in one run."
               continue
             fi
-            if [[ "${{ inputs.skip_build }}" != "true" && " ${ROLLABLE:-} " != *" $app "* ]]; then
+            if [[ "${IN_SKIP_BUILD}" != "true" && " ${ROLLABLE:-} " != *" $app "* ]]; then
               echo "::warning::$app has no :$ROLL_TAG image from this run (verify-images found none) — not rolled; it stays on the image it runs now."
               continue
             fi
@@ -1317,6 +1326,7 @@ jobs:
     needs: [resolve, redeploy-with-apps]
     if: ${{ always() && inputs.enable_apps_after && needs.redeploy-with-apps.result == 'success' }}
     runs-on: ubuntu-latest
+    environment: commercial-deploy
     steps:
       - uses: actions/checkout@v7.0.1
       # #5885: bounded-retry login (scripts/ci/az-login-retry.sh). azure/login
@@ -1326,7 +1336,6 @@ jobs:
       - name: Azure login with retry
         env:
           AZ_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-          AZ_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
           AZ_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
           AZ_SUBSCRIPTION_ID: ${{ inputs.subscription || secrets.AZURE_SUBSCRIPTION_ID }}
         run: bash scripts/ci/az-login-retry.sh
@@ -1389,6 +1398,9 @@ jobs:
     # image that does not block the roll (loom-uat) therefore skipped this job even
     # though the roll succeeded (run 49963978619, 2026-12-17).
     if: ${{ !cancelled() && inputs.enable_apps_after && needs.redeploy-with-apps.result == 'success' }}
+    permissions:
+      contents: read
+      id-token: write   # the called job signs in to Azure with OIDC
     uses: ./.github/workflows/csa-loom-post-deploy-bootstrap.yml
     secrets: inherit
     with:
@@ -1487,6 +1499,7 @@ jobs:
     needs: [resolve, redeploy-with-apps]
     if: ${{ always() && inputs.enable_apps_after && needs.redeploy-with-apps.result == 'success' }}
     runs-on: ubuntu-latest
+    environment: commercial-deploy
     continue-on-error: true
     steps:
       - uses: actions/checkout@v7.0.1
@@ -1497,7 +1510,6 @@ jobs:
       - name: Azure login with retry
         env:
           AZ_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-          AZ_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
           AZ_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
           AZ_SUBSCRIPTION_ID: ${{ inputs.subscription || secrets.AZURE_SUBSCRIPTION_ID }}
         run: bash scripts/ci/az-login-retry.sh

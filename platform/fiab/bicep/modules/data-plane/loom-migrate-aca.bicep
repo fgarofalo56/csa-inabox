@@ -78,6 +78,10 @@ Optional keys:
   cpu / memory    Container resources (default 0.5 vCPU / 1Gi).''')
 param migrateConfig object
 
+@description('The key the Console proves itself with (apps/fiab-console/lib/auth/service-caller.ts). Without it the service answers only its health probes.')
+@secure()
+param callerKey string = ''
+
 @description('Compliance/cost tags. The loom-next-level tag is unioned in.')
 param complianceTags object = {}
 
@@ -109,9 +113,11 @@ resource app 'Microsoft.App/containerApps@2025-02-02-preview' = {
     environmentId: environmentId
     configuration: {
       activeRevisionsMode: 'Single'
-      // No secrets: the reader holds no standing source credentials — every
+      // One secret, the caller key: the reader holds no standing source credentials — every
       // source token arrives per-request (resolved from Key Vault by the BFF).
-      secrets: []
+      secrets: empty(callerKey) ? [] : [
+        { name: 'caller-key', value: callerKey }
+      ]
       ingress: {
         // INTERNAL only — the Console BFF is the sole door.
         external: false
@@ -130,6 +136,10 @@ resource app 'Microsoft.App/containerApps@2025-02-02-preview' = {
         {
           name: name
           image: image
+          env: empty(callerKey) ? [] : [
+            { name: 'LOOM_CALLER_KEY', secretRef: 'caller-key' }
+            { name: 'LOOM_CALLER_KEY_ID', value: uniqueString(callerKey) }
+          ]
           resources: {
             cpu: json(cpu)
             memory: memory

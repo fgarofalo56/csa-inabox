@@ -52,6 +52,7 @@ jobs:
     name: Purge UAT workspaces (cascade)
     # In-VNet runner: Key Vault and Cosmos are private-endpoint-locked.
     runs-on: [self-hosted, loom-aca]
+    environment: commercial-deploy
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7.0.1
@@ -67,11 +68,15 @@ jobs:
 
       - name: Azure login (OIDC)
         if: steps.pause.outputs.declared_paused != 'true'
-        uses: azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
           client-id:       ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id:       ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Keep the Azure sign-in fresh
+        if: steps.pause.outputs.declared_paused != 'true'
+        run: bash scripts/ci/azure-signin-refresh.sh
 
       - name: Refuse to run while a loom-uat execution is Running
         if: steps.pause.outputs.declared_paused != 'true'

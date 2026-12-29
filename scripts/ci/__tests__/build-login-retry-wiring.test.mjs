@@ -51,12 +51,13 @@ for (const [label, file, minLogins] of [
     // positive pair: the retry helper is actually called, at least once per login site.
     assert.ok(loginSteps(text).length >= minLogins, `expected >= ${minLogins} az-login-retry.sh steps, found ${loginSteps(text).length}; removing the helper from a job turns this red`);
   });
-  test(`${label}: no login step is continue-on-error and each passes all four credentials`, () => {
+  test(`${label}: no login step is continue-on-error and each passes the three ids and no client secret`, () => {
     for (const s of loginSteps(text)) {
       assert.doesNotMatch(s, /continue-on-error/, `${stepName(s)}: continue-on-error would discard an exhausted login and let the leg run unauthenticated`);
-      for (const v of ['AZ_CLIENT_ID', 'AZ_CLIENT_SECRET', 'AZ_TENANT_ID', 'AZ_SUBSCRIPTION_ID']) {
+      for (const v of ['AZ_CLIENT_ID', 'AZ_TENANT_ID', 'AZ_SUBSCRIPTION_ID']) {
         assert.match(s, new RegExp(`^ {10}${v}: \\$\\{\\{ .+ \\}\\}$`, 'm'), `${stepName(s)}: ${v} unset means the helper retries on an empty value and then fails every run`);
       }
+      assert.doesNotMatch(s, /CLIENT_SECRET/, `${stepName(s)}: the sign-in is OIDC; an AZ_CLIENT_SECRET line would bring the stored secret back`);
     }
   });
 }

@@ -612,8 +612,8 @@ attached to nothing.
 Two changes, and the second is the durable one:
 
 1. **The three variables are gone from both jobs.** They were never needed:
-   `Azure/login` takes its credentials inline via `creds:`, and every `az` call
-   uses the resulting session.
+   `azure/login` takes its ids as inputs, and every `az` call uses the
+   resulting session.
 2. **The identity is now asserted, not assumed.** "We removed the env vars" is a
    claim about a file, not about a run. `lib/brain/run/token-identity.ts` decodes
    the minted token's `appid`/`oid`/`tid` and fails closed when the principal is

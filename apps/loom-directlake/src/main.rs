@@ -20,6 +20,7 @@
 //! Cross-replica segment residency + a Redis coherence index is HYP-6 (NOT built
 //! here); this skeleton keeps an in-process framing registry only, and says so.
 
+mod caller;
 mod scan;
 
 use std::net::SocketAddr;
@@ -85,6 +86,7 @@ async fn main() {
         .route("/scan", post(scan_handler))
         .route("/frame", post(frame_handler))
         .route("/residency", get(residency_handler))
+        .layer(axum::middleware::from_fn_with_state(caller::key_from_env(), caller::console_only))
         .with_state(state);
 
     let port: u16 = std::env::var("PORT")

@@ -46,7 +46,7 @@ permissive licenses only) and `docs/adr/0026-ms-learn-mcp-as-external-grounding.
 | 1 | Catalog grid (vetted allow-list cards, egress + license + Preview badges) | built ✅ | `MCP_DEPLOY_CATALOG` in `lib/mcp/catalog.ts`; rendered by `McpCatalogBrowser` (`lib/components/admin/mcp-catalog-wizard.tsx`) |
 | 2 | Typed deploy wizard (password Input for secret, Dropdown for enum, Switch for bool, Input otherwise — no JSON) | built ✅ | `DeployWizard` renders one control per `entry.configSchema`; validated by `validateConfigValues` |
 | 3 | Deploy as Container App (internal ingress) | built ✅ | `POST /api/admin/mcp-servers/deploy` (body has `catalogId`) → `createMcpContainerApp` → ARM `PUT Microsoft.App/containerApps` |
-| 4 | UAMI binding (`uami-loom-mcp`) | built ✅ | container-app `identity.userAssignedIdentities` from `LOOM_MCP_CATALOG_UAMI_ID` |
+| 4 | UAMI binding (`uami-loom-secret-reader`, lifecycle `None`: the server code cannot use it) | built ✅ | container-app `identity.userAssignedIdentities` from `LOOM_MCP_CATALOG_UAMI_ID` |
 | 5 | Per-field KV secret → `secretRef` (e.g. GitHub PAT, Grafana token) | built ✅ | `f.secret` → `putKeyVaultSecret` + `configuration.secrets[].keyVaultUrl` (versionless, auto-rotates) resolved by the MCP UAMI; env `{ name, secretRef }` |
 | 6 | Per-field non-secret → plain env var | built ✅ | `!f.secret` → env `{ name: f.envVar, value }`; persisted to `configValues` |
 | 7 | External-SaaS pre-deploy warning (egress badge + host list) | built ✅ | `entryEgress` / `reachesExternalSaas` (`lib/mcp/catalog.ts`); MessageBar in the wizard |

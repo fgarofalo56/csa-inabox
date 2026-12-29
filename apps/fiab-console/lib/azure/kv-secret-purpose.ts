@@ -101,6 +101,20 @@ const OPERATOR_NAMED: readonly KvSecretPurpose[] = [
 ];
 
 /**
+ * Purposes where an ITEM AUTHOR types the secret name. They may name only secrets that
+ * someone with access to the vault published for that, with this prefix. The vault also
+ * holds server passwords and other features' credentials, and a list of forbidden names
+ * is open to every secret that nobody added to it.
+ */
+export const SHARED_SECRET_PREFIX = 'loom-shared-';
+const AUTHOR_NAMED: readonly KvSecretPurpose[] = [
+  'variable-library',
+  'directquery-source',
+  'app-env-binding',
+  'pipeline-parameter',
+];
+
+/**
  * Platform secrets that NO feature may ever read, whatever its purpose. These
  * are the credentials the Loom control plane itself runs on — every one is
  * created by `platform/fiab/bicep/modules/admin-plane/main.bicep` (or the
@@ -282,6 +296,14 @@ export function assertSecretReadAllowed(name: string, purpose: KvSecretPurpose):
   //    minted name-space — otherwise e.g. a hosted app could mount another
   //    user's connection password or git PAT.
   if (OPERATOR_NAMED.includes(purpose)) {
+    if (AUTHOR_NAMED.includes(purpose) && !n.startsWith(SHARED_SECRET_PREFIX)) {
+      throw new KeyVaultSecretPolicyError(
+        raw,
+        purpose,
+        `The "${purpose}" surface may only read secrets published for item authors: the name starts with ` +
+          `"${SHARED_SECRET_PREFIX}". Ask an operator to store "${raw}" under such a name.`,
+      );
+    }
     for (const [other, prefixes] of Object.entries(MINTED_NAMESPACES)) {
       if (prefixes.some((p) => n.startsWith(p))) {
         throw new KeyVaultSecretPolicyError(

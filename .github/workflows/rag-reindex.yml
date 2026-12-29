@@ -42,7 +42,7 @@ concurrency:
 
 permissions:
   contents: read
-  id-token: write  # for Azure OIDC federated credential (if wired in org)
+  id-token: write  # GitHub OIDC sign-in to Azure
 
 jobs:
   check-secret:

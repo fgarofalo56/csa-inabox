@@ -236,6 +236,7 @@
   "lib/azure/vector-delta-sync.ts": {"calls": 1, "callers": ["syncDeltaToVectorIndex"], "via": {
     "app/api/items/vector-store/[id]/sync/route.ts": {"by": ["withTenantAdmin"]}
   }},
+  "lib/azure/runner-sql-access.ts": {"calls": 1, "fixed": "CREATE USER and three data roles for the identity of the dbt and transform runners; the name comes from the deployment and is quoted"},
   "lib/azure/workspace-grants.ts": {"calls": 6, "fixed": "CREATE USER and role membership for the identity of a workspace; names are quoted"},
   "lib/cdc/schema-capture.ts": {"calls": 1, "fixed": "one constant query over sys.columns, on the source of the connector"},
   "lib/clients/usage-client.ts": {"calls": 3, "fixed": "usage counts from the request logs; the time window is a number and the feature an escaped value"},

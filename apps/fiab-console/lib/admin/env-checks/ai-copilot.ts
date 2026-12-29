@@ -150,7 +150,7 @@ export const AI_COPILOT_ENV_CHECKS: EnvSpec[] = [
   {
     id: 'svc-iq-mcp', category: 'ai-copilot', title: 'Fabric IQ MCP bridge', severity: 'recommended',
     required: ['LOOM_IQ_MCP_ENABLED'], warnOnMiss: true,
-    remediation: 'Set LOOM_IQ_MCP_ENABLED=true (+ LOOM_IQ_MCP_TOKEN when the bridge requires auth) so the IQ MCP panel exposes the ontology tools to Copilot. The built-in Loom tools work without it.',
+    remediation: 'Set LOOM_IQ_MCP_ENABLED=true (+ LOOM_IQ_MCP_TOKEN when the bridge requires auth, and LOOM_IQ_MCP_ALLOWED_OIDS with the object ids external agents may act as) so the IQ MCP panel exposes the ontology tools to Copilot. The built-in Loom tools work without it.',
     provisionedBy: 'modules/admin-plane (built-in MCP Container App) → apps[] env',
     role: 'none (HTTP endpoint; token via Key Vault when set)',
   },

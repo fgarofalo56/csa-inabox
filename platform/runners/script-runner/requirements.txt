@@ -28,8 +28,8 @@
 # ---------------------------------------------------------------------------
 
 # --- web framework + ASGI server (internal-ingress BFF target) -------------
-fastapi==0.115.6
-uvicorn[standard]==0.34.0
+fastapi==0.165.0
+uvicorn[standard]==0.55.0
 
 # --- dataframe + numerics (PBI `dataset` is a pandas DataFrame) -------------
 pandas==2.2.3

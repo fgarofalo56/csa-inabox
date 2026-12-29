@@ -46,7 +46,7 @@ Grades: ✅ built (real backend) · η partial · ❌ missing.
 | CPU / memory sizing | η | client accepts (`deploy/route.ts:76-77`) but **not exposed in the editor** — defaults 0.5 CPU / 1Gi |
 | Concurrency | ❌ (UI) | hardcoded `concurrentRequests:'20'` (`:646`) |
 | Always-on toggle | η | implicit via minReplicas>0; no labeled toggle |
-| Dedicated app identity | η | a UAMI is assigned (`:616-619`) **but it is the single shared `uami-loom-mcp` for every app**, not per-app least-privilege; identity + grants not surfaced in the editor |
+| Dedicated app identity | η | a UAMI is assigned (`:616-619`) **but it is one identity, `uami-loom-apps`, shared by every app** (it has no Loom key vault access), not per-app least-privilege; identity + grants not surfaced in the editor |
 | Credential auto-injection | ❌ | only `PORT` is injected (`:610-611`); no `LOOM_APP_CLIENT_ID` / workspace URL / resource endpoints |
 | Runs-as: service identity vs user OBO | ❌ | always service UAMI; Easy-Auth gates sign-in (`:662-693`) but outbound calls never OBO |
 

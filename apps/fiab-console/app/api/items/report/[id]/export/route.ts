@@ -55,6 +55,7 @@
  * renders "no item" as 404. `allowReadRoles` because exporting is a read.
  */
 import { NextRequest, NextResponse } from 'next/server';
+import { serviceCallerHeader } from '@/lib/auth/service-caller';
 import { getSession } from '@/lib/auth/session';
 import { authorizeItemWorkspace } from '@/lib/auth/workspace-guard';
 import { enforceRateLimit } from '@/lib/azure/rate-limiter';
@@ -225,7 +226,7 @@ async function exportLoomNative(
       url.toString(),
       {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', ...serviceCallerHeader('loom-prpt-renderer') },
         body: JSON.stringify({ html, format: requested, scope, reportId }),
       },
       55_000,

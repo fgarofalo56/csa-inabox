@@ -20,7 +20,7 @@
 // No Microsoft Fabric / Power BI dependency — pure Azure Blob Storage. Sovereign
 // clouds (GCC / GCC-High / IL5) use the SAME built-in role GUIDs; only the ARM
 // endpoint differs and that is handled by the deployment cloud, not this
-// template. Mirrors databricks-storage-rbac.bicep / label-rbac-grants.bicep.
+// template. Mirrors databricks-storage-rbac.bicep / access-policy-rbac.bicep.
 
 targetScope = 'resourceGroup'
 

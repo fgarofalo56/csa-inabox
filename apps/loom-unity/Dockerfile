@@ -117,10 +117,10 @@
 FROM amazoncorretto:17-alpine3.20-jdk AS jdbcplugin
 
 # Pin the driver AND its checksum. The digest below was verified by downloading
-# the artifact from Maven Central on 2026-07-28 and hashing it locally; a
+# the artifact from Maven Central on 2026-12-28 and hashing it locally; a
 # tampered or truncated download fails the build instead of shipping.
-ARG PG_JDBC_VERSION=42.7.7
-ARG PG_JDBC_SHA256=157963d60ae66d607e09466e8c0cdf8087e9cb20d0159899ffca96bca2528460
+ARG PG_JDBC_VERSION=42.7.15
+ARG PG_JDBC_SHA256=9776fca62dfc84f312d5c1aff9791f6f3cf56d518a8eca4a3a8dca7a95ef8881
 
 RUN apk add --no-cache curl ca-certificates
 

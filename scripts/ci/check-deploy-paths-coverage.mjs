@@ -71,6 +71,8 @@ export const CI_PLUMBING = {
   'scripts/csa-loom/verify-console-runtime.sh': 'A post-deploy ASSERTION over the already-deployed Console. It reads runtime state and fails the job; it changes nothing, so a commit here cannot leave the estate diverged from main.',
   'scripts/csa-loom/gov-verify-evidence.sh': 'The GCC-High/IL5 deploy-verification EVIDENCE harness. It runs pytest/vitest and a read-only endpoint sweep, and with --live adds `redeploy-gov.sh --what-if` — a what-if applies nothing. Its output is a receipt uploaded as an artifact, and deploy-fiab-gcch.yml invokes it with a trailing `|| true`, so it can neither change the estate nor stop the deploy. It is the verify-console-runtime.sh shape exactly: an assertion, not a deploy source. NOTE the boundary this loan does NOT cross — the two image PREFLIGHTS on the same lane (assert-acr-image-tags.sh, preflight-image-tags.sh) CAN refuse the apply, so they are watched in the WATCHED entry and are not plumbing.',
 
+  'scripts/ci/azure-signin-refresh.sh': 'Keeps the runner\'s Azure sign-in valid: it replaces the expiring GitHub token in the `az` store on the runner. It calls GitHub only, submits nothing to Azure, and exits 1 when it cannot get a token, so a commit here cannot change what a successful run deployed.',
+
   // ── The `node <path>.mjs` loans (#3787) ─────────────────────────────────
   // Teaching extractDeploySources() the `node` shape made 34 previously-invisible
   // sources visible across the watched lanes. Most are genuine deploy sources and

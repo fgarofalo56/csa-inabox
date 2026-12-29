@@ -115,6 +115,10 @@ jobs:
 
       - name: Scan for large files in this PR
         shell: bash
+        env:
+          GH_EVENT_PULL_REQUEST_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          GH_EVENT_PULL_REQUEST_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GH_EVENT_PULL_REQUEST_BASE_REF: ${{ github.event.pull_request.base.ref }}
         run: |
           set -euo pipefail
           # 5 MB threshold — anything bigger should be in Azure Artifacts / Blob /
@@ -123,13 +127,13 @@ jobs:
           VIOLATIONS=0
 
           # Files added or modified in this PR
-          BASE_SHA="${{ github.event.pull_request.base.sha }}"
-          HEAD_SHA="${{ github.event.pull_request.head.sha }}"
+          BASE_SHA="${GH_EVENT_PULL_REQUEST_BASE_SHA}"
+          HEAD_SHA="${GH_EVENT_PULL_REQUEST_HEAD_SHA}"
 
           # In case of unusual fork PRs the SHAs might not be available locally
           if ! git rev-parse --verify "$BASE_SHA" >/dev/null 2>&1; then
-            git fetch --no-tags origin "${{ github.event.pull_request.base.ref }}" --depth=50 || true
-            BASE_SHA="origin/${{ github.event.pull_request.base.ref }}"
+            git fetch --no-tags origin "${GH_EVENT_PULL_REQUEST_BASE_REF}" --depth=50 || true
+            BASE_SHA="origin/${GH_EVENT_PULL_REQUEST_BASE_REF}"
           fi
 
           CHANGED=$(git diff --name-only --diff-filter=AM "$BASE_SHA" "$HEAD_SHA" 2>/dev/null || true)

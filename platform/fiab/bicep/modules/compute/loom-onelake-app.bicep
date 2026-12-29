@@ -101,6 +101,10 @@ param azureCloud string = 'AzureCloud'
 @description('Internal ingress target port the service listens on (matches PORT env / server.mjs).')
 param targetPort int = 8080
 
+@description('The key the Console proves itself with (apps/fiab-console/lib/auth/service-caller.ts). Without it the service answers only its health probes.')
+@secure()
+param callerKey string = ''
+
 @description('Compliance/cost tags.')
 param complianceTags object = {}
 
@@ -117,6 +121,10 @@ var envVars = concat(
   ],
   empty(cosmosEndpoint) ? [] : [
     { name: 'LOOM_ONELAKE_COSMOS_ENDPOINT', value: cosmosEndpoint }
+  ],
+  empty(callerKey) ? [] : [
+    { name: 'LOOM_CALLER_KEY', secretRef: 'caller-key' }
+    { name: 'LOOM_CALLER_KEY_ID', value: uniqueString(callerKey) }
   ]
 )
 
@@ -136,6 +144,9 @@ resource app 'Microsoft.App/containerApps@2025-02-02-preview' = {
     environmentId: environmentId
     configuration: {
       activeRevisionsMode: 'Single'
+      secrets: empty(callerKey) ? [] : [
+        { name: 'caller-key', value: callerKey }
+      ]
       ingress: {
         // INTERNAL only — reached by the Console BFF over the CAE network.
         external: false

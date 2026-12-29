@@ -15,6 +15,7 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { getApiSession, enforcePatAccess } from '@/lib/auth/api-session';
+import { externalOrigin } from '@/lib/auth/auth-breaker';
 import { tenantScopeId } from '@/lib/auth/session';
 import {
   handleA2aRpc, A2A_ERROR, type A2aServerContext, type A2aTask,
@@ -28,7 +29,7 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 function baseUrl(req: NextRequest): string {
-  try { return new URL(req.url).origin; } catch { return process.env.LOOM_PUBLIC_BASE_URL || ''; }
+  return externalOrigin(req.headers);
 }
 
 function rpcErr(id: unknown, code: number, message: string, status = 200) {
@@ -63,7 +64,7 @@ export async function POST(req: NextRequest) {
     agentCard: buildPlatformAgentCard(baseUrl(req)),
     execute: (input) => executePlatformSkill(session, input),
     saveTask: (task: A2aTask) => saveA2aTask(task, tenantId, session.claims.oid),
-    loadTask: (id: string) => loadA2aTask(id, tenantId),
+    loadTask: (id: string) => loadA2aTask(id, tenantId, session.claims.oid),
     onAudit: (ev) => auditA2aDelegation({
       actorOid: session.claims.oid,
       actorUpn: session.claims.upn || session.claims.email || session.claims.oid,

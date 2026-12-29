@@ -22,6 +22,13 @@ param consoleFqdn string
 @description('ACA env static IP — used as the backend pool address')
 param consoleBackendIp string
 
+@description('Key Vault secret id of the TLS certificate for the public name. Required: the gateway carries sign-in traffic, so it never serves the Console over HTTP.')
+@minLength(1)
+param tlsCertificateSecretId string
+
+@description('Resource id of the identity that reads that certificate (uami-loom-secret-reader).')
+param certificateIdentityId string
+
 @description('Log Analytics workspace ID for diagnostic settings')
 param workspaceId string
 
@@ -94,6 +101,23 @@ resource wafPolicy 'Microsoft.Network/ApplicationGatewayWebApplicationFirewallPo
       maxRequestBodySizeInKb: 128
       fileUploadLimitInMb: 100
     }
+    // The same rule as front-door.bicep: internal callbacks come from inside the VNet.
+    customRules: [
+      {
+        name: 'BlockInternalApiAtEdge'
+        priority: 10
+        ruleType: 'MatchRule'
+        action: 'Block'
+        matchConditions: [
+          {
+            matchVariables: [ { variableName: 'RequestUri' } ]
+            operator: 'Contains'
+            transforms: [ 'UrlDecode', 'Lowercase' ]
+            matchValues: [ '/api/internal/' ]
+          }
+        ]
+      }
+    ]
     managedRules: {
       managedRuleSets: [
         {
@@ -135,7 +159,15 @@ resource appGateway 'Microsoft.Network/applicationGateways@2024-05-01' = {
   location: location
   tags: union(complianceTags, { 'loom-estate-pause': 'exempt' })
   zones: ['1', '2', '3']
+  identity: {
+    type: 'UserAssigned'
+    userAssignedIdentities: { '${certificateIdentityId}': {} }
+  }
   properties: {
+    sslCertificates: [
+      { name: 'console-cert', properties: { keyVaultSecretId: tlsCertificateSecretId } }
+    ]
+    sslPolicy: { policyType: 'Predefined', policyName: 'AppGwSslPolicy20220101S' }
     sku: {
       name: 'WAF_v2'
       tier: 'WAF_v2'
@@ -208,6 +240,26 @@ resource appGateway 'Microsoft.Network/applicationGateways@2024-05-01' = {
           protocol: 'Http'
         }
       }
+      {
+        name: 'console-listener-https'
+        properties: {
+          frontendIPConfiguration: { id: resourceId('Microsoft.Network/applicationGateways/frontendIPConfigurations', 'agw-loom-${location}', 'agw-frontend-pub') }
+          frontendPort: { id: resourceId('Microsoft.Network/applicationGateways/frontendPorts', 'agw-loom-${location}', 'port443') }
+          protocol: 'Https'
+          sslCertificate: { id: resourceId('Microsoft.Network/applicationGateways/sslCertificates', 'agw-loom-${location}', 'console-cert') }
+        }
+      }
+    ]
+    redirectConfigurations: [
+      {
+        name: 'http-to-https'
+        properties: {
+          redirectType: 'Permanent'
+          includePath: true
+          includeQueryString: true
+          targetListener: { id: resourceId('Microsoft.Network/applicationGateways/httpListeners', 'agw-loom-${location}', 'console-listener-https') }
+        }
+      }
     ]
     requestRoutingRules: [
       {
@@ -216,6 +268,15 @@ resource appGateway 'Microsoft.Network/applicationGateways@2024-05-01' = {
           priority: 100
           ruleType: 'Basic'
           httpListener: { id: resourceId('Microsoft.Network/applicationGateways/httpListeners', 'agw-loom-${location}', 'console-listener-http') }
+          redirectConfiguration: { id: resourceId('Microsoft.Network/applicationGateways/redirectConfigurations', 'agw-loom-${location}', 'http-to-https') }
+        }
+      }
+      {
+        name: 'console-route-https'
+        properties: {
+          priority: 90
+          ruleType: 'Basic'
+          httpListener: { id: resourceId('Microsoft.Network/applicationGateways/httpListeners', 'agw-loom-${location}', 'console-listener-https') }
           backendAddressPool: { id: resourceId('Microsoft.Network/applicationGateways/backendAddressPools', 'agw-loom-${location}', 'console-backend') }
           backendHttpSettings: { id: resourceId('Microsoft.Network/applicationGateways/backendHttpSettingsCollection', 'agw-loom-${location}', 'console-https-settings') }
         }

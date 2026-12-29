@@ -16,6 +16,7 @@
  * MonacoTextarea editor that every other Loom code surface uses.
  */
 
+import { safeHref } from '@/lib/util/safe-link';
 import { useMemo, useState } from 'react';
 import { Button, Tooltip, makeStyles, tokens } from '@fluentui/react-components';
 import { Copy16Regular, Checkmark16Regular } from '@fluentui/react-icons';
@@ -92,7 +93,8 @@ function renderProse(src: string): string {
   let html = src
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
 
   // Tables (GitHub pipe tables) — header row, separator, body rows.
   html = html.replace(
@@ -120,7 +122,7 @@ function renderProse(src: string): string {
   html = html.replace(/`([^`\n]+)`/g, '<code>$1</code>');
   html = html.replace(
     /\[([^\]]+)\]\(([^)\s]+)\)/g,
-    '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>',
+    (_m, text: string, url: string) => `<a href="${safeHref(url)}" target="_blank" rel="noopener noreferrer">${text}</a>`,
   );
   // Numbered lists
   html = html.replace(/^(?:\d+\. .+(?:\n|$))+/gm, (block) => {

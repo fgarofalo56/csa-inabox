@@ -26,6 +26,65 @@ resource uamiMcp 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30' =
   tags: complianceTags
 }
 
+// Hosted Loom Apps run code that a user wrote. Their identity pulls their image and
+// holds what a user attaches to an app. NEVER grant it the Loom key vault.
+resource uamiApps 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30' = {
+  name: 'uami-loom-apps-${location}'
+  location: location
+  tags: complianceTags
+}
+
+// ---- Identities of services that run code a USER wrote ----
+// Code in a container can use every identity attached to it (unless its
+// identitySettings lifecycle is 'None'). So these services never get the Console
+// identity or any other platform identity: scripts/ci/check-user-code-identity.mjs.
+// User data functions (loom-udf-runtime). Holds NO role: a role added here is given
+// to every user who can write a function.
+resource uamiFunctions 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30' = {
+  name: 'uami-loom-functions-${location}'
+  location: location
+  tags: complianceTags
+}
+
+// dbt and transformation projects: AcrPull, the lake grant of the transform runner,
+// and database roles in the dedicated SQL pool. No Azure management role.
+resource uamiRunner 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30' = {
+  name: 'uami-loom-runner-${location}'
+  location: location
+  tags: complianceTags
+}
+
+// Spark sessions and jobs: a notebook cell acts as the identity that submits it. Holds
+// Synapse Compute Operator and data access to the lake. No Azure management or vault role.
+resource uamiSpark 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30' = {
+  name: 'uami-loom-spark-${location}'
+  location: location
+  tags: complianceTags
+}
+
+// Airflow DAGs: AcrPull only.
+resource uamiAirflow 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30' = {
+  name: 'uami-loom-airflow-${location}'
+  location: location
+  tags: complianceTags
+}
+
+// DuckDB (user SQL): AcrPull and read access to the lake.
+resource uamiQuery 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30' = {
+  name: 'uami-loom-query-${location}'
+  location: location
+  tags: complianceTags
+}
+
+// Reads the Loom key vault so that Container Apps can resolve keyVaultUrl secrets of
+// hosted apps and catalog MCP servers. ALWAYS attached with lifecycle 'None': the
+// platform uses it, code in the container cannot.
+resource uamiSecretReader 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30' = {
+  name: 'uami-loom-secret-reader-${location}'
+  location: location
+  tags: complianceTags
+}
+
 resource uamiMcpBridge 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30' = {
   name: 'uami-loom-mcp-bridge-${location}'
   location: location
@@ -83,6 +142,34 @@ output uamiConsoleName string = uamiConsole.name
 output uamiMcpId string = uamiMcp.id
 output uamiMcpClientId string = uamiMcp.properties.clientId
 output uamiMcpPrincipalId string = uamiMcp.properties.principalId
+
+output uamiAppsId string = uamiApps.id
+output uamiAppsPrincipalId string = uamiApps.properties.principalId
+
+output uamiFunctionsId string = uamiFunctions.id
+output uamiFunctionsClientId string = uamiFunctions.properties.clientId
+output uamiFunctionsPrincipalId string = uamiFunctions.properties.principalId
+
+output uamiRunnerId string = uamiRunner.id
+output uamiRunnerClientId string = uamiRunner.properties.clientId
+output uamiRunnerPrincipalId string = uamiRunner.properties.principalId
+
+output uamiAirflowId string = uamiAirflow.id
+output uamiAirflowClientId string = uamiAirflow.properties.clientId
+output uamiAirflowPrincipalId string = uamiAirflow.properties.principalId
+
+output uamiSecretReaderId string = uamiSecretReader.id
+output uamiSecretReaderClientId string = uamiSecretReader.properties.clientId
+output uamiSecretReaderPrincipalId string = uamiSecretReader.properties.principalId
+
+output uamiSparkId string = uamiSpark.id
+output uamiSparkClientId string = uamiSpark.properties.clientId
+output uamiSparkPrincipalId string = uamiSpark.properties.principalId
+
+output uamiQueryId string = uamiQuery.id
+output uamiQueryPrincipalId string = uamiQuery.properties.principalId
+
+output uamiRunnerName string = uamiRunner.name
 
 output uamiMcpBridgeId string = uamiMcpBridge.id
 output uamiMcpBridgeClientId string = uamiMcpBridge.properties.clientId

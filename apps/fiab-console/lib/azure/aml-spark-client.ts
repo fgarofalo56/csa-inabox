@@ -32,6 +32,7 @@
  *   https://learn.microsoft.com/azure/templates/microsoft.machinelearningservices/workspaces/jobs
  *   https://learn.microsoft.com/azure/machine-learning/how-to-deploy-with-rest (datastore + blob upload)
  */
+import { sparkCredential } from './spark-identity';
 import { armCountedFetch } from '@/lib/azure/arm-counted-fetch';
 import {
   DefaultAzureCredential,
@@ -125,8 +126,10 @@ function blobSuffix(): string {
   return getBlobSuffix();
 }
 
+// A job with identityType UserIdentity runs as the identity that submits it, and users
+// write its code. So these ARM calls are made as uami-loom-spark, not as the Console.
 async function armToken(): Promise<string> {
-  const t = await credential.getToken(armScope());
+  const t = await sparkCredential.getToken(armScope());
   if (!t?.token) throw new Error('Failed to acquire ARM token for AML Serverless Spark');
   return t.token;
 }

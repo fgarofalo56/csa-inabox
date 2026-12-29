@@ -23,7 +23,7 @@ import { authorizeItemWorkspace } from '@/lib/auth/workspace-guard';
 import { itemsContainer } from '@/lib/azure/cosmos-client';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import { apiServerError, apiError } from '@/lib/api/respond';
-import { resolveAirflowConn, airflowAuthHeaders, AIRFLOW_NO_WEBSERVER_HINT, type AirflowConn } from '@/lib/airflow/endpoint';
+import { resolveAirflowConn, airflowAuthHeaders, assertAirflowTarget, AIRFLOW_NO_WEBSERVER_HINT, type AirflowConn } from '@/lib/airflow/endpoint';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -38,6 +38,7 @@ async function resolveWebserver(id: string, workspaceId: string): Promise<Airflo
   const { resource } = await items.item(id, workspaceId).read<WorkspaceItem>();
   if (!resource || resource.itemType !== 'airflow-job') return err('airflow job not found', 404);
   const conn = resolveAirflowConn(resource.state as Record<string, unknown> | undefined);
+  if (conn) await assertAirflowTarget(conn);
   if (!conn) return err('No Airflow webserver available for this item', 503, { code: 'NO_WEBSERVER', hint: AIRFLOW_NO_WEBSERVER_HINT });
   return conn;
 }

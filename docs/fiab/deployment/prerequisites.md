@@ -170,7 +170,14 @@ az role assignment list --assignee "$SP_OBJECT_ID" \
   --scope "/subscriptions/$SUB_ID" --query "[].roleDefinitionName" -o tsv
 ```
 
-#### Store the credentials as GitHub secrets
+#### Let GitHub Actions sign in as it
+
+The workflows sign in with OpenID Connect and need no client secret. Create the
+GitHub environments and the federated credentials described in
+[Azure sign-in for GitHub Actions](../runbooks/ci-oidc-setup.md). If
+`az ad sp create-for-rbac` printed a password, delete it: nothing uses it.
+
+#### Store the ids as GitHub secrets
 
 !!! danger "Never put a secret value on a command line"
     `gh secret set NAME --body "<value>"` writes the value into your shell
@@ -180,7 +187,6 @@ az role assignment list --assignee "$SP_OBJECT_ID" \
 ```bash
 # Each of these prompts: "Paste your secret:" — paste, then press Enter.
 gh secret set AZURE_CLIENT_ID
-gh secret set AZURE_CLIENT_SECRET
 gh secret set AZURE_TENANT_ID
 gh secret set AZURE_SUBSCRIPTION_ID
 ```
@@ -189,8 +195,8 @@ gh secret set AZURE_SUBSCRIPTION_ID
 **never** prints a value — which is exactly why it is the right verification:
 
 ```bash
-gh secret list | grep -E 'AZURE_(CLIENT_ID|CLIENT_SECRET|TENANT_ID|SUBSCRIPTION_ID)'
-# Expect 4 rows. A missing row is the whole failure — there is no partial state.
+gh secret list | grep -E 'AZURE_(CLIENT_ID|TENANT_ID|SUBSCRIPTION_ID)'
+# Expect 3 rows. A missing row is the whole failure — there is no partial state.
 ```
 
 The end-to-end proof that the credentials actually authenticate is the
@@ -264,14 +270,15 @@ unusable Console. That refusal is correct behaviour, not a bug.
 
 ## Part 2 — credential reference, per cloud
 
-Names only. Nothing on this page ever prints a value.
+Names only. Nothing on this page ever prints a value. Each cloud also needs the
+federated credentials from
+[Azure sign-in for GitHub Actions](../runbooks/ci-oidc-setup.md).
 
 === "Commercial"
 
     | Name | Kind | Required | Purpose |
     |---|---|---|---|
     | `AZURE_CLIENT_ID` | secret | **yes** | Deploy SP application (client) id |
-    | `AZURE_CLIENT_SECRET` | secret | **yes** | Deploy SP secret |
     | `AZURE_TENANT_ID` | secret | **yes** | Entra tenant |
     | `AZURE_SUBSCRIPTION_ID` | secret | **yes** | Target subscription |
     | `FIAB_TENANT_ADMIN_OID` | variable | **strongly recommended** | Bootstrap admin user object id |
@@ -284,7 +291,6 @@ Names only. Nothing on this page ever prints a value.
     | Name | Kind | Required | Purpose |
     |---|---|---|---|
     | `AZURE_GCC_CLIENT_ID` | secret | **yes** | Deploy SP in the GCC tenant |
-    | `AZURE_GCC_CLIENT_SECRET` | secret | **yes** | |
     | `AZURE_GCC_TENANT_ID` | secret | **yes** | |
     | `AZURE_GCC_SUBSCRIPTION_ID` | secret | **yes** | |
     | `FIAB_GCC_ADMIN_GROUP_ID` | secret | **yes** | Admin group in the GCC tenant |
@@ -306,7 +312,6 @@ Names only. Nothing on this page ever prints a value.
     | Name | Kind | Required | Purpose |
     |---|---|---|---|
     | `AZURE_GOV_CLIENT_ID` | secret | **yes** | Deploy SP in the Azure Government tenant |
-    | `AZURE_GOV_CLIENT_SECRET` | secret | **yes** | |
     | `AZURE_GOV_TENANT_ID` | secret | **yes** | |
     | `AZURE_GOV_SUBSCRIPTION_ID` | secret | **yes** | |
     | `FIAB_GOV_ADMIN_GROUP_ID` | secret | **yes** | Admin group in the Gov tenant |

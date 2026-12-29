@@ -536,7 +536,10 @@ param workspaceIdentityConfig workspaceIdentityConfigT = {}
 
 // R0 shim vars — former top-level params; defaults preserved verbatim so every
 // existing body reference resolves to the exact same value.
-var labelPropagationEnabled = functionAppsConfig.?labelPropagationEnabled ?? true
+// Private estate (loomBackends.publicEndpoints = 'disabled'): nothing with a public address is deployed. The
+// Consumption-plan Function apps cannot take a private endpoint, so they are left out.
+var privateEstate = string(loomBackends.?publicEndpoints ?? 'enabled') == 'disabled'
+var labelPropagationEnabled = !privateEstate && (functionAppsConfig.?labelPropagationEnabled ?? true)
 var labelPropagationCron = functionAppsConfig.?labelPropagationCron ?? '0 */15 * * * *'
 var reportSubscriptionsCron = functionAppsConfig.?reportSubscriptionsCron ?? '0 */15 * * * *'
 var secretExpiryEnabled = functionAppsConfig.?secretExpiryEnabled ?? true
@@ -3157,6 +3160,17 @@ module defaultAlerts 'monitoring-default-alerts.bicep' = {
   }
 }
 
+// Alerts for signs of an attack, to the same people.
+module securityAlerts 'monitoring-security-alerts.bicep' = {
+  name: 'monitoring-security-alerts'
+  params: {
+    location: location
+    complianceTags: complianceTags
+    lawId: monitoring.outputs.lawId
+    actionGroupId: defaultAlerts.outputs.actionGroupId
+  }
+}
+
 // SIEM audit stream (Wave-1 BR-SIEM) — DCE + DCR + LoomAudit_CL custom table on
 // the monitoring LAW, plus Monitoring Metrics Publisher on the DCR for the
 // Console UAMI. Every admin-plane mutation (role/permission change, workspace +
@@ -3191,6 +3205,7 @@ module network 'network.bicep' = {
     containerPlatform: containerPlatform
     workspaceId: monitoring.outputs.lawId
     complianceTags: complianceTags
+    publicEdgeEnabled: !privateEstate
     // F15 — grant the Console UAMI Network Contributor on this RG so the
     // Advanced-networking pane can write NSG rules + create private endpoints.
     consolePrincipalId: identity.outputs.uamiConsolePrincipalId
@@ -3251,14 +3266,15 @@ module keyvault 'keyvault.bicep' = {
   params: {
     location: location
     hsmIsolated: keyVaultHsmIsolated
+    nameSalt: string(loomBackends.?keyVaultNameSalt ?? '')
     // Sovereign diagnostic-category support: Gov drops the unsupported 'audit'
     // categoryGroup on the KV diagnosticSettings ('allLogs' superset only).
     boundary: boundary
     adminEntraGroupId: adminEntraGroupId
     consolePrincipalId: identity.outputs.uamiConsolePrincipalId
-    // MCP app UAMI gets Key Vault Secrets User (read-only) so catalog-deployed
-    // MCP servers can resolve their auth secret via Container Apps secretRef.
-    mcpPrincipalId: identity.outputs.uamiMcpPrincipalId
+    // Key Vault Secrets User (read-only) for the identity that Container Apps uses to
+    // resolve secretRefs. No container that runs third-party or user code can use it.
+    secretReaderPrincipalId: identity.outputs.uamiSecretReaderPrincipalId
     consolePrincipalNeedsCmkRole: consolePrincipalNeedsCmkBind
     skipRoleGrants: skipRoleGrants
     // B9 — keep purge protection ON for all government boundaries (Gov/prod
@@ -3494,7 +3510,7 @@ module containerPlatformModule 'container-platform.bicep' = {
 // is at the hard ARM 256-parameter cap (see loomConsoleTelemetryEnabled above).
 // Gated on deployAppsEnabled — the Python code is published separately (zip /
 // `func azure functionapp publish`), the same precondition as the loom-* images.
-var loomBuiltinMcpEnabled = true
+var loomBuiltinMcpEnabled = !privateEstate
 var loomBuiltinMcpActive = loomBuiltinMcpEnabled && deployAppsEnabled
 // KV secret name the Console loads the shared key from (via the MCP UAMI, which
 // already holds Key Vault Secrets User). MUST be 'loom-mcp-api-key' — the
@@ -3540,7 +3556,9 @@ var builtinMcpUrl = loomBuiltinMcpActive ? builtinMcp!.outputs.mcpEndpoint : ''
 // `identity: 'system'` with NO accountKey.
 // Container Apps only — on AKS boundaries the MCP workload uses an Azure Files
 // PVC (gitopsManifest path). Azure-native; no Microsoft Fabric dependency.
-var mcpFilesActive = mcpPersistenceEnabled && containerPlatform == 'containerApps' && deployAppsEnabled
+// Not gated on deployAppsEnabled: the account and environment storage each have two variants that share one resource id, and
+// ARM rejects the template ("is not defined in the template") when both are off, which is the apps-off first phase.
+var mcpFilesActive = mcpPersistenceEnabled && containerPlatform == 'containerApps'
 var mcpStorageAccountName = take('samcp${uniqueString(resourceGroup().id)}', 24)
 var mcpShareName = 'mcp-data'
 var mcpStorageRegistrationName = 'mcp-data'
@@ -3590,17 +3608,11 @@ resource mcpStorageKeyAuth 'Microsoft.Storage/storageAccounts@2024-01-01' = if (
     // does not, nothing changes and the PE is belt-and-braces. Writing
     // publicNetworkAccess:'Disabled' from here would make Loom the actor for a
     // cut-over we cannot rehearse without a deploy.
+    // The mount goes over the private endpoint below, so a private estate closes the public one.
+    publicNetworkAccess: privateEstate ? 'Disabled' : 'Enabled'
     networkAcls: {
-      defaultAction: 'Allow'
+      defaultAction: privateEstate ? 'Deny' : 'Allow'
       bypass: 'AzureServices'
-    }
-  }
-
-  resource fileServices 'fileServices@2024-01-01' = {
-    name: 'default'
-    resource share 'shares@2024-01-01' = {
-      name: mcpShareName
-      properties: { shareQuota: 100 }
     }
   }
 }
@@ -3647,19 +3659,27 @@ resource mcpStorage 'Microsoft.Storage/storageAccounts@2025-01-01' = if (mcpFile
     // does not, nothing changes and the PE is belt-and-braces. Writing
     // publicNetworkAccess:'Disabled' from here would make Loom the actor for a
     // cut-over we cannot rehearse without a deploy.
+    // The mount goes over the private endpoint below, so a private estate closes the public one.
+    publicNetworkAccess: privateEstate ? 'Disabled' : 'Enabled'
     networkAcls: {
-      defaultAction: 'Allow'
+      defaultAction: privateEstate ? 'Deny' : 'Allow'
       bypass: 'AzureServices'
     }
   }
+}
 
-  resource fileServices 'fileServices@2024-01-01' = {
-    name: 'default'
-    resource share 'shares@2024-01-01' = {
-      name: mcpShareName
-      properties: { shareQuota: 100 }
-    }
-  }
+// One file service and one share for whichever account variant above is active. Declared once: two nested copies share
+// one resource id, and with both conditions false (the first, apps-off phase of a new deployment) ARM rejects the
+// template with "fileServices/default is not defined in the template".
+resource mcpFileServices 'Microsoft.Storage/storageAccounts/fileServices@2024-01-01' = if (mcpFilesActive) {
+  name: '${mcpStorageAccountName}/default'
+  dependsOn: [ mcpStorage, mcpStorageKeyAuth ]
+}
+
+resource mcpShare 'Microsoft.Storage/storageAccounts/fileServices/shares@2024-01-01' = if (mcpFilesActive) {
+  parent: mcpFileServices
+  name: mcpShareName
+  properties: { shareQuota: 100 }
 }
 
 // #2958 — `file` private endpoint for the MCP persistence account.
@@ -3747,7 +3767,7 @@ resource mcpStorageCaeSmbMiAdmin 'Microsoft.Authorization/roleAssignments@2022-0
 // retry its mount for a few minutes.
 resource mcpEnvStorage 'Microsoft.App/managedEnvironments/storages@2026-03-02-preview' = if (mcpFilesActive && acaStorageIdentityMounts) {
   name: '${mcpCaeName}/${mcpStorageRegistrationName}'
-  dependsOn: [ containerPlatformModule, mcpStoragePeDnsGroup, mcpStorageCaeSmbMiAdmin ]
+  dependsOn: [ containerPlatformModule, mcpStoragePeDnsGroup, mcpStorageCaeSmbMiAdmin, mcpShare ]
   properties: {
     azureFile: {
       accountName: mcpStorageAccountName
@@ -3760,7 +3780,7 @@ resource mcpEnvStorage 'Microsoft.App/managedEnvironments/storages@2026-03-02-pr
 
 resource mcpEnvStorageKeyAuth 'Microsoft.App/managedEnvironments/storages@2024-03-01' = if (mcpFilesActive && !acaStorageIdentityMounts) {
   name: '${mcpCaeName}/${mcpStorageRegistrationName}'
-  dependsOn: [ containerPlatformModule, mcpStoragePeDnsGroup ]
+  dependsOn: [ containerPlatformModule, mcpStoragePeDnsGroup, mcpShare ]
   properties: {
     azureFile: {
       accountName: mcpStorageAccountName
@@ -3877,6 +3897,7 @@ module aiFoundry 'ai-foundry.bicep' = if (aiFoundryEnabled && empty(existingFoun
   dependsOn: [ keyvault, consoleCosmos, registry, aiSearch ]
   params: {
     location: location
+    nameSalt: string(loomBackends.?keyVaultNameSalt ?? '')
     boundary: boundary
     foundryPortalEnabled: foundryPortalEnabled
     hubStorageAccountId: foundryHubStorage!.id
@@ -3936,6 +3957,8 @@ module contentSafety '../deploy-planner/cognitive-account.bicep' = if (contentSa
     // the name inside the VNet and bypasses the shadowed namespace entirely.
     privateEndpointSubnetId: network.outputs.privateEndpointsSubnetId
     privateDnsZoneCognitiveServicesId: network.outputs.privateDnsZoneIds.cognitiveservices
+    // The endpoint above is the only way in on a private estate.
+    privateEndpointsEnabled: privateEstate
   }
 }
 
@@ -3969,6 +3992,8 @@ module agentFoundry '../ai/foundry-project.bicep' = if (agentFoundryCreate) {
     location: location
     // Sovereign / private-only boundaries keep the account off the public net.
     publicNetworkAccess: boundary == 'Commercial'
+    // Entra tokens only: account keys do not work, so a stolen key is useless.
+    disableLocalAuth: boundary != 'Commercial'
     consolePrincipalId: identity.outputs.uamiConsolePrincipalId
     // MAF tier (GCC-High / IL5) UAMI gets Cognitive Services OpenAI User here so
     // the loom-copilot-maf Container App can call Gov AOAI direct. Empty in
@@ -4067,15 +4092,15 @@ module dabRuntime 'dab-runtime.bicep' = if (dabRuntimeEnabled && !empty(dabSqlSe
 }
 
 // User Data Functions execution host (loom-udf-runtime) — mirrors dab-runtime:
-// a stock MCR image (no ACR/custom-image dependency), the Console UAMI assigned
-// for Azure data access, internal-proxied ingress. Defaults LOOM_UDF_FUNCTION_BASE
+// a stock MCR image (no ACR/custom-image dependency), its own identity with no
+// roles (it runs user code), internal-proxied ingress. Defaults LOOM_UDF_FUNCTION_BASE
 // so the user-data-function invoke path works day-one (no BYO Functions host).
 module udfRuntime 'udf-runtime.bicep' = if (udfRuntimeEnabled) {
   name: 'udf-runtime'
   params: {
     location: location
     managedEnvironmentId: containerPlatformModule.outputs.caeId
-    uamiResourceId: identity.outputs.uamiConsoleId
+    uamiResourceId: identity.outputs.uamiFunctionsId
     udfRuntimeEnabled: true
     // #2720 — THE second half of this host's security boundary. udf-runtime
     // execs caller-supplied Python (py/code-injection #729) and deliberately
@@ -4150,6 +4175,7 @@ module apim 'apim.bicep' = if (apimEnabled && empty(existingApimName)) {
   name: 'apim'
   params: {
     location: location
+    nameSalt: string(loomBackends.?keyVaultNameSalt ?? '')
     boundary: boundary
     sku: apimSku
     capacity: observabilityConfig.?apimCapacity ?? 1
@@ -4327,21 +4353,10 @@ module adxExportRbac 'adx-export-rbac.bicep' = if (adxEnabled && empty(existingA
   }
 }
 
-// F21 — Protected-label → RBAC enforcement. Grant the Console UAMI "Role Based
-// Access Control Administrator" on the DLZ ADLS account so enforceLabelRbac()
-// can create/revoke Storage Blob Data role assignments when a sensitivity label
-// is applied/changed (lib/azure/label-protection.ts). Scoped to the DLZ RG (the
-// lake account usually lives outside the admin RG). Skipped (honest gate in the
-// editor) when loomStorageAccount is unset.
-module labelRbacGrants 'label-rbac-grants.bicep' = if (!skipRoleGrants && loomStorageGrantable) {
-  name: 'label-rbac-grants'
-  scope: resourceGroup(loomStorageRg)
-  params: {
-    storageAccountName: loomStorageAccount
-    consolePrincipalId: identity.outputs.uamiConsolePrincipalId
-    skipRoleGrants: skipRoleGrants
-  }
-}
+// F21 — Protected-label → RBAC enforcement needs no grant of its own: the constrained
+// "Role Based Access Control Administrator" on the lake (landing-zone/storage-rbac-admin.bicep
+// and access-policy-rbac.bicep) covers the Storage Blob Data roles that enforceLabelRbac()
+// assigns. An unconstrained one here let the Console give anyone Owner on the lake.
 
 // Governance autopilot W3 (DESIGN s5.6) — Purview account MSI scan grants as
 // infrastructure. Storage Blob Data Reader for the Purview MSI on the lake
@@ -4350,7 +4365,7 @@ module labelRbacGrants 'label-rbac-grants.bicep' = if (!skipRoleGrants && loomSt
 // source-readiness check can name the missing role. Only when THIS template
 // deploys Purview (purviewEnabled): a reused tenant Purview (GCC-High) has no
 // principal here, and the post-deploy bootstrap step resolves that account and
-// grants by CLI. Same `loomStorageGrantable` gate as labelRbacGrants above, so a
+// grants by CLI. Same `loomStorageGrantable` gate as the other lake grants, so a
 // cross-subscription lake is skipped here and covered by the bootstrap step. ADX grants
 // come from the bootstrap step only (a second module invocation cost ~7 KB of main.json).
 module purviewScanGrantsLake 'purview-scan-grants.bicep' = if (purviewEnabled && !skipRoleGrants && loomStorageGrantable) {
@@ -4370,7 +4385,7 @@ module purviewScanGrantsLake 'purview-scan-grants.bicep' = if (purviewEnabled &&
 // staging + query-log export). Skipped (honest gate in the pane) when
 // loomStorageAccount is unset; the LAW grant always applies (admin-RG LAW).
 // `loomStorageGrantable`, not just `!skipRoleGrants` — SAME reason as
-// labelRbacGrants / orgVisualsRbac immediately below. This module is scoped to
+// purviewScanGrantsLake / orgVisualsRbac immediately below. This module is scoped to
 // `loomDlzRg`, which on a MULTI-SUB estate is the ADMIN resource group, and the
 // lake is not there. Measured on run 31563628416 (2026-08-12): the Commercial
 // apply failed ResourceNotFound on
@@ -4587,7 +4602,9 @@ module swaPublishRbac 'swa-publish-rbac.bicep' = if (!skipRoleGrants) {
 @description('Deploy the Power BI VM-based on-premises data gateway (Weave→Power BI D2, default gateway). Default true — a clean deploy stands it up so Power BI can reach Loom PE data sources with no public route. Set false to skip (e.g. no Power BI in scope).')
 param pbiDataGatewayEnabled bool = true
 
-module pbiVmDataGateway 'pbi-vm-data-gateway.bicep' = if (pbiDataGatewayEnabled) {
+// loomBackends.powerBiGateway = 'disabled' leaves the VM out (Power BI is optional).
+var pbiGatewayActive = pbiDataGatewayEnabled && string(loomBackends.?powerBiGateway ?? 'enabled') != 'disabled'
+module pbiVmDataGateway 'pbi-vm-data-gateway.bicep' = if (pbiGatewayActive) {
   name: 'pbi-vm-data-gateway'
   dependsOn: [ keyvault ]
   params: {
@@ -4645,7 +4662,7 @@ module appDeployments 'app-deployments.bicep' = if (containerPlatform == 'contai
   // The loom-mcp app references the mcp-data managedEnvironments/storages
   // registration by name — make the storages resource a hard predecessor so
   // the mount exists before the container app is created.
-  dependsOn: mcpFilesActive ? [ mcpEnvStorage, mcpEnvStorageKeyAuth ] : []
+  dependsOn: mcpFilesActive ? [ mcpEnvStorage, mcpEnvStorageKeyAuth, mcpShare ] : []
   params: {
     location: location
     containerPlatform: containerPlatform
@@ -4660,6 +4677,8 @@ module appDeployments 'app-deployments.bicep' = if (containerPlatform == 'contai
         name: 'loom-console'
         image: 'loom-console:${appImageTags.console}'
         uamiId: identity.outputs.uamiConsoleId
+        // Submits Spark code, which users write (lib/azure/spark-identity.ts).
+        extraIdentityId: identity.outputs.uamiSparkId
         uamiClientId: identity.outputs.uamiConsoleClientId
         ingressPort: 3000
         external: true
@@ -5077,27 +5096,32 @@ module appDeployments 'app-deployments.bicep' = if (containerPlatform == 'contai
             // this CAE, wires per-field Key Vault secrets, and registers it for
             // Copilot. caeId/caeDefaultDomain are '' on the AKS sovereign boundary
             // (GCC-High / IL5) — the route then surfaces an honest gate. The MCP
-            // UAMI (uami-loom-mcp) resolves the deployed app's KV secrets at runtime
-            // (granted "Key Vault Secrets User" by keyvault.bicep mcpPrincipalId);
+            // identity (uami-loom-secret-reader) resolves the deployed app's KV secrets
+            // (granted "Key Vault Secrets User" by keyvault.bicep secretReaderPrincipalId);
             // the Console UAMI gets "Managed Identity Operator" (mcp-catalog-rbac)
             // so it can assign that identity to the new app.
             { name: 'LOOM_ACA_ENV_ID', value: containerPlatformModule.outputs.caeId }
             { name: 'LOOM_ACA_ENV_DOMAIN', value: containerPlatformModule.outputs.caeDefaultDomain }
-            { name: 'LOOM_MCP_CATALOG_UAMI_ID', value: identity.outputs.uamiMcpId }
+            { name: 'LOOM_MCP_CATALOG_UAMI_ID', value: identity.outputs.uamiSecretReaderId }
+            // Resolves the key vault secrets of hosted apps; their code cannot use it.
+            { name: 'LOOM_SECRET_READER_UAMI_ID', value: identity.outputs.uamiSecretReaderId }
+            // The identity of the dbt and transform runners, added to the SQL pool on first use.
+            { name: 'LOOM_RUNNER_UAMI_NAME', value: identity.outputs.uamiRunnerName }
+            { name: 'LOOM_SPARK_UAMI_CLIENT_ID', value: identity.outputs.uamiSparkClientId }
             // Loom App Runtime (DBX-1) — Databricks-Apps-class hosted apps. The
             // build/deploy BFF (app/api/items/loom-app-runtime/[id]/*) runs an
             // ACR quick-build (Console UAMI Contributor covers scheduleRun +
             // push) then PUTs an autoscale-to-zero, Entra-gated Container App
             // into the SAME managed environment. LOOM_APPS_UAMI_ID is the app
-            // identity (uami-loom-mcp) — it holds AcrPull on the Loom ACR (grant
-            // below) so the app pulls its private image. Wired only on the
+            // identity (uami-loom-apps) — it holds AcrPull on the Loom ACR (grant
+            // below) so the app pulls its private image, and no key vault role. Wired only on the
             // Container Apps boundary; on AKS the runtime honest-gates. Empty CAE
             // → the editor's honest infra MessageBar. LOOM_APPS_RUNTIME_ENABLED
             // is the deployment-wide kill switch (default 'true', opt-out; the
             // tenant-settings toggle apps.runtimeEnabled is the no-redeploy flip).
             { name: 'LOOM_APPS_CAE_ID', value: (containerPlatform == 'containerApps' && deployAppsEnabled) ? containerPlatformModule.outputs.caeId : '' }
             { name: 'LOOM_APPS_ACR_LOGIN_SERVER', value: (containerPlatform == 'containerApps' && deployAppsEnabled) ? registry.outputs.acrLoginServer : '' }
-            { name: 'LOOM_APPS_UAMI_ID', value: identity.outputs.uamiMcpId }
+            { name: 'LOOM_APPS_UAMI_ID', value: identity.outputs.uamiAppsId }
             { name: 'LOOM_APPS_RUNTIME_ENABLED', value: 'true' }
             // Built-in MCP tool server (azure-functions/mcp-server) /api/mcp
             // endpoint. The admin → External MCP Tools "Built-in server" card +
@@ -7459,13 +7483,15 @@ module copilotMaf '../copilot/maf.bicep' = if (copilotMafActive) {
 // dbt-core + dbt-synapse + dbt-fabric + ODBC Driver 18 in a Container App.
 // The Console (dbt-runner.ts) POSTs generated dbt projects here for the
 // Synapse / opt-in Fabric targets (Databricks runs natively as a dbt_task and
-// does NOT use this). Reuses the Console UAMI — it already holds Synapse SQL
-// access; the runner authenticates with authentication=CLI. Scales to zero
+// does NOT use this). Runs as uami-loom-runner, because a dbt project is user code;
+// the Console adds that identity to the pool (lib/azure/runner-sql-access.ts).
+// The runner authenticates with authentication=CLI. Scales to zero
 // between batch runs. When absent the editor surfaces an honest gate.
 // =====================================================================
 module dbtRunner '../integration/dbt-runner.bicep' = if (dbtRunnerActive) {
   name: 'dbt-runner'
   params: {
+    callerKey: guid(loomInternalToken, 'loom-caller-loom-dbt-runner-v1')
     location: location
     caeId: containerPlatformModule.outputs.caeId
     acrLoginServer: registry.outputs.acrLoginServer
@@ -7480,11 +7506,15 @@ module dbtRunner '../integration/dbt-runner.bicep' = if (dbtRunnerActive) {
     // running tag rewrites the other. Read optionally so no existing param bag
     // needs a new key. check-reconcile-safety.mjs (I2) keeps it split.
     imageTag: appImageTags.?dbtRunner ?? 'v0.1'
-    uamiId: identity.outputs.uamiConsoleId
-    uamiClientId: identity.outputs.uamiConsoleClientId
+    uamiId: identity.outputs.uamiRunnerId
+    uamiClientId: identity.outputs.uamiRunnerClientId
     appInsightsConnectionString: monitoring.outputs.appInsightsConnectionString
     complianceTags: complianceTags
   }
+  // The app pulls its image as this identity.
+  dependsOn: [
+    userCodeAcrPull
+  ]
 }
 
 // =====================================================================
@@ -7496,7 +7526,7 @@ module dbtRunner '../integration/dbt-runner.bicep' = if (dbtRunnerActive) {
 // categorization, and column-level model diff.
 //
 // Additive to the dbt-runner above (which keeps serving the existing dbt-job
-// item). Reuses the Console UAMI — identity-based auth only, no keys/secrets.
+// item). Runs as uami-loom-runner — identity-based auth only, no keys/secrets.
 //
 // WHAT THE ARTIFACT BINDING BELOW DOES AND DOES NOT DO (#3338 — corrected
 // 2026-09-07 after MEASURING the runner instead of inferring from this block).
@@ -7539,16 +7569,21 @@ module dbtRunner '../integration/dbt-runner.bicep' = if (dbtRunnerActive) {
 module transformRunner '../integration/transform-runner-aca.bicep' = if (transformRunnerActive) {
   name: 'transform-runner'
   params: {
+    callerKey: guid(loomInternalToken, 'loom-caller-loom-transform-runner-v1')
     location: location
     caeId: containerPlatformModule.outputs.caeId
     acrLoginServer: registry.outputs.acrLoginServer
     imageTag: appImageTags.?transformRunner ?? 'v0.1'
-    uamiId: identity.outputs.uamiConsoleId
-    uamiClientId: identity.outputs.uamiConsoleClientId
+    uamiId: identity.outputs.uamiRunnerId
+    uamiClientId: identity.outputs.uamiRunnerClientId
     artifactsStorageAccountName: loomStorageAccount
     appInsightsConnectionString: monitoring.outputs.appInsightsConnectionString
     complianceTags: complianceTags
   }
+  // The app pulls its image as this identity.
+  dependsOn: [
+    userCodeAcrPull
+  ]
 }
 
 // Lake grant for the transform runner. Scoped to the DLZ RG — the lake is NOT in
@@ -7604,7 +7639,7 @@ module transformRunnerLakeRbac '../data-plane/transform-runner-lake-rbac.bicep' 
   scope: resourceGroup(loomStorageRg)
   params: {
     storageAccountName: loomStorageAccount
-    principalId: identity.outputs.uamiConsolePrincipalId
+    principalId: identity.outputs.uamiRunnerPrincipalId
     assignRole: !skipRoleGrants
   }
 }
@@ -7656,10 +7691,10 @@ module airflow 'airflow.bicep' = if (airflowHostActive) {
     fileDnsZoneId: network.outputs.privateDnsZoneIds.file
     skipRoleGrants: skipRoleGrants
     acaStorageIdentityMounts: acaStorageIdentityMounts
-    uamiId: identity.outputs.uamiConsoleId
-    uamiClientId: identity.outputs.uamiConsoleClientId
+    uamiId: identity.outputs.uamiAirflowId
+    uamiClientId: identity.outputs.uamiAirflowClientId
     // Estate ACR the deploy workflow mirrors apache/airflow into (az acr import);
-    // the host pulls <acr>/apache/airflow:<tag> via the Console UAMI — NO public
+    // the host pulls <acr>/apache/airflow:<tag> via uami-loom-airflow — NO public
     // registry egress on this (Commercial default-ON) shipped lane. Issue #2682.
     acrLoginServer: registry.outputs.acrLoginServer
     adminPassword: airflowAdminPassword
@@ -7677,6 +7712,7 @@ module airflow 'airflow.bicep' = if (airflowHostActive) {
   // mcpEnvStorage -> airflow -> loomUnity -> redisOss. ARM serializes only what
   // is ordered; unordered storages writes on one environment collide.
   dependsOn: [
+    userCodeAcrPull
     mcpEnvStorage
     mcpEnvStorageKeyAuth
   ]
@@ -7761,7 +7797,7 @@ module duckdbTier '../data-plane/duckdb-aca.bicep' = if (duckdbTierActive) {
     location: location
     duckdbConfig: {
       environmentId: containerPlatformModule.outputs.caeId
-      uamiId: identity.outputs.uamiConsoleId
+      uamiId: identity.outputs.uamiQueryId
       acrLoginServer: registry.outputs.acrLoginServer
       image: '${registry.outputs.acrLoginServer}/loom-duckdb:${appImageTags.?duckdb ?? 'v0.1'}'
       lakeStorageAccountName: loomStorageAccount
@@ -7772,6 +7808,10 @@ module duckdbTier '../data-plane/duckdb-aca.bicep' = if (duckdbTierActive) {
     ticketSecret: loomFlightTicketSecret
     complianceTags: complianceTags
   }
+  // The app pulls its image as this identity.
+  dependsOn: [
+    userCodeAcrPull
+  ]
 }
 
 // =====================================================================
@@ -7912,6 +7952,28 @@ module icebergCatalog '../data-plane/iceberg-catalog-aca.bicep' = if (icebergCat
 // a confirming no-op today. It exists so the read access these tiers actually
 // need is DECLARED at the right scope and survives a future narrowing of that
 // blanket grant, or a move to dedicated per-app identities.
+// Spark code reads and writes the lake as uami-loom-spark.
+module sparkLakeRbac '../data-plane/transform-runner-lake-rbac.bicep' = if (!skipRoleGrants && loomStorageGrantable) {
+  name: 'loom-spark-lake-rbac'
+  scope: resourceGroup(loomStorageRg)
+  params: {
+    storageAccountName: loomStorageAccount
+    principalId: identity.outputs.uamiSparkPrincipalId
+    assignRole: !skipRoleGrants
+  }
+}
+
+// DuckDB runs user SQL as uami-loom-query, which reads the lake and nothing else.
+module duckdbLakeRbac '../data-plane/serving-tier-lake-rbac.bicep' = if (duckdbTierActive && !skipRoleGrants && loomStorageGrantable) {
+  name: 'loom-duckdb-lake-rbac'
+  scope: resourceGroup(loomStorageRg)
+  params: {
+    storageAccountName: loomStorageAccount
+    principalId: identity.outputs.uamiQueryPrincipalId
+    assignRole: !skipRoleGrants
+  }
+}
+
 module servingTierLakeRbac '../data-plane/serving-tier-lake-rbac.bicep' = if ((duckdbTierActive || icebergCatalogActive) && !skipRoleGrants && loomStorageGrantable) {
   name: 'loom-serving-tier-lake-rbac'
   scope: resourceGroup(loomStorageRg)
@@ -8131,19 +8193,35 @@ resource scriptRunnerAcrPull 'Microsoft.Authorization/roleAssignments@2022-04-01
   ]
 }
 
-// Loom App Runtime (DBX-1): the app identity (uami-loom-mcp — the SAME identity
-// assigned to catalog MCP servers, reused as the hosted-app identity) needs
+// Loom App Runtime (DBX-1): the app identity (uami-loom-apps, used by hosted apps
+// only, because uami-loom-mcp can read the Loom key vault) needs
 // AcrPull on the Loom ACR so a deployed loom-app-runtime Container App can pull
 // its PRIVATE image (the ACR is publicNetworkAccess=Disabled). The Console UAMI
-// already builds+pushes via its RG-scoped Contributor (scaling-rbac) and assigns
+// already builds+pushes via its RG-scoped Contributor (console-operator-role) and assigns
 // this identity via Managed Identity Operator (mcp-catalog-rbac). guid()-named ⇒
 // idempotent; gated on !skipRoleGrants + the Container Apps app-deploy boundary.
 resource loomAppsAcrPull 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (containerPlatform == 'containerApps' && deployAppsEnabled && !skipRoleGrants) {
   scope: acrForScriptRunner
   // The name seed must be calculable at deployment START (BCP120), so it uses a
-  // constant discriminator rather than identity.outputs.uamiMcpPrincipalId (a
+  // constant discriminator rather than identity.outputs.uamiAppsPrincipalId (a
   // runtime module output). guid(acr.id, constant) is still deterministic +
   // idempotent; the runtime principalId is fine in properties (not the name).
+  name: guid(acrForScriptRunner.id, 'uami-loom-apps', 'loom-apps-acrpull')
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '7f951dda-4ed3-4680-a7ca-43fe172d538d')
+    principalId: identity.outputs.uamiAppsPrincipalId
+    principalType: 'ServicePrincipal'
+  }
+  dependsOn: [
+    registry
+  ]
+}
+
+// The MCP server (loom-mcp) pulls with uami-loom-mcp, so it
+// keeps the AcrPull it always had. The name seed is unchanged on purpose: on an
+// existing estate this is the same assignment.
+resource loomMcpAcrPull 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (containerPlatform == 'containerApps' && deployAppsEnabled && !skipRoleGrants) {
+  scope: acrForScriptRunner
   name: guid(acrForScriptRunner.id, 'uami-loom-mcp', 'loom-apps-acrpull')
   properties: {
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '7f951dda-4ed3-4680-a7ca-43fe172d538d')
@@ -8154,6 +8232,20 @@ resource loomAppsAcrPull 'Microsoft.Authorization/roleAssignments@2022-04-01' = 
     registry
   ]
 }
+
+// AcrPull for the services that run user code, and for the setup service.
+resource userCodeAcrPull 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for i in range(0, 4): if (containerPlatform == 'containerApps' && deployAppsEnabled && !skipRoleGrants) {
+  scope: acrForScriptRunner
+  name: guid(acrForScriptRunner.id, ['uami-loom-runner', 'uami-loom-airflow', 'uami-loom-query', 'uami-loom-orchestrator'][i], 'acrpull')
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '7f951dda-4ed3-4680-a7ca-43fe172d538d')
+    principalId: i == 0 ? identity.outputs.uamiRunnerPrincipalId : i == 1 ? identity.outputs.uamiAirflowPrincipalId : i == 2 ? identity.outputs.uamiQueryPrincipalId : identity.outputs.uamiOrchestratorPrincipalId
+    principalType: 'ServicePrincipal'
+  }
+  dependsOn: [
+    registry
+  ]
+}]
 
 module scriptRunner 'script-runner-app.bicep' = if (scriptRunnerActive) {
   name: 'script-runner'
@@ -8237,6 +8329,7 @@ resource wranglerAcrPull 'Microsoft.Authorization/roleAssignments@2022-04-01' = 
 module wrangler '../integration/wrangler.bicep' = if (wranglerActive) {
   name: 'wrangler-host'
   params: {
+    callerKey: guid(loomInternalToken, 'loom-caller-loom-wrangler-host-v1')
     name: 'loom-wrangler-host'
     location: location
     environmentId: containerPlatformModule.outputs.caeId
@@ -8302,6 +8395,7 @@ resource loomMigrateAcrPull 'Microsoft.Authorization/roleAssignments@2022-04-01'
 module loomMigrate '../data-plane/loom-migrate-aca.bicep' = if (loomMigrateActive) {
   name: 'loom-migrate'
   params: {
+    callerKey: guid(loomInternalToken, 'loom-caller-loom-migrate-v1')
     name: 'loom-migrate'
     location: location
     migrateConfig: {
@@ -8366,6 +8460,7 @@ resource prptRendererAcrPull 'Microsoft.Authorization/roleAssignments@2022-04-01
 module prptRenderer '../integration/prpt-renderer.bicep' = if (prptRendererActive) {
   name: 'prpt-renderer'
   params: {
+    callerKey: guid(loomInternalToken, 'loom-caller-loom-prpt-renderer-v1')
     // LITERAL on purpose (like loom-wrangler-host / loom-migrate): lib/brain-actions/scalability.ts
     // reads the compiled ARM and a name it cannot resolve statically becomes an
     // 'unnamed' declaration that makes every scale-to-zero perform refuse.
@@ -8804,6 +8899,7 @@ module directLakeLakeRbac '../data-plane/s3-gateway-lake-rbac.bicep' = if (direc
 module loomDirectLake '../compute/loom-directlake-app.bicep' = if (directLakeSvcActive) {
   name: 'loom-directlake'
   params: {
+    callerKey: guid(loomInternalToken, 'loom-caller-loom-directlake-v1')
     name: 'loom-directlake'
     location: location
     environmentId: containerPlatformModule.outputs.caeId
@@ -9215,8 +9311,8 @@ module setupOrchestrator 'setup-orchestrator.bicep' = if (setupOrchestratorActiv
   params: {
     location: location
     environmentId: containerPlatformModule.outputs.caeId
-    uamiId: identity.outputs.uamiConsoleId
-    uamiClientId: identity.outputs.uamiConsoleClientId
+    uamiId: identity.outputs.uamiOrchestratorId
+    uamiClientId: identity.outputs.uamiOrchestratorClientId
     acrLoginServer: registry.outputs.acrLoginServer
     image: '${registry.outputs.acrLoginServer}/loom-setup-orchestrator:${appImageTags.setupOrchestrator}'
     // #5764: the image's uvicorn binds 8000 (apps/fiab-setup-orchestrator/
@@ -9233,6 +9329,10 @@ module setupOrchestrator 'setup-orchestrator.bicep' = if (setupOrchestratorActiv
     appInsightsConnectionString: monitoring.outputs.appInsightsConnectionString
     complianceTags: complianceTags
   }
+  // The app pulls its image as this identity.
+  dependsOn: [
+    userCodeAcrPull
+  ]
 }
 
 // label-propagation timer Function (F15) — sensitivity-label downstream
@@ -9371,6 +9471,7 @@ module reportSubscriptions 'report-subscriptions-job.bicep' = if (reportSubscrip
     // set it NOWHERE, so every render threw before this. Wired from the same
     // renderer URL the Console consumes as LOOM_PAGINATED_RENDER_URL.
     reportRendererUrl: paginatedRenderUrlEffective
+    reportRendererCallerKey: guid(loomInternalToken, 'loom-caller-loom-prpt-renderer-v1')
     adlsAccount: loomStorageAccount
     loomSubscriptionId: subscription().subscriptionId
     subscriptionLogicAppName: loomSubscriptionLogicAppName
@@ -9472,9 +9573,18 @@ module vpnGateway 'vpn-gateway.bicep' = if (vpnGatewayEnabled) {
   }
 }
 
-module appGateway 'app-gateway.bicep' = if (appGatewayEnabled && containerPlatform == 'containerApps' && deployAppsEnabled) {
+// The gateway needs a TLS certificate: backendOverrides.appGatewayCertificateSecretId is the
+// Key Vault secret id of one for the public name. Without it no gateway is deployed, and the
+// Console is reached through Front Door or, on IL5 (no Front Door there), the VPN gateway.
+var appGatewayCertificateSecretId = string(loomBackends.?appGatewayCertificateSecretId ?? '')
+module appGateway 'app-gateway.bicep' = if (appGatewayEnabled && !empty(appGatewayCertificateSecretId) && containerPlatform == 'containerApps' && deployAppsEnabled) {
   name: 'app-gateway'
+  dependsOn: [
+    keyvault
+  ]
   params: {
+    tlsCertificateSecretId: appGatewayCertificateSecretId
+    certificateIdentityId: identity.outputs.uamiSecretReaderId
     location: location
     appGatewaySubnetId: network.outputs.appGatewaySubnetId
     consoleFqdn: 'loom-console.${containerPlatformModule.outputs.caeDefaultDomain}'
@@ -9530,10 +9640,11 @@ param loomVanityCustomDomainName string = ''
 // this RG and EVERY scale operation returns 403. Delegated to a sub-module so
 // the principalId (a module output) is start-time-known inside it (BCP177).
 // =====================================================================
-module scalingRbac 'scaling-rbac.bicep' = {
-  name: 'console-scaling-rbac'
+module scalingRbac 'console-operator-role.bicep' = {
+  name: 'console-operator-role'
   params: {
     consolePrincipalId: identity.outputs.uamiConsolePrincipalId
+    purpose: 'manage and scale the resources of the admin plane'
     skipRoleGrants: skipRoleGrants
   }
 }
@@ -9546,6 +9657,10 @@ module mcpCatalogRbac 'mcp-catalog-rbac.bicep' = {
   params: {
     consolePrincipalId: identity.outputs.uamiConsolePrincipalId
     skipRoleGrants: skipRoleGrants
+    identityNames: [
+      'uami-loom-apps-${location}'
+      'uami-loom-secret-reader-${location}'
+    ]
   }
 }
 
@@ -9802,6 +9917,9 @@ output uamiConsolePrincipalId string = identity.outputs.uamiConsolePrincipalId
 output uamiConsoleName string = identity.outputs.uamiConsoleName
 output uamiConsoleClientId string = identity.outputs.uamiConsoleClientId
 output uamiOrchestratorId string = identity.outputs.uamiOrchestratorId
+// Empty where the setup service is not deployed, so that its grant is not made either.
+output setupOrchestratorPrincipalId string = setupOrchestratorActive ? identity.outputs.uamiOrchestratorPrincipalId : ''
+output uamiSparkPrincipalId string = identity.outputs.uamiSparkPrincipalId
 output uamiCopilotId string = identity.outputs.uamiCopilotId
 output uamiMcpId string = identity.outputs.uamiMcpId
 output uamiActivatorId string = identity.outputs.uamiActivatorId
@@ -9841,7 +9959,7 @@ output appInsightsId string = monitoring.outputs.appInsightsId
 
 // Access-pattern outputs (only meaningful when their flag is on)
 output vpnGatewayPublicIp string = vpnGatewayEnabled ? vpnGateway.outputs.vpnPublicIp : ''
-output appGatewayPublicFqdn string = (appGatewayEnabled && containerPlatform == 'containerApps' && deployAppsEnabled) ? appGateway.outputs.publicFqdn : ''
+output appGatewayPublicFqdn string = (appGatewayEnabled && !empty(appGatewayCertificateSecretId) && containerPlatform == 'containerApps' && deployAppsEnabled) ? appGateway.outputs.publicFqdn : ''
 output frontDoorPublicUrl string = (frontDoorEnabled && containerPlatform == 'containerApps' && deployAppsEnabled) ? frontDoor.outputs.frontDoorPublicUrl : ''
 var fdOn = frontDoorEnabled && containerPlatform == 'containerApps' && deployAppsEnabled
 @description('Vanity console URL (empty if no vanity domain set).')

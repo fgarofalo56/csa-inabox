@@ -16,9 +16,10 @@
  * Auth: ChainedTokenCredential(UAMI, DefaultAzureCredential) — the SAME Console
  * UAMI every other Loom ARM client uses. It holds Contributor on the admin RG
  * (covers containerApps write + ACR scheduleRun/listBuildSourceUploadUrl/push)
- * and Managed Identity Operator on uami-loom-mcp (assigns it to the app). The
- * DEPLOYED app carries uami-loom-mcp, which holds AcrPull on the Loom ACR
- * (granted by admin-plane/main.bicep) so it can pull the private image.
+ * and Managed Identity Operator on uami-loom-apps (assigns it to the app). The
+ * DEPLOYED app carries uami-loom-apps, which holds AcrPull on the Loom ACR
+ * (granted by admin-plane/main.bicep) so it can pull the private image, and no
+ * access to the Loom key vault.
  *
  * Honest gate (no-vaporware.md): when LOOM_APPS_CAE_ID / LOOM_APPS_ACR_LOGIN_SERVER
  * are unset (or the boundary runs on AKS, or the UAMI lacks the role) the reader
@@ -26,6 +27,7 @@
  * naming the exact env var / role / bicep module.
  */
 
+import { getAuthority } from '@/lib/auth/msal';
 import { gzipSync } from 'node:zlib';
 import { armCountedFetch } from '@/lib/azure/arm-counted-fetch';
 import {
@@ -51,7 +53,7 @@ import {
 const ARM = armBase();
 const ARM_SCOPE = armScope();
 const ACR_API = '2019-06-01-preview';       // scheduleRun / listBuildSourceUploadUrl / runs
-const ACA_API = '2024-03-01';                // containerApps
+const ACA_API = '2025-02-02-preview';        // containerApps; identitySettings needs 2024-02-02-preview or later (same version as the bicep)
 const ACA_ACTION_API = '2024-03-01';         // start/stop actions
 
 const uamiClientId = process.env.LOOM_UAMI_CLIENT_ID || process.env.AZURE_CLIENT_ID;
@@ -126,21 +128,29 @@ export function readLoomAppsConfig(): LoomAppsConfig {
   // LOOM_ACA_ENV_ID) — the Loom Apps environment IS the same managed env.
   const caeId = (process.env.LOOM_APPS_CAE_ID || process.env.LOOM_CAE_ID || process.env.LOOM_ACA_ENV_ID || '').trim();
   const acrLoginServer = (process.env.LOOM_APPS_ACR_LOGIN_SERVER || process.env.LOOM_ACR_LOGIN_SERVER || '').trim();
-  const appUamiId = (process.env.LOOM_APPS_UAMI_ID || process.env.LOOM_MCP_UAMI_ID || '').trim();
+  // An app runs code that a user wrote, so it never runs as a platform identity.
+  // There is no fallback, and a deployment that points this name at a platform
+  // identity counts as not wired.
+  const configured = (process.env.LOOM_APPS_UAMI_ID || '').trim();
+  const platformIds = [
+    process.env.LOOM_MCP_UAMI_ID, process.env.LOOM_MCP_CATALOG_UAMI_ID,
+    process.env.LOOM_SECRET_READER_UAMI_ID, process.env.LOOM_UAMI_RESOURCE_ID,
+  ].map((v) => (v || '').trim().toLowerCase());
+  const appUamiId = configured && !platformIds.includes(configured.toLowerCase()) ? configured : '';
 
   const missing: string[] = [];
   if (!subscriptionId) missing.push('LOOM_SUBSCRIPTION_ID');
   if (!resourceGroup) missing.push('LOOM_ADMIN_RG');
   if (!caeId) missing.push('LOOM_APPS_CAE_ID');
   if (!acrLoginServer) missing.push('LOOM_APPS_ACR_LOGIN_SERVER');
-  if (!appUamiId) missing.push('LOOM_APPS_UAMI_ID (or LOOM_MCP_UAMI_ID)');
+  if (!appUamiId) missing.push('LOOM_APPS_UAMI_ID (the identity uami-loom-apps, not a platform identity)');
   if (missing.length) {
     throw new LoomAppsNotConfiguredError(
       missing,
       `The Loom App Runtime is not wired. Set ${missing.join(', ')} on the loom-console container app and ` +
         'grant the Console UAMI Container Apps Contributor + AcrPush on the admin RG. Deployed by ' +
         'platform/fiab/bicep/modules/admin-plane/main.bicep (deployAppsEnabled) — the LOOM_APPS_* env + ' +
-        'the uami-loom-mcp AcrPull grant.',
+        'the uami-loom-apps AcrPull grant.',
     );
   }
   const acrName = acrLoginServer.split('.')[0];
@@ -373,9 +383,20 @@ export async function resolveRemoteHeadSha(gitSource: string, token?: string): P
   }
 }
 
+/** The registry repository that holds the images of one item. */
+export function loomAppRepository(itemId: string): string {
+  return `loom-app-${itemId}`.toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/-+/g, '-').slice(0, 60);
+}
+
+/** Is `image` one that Loom built for this item, in this deployment's registry? */
+export function isOwnAppImage(image: string, itemId: string, acrLoginServer: string): boolean {
+  const prefix = `${acrLoginServer}/${loomAppRepository(itemId)}:`;
+  return image.startsWith(prefix) && /^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/.test(image.slice(prefix.length));
+}
+
 export async function buildApp(opts: BuildAppOptions): Promise<BuildAppResult> {
   const cfg = readLoomAppsConfig();
-  const repo = `loom-app-${opts.itemId}`.toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/-+/g, '-').slice(0, 60);
+  const repo = loomAppRepository(opts.itemId);
   const tag = (opts.tag || `b${Date.now().toString(36)}`).replace(/[^a-z0-9._-]/gi, '').slice(0, 40) || 'latest';
   const imageName = `${repo}:${tag}`;
   const image = `${cfg.acrLoginServer}/${imageName}`;
@@ -549,6 +570,9 @@ async function appUamiClientId(rid: string): Promise<string> {
 
 export async function deployApp(opts: DeployAppOptions): Promise<DeployedApp> {
   const cfg = readLoomAppsConfig();
+  if (!isOwnAppImage(opts.image, opts.itemId, cfg.acrLoginServer)) {
+    throw new LoomAppsError('An app runs only an image that Loom built for it. Build the app, then deploy that build.', 400);
+  }
   const name = opts.name && isValidLoomAppName(opts.name) ? opts.name : loomAppContainerName(opts.itemId);
   // Auto-inject the app identity's clientId so in-app azure-identity
   // (DefaultAzureCredential) resolves the attached UAMI without boilerplate —
@@ -564,6 +588,7 @@ export async function deployApp(opts: DeployAppOptions): Promise<DeployedApp> {
     environmentId: cfg.caeId,
     location: cfg.location,
     uamiId: cfg.appUamiId,
+    secretReaderUamiId: (process.env.LOOM_SECRET_READER_UAMI_ID || '').trim() || undefined,
     image: opts.image,
     targetPort: opts.targetPort,
     acrLoginServer: cfg.acrLoginServer,
@@ -587,7 +612,7 @@ export async function deployApp(opts: DeployAppOptions): Promise<DeployedApp> {
   if (cfg.msalClientId && cfg.msalTenantId) {
     const authBody = buildAuthConfigBody({
       clientId: cfg.msalClientId,
-      openIdIssuer: `https://login.microsoftonline.com/${cfg.msalTenantId}/v2.0`,
+      openIdIssuer: `${getAuthority(cfg.msalTenantId)}/v2.0`,
     });
     const authUrl = `/subscriptions/${cfg.subscriptionId}/resourceGroups/${cfg.resourceGroup}/providers/Microsoft.App/containerApps/${name}/authConfigs/current?api-version=${ACA_API}`;
     for (let attempt = 0; attempt < 2 && !authConfigured; attempt++) {
@@ -603,6 +628,11 @@ export async function deployApp(opts: DeployAppOptions): Promise<DeployedApp> {
     }
   } else {
     authDetail = 'Entra Easy-Auth skipped — LOOM_MSAL_CLIENT_ID / LOOM_MSAL_TENANT_ID are not configured on the Console.';
+  }
+  if (!authConfigured) {
+    // Without sign-in anyone who can reach the environment could use the app.
+    await stopApp(name);
+    authDetail = `The app was stopped because sign-in could not be set up: ${authDetail}`;
   }
   return shapeApp(json, authConfigured, authDetail);
 }

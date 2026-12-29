@@ -1,6 +1,6 @@
 /**
  * grant-synapse-rbac-invnet-job.sh + synapse-rbac-grant-container.sh (#5614), run for
- * real against a stub `az` (fixtures/az-synapse-rbac-stub.sh). The scripts' own logic
+ * real against a stub `az` and a stub `curl` (fixtures/*-synapse-rbac-stub.sh). The scripts' own logic
  * is unmodified; only Azure is stubbed.
  *
  * LOOM_RBAC_REPO_ROOT points the suite at a SANDBOX COPY of the repo layout so a
@@ -25,7 +25,7 @@ const STUB_BIN = path.join(HERE, 'fixtures');
 const OBJ = 'oooooooo-0000-4000-8000-00000000000a';
 const APP = 'aaaaaaaa-0000-4000-8000-00000000000b';
 const ROLES = ['Synapse Administrator', 'Synapse SQL Administrator', 'Synapse Artifact Publisher'];
-const SECRET = 'S3cr3t-value-not-real';
+const TOKEN = 'dev-token-not-real';
 
 function sh(script, env) {
   const stubDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rbac-stub-'));
@@ -33,6 +33,8 @@ function sh(script, env) {
   const azDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rbac-bin-'));
   fs.copyFileSync(path.join(STUB_BIN, 'az-synapse-rbac-stub.sh'), path.join(azDir, 'az'));
   fs.chmodSync(path.join(azDir, 'az'), 0o755);
+  fs.copyFileSync(path.join(STUB_BIN, 'curl-synapse-rbac-stub.sh'), path.join(azDir, 'curl'));
+  fs.chmodSync(path.join(azDir, 'curl'), 0o755);
   const wrapper = [
     'PATH="$(cygpath -u "$AZ_DIR" 2>/dev/null || printf %s "$AZ_DIR"):$PATH"; export PATH',
     'STUB_DIR="$(cygpath -u "$STUB_DIR_W" 2>/dev/null || printf %s "$STUB_DIR_W")"; export STUB_DIR',
@@ -48,6 +50,8 @@ function sh(script, env) {
     status: r.status,
     out: `${r.stdout}${r.stderr}`,
     calls: read('calls.log').split('\n').filter(Boolean),
+    http: read('http.log').split('\n').filter(Boolean),
+    auth: read('auth.log'),
     assign: read('assign.txt').split('\n').filter(Boolean),
     secretLeft: fs.existsSync(path.join(stubDir, 'secret')),
     jobLeft: fs.existsSync(path.join(stubDir, 'job')),
@@ -56,38 +60,46 @@ function sh(script, env) {
 }
 
 const containerEnv = (extra = {}) => ({
-  SP_CLIENT_ID: 'sp', SP_SECRET: SECRET, SP_TENANT: 't', DLZ_SUB: 'dlz', SYNAPSE_WS: 'syn-test',
+  SYNAPSE_TOKEN: TOKEN, SYNAPSE_WS: 'syn-test',
   UAMI: OBJ, UAMI_APPID: APP, AZ_CLOUD: 'AzureUSGovernment', ...extra,
 });
 const callerEnv = (extra = {}) => ({
-  ADMIN_RG: 'rg-admin', ADMIN_SUB: 'adm', CAE: 'cae', DLZ_SUB: 'dlz', SYNAPSE_WS: 'syn-test',
+  ADMIN_RG: 'rg-admin', ADMIN_SUB: 'adm', CAE: 'cae', SYNAPSE_WS: 'syn-test',
   CONSOLE_UAMI_PRINCIPAL: OBJ, CONSOLE_UAMI_APPID: APP,
-  DEPLOY_SP_CLIENT_ID: 'sp', DEPLOY_SP_SECRET: SECRET, DEPLOY_SP_TENANT: 't',
+  GITHUB_ACTIONS: 'true', STUB_TOKEN: TOKEN,
   AZ_CLOUD: 'AzureUSGovernment', POLLS: '3', POLL_SECONDS: '0', ...extra,
 });
-const writes = (calls) => calls.filter((c) => /job (create|update|delete|start|secret)|role assignment create/.test(c));
+const puts = (r) => r.http.filter((c) => c.startsWith('PUT ')).map((c) => ({ url: c.split(' ')[1], body: JSON.parse(c.slice(c.indexOf('{'))) }));
+const writes = (calls) => calls.filter((c) => /job (create|update|delete|start|secret)/.test(c));
 
 // ---------------------------------------------------------------- container script
 
 test('container: nothing assigned -> grants exactly the three roles for BOTH ids, reads back, exits 0', () => {
   const r = sh(CONTAINER, containerEnv());
   assert.equal(r.status, 0, r.out);
-  const created = r.calls.filter((c) => c.includes('role assignment create'));
+  const created = puts(r);
   assert.equal(created.length, 6, 'would be 3 if the app-id arm were dropped; would be 6+ if a fourth role crept in');
-  const rolesGranted = [...new Set(created.map((c) => /--role (.+?) --assignee/.exec(c)?.[1]))].sort();
-  assert.deepEqual(rolesGranted, [...ROLES].sort(), 'a fourth role (e.g. Owner-like) would add an entry here');
+  const rolesGranted = [...new Set(created.map((c) => c.body.roleId))].sort();
+  assert.deepEqual(rolesGranted, ROLES.map((x) => x.replaceAll(' ', '-')).sort(), 'a fourth role (e.g. Owner-like) would add an entry here');
   assert.match(r.out, /GRANTED \(object\): Synapse Administrator/);
   assert.match(r.out, /GRANTED \(appid\): Synapse Administrator/);
   assert.match(r.out, /LOOM_SYNAPSE_RBAC_RESULT ok present=0 granted=6/);
   assert.equal(r.assign.length, 6);
-  assert.ok(r.calls.some((c) => c === 'cloud set --name AzureUSGovernment -o none'), 'AZ_CLOUD must reach `az cloud set`');
+  for (const { url, body } of created) {
+    assert.match(url, /^https:\/\/syn-test\.dev\.azuresynapse\.usgovcloudapi\.net\/roleAssignments\/[0-9a-f-]{36}\?api-version=2020-08-01-preview$/, 'the Gov cloud must select the Gov endpoint');
+    assert.equal(body.scope, 'workspaces/syn-test', 'a narrower scope would not be the workspace-wide role');
+    assert.equal(body.principalType, 'ServicePrincipal');
+  }
+  assert.deepEqual(r.calls, [], 'an az call here means the container signs in by itself again, which needs a stored credential');
+  assert.ok(r.auth.includes(`Authorization: Bearer ${TOKEN}`) && !r.http.join().includes(TOKEN), 'the token goes in on stdin, not in an argument');
+  assert.ok(!r.out.includes(TOKEN), 'breaks if the token is echoed');
 });
 
 test('container: already present -> no create call, reports PRESENT (not FAILED), exits 0', () => {
   const lines = ROLES.flatMap((ro) => [`${ro}|${OBJ}`, `${ro}|${APP}`]).join('\n');
   const r = sh(CONTAINER, containerEnv({ STUB_SEED: lines }));
   assert.equal(r.status, 0, r.out);
-  assert.equal(r.calls.filter((c) => c.includes('role assignment create')).length, 0, 'a create call here means PRESENT is not detected');
+  assert.equal(puts(r).length, 0, 'a create call here means PRESENT is not detected; the app id is on page 2, so ignoring x-ms-continuation does that');
   assert.match(r.out, /LOOM_SYNAPSE_RBAC_RESULT ok present=6 granted=0/);
   assert.doesNotMatch(r.out, /FAILED/);
 });
@@ -95,7 +107,7 @@ test('container: already present -> no create call, reports PRESENT (not FAILED)
 test('container: create fails for the app id -> FAILED with the error text, exits non-zero', () => {
   const r = sh(CONTAINER, containerEnv({ STUB_ASSIGN_CREATE_FAIL_ID: APP }));
   assert.notEqual(r.status, 0, 'the old script ended 0 here ("already assigned, or insufficient rights")');
-  assert.match(r.out, /FAILED \(appid\): Synapse Administrator: ERROR: \(Forbidden\)/);
+  assert.match(r.out, /FAILED \(appid\): Synapse Administrator: HTTP 403 .*Forbidden/);
   assert.match(r.out, /LOOM_SYNAPSE_RBAC_RESULT failed missing=3/);
   assert.doesNotMatch(r.out, /already assigned, or insufficient rights/);
 });
@@ -121,11 +133,25 @@ test('container: an unreadable listing is a failure, not a pass', () => {
   assert.match(r.out, /NOT VERIFIED/);
 });
 
-test('container: Commercial cloud selects AzureCloud', () => {
+test('container: the Spark identity gets its two lesser roles by both ids, and only those', () => {
+  const r = sh(CONTAINER, containerEnv({ SPARK_UAMI: 'spark-obj', SPARK_UAMI_APPID: 'spark-app' }));
+  assert.equal(r.status, 0, r.out);
+  assert.deepEqual(puts(r).filter((p) => p.body.principalId.startsWith('spark-')).map((p) => `${p.body.roleId} ${p.body.principalId}`).sort(),
+    ['Synapse-Artifact-User spark-app', 'Synapse-Artifact-User spark-obj', 'Synapse-Compute-Operator spark-app', 'Synapse-Compute-Operator spark-obj'],
+    'users write the code that runs as this identity, so an administrator role here would be a hole');
+});
+
+test('container: no token -> non-zero and no request', () => {
+  const r = sh(CONTAINER, containerEnv({ SYNAPSE_TOKEN: '' }));
+  assert.notEqual(r.status, 0);
+  assert.deepEqual(r.http, [], 'breaks if it calls the workspace with an empty bearer token');
+});
+
+test('container: Commercial cloud selects the Commercial endpoint', () => {
   const r = sh(CONTAINER, containerEnv({ AZ_CLOUD: 'AzureCloud' }));
   assert.equal(r.status, 0, r.out);
-  assert.ok(r.calls.includes('cloud set --name AzureCloud -o none'));
-  assert.ok(!r.calls.some((c) => c.includes('AzureUSGovernment')), 'Gov cloud must not leak into a Commercial run');
+  assert.ok(r.http.length > 0, 'positive control');
+  for (const c of r.http) assert.match(c.split(' ')[1], /^https:\/\/syn-test\.dev\.azuresynapse\.net\//, 'the Gov endpoint must not leak into a Commercial run');
 });
 
 // ---------------------------------------------------------------- caller
@@ -138,7 +164,25 @@ test('caller: Succeeded -> exit 0, deploy credential removed from the job (job d
   assert.equal(r.jobLeft, false);
   assert.ok(r.calls.some((c) => c.includes('job secret set')), 'positive control: the secret WAS set during the run');
   assert.ok(r.calls.some((c) => c.includes('job delete')));
-  assert.doesNotMatch(r.out, new RegExp(SECRET), 'the secret value must never be printed');
+  assert.deepEqual(r.calls.filter((c) => c.includes('get-access-token')), ['account get-access-token --resource https://dev.azuresynapse.usgovcloudapi.net --query accessToken -o tsv'],
+    'breaks if the token is for another service, or a second one is minted');
+  assert.ok(r.calls.some((c) => c.includes(`--secrets access-token=${TOKEN} `)), 'breaks if anything else is handed to the job');
+  assert.ok(r.out.includes(`::add-mask::${TOKEN}`), 'Actions does not know this value, so it has to be masked');
+  assert.ok(!r.out.replace(`::add-mask::${TOKEN}`, '').includes(TOKEN), 'the token is printed nowhere else');
+});
+
+test('caller: Commercial mints for the Commercial endpoint; outside Actions the token is not printed at all', () => {
+  const r = sh(CALLER, callerEnv({ AZ_CLOUD: 'AzureCloud', GITHUB_ACTIONS: '' }));
+  assert.equal(r.status, 0, r.out);
+  assert.ok(r.calls.some((c) => c.includes('get-access-token --resource https://dev.azuresynapse.net ')));
+  assert.ok(!r.out.includes(TOKEN), 'the mask command would print the token to a terminal');
+});
+
+test('caller: no token -> non-zero with the reason, nothing created', () => {
+  const r = sh(CALLER, callerEnv({ STUB_TOKEN_FAIL: '1' }));
+  assert.notEqual(r.status, 0);
+  assert.match(r.out, /could not get an access token.*AADSTS700213/);
+  assert.deepEqual(writes(r.calls), [], 'breaks if the job is created before the token is known to exist');
 });
 
 const secretSets = (calls) => calls.filter((c) => c.includes('job secret set')).length;
@@ -199,9 +243,19 @@ test('caller: job does not start -> non-zero, credential removed', () => {
 
 test('caller: the job cannot be deleted -> non-zero even though the grant Succeeded, and says so', () => {
   const r = sh(CALLER, callerEnv({ STUB_DELETE_FAIL: '1' }));
-  assert.notEqual(r.status, 0, 'a leftover deploy secret must not be a green run');
-  assert.match(r.out, /Could not remove job .*still holds the deploy service principal secret/);
+  assert.notEqual(r.status, 0, 'a leftover token must not be a green run');
+  assert.match(r.out, /Could not remove job .*still holds a deploy access token/);
   assert.equal(r.secretLeft, true, 'positive control: the stub really left the secret behind');
+});
+
+test('spark storage fix: the job gets one Synapse token; the ARM half runs on the runner', () => {
+  const s = fs.readFileSync(path.join(REPO, 'scripts/csa-loom/run-spark-storage-fix-invnet-job.sh'), 'utf8').replace(/\r\n/g, '\n');
+  const inner = s.slice(s.indexOf("<<'FIX_EOF'"), s.indexOf('\nFIX_EOF\n'));
+  assert.match(inner, /managedPrivateEndpoints\/\$name/, 'positive control: this is the container script');
+  assert.doesNotMatch(inner, /\baz\s/, 'an az call in the container needs a sign-in, and so a stored credential');
+  const outer = s.replace(inner, '');
+  assert.match(outer, /az role assignment create/, 'the storage role grant must not be lost in the move');
+  assert.ok(outer.indexOf('private-endpoint-connection approve') > outer.indexOf('job execution show'), 'approval has to come after the job created the endpoints');
 });
 
 test('caller: dry run sends nothing and prints the workspace and the three roles', () => {

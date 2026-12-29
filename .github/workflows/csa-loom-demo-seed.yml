@@ -40,6 +40,7 @@ jobs:
   seed:
     name: Seed demo environment
     runs-on: ${{ fromJSON(startsWith(vars.CI_RUNNER, '[') && vars.CI_RUNNER || '["ubuntu-latest"]') }}
+    environment: commercial-deploy
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7.0.1
@@ -47,15 +48,15 @@ jobs:
         with:
           node-version: '20'
       - name: Azure login (limitlessdata_deploy SP)
-        uses: azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_CLIENT_SECRET }}",
-              "subscriptionId": "${{ inputs.sub }}",
-              "tenantId": "${{ secrets.AZURE_TENANT_ID }}"
-            }
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ inputs.sub }}
+
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
+
       - name: Resolve session secret + seed demo
         env:
           LOOM_URL: ${{ inputs.loom_url }}

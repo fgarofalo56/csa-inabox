@@ -10,9 +10,9 @@ name: build-fiab-images
 #
 # Requires:
 #   - The Admin Plane (and therefore ACR) to already be provisioned.
-#   - Secret AZURE_CLIENT_ID + AZURE_CLIENT_SECRET + AZURE_TENANT_ID +
-#     AZURE_SUBSCRIPTION_ID (Commercial path; per-boundary variants
-#     for GCC + Gov follow the deploy-fiab-* secret naming convention).
+#   - Secrets AZURE_CLIENT_ID + AZURE_TENANT_ID + AZURE_SUBSCRIPTION_ID and an
+#     OIDC federated credential for the `commercial-deploy` environment
+#     (docs/fiab/runbooks/ci-oidc-setup.md).
 #
 # Outputs:
 #   - Per-app image tagged ${ACR}/loom/<service>:<sha> + :v0.1 + :latest
@@ -47,7 +47,6 @@ jobs:
       - id: check
         env:
           C: ${{ secrets.AZURE_CLIENT_ID }}
-          S: ${{ secrets.AZURE_CLIENT_SECRET }}
           T: ${{ secrets.AZURE_TENANT_ID }}
           U: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
           BOUNDARY: ${{ inputs.boundary || 'Commercial' }}
@@ -65,7 +64,7 @@ jobs:
             echo "::error::boundary=$BOUNDARY is NOT supported by this workflow (Commercial SP + client-side docker push cannot reach a Gov ACR). Use build-fiab-images-acr-tasks.yml with boundary=$BOUNDARY (server-side az acr build), or gov-provision-streaming-migrate.yml for just loom-migrate + loom-risingwave."
             exit 1
           fi
-          if [[ -z "$C" || -z "$S" || -z "$T" || -z "$U" ]]; then
+          if [[ -z "$C" || -z "$T" || -z "$U" ]]; then
             echo "configured=false" >> "$GITHUB_OUTPUT"
             echo "::warning::AZURE_* secrets not configured — skipping."
             exit 0
@@ -77,19 +76,28 @@ jobs:
     needs: precheck
     if: needs.precheck.outputs.configured == 'true'
     runs-on: ubuntu-latest
+    environment: commercial-deploy
+    permissions:
+      contents: read
+      id-token: write
     outputs:
       login_server: ${{ steps.acr.outputs.login_server }}
     steps:
       - name: Azure login
-        uses: Azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_SUBSCRIPTION_ID }}"
-            }
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Fetch the sign-in refresher
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: scripts/ci
+          persist-credentials: false
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
+
       - id: acr
         env:
           LOCATION: ${{ inputs.boundary == 'GCC-High' && 'usgovvirginia' || (inputs.boundary == 'GCC' && 'eastus' || 'eastus2') }}
@@ -108,6 +116,10 @@ jobs:
     needs: [precheck, resolve-acr]
     if: needs.precheck.outputs.configured == 'true'
     runs-on: ubuntu-latest
+    environment: commercial-deploy
+    permissions:
+      contents: read
+      id-token: write
     strategy:
       fail-fast: false
       matrix:
@@ -161,15 +173,14 @@ jobs:
       - uses: actions/checkout@v7.0.1
 
       - name: Azure login
-        uses: Azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_SUBSCRIPTION_ID }}"
-            }
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
 
       - name: ACR login
         run: |
@@ -214,9 +225,11 @@ jobs:
             csa.loom.component=${{ matrix.app }}
 
       - name: Image digest to summary
+        env:
+          EXPR_TAG_OVERRIDE: ${{ inputs.tag_override || 'v0.1' }}
         run: |
           echo "### ${{ matrix.app }}" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
-          echo "- Tag: ${{ needs.resolve-acr.outputs.login_server }}/${{ matrix.app }}:${{ inputs.tag_override || 'v0.1' }}" >> $GITHUB_STEP_SUMMARY
+          echo "- Tag: ${{ needs.resolve-acr.outputs.login_server }}/${{ matrix.app }}:${EXPR_TAG_OVERRIDE}" >> $GITHUB_STEP_SUMMARY
           echo "- SHA: ${{ github.sha }}" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY

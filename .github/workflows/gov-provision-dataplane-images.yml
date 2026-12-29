@@ -91,6 +91,7 @@ jobs:
   provision:
     name: Produce the loom-duckdb image in the ${{ inputs.boundary }} ACR
     runs-on: ${{ fromJSON(startsWith(vars.CI_RUNNER, '[') && vars.CI_RUNNER || '["ubuntu-latest"]') }}
+    environment: gcc-high-deploy
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
         with:
@@ -98,38 +99,37 @@ jobs:
           fetch-depth: 0
 
       - name: Azure Gov Login
-        uses: Azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_GOV_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_GOV_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_GOV_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}",
-              "activeDirectoryEndpointUrl": "https://login.microsoftonline.us",
-              "resourceManagerEndpointUrl": "https://management.usgovcloudapi.net/",
-              "sqlManagementEndpointUrl": "https://management.core.usgovcloudapi.net:8443/",
-              "galleryEndpointUrl": "https://gallery.usgovcloudapi.net/",
-              "managementEndpointUrl": "https://management.core.usgovcloudapi.net/"
-            }
+          client-id: ${{ secrets.AZURE_GOV_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_GOV_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}
           environment: AzureUSGovernment
+
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
 
       - name: Set Azure cloud to Gov
         run: az cloud set --name AzureUSGovernment
 
       - name: Resolve boundary coordinates (RG / ACR / CAE / UAMI / location)
+        env:
+          IN_RESOURCE_GROUP: ${{ inputs.resource_group }}
+          IN_BOUNDARY: ${{ inputs.boundary }}
+          IN_ACR: ${{ inputs.acr }}
+          IN_IMAGE_TAG: ${{ inputs.image_tag }}
         run: |
           set -euo pipefail
-          RG="${{ inputs.resource_group }}"
+          RG="${IN_RESOURCE_GROUP}"
           if [ -z "$RG" ]; then
-            if [ "${{ inputs.boundary }}" = "gcc-high" ]; then
+            if [ "${IN_BOUNDARY}" = "gcc-high" ]; then
               RG="rg-csa-loom-admin-usgovvirginia"
             else
               echo "::error::boundary=il5 requires an explicit resource_group input — there is no safe default."
               exit 1
             fi
           fi
-          ACR="${{ inputs.acr }}"
+          ACR="${IN_ACR}"
           if [ -z "$ACR" ]; then
             ACR=$(az acr list -g "$RG" --query "[?starts_with(name,'acrloom')]|[0].name" -o tsv | tr -d '\r')
           fi
@@ -143,7 +143,7 @@ jobs:
           # (appImageTags.duckdb -> LOOM_DUCKDB_TAG -> 'v0.1'). Round 2 defaulted
           # to the short SHA, which produced an image the template never
           # references. SHA_TAG is pushed alongside purely for provenance.
-          TAG="${{ inputs.image_tag }}"
+          TAG="${IN_IMAGE_TAG}"
           [ -n "$TAG" ] || TAG=v0.1
           SHA_TAG=$(git rev-parse --short=8 HEAD)
           {
@@ -398,6 +398,8 @@ jobs:
         run: node scripts/csa-loom/ensure-flight-ticket-secret.mjs --github-env --rg "$RG" --console "$APP"
 
       - name: What-if the loom-duckdb Container App (never touches other resources)
+        env:
+          IN_BOUNDARY: ${{ inputs.boundary }}
         run: |
           set -euo pipefail
           CFG=$(cat <<JSON
@@ -413,12 +415,14 @@ jobs:
             -f platform/fiab/bicep/modules/data-plane/duckdb-aca.bicep \
             -p location="$LOCATION" duckdbConfig="$CFG" \
                ticketSecret="$LOOM_FLIGHT_TICKET_SECRET" \
-               complianceTags='{"env":"gov","boundary":"'"${{ inputs.boundary }}"'","app":"loom-duckdb"}' \
+               complianceTags='{"env":"gov","boundary":"'"${IN_BOUNDARY}"'","app":"loom-duckdb"}' \
             --mode Incremental 2>&1 | tee whatif.txt || true
           echo "::notice::what-if above — apply only creates/updates loom-duckdb."
 
       - name: Deploy loom-duckdb Container App (Incremental)
         if: ${{ inputs.apply == 'true' }}
+        env:
+          IN_BOUNDARY: ${{ inputs.boundary }}
         run: |
           set -euo pipefail
           CFG=$(cat <<JSON
@@ -435,7 +439,7 @@ jobs:
             -f platform/fiab/bicep/modules/data-plane/duckdb-aca.bicep \
             -p location="$LOCATION" duckdbConfig="$CFG" \
                ticketSecret="$LOOM_FLIGHT_TICKET_SECRET" \
-               complianceTags='{"env":"gov","boundary":"'"${{ inputs.boundary }}"'","app":"loom-duckdb"}' \
+               complianceTags='{"env":"gov","boundary":"'"${IN_BOUNDARY}"'","app":"loom-duckdb"}' \
             --mode Incremental -o none
           FQDN=$(az containerapp show -n loom-duckdb -g "$RG" --query properties.configuration.ingress.fqdn -o tsv | tr -d '\r')
           echo "DUCKDB_URL=https://$FQDN" >> "$GITHUB_ENV"

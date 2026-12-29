@@ -108,12 +108,12 @@ describe('spill namespaces carry every main-namespace role grant (bicep text)', 
   it('ADX Data Receiver: same principal + role as adxEhDataReceiverRole, scoped to spillNs[i], guid includes the spill ns id', () => {
     const b = block('spillAdxEhDataReceiverRole');
     expect(b).toContain('scope: spillNs[i]');
-    expect(b).toContain("guid(spillNs[i].id, adxClusterPrincipalId, 'a638d3c7-ab3a-418d-83e6-5f17a39d4fde')");
+    expect(b).toContain("guid(spillNs[i].id, empty(adxClusterPrincipalId) ? 'adxClusterPrincipalId' : adxClusterPrincipalId, 'a638d3c7-ab3a-418d-83e6-5f17a39d4fde')");
     expect(b).toContain('principalId: adxClusterPrincipalId');
     expect(b).toContain('!empty(adxClusterPrincipalId) && !skipRoleGrants');
   });
   it('the main-namespace originals still carry the same role ids (the mirror cannot drift from a changed original)', () => {
     expect(ehBicep).toMatch(/resource ehAdfDataSenderRole[\s\S]*?guid\(ns\.id, adfPrincipalId, '2b629674-e913-4c01-ae53-ef4638d8f975'\)/);
-    expect(ehBicep).toMatch(/resource adxEhDataReceiverRole[\s\S]*?guid\(ns\.id, adxClusterPrincipalId, 'a638d3c7-ab3a-418d-83e6-5f17a39d4fde'\)/);
+    expect(ehBicep).toMatch(/resource adxEhDataReceiverRole[\s\S]*?guid\(ns\.id, empty\(adxClusterPrincipalId\) \? 'adxClusterPrincipalId' : adxClusterPrincipalId, 'a638d3c7-ab3a-418d-83e6-5f17a39d4fde'\)/);
   });
 });

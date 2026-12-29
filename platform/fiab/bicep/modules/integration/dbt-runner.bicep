@@ -38,6 +38,10 @@ param uamiClientId string
 @description('App Insights connection string')
 param appInsightsConnectionString string
 
+@description('The key the Console proves itself with (apps/fiab-console/lib/auth/service-caller.ts). Without it the service answers only its health probes.')
+@secure()
+param callerKey string = ''
+
 @description('Compliance tags')
 param complianceTags object
 
@@ -55,6 +59,9 @@ resource dbtRunner 'Microsoft.App/containerApps@2025-02-02-preview' = {
     managedEnvironmentId: caeId
     configuration: {
       activeRevisionsMode: 'Single'
+      secrets: empty(callerKey) ? [] : [
+        { name: 'caller-key', value: callerKey }
+      ]
       ingress: {
         // VNet-internal only — reached by the Console over the CAE network.
         external: false
@@ -77,11 +84,15 @@ resource dbtRunner 'Microsoft.App/containerApps@2025-02-02-preview' = {
         {
           name: 'loom-dbt-runner'
           image: '${acrLoginServer}/loom-dbt-runner:${imageTag}'
-          env: [
+          env: concat([
             { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: appInsightsConnectionString }
             { name: 'AZURE_CLIENT_ID', value: uamiClientId }
             { name: 'OTEL_RESOURCE_ATTRIBUTES', value: 'service.name=loom-dbt-runner,csa-loom.app=dbt-runner' }
-          ]
+          ], empty(callerKey) ? [] : [
+            // The id starts a new revision when the key changes: a changed secret alone does not.
+            { name: 'LOOM_CALLER_KEY', secretRef: 'caller-key' }
+            { name: 'LOOM_CALLER_KEY_ID', value: uniqueString(callerKey) }
+          ])
           resources: { cpu: json('0.5'), memory: '1Gi' }
           probes: [
             {

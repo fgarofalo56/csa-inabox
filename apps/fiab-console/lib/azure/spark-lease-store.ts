@@ -266,6 +266,8 @@ export async function claimSlot(req: ClaimRequest): Promise<ClaimResult | null> 
     if (!canShare && doc.state !== 'warm') continue;
     if (doc.state === 'shared' && !req.shared) continue;
     if (req.shared && doc.leases.length >= req.maxLeasesPerSession) continue;
+    // Runs that share a session share its variables, so only one user's runs do.
+    if (doc.leases?.length && !(req.oid && doc.leases.every((l) => l.oid === req.oid))) continue;
 
     const leaseId = mintLeaseId();
     const next: WarmLeaseDoc = {
@@ -291,36 +293,41 @@ export async function claimSlot(req: ClaimRequest): Promise<ClaimResult | null> 
 
 /**
  * Release a sub-lease from a shared doc: read-modify-write with a small retry on
- * ETag conflict. When the last sub-lease drops, the doc returns to `warm`.
- * `dead:true` removes the doc entirely (session died / recreated).
+ * ETag conflict. When the last one drops the doc is REMOVED, because a session that ran
+ * a user's code is not offered again; `unused: true` returns it to `warm` instead.
+ * `dead: true` removes the doc whoever holds it. Returns true while other leases remain.
  */
 export async function releaseInStore(
   id: string,
   groupKey: string,
   leaseId: string,
-  opts?: { dead?: boolean },
-): Promise<void> {
-  if (leaseStoreMode() !== 'cosmos') return;
+  opts?: { dead?: boolean; unused?: boolean },
+): Promise<boolean> {
+  if (leaseStoreMode() !== 'cosmos') return false;
   if (opts?.dead) {
     await removeSlot(id, groupKey);
-    return;
+    return false;
   }
   let c;
   try {
     c = await container();
   } catch {
-    return;
+    return false;
   }
   for (let attempt = 0; attempt < 3; attempt++) {
     let doc: WarmLeaseDoc;
     try {
       const { resource } = await c.item(id, groupKey).read<WarmLeaseDoc>();
-      if (!resource) return;
+      if (!resource) return false;
       doc = resource;
     } catch {
-      return;
+      return false;
     }
     const leases = (doc.leases || []).filter((l) => l.id !== leaseId);
+    if (leases.length === 0 && !opts?.unused) {
+      await removeSlot(id, groupKey);
+      return false;
+    }
     const next: WarmLeaseDoc = {
       ...doc,
       leases,
@@ -332,11 +339,12 @@ export async function releaseInStore(
       await c.item(id, groupKey).replace(next, {
         accessCondition: { type: 'IfMatch', condition: doc._etag as string },
       });
-      return;
+      return leases.length > 0;
     } catch {
       /* conflict — re-read and retry */
     }
   }
+  return false;
 }
 
 /** Snapshot the shared registry for the status endpoint (cross-partition admin read). */

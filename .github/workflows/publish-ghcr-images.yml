@@ -67,9 +67,11 @@ jobs:
       # Derive the bare semver image tag from the git tag (csa-inabox-v0.43.1 →
       # 0.43.1) or the workflow_dispatch override. The updater pulls this tag.
       - id: ver
+        env:
+          IN_TAG_OVERRIDE: ${{ inputs.tag_override }}
         run: |
-          if [ -n "${{ inputs.tag_override }}" ]; then
-            VER="${{ inputs.tag_override }}"
+          if [ -n "${IN_TAG_OVERRIDE}" ]; then
+            VER="${IN_TAG_OVERRIDE}"
           else
             VER="${GITHUB_REF_NAME#csa-inabox-v}"
           fi

@@ -35,7 +35,6 @@ import { EmptyState } from '@/lib/components/empty-state';
 
 const ROLE_OPTIONS = [
   { name: 'Reader', desc: 'View the database resource (control-plane read).' },
-  { name: 'Contributor', desc: 'Manage the database resource (no access-grant rights).' },
   { name: 'SQL DB Contributor', desc: 'Manage SQL databases (not security policies / RBAC).' },
 ];
 

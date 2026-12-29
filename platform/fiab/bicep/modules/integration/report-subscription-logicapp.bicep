@@ -209,7 +209,7 @@ resource functionContributor 'Microsoft.Authorization/roleAssignments@2022-04-01
 
 resource consoleContributor 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!empty(consolePrincipalId) && !skipRoleGrants) {
   scope: subscriptionWorkflow
-  name: guid(subscriptionWorkflow.id, consolePrincipalId, logicAppContributorRoleId)
+  name: guid(subscriptionWorkflow.id, empty(consolePrincipalId) ? 'consolePrincipalId' : consolePrincipalId, logicAppContributorRoleId)
   properties: {
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', logicAppContributorRoleId)
     principalId: consolePrincipalId

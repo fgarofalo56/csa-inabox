@@ -84,6 +84,7 @@ import {
   resolveSparkBackend, notebookSparkPool,
 } from '../[id]/execute-spark/route';
 import { getSession } from '@/lib/auth/session';
+import { ownSparkSessionName } from '@/lib/api/synapse-access';
 import { createLivySession, getLivySession, submitLivyStatement, getLivyStatement } from '@/lib/azure/synapse-livy-client';
 import { submitAmlSparkCell, getAmlSparkJob, readAmlSparkResult } from '@/lib/azure/aml-spark-client';
 // buildRunnerPy lives in a pure, dependency-free module (no @azure/* imports).
@@ -222,7 +223,7 @@ describe('GET execute-spark', () => {
 
   it('submits the Synapse statement once the session is idle', async () => {
     readMock.mockResolvedValue({ resource: { ...NB, state: { pendingRuns: { 'synapse-spark:nbpool:7': { source: 'print(spark.range(5).count())', lang: 'pyspark', cellId: 'c1' } } } } });
-    (getLivySession as any).mockResolvedValue({ id: 7, state: 'idle' });
+    (getLivySession as any).mockResolvedValue({ id: 7, state: 'idle', name: `${ownSparkSessionName({ claims: { oid: 'u1' } } as any)}pyspark-1` });
     (submitLivyStatement as any).mockResolvedValue({ id: 3, state: 'running' });
     const res = await sparkGet(getReq('workspaceId=ws1&runId=synapse-spark:nbpool:7'), ctx);
     const j = await res.json();
@@ -231,7 +232,16 @@ describe('GET execute-spark', () => {
     expect(submitLivyStatement).toHaveBeenCalledWith('nbpool', 7, 'print(spark.range(5).count())', 'pyspark');
   });
 
+  it('refuses the session of another user, by number', async () => {
+    (getLivySession as any).mockResolvedValue({ id: 7, state: 'idle', name: `${ownSparkSessionName({ claims: { oid: 'someone-else' } } as any)}pyspark-1` });
+    (getLivyStatement as any).mockClear();
+    const res = await sparkGet(getReq('workspaceId=ws1&runId=synapse-spark:nbpool:7:3'), ctx);
+    expect(res.status).toBe(403);
+    expect(getLivyStatement).not.toHaveBeenCalled();
+  });
+
   it('returns the Synapse statement output (count = 5)', async () => {
+    (getLivySession as any).mockResolvedValue({ id: 7, state: 'idle', name: `${ownSparkSessionName({ claims: { oid: 'u1' } } as any)}pyspark-1` });
     (getLivyStatement as any).mockResolvedValue({ id: 3, state: 'available', output: { status: 'ok', data: { 'text/plain': '5' } } });
     const res = await sparkGet(getReq('workspaceId=ws1&runId=synapse-spark:nbpool:7:3'), ctx);
     const j = await res.json();

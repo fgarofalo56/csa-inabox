@@ -34,6 +34,7 @@ beforeEach(() => {
   delete process.env.LOOM_PIPELINE_CI_ENABLED;
   delete process.env.LOOM_CI_TOKEN;
   delete process.env.LOOM_INTERNAL_TOKEN;
+  process.env.LOOM_CI_ALLOWED_OIDS = Array.from({ length: 10 }, (_, i) => `00000000-0000-4000-8000-00000000000${i}`).join(',');
 });
 afterEach(() => {
   process.env.LOOM_PIPELINE_CI_ENABLED = ORIG_ENABLED;
@@ -58,15 +59,15 @@ describe('resolveCaller — cookie session', () => {
 describe('resolveCaller — headless CI token', () => {
   it('fails closed when LOOM_PIPELINE_CI_ENABLED is not true', () => {
     process.env.LOOM_INTERNAL_TOKEN = 'secret';
-    const c = resolveCaller(req({ authorization: 'Bearer secret', 'x-user-oid': 'oid-1' }));
+    const c = resolveCaller(req({ authorization: 'Bearer secret', 'x-user-oid': '00000000-0000-4000-8000-000000000001' }));
     expect(c).toBeNull();
   });
 
   it('rejects a bad Bearer even when enabled', () => {
     process.env.LOOM_PIPELINE_CI_ENABLED = 'true';
     process.env.LOOM_INTERNAL_TOKEN = 'secret';
-    expect(resolveCaller(req({ authorization: 'Bearer wrong', 'x-user-oid': 'oid-1' }))).toBeNull();
-    expect(resolveCaller(req({ 'x-user-oid': 'oid-1' }))).toBeNull(); // no Authorization
+    expect(resolveCaller(req({ authorization: 'Bearer wrong', 'x-user-oid': '00000000-0000-4000-8000-000000000001' }))).toBeNull();
+    expect(resolveCaller(req({ 'x-user-oid': '00000000-0000-4000-8000-000000000001' }))).toBeNull(); // no Authorization
   });
 
   it('rejects a valid token with no x-user-oid', () => {
@@ -78,11 +79,11 @@ describe('resolveCaller — headless CI token', () => {
   it('accepts a valid LOOM_INTERNAL_TOKEN fallback + x-user-oid → token mode', () => {
     process.env.LOOM_PIPELINE_CI_ENABLED = 'true';
     process.env.LOOM_INTERNAL_TOKEN = 'secret';
-    const c = resolveCaller(req({ authorization: 'Bearer secret', 'x-user-oid': 'oid-7' }));
+    const c = resolveCaller(req({ authorization: 'Bearer secret', 'x-user-oid': '00000000-0000-4000-8000-000000000007' }));
     expect(c).not.toBeNull();
     expect(c!.mode).toBe('token');
-    expect(c!.tenantId).toBe('oid-7');
-    expect(c!.session.claims.oid).toBe('oid-7');
+    expect(c!.tenantId).toBe('00000000-0000-4000-8000-000000000007');
+    expect(c!.session.claims.oid).toBe('00000000-0000-4000-8000-000000000007');
     expect(c!.actor).toContain('ci-pipeline');
   });
 
@@ -91,9 +92,26 @@ describe('resolveCaller — headless CI token', () => {
     process.env.LOOM_CI_TOKEN = 'ci-only';
     process.env.LOOM_INTERNAL_TOKEN = 'secret';
     // the internal token must NOT be accepted once a dedicated CI token is set
-    expect(resolveCaller(req({ authorization: 'Bearer secret', 'x-user-oid': 'oid-1' }))).toBeNull();
-    const c = resolveCaller(req({ authorization: 'Bearer ci-only', 'x-user-oid': 'oid-1' }));
+    expect(resolveCaller(req({ authorization: 'Bearer secret', 'x-user-oid': '00000000-0000-4000-8000-000000000001' }))).toBeNull();
+    const c = resolveCaller(req({ authorization: 'Bearer ci-only', 'x-user-oid': '00000000-0000-4000-8000-000000000001' }));
     expect(c).not.toBeNull();
     expect(c!.mode).toBe('token');
+  });
+});
+
+describe('resolveCaller: a CI token acts only as a listed account', () => {
+  const person = 'aaaaaaaa-0000-4000-8000-000000000001';
+  const call = (oid: string) => resolveCaller(req({ authorization: 'Bearer secret', 'x-user-oid': oid }));
+  beforeEach(() => {
+    process.env.LOOM_PIPELINE_CI_ENABLED = 'true';
+    process.env.LOOM_INTERNAL_TOKEN = 'secret';
+  });
+  it('refuses a person who is not on the list', () => {
+    expect(call('00000000-0000-4000-8000-000000000001')?.tenantId).toBe('00000000-0000-4000-8000-000000000001');
+    expect(call(person)).toBeNull();
+  });
+  it('refuses everyone when there is no list', () => {
+    delete process.env.LOOM_CI_ALLOWED_OIDS;
+    expect(call('00000000-0000-4000-8000-000000000001')).toBeNull();
   });
 });

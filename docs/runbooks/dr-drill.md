@@ -91,11 +91,10 @@ deepened scenarios touch the live estate **only** through:
 Two credential sets are in play:
 
 **Deepened live-estate scenarios** (`cosmos-pitr-restore`,
-`adls-softdelete-restore`, `keyvault-restore`) authenticate with the same
-secret-based creds block the proven `loom-roll-and-validate.yml` uses —
-`AZURE_CLIENT_ID` / `AZURE_CLIENT_SECRET` / `AZURE_TENANT_ID` /
-`AZURE_SUBSCRIPTION_ID` (Gov: the `AZURE_GOV_*` set + the `cloud: gov`
-and `live_rg` dispatch inputs). That SP needs:
+`adls-softdelete-restore`, `keyvault-restore`) sign in with OIDC
+([setup](../fiab/runbooks/ci-oidc-setup.md)), using `AZURE_CLIENT_ID` /
+`AZURE_TENANT_ID` / `AZURE_SUBSCRIPTION_ID` (Gov: the `AZURE_GOV_*` set + the
+`cloud: gov` and `live_rg` dispatch inputs). That SP needs:
 
 | Scope                                   | Role / permission                                                                                       | Why                                                                    |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |

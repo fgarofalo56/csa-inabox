@@ -75,6 +75,11 @@ jobs:
   commercial:
     name: Sweep Commercial ACR
     runs-on: ${{ fromJSON(startsWith(vars.CI_RUNNER, '[') && vars.CI_RUNNER || '["ubuntu-latest"]') }}
+    environment: commercial-deploy
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
     steps:
       - uses: actions/checkout@v7.0.1
 
@@ -96,19 +101,20 @@ jobs:
 
       - name: Azure login
         if: steps.guard.outputs.skip != 'true'
-        uses: azure/login@v2.3.0
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_SUBSCRIPTION_ID }}"
-            }
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Keep the Azure sign-in fresh
+        if: steps.guard.outputs.skip != 'true'
+        run: bash scripts/ci/azure-signin-refresh.sh
 
       - name: Sweep
         if: steps.guard.outputs.skip != 'true'
         env:
+          EXPR_FORCE: ${{ inputs.force && '--force' || '' }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -uo pipefail
@@ -117,11 +123,16 @@ jobs:
           # `az` produced an empty string, took the "nothing to sweep" branch and
           # exited 0. The script captures every rc explicitly and is covered by
           # scripts/ci/test-acr-firewall-sweep-all.sh.
-          bash scripts/csa-loom/acr-firewall-sweep-all.sh ${{ inputs.force && '--force' || '' }}
+          bash scripts/csa-loom/acr-firewall-sweep-all.sh ${EXPR_FORCE:+"${EXPR_FORCE}"}
 
   gov:
     name: Sweep Gov ACR
     runs-on: ${{ fromJSON(startsWith(vars.CI_RUNNER, '[') && vars.CI_RUNNER || '["ubuntu-latest"]') }}
+    environment: gcc-high-deploy
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
     steps:
       - uses: actions/checkout@v7.0.1
 
@@ -143,21 +154,16 @@ jobs:
 
       - name: Azure login (Gov sub)
         if: steps.guard.outputs.skip != 'true'
-        uses: azure/login@v2.3.0
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_GOV_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_GOV_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_GOV_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}",
-              "activeDirectoryEndpointUrl": "https://login.microsoftonline.us",
-              "resourceManagerEndpointUrl": "https://management.usgovcloudapi.net/",
-              "sqlManagementEndpointUrl": "https://management.core.usgovcloudapi.net:8443/",
-              "galleryEndpointUrl": "https://gallery.usgovcloudapi.net/",
-              "managementEndpointUrl": "https://management.core.usgovcloudapi.net/"
-            }
+          client-id: ${{ secrets.AZURE_GOV_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_GOV_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}
           environment: AzureUSGovernment
+
+      - name: Keep the Azure sign-in fresh
+        if: steps.guard.outputs.skip != 'true'
+        run: bash scripts/ci/azure-signin-refresh.sh
 
       - name: Set Azure cloud to Gov
         if: steps.guard.outputs.skip != 'true'
@@ -166,9 +172,10 @@ jobs:
       - name: Sweep
         if: steps.guard.outputs.skip != 'true'
         env:
+          EXPR_FORCE: ${{ inputs.force && '--force' || '' }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -uo pipefail
           # Same tested discovery script as the Commercial job — see #2836. The
           # Gov job ran the identical broken copy, so it had the identical hole.
-          bash scripts/csa-loom/acr-firewall-sweep-all.sh ${{ inputs.force && '--force' || '' }}
+          bash scripts/csa-loom/acr-firewall-sweep-all.sh ${EXPR_FORCE:+"${EXPR_FORCE}"}

@@ -83,6 +83,7 @@ jobs:
   autopilot:
     name: 'Parity Autopilot (unattended)'
     runs-on: [self-hosted, loom-aca]
+    environment: commercial-deploy
     timeout-minutes: 30
 
     steps:
@@ -90,11 +91,14 @@ jobs:
         uses: actions/checkout@v7.0.1
 
       - name: Azure login (OIDC)
-        uses: azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
           client-id:       ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id:       ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
 
       - name: Resolve Key Vault + fetch SESSION_SECRET
         env:
@@ -184,16 +188,21 @@ jobs:
 
       - name: Run Parity Autopilot
         run: |
-          ARGS="--theme ${{ inputs.theme || 'light' }} --max ${{ inputs.max || '8' }}"
-          if [ "${{ inputs.all }}" = "true" ]; then
+          ARGS="--theme ${EXPR_THEME} --max ${EXPR_MAX}"
+          if [ "${IN_ALL}" = "true" ]; then
             ARGS="$ARGS --all"
           else
-            ARGS="$ARGS --slug ${{ inputs.slugs || 'governance-overview' }}"
-            if [ -n "${{ inputs.route || '/governance' }}" ]; then ARGS="$ARGS --route ${{ inputs.route || '/governance' }}"; fi
+            ARGS="$ARGS --slug ${EXPR_SLUGS}"
+            if [ -n "${EXPR_ROUTE}" ]; then ARGS="$ARGS --route ${EXPR_ROUTE}"; fi
           fi
           echo "parity-autopilot $ARGS"
           node scripts/csa-loom/parity-autopilot.mjs $ARGS
         env:
+          EXPR_THEME: ${{ inputs.theme || 'light' }}
+          EXPR_MAX: ${{ inputs.max || '8' }}
+          IN_ALL: ${{ inputs.all }}
+          EXPR_SLUGS: ${{ inputs.slugs || 'governance-overview' }}
+          EXPR_ROUTE: ${{ inputs.route || '/governance' }}
           SESSION_SECRET:       ${{ env.SESSION_SECRET }}
           LOOM_URL:             ${{ env.LOOM_URL }}
           LOOM_AUTOMATION_OID:  ${{ env.LOOM_AUTOMATION_OID }}

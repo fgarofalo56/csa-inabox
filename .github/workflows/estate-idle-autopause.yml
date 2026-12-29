@@ -52,13 +52,17 @@ jobs:
     name: Idle auto-pause - Commercial
     # DELIBERATELY LITERAL (PR 4492): the estate pause and resume control must not ride the fleet it can pause.
     runs-on: ubuntu-latest
+    environment: commercial-deploy
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
     timeout-minutes: 75   # pause poll (20 min) + hourly-compute re-assert: SQL pool (15), AKS stop (20), airflow (10), #5691
     concurrency:
       group: estate-idle-autopause-commercial
       cancel-in-progress: false
     env:
       C: ${{ secrets.AZURE_CLIENT_ID }}
-      S: ${{ secrets.AZURE_CLIENT_SECRET }}
       T: ${{ secrets.AZURE_TENANT_ID }}
       U: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
       CSA_LOOM_CONSOLE_URL: ${{ vars.CSA_LOOM_CONSOLE_URL }}
@@ -69,7 +73,6 @@ jobs:
         run: |
           missing=""
           [[ -z "$C" ]] && missing="$missing AZURE_CLIENT_ID"
-          [[ -z "$S" ]] && missing="$missing AZURE_CLIENT_SECRET"
           [[ -z "$T" ]] && missing="$missing AZURE_TENANT_ID"
           [[ -z "$U" ]] && missing="$missing AZURE_SUBSCRIPTION_ID"
           [[ -z "$CSA_LOOM_CONSOLE_URL" ]] && missing="$missing vars.CSA_LOOM_CONSOLE_URL"
@@ -95,15 +98,15 @@ jobs:
 
       - if: steps.check.outputs.configured == 'true'
         name: Azure login (Commercial)
-        uses: Azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_SUBSCRIPTION_ID }}"
-            }
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Keep the Azure sign-in fresh
+        if: steps.check.outputs.configured == 'true'
+        run: bash scripts/ci/azure-signin-refresh.sh
 
       - if: steps.check.outputs.configured == 'true'
         name: Decide and (if idle) pause - Commercial
@@ -120,13 +123,17 @@ jobs:
     name: Idle auto-pause - GCC-High
     # DELIBERATELY LITERAL (PR 4492): the estate pause and resume control must not ride the fleet it can pause.
     runs-on: ubuntu-latest
+    environment: gcc-high-deploy
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
     timeout-minutes: 75   # pause poll (20 min) + hourly-compute re-assert: SQL pool (15), AKS stop (20), airflow (10), #5691
     concurrency:
       group: estate-idle-autopause-gcch
       cancel-in-progress: false
     env:
       C: ${{ secrets.AZURE_GOV_CLIENT_ID }}
-      S: ${{ secrets.AZURE_GOV_CLIENT_SECRET }}
       T: ${{ secrets.AZURE_GOV_TENANT_ID }}
       U: ${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}
       CSA_LOOM_CONSOLE_URL: ${{ vars.CSA_LOOM_GCCH_CONSOLE_URL }}
@@ -137,7 +144,6 @@ jobs:
         run: |
           missing=""
           [[ -z "$C" ]] && missing="$missing AZURE_GOV_CLIENT_ID"
-          [[ -z "$S" ]] && missing="$missing AZURE_GOV_CLIENT_SECRET"
           [[ -z "$T" ]] && missing="$missing AZURE_GOV_TENANT_ID"
           [[ -z "$U" ]] && missing="$missing AZURE_GOV_SUBSCRIPTION_ID"
           [[ -z "$CSA_LOOM_CONSOLE_URL" ]] && missing="$missing vars.CSA_LOOM_GCCH_CONSOLE_URL"
@@ -163,21 +169,16 @@ jobs:
 
       - if: steps.check.outputs.configured == 'true'
         name: Azure login (Gov sub) - limitlessdata_deploy SP
-        uses: Azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_GOV_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_GOV_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_GOV_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}",
-              "activeDirectoryEndpointUrl": "https://login.microsoftonline.us",
-              "resourceManagerEndpointUrl": "https://management.usgovcloudapi.net/",
-              "sqlManagementEndpointUrl": "https://management.core.usgovcloudapi.net:8443/",
-              "galleryEndpointUrl": "https://gallery.usgovcloudapi.net/",
-              "managementEndpointUrl": "https://management.core.usgovcloudapi.net/"
-            }
+          client-id: ${{ secrets.AZURE_GOV_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_GOV_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}
           environment: AzureUSGovernment
+
+      - name: Keep the Azure sign-in fresh
+        if: steps.check.outputs.configured == 'true'
+        run: bash scripts/ci/azure-signin-refresh.sh
 
       - if: steps.check.outputs.configured == 'true'
         name: Set Azure cloud to Gov

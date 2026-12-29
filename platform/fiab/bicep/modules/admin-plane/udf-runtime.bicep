@@ -26,8 +26,8 @@
 // function's actual return value, so the editor Test panel shows a real result
 // (no stub, per no-vaporware.md).
 //
-// Auth: the Console UAMI is assigned to the app (as DAB assigns it) so UDF code
-// can reach Azure data as that managed identity once RBAC is granted. The host
+// Auth: uami-loom-functions is assigned to the app, so UDF code can reach only the
+// Azure data that an operator grants to that identity. It holds no role by default. The host
 // ingress is reachable by the console BFF; no extra role is needed to INVOKE it
 // (the BFF proxies), mirroring DAB which creates no in-module roleAssignment.
 //
@@ -43,7 +43,7 @@ param managedEnvironmentId string
 @description('Azure region.')
 param location string = resourceGroup().location
 
-@description('Console UAMI resource id (UDF code runs as this identity for Azure data access).')
+@description('Resource id of uami-loom-functions. User code runs as this identity, so it must never be the Console identity or another platform identity.')
 param uamiResourceId string
 
 @description('Deploy the UDF runtime host. When false the module deploys nothing and hostUrl is empty (invoke path stays honestly 409-gated).')

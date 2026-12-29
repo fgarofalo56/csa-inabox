@@ -19,6 +19,7 @@
  * Backend: Synapse Livy on the Spark pool. No Microsoft Fabric dependency.
  */
 
+import { mayUseSparkSession, NOT_YOUR_SPARK_SESSION, ownSparkSessionName } from '@/lib/api/synapse-access';
 import { NextRequest, NextResponse } from 'next/server';
 import { withSession } from '@/lib/api/route-toolkit';
 import {
@@ -98,7 +99,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
     }
     const code = buildBootstrap(s);
 
-    const sess = await createLivySessionAsync(poolName, 'pyspark', `loom-env-validate-${id.slice(0, 8)}`);
+    const sess = await createLivySessionAsync(poolName, 'pyspark', `${ownSparkSessionName(session)}env-validate-${id.slice(0, 8)}`);
     const runId = `spark:${poolName}:${sess.id}`;
 
     // Persist the pending bootstrap code keyed by runId so the poll route can
@@ -127,9 +128,12 @@ export const GET = withSession<{ id: string }>(async (req: NextRequest, { sessio
     const sessionId = Number(sessionIdStr);
     const stmtId = statementIdStr ? Number(statementIdStr) : undefined;
 
+    // runId comes from the caller and session ids are small numbers.
+    const sess = await getLivySession(pool, sessionId);
+    if (!mayUseSparkSession(session, sess)) return NextResponse.json(NOT_YOUR_SPARK_SESSION, { status: 403 });
+
     // Phase 1: session not yet idle / no statement submitted.
     if (stmtId === undefined) {
-      const sess = await getLivySession(pool, sessionId);
       if (sess.state === 'idle') {
         const pending = s.validateRuns?.[runId];
         const code: string = pending?.code || '';

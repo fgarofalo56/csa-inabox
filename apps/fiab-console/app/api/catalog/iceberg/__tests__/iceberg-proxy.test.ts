@@ -301,6 +301,7 @@ describe('audit rows', () => {
   });
 
   it('audits a register (write) with the table scope', async () => {
+    process.env.LOOM_TENANT_ADMIN_OID = sessionValue.claims.oid;
     respond = () => new Response(JSON.stringify({ 'metadata-location': 'abfss://gold@a.dfs.core.windows.net/T/metadata' }), { status: 200 });
     const { POST } = await import('../tables/route');
     const res = await POST(req('https://loom.test/api/catalog/iceberg/tables', {
@@ -331,7 +332,19 @@ describe('input validation', () => {
     expect(upstream).toHaveLength(0);
   });
 
+  it('refuses a change to the shared catalog from a user who is not a tenant admin', async () => {
+    delete process.env.LOOM_TENANT_ADMIN_OID;
+    delete process.env.LOOM_TENANT_ADMIN_GROUP_ID;
+    const tables = await import('../tables/route');
+    const url = 'https://loom.test/api/catalog/iceberg/tables?namespace=gold&table=orders';
+    const before = upstream.length;
+    expect((await tables.DELETE(req(url, { method: 'DELETE' }))).status).toBe(403);
+    expect((await tables.POST(req(url, { method: 'POST', body: '{}' }))).status).toBe(403);
+    expect(upstream.length).toBe(before);
+  });
+
   it('pins purgeRequested=false on de-registration (never deletes customer data)', async () => {
+    process.env.LOOM_TENANT_ADMIN_OID = sessionValue.claims.oid;
     respond = () => new Response('{}', { status: 200 });
     const { DELETE } = await import('../tables/route');
     const res = await DELETE(req('https://loom.test/api/catalog/iceberg/tables?namespace=gold&table=orders', {

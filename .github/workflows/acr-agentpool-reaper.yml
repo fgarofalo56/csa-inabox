@@ -37,6 +37,10 @@ jobs:
   reap:
     name: Reap idle agent pools - ${{ matrix.boundary }}
     runs-on: ubuntu-latest
+    environment: ${{ matrix.boundary == 'GCC-High' && 'gcc-high-deploy' || 'commercial-deploy' }}
+    permissions:
+      contents: read
+      id-token: write
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -47,7 +51,6 @@ jobs:
       cancel-in-progress: false
     env:
       C: ${{ matrix.boundary == 'GCC-High' && secrets.AZURE_GOV_CLIENT_ID || secrets.AZURE_CLIENT_ID }}
-      S: ${{ matrix.boundary == 'GCC-High' && secrets.AZURE_GOV_CLIENT_SECRET || secrets.AZURE_CLIENT_SECRET }}
       T: ${{ matrix.boundary == 'GCC-High' && secrets.AZURE_GOV_TENANT_ID || secrets.AZURE_TENANT_ID }}
       U: ${{ matrix.boundary == 'GCC-High' && secrets.AZURE_GOV_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
     steps:
@@ -58,7 +61,6 @@ jobs:
         run: |
           missing=""
           [[ -z "$C" ]] && missing="$missing CLIENT_ID"
-          [[ -z "$S" ]] && missing="$missing CLIENT_SECRET"
           [[ -z "$T" ]] && missing="$missing TENANT_ID"
           [[ -z "$U" ]] && missing="$missing SUBSCRIPTION_ID"
           if [[ -n "$missing" ]]; then
@@ -79,33 +81,24 @@ jobs:
 
       - if: steps.check.outputs.configured == 'true' && matrix.boundary == 'Commercial'
         name: Azure login (Commercial)
-        uses: Azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_SUBSCRIPTION_ID }}"
-            }
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
       - if: steps.check.outputs.configured == 'true' && matrix.boundary == 'GCC-High'
         name: Azure login (Gov)
-        uses: Azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_GOV_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_GOV_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_GOV_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}",
-              "activeDirectoryEndpointUrl": "https://login.microsoftonline.us",
-              "resourceManagerEndpointUrl": "https://management.usgovcloudapi.net/",
-              "sqlManagementEndpointUrl": "https://management.core.usgovcloudapi.net:8443/",
-              "galleryEndpointUrl": "https://gallery.usgovcloudapi.net/",
-              "managementEndpointUrl": "https://management.core.usgovcloudapi.net/"
-            }
+          client-id: ${{ secrets.AZURE_GOV_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_GOV_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}
           environment: AzureUSGovernment
+
+      - name: Keep the Azure sign-in fresh
+        if: steps.check.outputs.configured == 'true'
+        run: bash scripts/ci/azure-signin-refresh.sh
 
       - if: steps.check.outputs.configured == 'true' && matrix.boundary == 'GCC-High'
         name: Set Azure cloud to Gov

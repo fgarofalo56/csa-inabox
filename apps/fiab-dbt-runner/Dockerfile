@@ -35,6 +35,8 @@ COPY scripts ./scripts
 # That assertion lives in a FILE, not an inline heredoc: ACR Tasks' classic
 # builder does not support Dockerfile heredocs (they require BuildKit). Keep
 # this Dockerfile BuildKit-feature-free.
+# The base image bundles old copies of setuptools and wheel with known vulnerabilities.
+RUN pip install --no-cache-dir --upgrade pip setuptools wheel
 RUN pip install --no-cache-dir -r requirements.txt \
     && pip install --no-cache-dir -r requirements-security.txt \
     && python scripts/assert_security_pins.py

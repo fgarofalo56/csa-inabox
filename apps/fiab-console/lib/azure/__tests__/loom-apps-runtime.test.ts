@@ -186,22 +186,26 @@ describe('buildAcaAppBody', () => {
     const body: any = buildAcaAppBody({
       ...base,
       keyVaultUri: 'https://kv-loom.vault.azure.net',
-      env: [{ name: 'LOOM_ADX', value: 'c' }, { name: 'APP_KEY', secretRef: 'kv-key' }],
+      secretReaderUamiId: '/uami/reader',
+      env: [{ name: 'LOOM_ADX', value: 'c' }, { name: 'APP_KEY', secretRef: 'loom-shared-key' }],
     });
     const env = body.properties.template.containers[0].env;
     expect(env.find((e: any) => e.name === 'LOOM_ADX').value).toBe('c');
     // secretRef is rewritten to the sanitized ACA secret name (kv-<kvName>).
     const acaSecretRef = env.find((e: any) => e.name === 'APP_KEY').secretRef;
-    expect(acaSecretRef).toBe('kv-kv-key');
-    // A matching configuration.secrets[] entry is emitted, KV-backed via the app UAMI.
+    expect(acaSecretRef).toBe('kv-loom-shared-key');
+    // A matching configuration.secrets[] entry is emitted, KV-backed via the secret reader.
     const secrets = body.properties.configuration.secrets;
     const sec = secrets.find((s: any) => s.name === acaSecretRef);
-    expect(sec.keyVaultUrl).toBe('https://kv-loom.vault.azure.net/secrets/kv-key');
-    expect(sec.identity).toBe('/uami/1');
+    expect(sec.keyVaultUrl).toBe('https://kv-loom.vault.azure.net/secrets/loom-shared-key');
+    expect(sec.identity).toBe('/uami/reader');
+    // The platform uses the reader; the app's own code must not be able to.
+    expect(body.properties.configuration.identitySettings).toEqual([{ identity: '/uami/reader', lifecycle: 'None' }]);
+    expect(Object.keys(body.identity.userAssignedIdentities)).toEqual(['/uami/1', '/uami/reader']);
     expect(() => buildAcaAppBody({ ...base, env: [{ name: 'APP_X', value: 'a', secretRef: 'b' }] })).toThrow(/both value and secretRef/);
   });
   it('throws an honest error when a secretRef env has no vault configured', () => {
-    expect(() => buildAcaAppBody({ ...base, env: [{ name: 'APP_KEY', secretRef: 'kv-key' }] }))
+    expect(() => buildAcaAppBody({ ...base, env: [{ name: 'APP_KEY', secretRef: 'loom-shared-key' }] }))
       .toThrow(/no vault is configured/);
   });
   it('clamps a negative minReplicas up to 0', () => {

@@ -34,12 +34,15 @@ function stepBody() {
     if (lines[i].trim() !== '' && lines[i].match(/^\s*/)[0].length < indent) break;
     body.push(lines[i].slice(indent));
   }
-  return body.join('\n').replace("${{ inputs.apps || 'all' }}", '@@APPS@@');
+  // The input has to arrive as $EXPR_APPS: an expression pasted into the script would run as code.
+  assert.ok(lines.slice(id, run).some((l) => l.trim() === "EXPR_APPS: ${{ inputs.apps || 'all' }}"), 'the step no longer passes inputs.apps as EXPR_APPS');
+  assert.doesNotMatch(body.join('\n'), /\$\{\{\s*inputs/, 'an input is pasted into the script');
+  return body.join('\n');
 }
 
 /** Run the step body with the given apps input; returns { code, matrix, out }. */
 function resolveApps(apps) {
-  const script = stepBody().replace('@@APPS@@', apps);
+  const script = stepBody();
   const dir = mkdtempSync(join(tmpdir(), 'acr-resolve-'));
   const ghOut = join(dir, 'out').split('\\').join('/');
   try {
@@ -49,6 +52,7 @@ function resolveApps(apps) {
       encoding: 'utf8',
       env: {
         ...process.env,
+        EXPR_APPS: apps,
         GITHUB_OUTPUT: ghOut,
         GITHUB_EVENT_NAME: 'workflow_dispatch',
         GITHUB_WORKFLOW: 'build-fiab-images-acr-tasks',

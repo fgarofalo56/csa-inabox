@@ -491,6 +491,10 @@
     },
     {
       "shard": "guardrails-static",
+      "key": "workflow-azure-login (Azure sign-ins use OIDC and a protected environment, never a stored client secret) #f69c93df44607247"
+    },
+    {
+      "shard": "guardrails-static",
       "key": "required-lane-concurrency (a required check must render a verdict for EVERY main commit — #3426) #e81f9708db40d13a"
     },
     {
@@ -596,6 +600,10 @@
     {
       "shard": "guardrails-static",
       "key": "bootstrap-rg-subscription-scope (every $ADMIN_RG / $DLZ_RG az call names its subscription) #d73e812e86f801eb"
+    },
+    {
+      "shard": "guardrails-static",
+      "key": "user-code-identity (user code never runs as a platform identity) #d5fbac30447cbc99"
     },
     {
       "shard": "guardrails-static",

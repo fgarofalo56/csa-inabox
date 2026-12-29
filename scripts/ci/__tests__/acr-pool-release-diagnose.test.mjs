@@ -110,9 +110,11 @@ function runLogin({ failFirst, env = {} }) {
     'fi',
     'exit 0',
   ].join('\n') + '\n', { mode: 0o755 });
+  // Stub curl: GitHub hands out an OIDC token.
+  writeFileSync(join(bin, 'curl'), '#!/usr/bin/env bash\ncat >/dev/null\nprintf \'{"value":"%s"}\\n200\' "$STUB_TOKEN"\n', { mode: 0o755 });
   const r = spawnSync('bash', [SCRIPT, '--attempts', '3', '--backoff', '0'], {
     encoding: 'utf8',
-    env: { ...process.env, PATH: `${bin.replace(/\\/g, '/')}:${process.env.PATH}`, AZ_CLIENT_ID: 'c', AZ_CLIENT_SECRET: 's', AZ_TENANT_ID: 't', AZ_SUBSCRIPTION_ID: 'sub', ...env },
+    env: { ...process.env, PATH: `${bin.replace(/\\/g, '/')}:${process.env.PATH}`, AZ_CLIENT_ID: 'c', AZ_TENANT_ID: 't', AZ_SUBSCRIPTION_ID: 'sub', AZURE_CONFIG_DIR: dir, RUNNER_TEMP: dir, STUB_TOKEN: 'tok', ACTIONS_ID_TOKEN_REQUEST_URL: 'https://token.example/x?v=1', ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'r', ...env },
   });
   return { ...r, logins: Number(readFileSync(counter, 'utf8')) };
 }
@@ -128,10 +130,10 @@ test('az-login-retry: failing every attempt exits 1, is bounded at 3, and prints
   assert.equal(r.logins, 3, 'bounded at --attempts');
   assert.match(r.stderr, /Expecting value: line 1 column 1/, 'the real az error must reach the log, not be discarded');
 });
-test('az-login-retry: an EMPTY secret (the incident shape) is retried and then fails, never "succeeds"', () => {
-  const r = runLogin({ failFirst: 0, env: { AZ_CLIENT_SECRET: '' } });
-  assert.equal(r.status, 1, 'with AZ_CLIENT_SECRET empty no login may be attempted or reported as success');
-  assert.equal(r.logins, 0, 'az login must not be called with an empty secret');
+test('az-login-retry: an EMPTY id (the incident shape) is retried and then fails, never "succeeds"', () => {
+  const r = runLogin({ failFirst: 0, env: { AZ_CLIENT_ID: '' } });
+  assert.equal(r.status, 1, 'with AZ_CLIENT_ID empty no login may be attempted or reported as success');
+  assert.equal(r.logins, 0, 'az login must not be called with an empty id');
   assert.match(r.stderr, /is empty on this runner/);
 });
 

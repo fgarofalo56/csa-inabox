@@ -159,30 +159,32 @@ jobs:
   provision:
     name: Produce loom-transform-runner + loom-copilot-evaluator in the ${{ inputs.boundary }} ACR
     runs-on: ubuntu-latest
+    environment: gcc-high-deploy
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
 
       - name: Azure Gov Login
-        uses: Azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_GOV_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_GOV_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_GOV_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}",
-              "activeDirectoryEndpointUrl": "https://login.microsoftonline.us",
-              "resourceManagerEndpointUrl": "https://management.usgovcloudapi.net/",
-              "sqlManagementEndpointUrl": "https://management.core.usgovcloudapi.net:8443/",
-              "galleryEndpointUrl": "https://gallery.usgovcloudapi.net/",
-              "managementEndpointUrl": "https://management.core.usgovcloudapi.net/"
-            }
+          client-id: ${{ secrets.AZURE_GOV_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_GOV_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}
           environment: AzureUSGovernment
+
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
 
       - name: Set Azure cloud to Gov
         run: az cloud set --name AzureUSGovernment
 
       - name: Resolve boundary coordinates (RG / ACR / tags)
+        env:
+          IN_LOCATION: ${{ inputs.location }}
+          IN_RESOURCE_GROUP: ${{ inputs.resource_group }}
+          IN_ACR: ${{ inputs.acr }}
+          IN_IMAGE_TAG: ${{ inputs.image_tag }}
+          IN_BOUNDARY: ${{ inputs.boundary }}
+          IN_APPLY: ${{ inputs.apply }}
         run: |
           set -euo pipefail
 
@@ -216,10 +218,10 @@ jobs:
             return 1
           }
 
-          LOC="${{ inputs.location }}"
+          LOC="${IN_LOCATION}"
           [ -n "$LOC" ] || LOC=usgovvirginia
 
-          RG="${{ inputs.resource_group }}"
+          RG="${IN_RESOURCE_GROUP}"
           # Same deterministic name main.bicep computes:
           #   var adminPlaneRgName = 'rg-csa-loom-admin-${location}'
           [ -n "$RG" ] || RG="rg-csa-loom-admin-${LOC}"
@@ -230,7 +232,7 @@ jobs:
             exit 1
           fi
 
-          ACR="${{ inputs.acr }}"
+          ACR="${IN_ACR}"
           if [ -z "$ACR" ]; then
             ACR=$(lookup "container registries in $RG" az acr list -g "$RG" --query "[?starts_with(name,'acrloom')]|[0].name" -o tsv)
           fi
@@ -245,7 +247,7 @@ jobs:
           # loom-transform-runner; EVAL_TAG is fixed at `latest` because
           # copilot-evaluator-job.bicep hard-pins that and admin-plane does not
           # override it. SHA_TAG is provenance only — nothing resolves it.
-          TAG="${{ inputs.image_tag }}"
+          TAG="${IN_IMAGE_TAG}"
           [ -n "$TAG" ] || TAG=v0.1
           EVAL_TAG=latest
           SHA_TAG=$(git rev-parse --short=8 HEAD)
@@ -255,7 +257,7 @@ jobs:
             echo "TAG=$TAG"; echo "EVAL_TAG=$EVAL_TAG"; echo "SHA_TAG=$SHA_TAG"
           } >> "$GITHUB_ENV"
 
-          echo "::notice::boundary=${{ inputs.boundary }} rg=$RG acr=$ACR location=$LOC apply=${{ inputs.apply }}"
+          echo "::notice::boundary=${IN_BOUNDARY} rg=$RG acr=$ACR location=$LOC apply=${IN_APPLY}"
           echo "::notice::TEMPLATE PULLS   $ACR_LOGIN/loom-transform-runner:$TAG   (admin-plane appImageTags.transformRunner)"
           echo "::notice::TEMPLATE PULLS   $ACR_LOGIN/loom-copilot-evaluator:$EVAL_TAG   (copilot-evaluator-job.bicep image default)"
           echo "::notice::THIS LANE PUSHES both of the above, plus :$SHA_TAG on each for provenance — tags match."

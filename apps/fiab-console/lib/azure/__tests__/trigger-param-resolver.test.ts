@@ -41,7 +41,7 @@ describe('resolveParamBindings', () => {
   });
 
   it('throws 503 when a keyvault binding has no LOOM_PARAM_KEYVAULT', async () => {
-    await expect(resolveParamBindings({ a: kv('my-secret') })).rejects.toMatchObject({ status: 503 });
+    await expect(resolveParamBindings({ a: kv('loom-shared-my-secret') })).rejects.toMatchObject({ status: 503 });
   });
 
   it('throws 503 when an appconfig binding has no LOOM_PARAM_APPCONFIG', async () => {
@@ -52,17 +52,17 @@ describe('resolveParamBindings', () => {
     process.env.LOOM_PARAM_KEYVAULT = 'https://kv-loom.vault.azure.net';
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ value: 'bronze' }), { status: 200 }));
     vi.stubGlobal('fetch', fetchMock);
-    const out = await resolveParamBindings({ inputContainer: kv('pipeline-input') });
+    const out = await resolveParamBindings({ inputContainer: kv('loom-shared-pipeline-input') });
     expect(out).toEqual({ inputContainer: 'bronze' });
     const url = (fetchMock.mock.calls[0] as any[])[0] as string;
-    expect(url).toContain('https://kv-loom.vault.azure.net/secrets/pipeline-input');
+    expect(url).toContain('https://kv-loom.vault.azure.net/secrets/loom-shared-pipeline-input');
     expect(getToken).toHaveBeenCalledWith('https://vault.azure.net/.default');
   });
 
   it('derives the gov KV scope from a usgovcloudapi vault URI', async () => {
     process.env.LOOM_PARAM_KEYVAULT = 'https://kv-loom.vault.usgovcloudapi.net';
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ value: 'g' }), { status: 200 })));
-    await resolveParamBindings({ p: kv('s') });
+    await resolveParamBindings({ p: kv('loom-shared-s') });
     expect(getToken).toHaveBeenCalledWith('https://vault.usgovcloudapi.net/.default');
   });
 
@@ -105,7 +105,7 @@ describe('resolveParamBindings', () => {
   it('surfaces a real KV 403 verbatim with status', async () => {
     process.env.LOOM_PARAM_KEYVAULT = 'https://kv-loom.vault.azure.net';
     vi.stubGlobal('fetch', vi.fn(async () => new Response('Forbidden', { status: 403 })));
-    await expect(resolveParamBindings({ p: kv('s') })).rejects.toMatchObject({ status: 403 });
+    await expect(resolveParamBindings({ p: kv('loom-shared-s') })).rejects.toMatchObject({ status: 403 });
   });
 });
 

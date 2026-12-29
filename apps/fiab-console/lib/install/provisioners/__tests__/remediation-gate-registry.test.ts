@@ -198,7 +198,19 @@ function lookup(name: string, src: string, path: string): Def | null {
     const target = resolveModule(m[2], path);
     if (!target) return null;
     const tsrc = readSource(target);
-    return tsrc === null ? null : findDef(tsrc, target, name);
+    if (tsrc === null) return null;
+    return findDef(tsrc, target, name) ?? lookupReExport(name, tsrc, target);
+  }
+  return null;
+}
+
+/** Follow one `export { name } from '…'` hop (databricks-client re-exports its config gate). */
+function lookupReExport(name: string, src: string, path: string): Def | null {
+  for (const m of src.matchAll(/export\s+\{([^}]*)\}\s*from\s*['"]([^'"]+)['"]/g)) {
+    if (!m[1].split(',').some((n) => n.trim() === name)) continue;
+    const target = resolveModule(m[2], path);
+    const tsrc = target ? readSource(target) : null;
+    return target && tsrc !== null ? findDef(tsrc, target, name) : null;
   }
   return null;
 }

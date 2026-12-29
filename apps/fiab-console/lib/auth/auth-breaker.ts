@@ -175,6 +175,8 @@ export const AUTH_CAUSES = [
   'state_mismatch',
   /** The id_token's `nonce` did not echo the one we sent. */
   'nonce_mismatch',
+  /** Entra signed the user in, but the account belongs to another tenant. */
+  'other_tenant',
   /** The code exchange returned no account / access token. */
   'no_token',
   /** The code exchange threw. Detail stays in the server log. */
@@ -663,6 +665,17 @@ export function describeCause(
           'Operator: re-run csa-loom-post-deploy-bootstrap.yml → "Provision MSAL app registration" to mint and wire the secret, then roll the Console.',
         ],
         operatorAction: true,
+      };
+    case 'other_tenant':
+      return {
+        headline: 'This account belongs to another organization.',
+        established:
+          'Microsoft Entra signed you in, but your account is not in the tenant this Loom deployment serves. Loom did not start a session and kept nothing from the sign-in.',
+        whatToTry: [
+          'Sign out of the current account and sign in with your account for this organization.',
+          'If you need access as a guest, ask a Loom administrator to invite you to this tenant.',
+        ],
+        operatorAction: false,
       };
     case 'no_session_secret':
       return {

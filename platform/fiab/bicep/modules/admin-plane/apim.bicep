@@ -14,12 +14,15 @@ targetScope = 'resourceGroup'
 @description('Primary region')
 param location string
 
+@description('Suffix for the resource name. Set it when a soft-deleted resource still holds the default name.')
+param nameSalt string = ''
+
 @description('Cloud boundary — selects Gov-valid diagnostic log categories. Azure Government APIM does not yet expose the newer WebSocketConnectionLogs category, so it is dropped in GCC-High / IL5 while Commercial / GCC keep the full set (byte-identical).')
 @allowed(['Commercial', 'GCC', 'GCC-High', 'IL5'])
 param boundary string = 'Commercial'
 
-@description('APIM SKU — PremiumV2 (Commercial/GCC) or Premium (Gov)')
-@allowed(['PremiumV2', 'Premium'])
+@description('APIM SKU — PremiumV2 (Commercial/GCC) or Premium (Gov). Developer is the low-cost single-node tier: same internal VNet mode, no SLA.')
+@allowed(['PremiumV2', 'Premium', 'Developer'])
 param sku string
 
 @description('SKU capacity')
@@ -103,7 +106,7 @@ prior behavior for greenfield deploys and callers without the discovery step.'''
 param dnsZoneLinkName string = ''
 
 resource apim 'Microsoft.ApiManagement/service@2024-06-01-preview' = {
-  name: 'apim-csa-loom-${location}'
+  name: empty(nameSalt) ? 'apim-csa-loom-${location}' : 'apim-csa-loom-${location}-${nameSalt}'
   location: location
   tags: complianceTags
   sku: { name: sku, capacity: capacity }

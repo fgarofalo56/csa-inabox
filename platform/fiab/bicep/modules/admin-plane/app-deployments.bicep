@@ -82,9 +82,10 @@ resource caeApps 'Microsoft.App/containerApps@2025-02-02-preview' = [for app in 
   tags: complianceTags
   identity: {
     type: 'UserAssigned'
-    userAssignedIdentities: {
+    // `extraIdentityId`: a second identity the app's own code selects by client id.
+    userAssignedIdentities: union({
       '${app.uamiId}': {}
-    }
+    }, contains(app, 'extraIdentityId') ? { '${app.extraIdentityId}': {} } : {})
   }
   properties: {
     managedEnvironmentId: caeId

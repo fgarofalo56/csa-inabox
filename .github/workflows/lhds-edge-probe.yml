@@ -61,6 +61,10 @@ jobs:
   edge-probe:
     name: Mint per-tenant tokens (and probe the edge) in-VNet, Commercial dev01
     runs-on: [self-hosted, loom-aca]
+    environment: commercial-deploy
+    permissions:
+      contents: read
+      id-token: write
     timeout-minutes: 120
     env:
       STAMP_ID: dev01
@@ -94,15 +98,14 @@ jobs:
           echo "synthetic tenants: ep-a-${STAMP_TS} ep-b-${STAMP_TS}"
 
       - name: Azure login (Commercial - limitlessdata_deploy SP)
-        uses: azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_CLIENT_SECRET }}",
-              "subscriptionId": "${{ env.SUB }}",
-              "tenantId": "${{ secrets.AZURE_TENANT_ID }}"
-            }
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ env.SUB }}
+
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
 
       - name: Locate the stamp resource group (subscription of record)
         run: |

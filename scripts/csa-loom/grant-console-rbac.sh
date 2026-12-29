@@ -51,7 +51,6 @@ SUBS="${SUBS//,/ }"
 ROLES=(
   "Reader"
   "Security Reader"
-  "Resource Policy Contributor"
   "Cost Management Reader"
   "Monitoring Contributor"
 )

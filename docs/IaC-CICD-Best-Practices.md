@@ -476,28 +476,11 @@ Recommended structure using reusable workflows:
 # 1. Create a Microsoft Entra App Registration
 az ad app create --display-name "csa-inabox-github-actions"
 
-# 2. Create federated credentials for each environment + branch
-# For main branch deployments
-az ad app federated-credential create \
-  --id <app-object-id> \
-  --parameters '{
-    "name": "github-main",
-    "issuer": "https://token.actions.githubusercontent.com",
-    "subject": "repo:<org>/csa-inabox:ref:refs/heads/main",
-    "audiences": ["api://AzureADTokenExchange"]
-  }'
-
-# For PR validation (environment-scoped)
-az ad app federated-credential create \
-  --id <app-object-id> \
-  --parameters '{
-    "name": "github-pr",
-    "issuer": "https://token.actions.githubusercontent.com",
-    "subject": "repo:<org>/csa-inabox:pull_request",
-    "audiences": ["api://AzureADTokenExchange"]
-  }'
-
-# For environment-scoped credentials (production approvals)
+# 2. Create one federated credential per GitHub environment. The environment
+#    accepts protected branches only, so other branches cannot use this app.
+#    Do not add ref:refs/heads/main or pull_request subjects to a deploy app;
+#    give pull request checks a separate read-only app.
+#    See fiab/runbooks/ci-oidc-setup.md for this repository's list.
 az ad app federated-credential create \
   --id <app-object-id> \
   --parameters '{

@@ -199,6 +199,47 @@ app-only token has not been verified, and the step's error text says so. If the
 missing and the fix. Once the operator has created the role and the assignment,
 re-runs need no admin.
 
+## Private by default
+
+A GCC-High deployment has no public entrance. `params/gcc-high.bicepparam` and
+`single-sub-params/gcc-high-single-sub.bicepparam` read `LOOM_PUBLIC_EDGE_ENABLED`, which is
+`false` unless you set it. The Console is reachable only from the hub network or over the
+point-to-site VPN ([VPN access](../vpn-access.md)).
+
+| Setting | Default | What it does |
+|---|---|---|
+| `LOOM_PUBLIC_EDGE_ENABLED` | `false` | `true` publishes the Console through Front Door and Application Gateway and deploys the parts listed below. |
+| `LOOM_KEY_VAULT_NAME_SALT` | empty | Changes the names of the Key Vault, the API Management service and the AI workspace. Use it when a soft-deleted resource from an earlier deployment still holds the default name. Keep the same value for every later deployment. |
+| `LOOM_APIM_SKU` | `Premium` | `Developer` costs less and has no uptime guarantee. |
+| `LOOM_PBI_GATEWAY` | `disabled` | `enabled` deploys the Windows VM for the Power BI data gateway. |
+
+The GitHub workflows read these from the repository variables `LOOM_GOV_PUBLIC_EDGE_ENABLED`,
+`LOOM_GOV_KEY_VAULT_NAME_SALT`, `LOOM_GOV_APIM_SKU` and `LOOM_GOV_PBI_GATEWAY`.
+
+These parts have a public address and no private endpoint in our templates, so a private
+deployment leaves them out:
+
+- the built-in MCP and label propagation Function apps (Consumption plan)
+- Managed Grafana
+- the report e-mail and approval Logic Apps
+- the Snowflake mirroring staging account
+- Azure Analysis Services
+- the Azure Machine Learning workspace in the landing zone, Batch, and the planner's Event Grid topic and second Content Safety account
+
+Three public IP addresses remain: the VPN gateway, the firewall (outbound) and Bastion. Bastion
+and the VPN both require an Entra sign-in. Log Analytics, Application Insights and the audit
+data collection endpoint also keep Microsoft's public endpoints, because the templates have no
+Azure Monitor Private Link Scope. Reading from them requires an Entra role.
+
+A GitHub-hosted runner cannot reach a private Console, so the workflow skips its external smoke
+test and prints a warning. Check the Console over the VPN after each deployment.
+
+### If the first run stops on the Sentinel rules
+
+On a new subscription the first run can fail with `Failed to run the analytics rule query. Log
+Analytics workspace '...' could not be found`. The workspace was created seconds earlier and
+Sentinel had not seen it yet. Run the same deployment again. We saw this on 2026-12-28.
+
 ## Deploy time
 
 - Admin Plane: 45-65 min (AKS cluster spin-up is slower than Container

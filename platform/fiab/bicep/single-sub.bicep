@@ -298,6 +298,9 @@ param staticWebAppsEnabled bool = false
 @allowed(['Free', 'Standard'])
 param staticWebAppsSkuName string = 'Standard'
 
+@description('Private estate: deploy nothing with a public address (landing-zone/main.bicep privateEstate). The deploy-planner modules have no private endpoint wiring, so this also leaves out Batch, the second Content Safety account, the planner Event Grid topic and the ML workspace.')
+param privateEstate bool = false
+
 @description('Deploy a Storage Queues account (StorageV2, shared-key disabled) + starter queue.')
 param storageQueuesEnabled bool = false
 
@@ -354,7 +357,7 @@ var provisionAdf = loomDataFactoryEnabled
 var provisionConsoleCosmos = loomConsoleCosmosEnabled
 var provisionEventHubs = loomEventHubEnabled
 var provisionStreamAnalytics = loomStreamAnalyticsEnabled
-var provisionAml = mlWorkspaceEnabled && empty(existingAmlWorkspace)
+var provisionAml = mlWorkspaceEnabled && !privateEstate && empty(existingAmlWorkspace)
 
 // Hub values: the same shape main.bicep's `hub` var takes in its dlz-attach branch.
 var hubKeyVaultId = string(hubCoordinates.?keyVaultId ?? '')
@@ -483,6 +486,7 @@ module singleDlz 'modules/landing-zone/main.bicep' = {
     databricksSqlWarehouseEnabled: databricksSqlWarehouseEnabled
     databricksAccountId: databricksAccountId
     databricksUcScriptUamiId: hub.consoleUamiResourceId
+    privateEstate: privateEstate
     storageRequireCmk: storageRequireCmk
     powerBiSku: powerBiSku
     complianceTags: loomTags
@@ -665,7 +669,7 @@ module dpRedis 'modules/deploy-planner/redis.bicep' = if (redisEnabled) {
   }
 }
 
-module dpEventGrid 'modules/deploy-planner/event-grid.bicep' = if (eventGridEnabled) {
+module dpEventGrid 'modules/deploy-planner/event-grid.bicep' = if (eventGridEnabled && !privateEstate) {
   name: 'dp-eventgrid'
   scope: singleDlzRg
   params: {
@@ -738,7 +742,7 @@ module dpDocIntel 'modules/deploy-planner/cognitive-account.bicep' = if (documen
   }
 }
 
-module dpContentSafety 'modules/deploy-planner/cognitive-account.bicep' = if (contentSafetyEnabled) {
+module dpContentSafety 'modules/deploy-planner/cognitive-account.bicep' = if (contentSafetyEnabled && !privateEstate) {
   name: 'dp-contentsafety'
   scope: singleDlzRg
   params: {
@@ -826,7 +830,7 @@ module dpVm 'modules/deploy-planner/virtual-machine.bicep' = if (vmEnabled) {
   }
 }
 
-module dpBatch 'modules/deploy-planner/batch.bicep' = if (batchEnabled) {
+module dpBatch 'modules/deploy-planner/batch.bicep' = if (batchEnabled && !privateEstate) {
   name: 'dp-batch'
   scope: singleDlzRg
   params: {

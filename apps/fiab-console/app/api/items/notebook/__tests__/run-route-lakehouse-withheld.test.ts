@@ -47,6 +47,10 @@ vi.mock('@/lib/azure/databricks-client', () => ({
   runOneTimeNotebook: (...a: unknown[]) => runOneTimeNotebook(...a),
 }));
 
+vi.mock('../../databricks-notebook/_lib/notebook-exec-scope', () => ({
+  resolveAuthorizedClusterId: vi.fn(async (id: string) => (id === 'c-1' ? { ok: true, clusterId: id } : { ok: false, status: 403, error: 'not entitled' })),
+}));
+
 import { POST } from '../[id]/run/route';
 import { lakehouseStorageWithheldMessage } from '@/lib/azure/lakehouse-abfss';
 
@@ -60,6 +64,7 @@ const ctx = { params: Promise.resolve({ id: 'nb1' }) } as any;
 
 beforeEach(() => {
   vi.clearAllMocks();
+  process.env.SESSION_SECRET = 'unit-test-only';
   runOneTimeNotebook.mockResolvedValue({ run_id: 7, run_page_url: 'https://dbx/run/7' });
   resolveMock.mockImplementation(async (id: string) => (id === 'lh-shared'
     ? { ok: false, reason: 'root-shared' }
@@ -106,4 +111,11 @@ describe('notebook run, Databricks path, withheld lakehouse', () => {
     expect(code).toContain('loom_lakehouses = {');
     expect(code).toContain("'Ok': 'abfss://landing@acct.dfs.core.windows.net/lakehouses/Ok--lh-ok',");
   });
+});
+
+// BREAKS IF the route submits to the cluster the request names without checking it.
+it('does not run on a cluster the workspace does not offer', async () => {
+  const other = { ...req(), json: async () => ({ compute: 'databricks:someone-elses' }) } as any;
+  expect((await POST(other, ctx)).status).toBe(403);
+  expect(runOneTimeNotebook).not.toHaveBeenCalled();
 });

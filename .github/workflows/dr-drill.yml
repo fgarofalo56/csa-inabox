@@ -29,10 +29,9 @@ name: dr-drill
 #   bicep-rollback        (unchanged stub — see runbook §4.4; this scenario is
 #                         also the rollback story new Functions reference)
 #
-# The three deepened scenarios authenticate to the LIVE estate with the same
-# secret-based creds block the proven loom-roll-and-validate.yml uses
-# (AZURE_CLIENT_ID/SECRET/TENANT_ID/SUBSCRIPTION_ID; Gov: AZURE_GOV_*). The
-# legacy stub scenarios keep their scratch-subscription OIDC login untouched.
+# The three deepened scenarios sign in to the LIVE estate with
+# GitHub OIDC (AZURE_CLIENT_ID/TENANT_ID/SUBSCRIPTION_ID; Gov: AZURE_GOV_*), as
+# the stub scenarios do against the scratch subscription.
 # PE-only resources (lake, KV) get a single-IP firewall window for the runner
 # (default-action stays Deny) that is re-locked in always() — the same pattern
 # csa-loom-post-deploy-bootstrap.yml uses.
@@ -101,13 +100,18 @@ jobs:
       live_rg: ${{ steps.resolve.outputs.live_rg }}
     steps:
       - id: resolve
+        env:
+          EXPR_ENVIRONMENT: ${{ inputs.environment || 'scratch' }}
+          EXPR_SCENARIOS: ${{ inputs.scenarios || 'all' }}
+          EXPR_CLOUD: ${{ inputs.cloud || 'commercial' }}
+          IN_LIVE_RG: ${{ inputs.live_rg }}
         run: |
-          ENV="${{ inputs.environment || 'scratch' }}"
-          SCEN="${{ inputs.scenarios || 'all' }}"
+          ENV="${EXPR_ENVIRONMENT}"
+          SCEN="${EXPR_SCENARIOS}"
           # Legacy alias: cosmos-failover → cosmos-pitr-restore (DR1 rename).
           SCEN="${SCEN//cosmos-failover/cosmos-pitr-restore}"
-          CLOUD="${{ inputs.cloud || 'commercial' }}"
-          LIVE_RG="${{ inputs.live_rg }}"
+          CLOUD="${EXPR_CLOUD}"
+          LIVE_RG="${IN_LIVE_RG}"
           if [ -z "$LIVE_RG" ]; then
             if [ "$CLOUD" = "gov" ]; then
               echo "::error::gov drills require the live_rg input (the Gov admin-plane RG name)"
@@ -142,24 +146,25 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
       - name: Azure login (live estate)
-        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
           environment: ${{ needs.pre-flight.outputs.cloud == 'gov' && 'AzureUSGovernment' || 'AzureCloud' }}
-          creds: |
-            {
-              "clientId": "${{ needs.pre-flight.outputs.cloud == 'gov' && secrets.AZURE_GOV_CLIENT_ID || secrets.AZURE_CLIENT_ID }}",
-              "clientSecret": "${{ needs.pre-flight.outputs.cloud == 'gov' && secrets.AZURE_GOV_CLIENT_SECRET || secrets.AZURE_CLIENT_SECRET }}",
-              "tenantId": "${{ needs.pre-flight.outputs.cloud == 'gov' && secrets.AZURE_GOV_TENANT_ID || secrets.AZURE_TENANT_ID }}",
-              "subscriptionId": "${{ needs.pre-flight.outputs.cloud == 'gov' && secrets.AZURE_GOV_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}"
-            }
+          client-id: ${{ needs.pre-flight.outputs.cloud == 'gov' && secrets.AZURE_GOV_CLIENT_ID || secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ needs.pre-flight.outputs.cloud == 'gov' && secrets.AZURE_GOV_TENANT_ID || secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ needs.pre-flight.outputs.cloud == 'gov' && secrets.AZURE_GOV_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
 
       - name: Discover source accounts + take live snapshot
+        env:
+          IN_COSMOS_ACCOUNT: ${{ inputs.cosmos_account }}
         run: |
           set -euo pipefail
           SHORT=$(echo -n "$DRILL_ID" | tr -cd 'a-z0-9' | tail -c 10)
           echo "SHORT=$SHORT" >> $GITHUB_ENV
           # Admin-plane Loom store: the Cosmos account carrying the `loom` db.
-          ADMIN_ACCOUNT="${{ inputs.cosmos_account }}"
+          ADMIN_ACCOUNT="${IN_COSMOS_ACCOUNT}"
           if [ -z "$ADMIN_ACCOUNT" ]; then
             for acct in $(az cosmosdb list -g "$LIVE_RG" --query "[].name" -o tsv); do
               if az cosmosdb sql database show -a "$acct" -g "$LIVE_RG" -n loom -o none 2>/dev/null; then
@@ -342,21 +347,22 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
       - name: Azure login (live estate)
-        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
           environment: ${{ needs.pre-flight.outputs.cloud == 'gov' && 'AzureUSGovernment' || 'AzureCloud' }}
-          creds: |
-            {
-              "clientId": "${{ needs.pre-flight.outputs.cloud == 'gov' && secrets.AZURE_GOV_CLIENT_ID || secrets.AZURE_CLIENT_ID }}",
-              "clientSecret": "${{ needs.pre-flight.outputs.cloud == 'gov' && secrets.AZURE_GOV_CLIENT_SECRET || secrets.AZURE_CLIENT_SECRET }}",
-              "tenantId": "${{ needs.pre-flight.outputs.cloud == 'gov' && secrets.AZURE_GOV_TENANT_ID || secrets.AZURE_TENANT_ID }}",
-              "subscriptionId": "${{ needs.pre-flight.outputs.cloud == 'gov' && secrets.AZURE_GOV_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}"
-            }
+          client-id: ${{ needs.pre-flight.outputs.cloud == 'gov' && secrets.AZURE_GOV_CLIENT_ID || secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ needs.pre-flight.outputs.cloud == 'gov' && secrets.AZURE_GOV_TENANT_ID || secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ needs.pre-flight.outputs.cloud == 'gov' && secrets.AZURE_GOV_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
 
       - name: Discover lake account + open single-IP firewall window
+        env:
+          IN_STORAGE_ACCOUNT: ${{ inputs.storage_account }}
         run: |
           set -euo pipefail
-          STORAGE_ACCOUNT="${{ inputs.storage_account }}"
+          STORAGE_ACCOUNT="${IN_STORAGE_ACCOUNT}"
           if [ -z "$STORAGE_ACCOUNT" ]; then
             az extension add -n resource-graph --only-show-errors 2>/dev/null || true
             HIT=$(az graph query -q "Resources | where type =~ 'microsoft.storage/storageaccounts' | where name startswith 'saloom' | project name, resourceGroup, subscriptionId | sort by name asc | limit 1" --query "data[0]" -o json 2>/dev/null || echo "")
@@ -434,11 +440,15 @@ jobs:
     environment: ${{ needs.pre-flight.outputs.environment }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
-      - uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2
+      - uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID_SCRATCH }}
+
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
+
       - name: Initiate storage account failover
         run: "echo 'TODO: wire to scripts/drill/storage-failover.sh'"
       - name: Verify failback
@@ -462,16 +472,15 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
       - name: Azure login (live estate)
-        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
           environment: ${{ needs.pre-flight.outputs.cloud == 'gov' && 'AzureUSGovernment' || 'AzureCloud' }}
-          creds: |
-            {
-              "clientId": "${{ needs.pre-flight.outputs.cloud == 'gov' && secrets.AZURE_GOV_CLIENT_ID || secrets.AZURE_CLIENT_ID }}",
-              "clientSecret": "${{ needs.pre-flight.outputs.cloud == 'gov' && secrets.AZURE_GOV_CLIENT_SECRET || secrets.AZURE_CLIENT_SECRET }}",
-              "tenantId": "${{ needs.pre-flight.outputs.cloud == 'gov' && secrets.AZURE_GOV_TENANT_ID || secrets.AZURE_TENANT_ID }}",
-              "subscriptionId": "${{ needs.pre-flight.outputs.cloud == 'gov' && secrets.AZURE_GOV_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}"
-            }
+          client-id: ${{ needs.pre-flight.outputs.cloud == 'gov' && secrets.AZURE_GOV_CLIENT_ID || secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ needs.pre-flight.outputs.cloud == 'gov' && secrets.AZURE_GOV_TENANT_ID || secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ needs.pre-flight.outputs.cloud == 'gov' && secrets.AZURE_GOV_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
 
       - name: Discover vault + open single-IP firewall window
         run: |
@@ -529,11 +538,15 @@ jobs:
     environment: ${{ needs.pre-flight.outputs.environment }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
-      - uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2
+      - uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID_SCRATCH }}
+
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
+
       - name: Deploy previous main.bicep and what-if diff
         run: "echo 'TODO: wire to scripts/drill/bicep-rollback.sh'"
 

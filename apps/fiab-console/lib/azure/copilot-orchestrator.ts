@@ -42,6 +42,7 @@
  */
 
 import { contextlessKqlError } from '@/lib/azure/kql-database-reference';
+import { INTERNAL_TOKEN_HEADER } from '@/lib/auth/internal-token';
 import { fetchWithTimeout, LLM_FETCH_TIMEOUT_MS, FetchTimeoutError } from '@/lib/azure/fetch-with-timeout';
 import { PagingDeadlineError, type PagingTruncation } from '@/lib/azure/paging-budget';
 import { NoAoaiDeploymentError, aoaiDiscoveryTimeout, aoaiDiscoveryIncomplete } from '@/lib/azure/aoai-errors';
@@ -2008,11 +2009,10 @@ export async function emitCopilotUsage(
  * uses. Auto-engaged from {@link orchestrate} when `isGovCloud()` and
  * `LOOM_MAF_ENDPOINT` is set.
  *
- * The MAF app is VNet-internal (Container Apps internal ingress). The Console
- * passes the signed-in user's `oid` as the trusted `x-user-oid` header, and the
- * signed claims access checks need (`asker`) in the body — the MAF app uses them to call the Console's token-gated internal tool endpoints
- * (`/api/internal/copilot/tools/*`), so tool dispatch + OBO + per-user ownership remain in the Console. The MAF app authenticates that callback with the shared
- * `LOOM_INTERNAL_TOKEN`; the AOAI completion itself is done by the MAF app's UAMI against Gov AOAI (`*.openai.azure.us`).
+ * The Console names the signed-in user in `x-user-oid` and sends the signed claims that access checks
+ * need (`asker`) in the body. `LOOM_INTERNAL_TOKEN` proves each side to the other: the MAF app refuses a
+ * request without it, and presents it when it calls `/api/internal/copilot/tools/*`, so tool dispatch,
+ * OBO and per-user ownership stay in the Console. The MAF app's UAMI calls Gov AOAI (`*.openai.azure.us`).
  */
 async function* orchestrateViaMaf(
   opts: OrchestrateOptions,
@@ -2029,7 +2029,7 @@ async function* orchestrateViaMaf(
   try {
     res = await fetchWithTimeout(url, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-user-oid': userOid },
+      headers: { 'content-type': 'application/json', 'x-user-oid': userOid, [INTERNAL_TOKEN_HEADER]: process.env.LOOM_INTERNAL_TOKEN || '' },
       body: JSON.stringify({ prompt, sessionId, maxIterations: opts.maxIterations, asker: signedAsker(userOid) }),
     }, LLM_FETCH_TIMEOUT_MS);
   } catch (e: any) {

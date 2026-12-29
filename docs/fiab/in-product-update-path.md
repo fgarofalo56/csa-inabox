@@ -188,7 +188,7 @@ deployment.
 | `LOOM_GHCR_REGISTRY` | optional | sovereign mirror override |
 
 The Console UAMI already holds **Container Apps Contributor** on the admin RG
-(`scaling-rbac.bicep`), which is the only permission the image roll needs.
+(`console-operator-role.bicep`), which is the only permission the image roll needs.
 
 ## Status: real now vs. needs CI live
 

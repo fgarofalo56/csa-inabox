@@ -1,6 +1,6 @@
 // #5082 / #5084 review B1 + S2 + nit: EXECUTED tests for the Diagnose step of
 // build-fiab-images-acr-tasks.yml, the token redaction it uses, and the
-// az-login-retry.sh secret mask.
+// az-login-retry.sh token mask.
 //
 // B1: the Diagnose step has no `shell:` key, so Actions runs it as `bash -e`.
 // A static grep cannot see an -e abort; the only witness is to lift the real
@@ -142,17 +142,18 @@ test('workflow: every Diagnose redactor load applies redactSecrets (a redact()-o
   for (const l of loads) assert.match(l, /m\.redactSecrets\(/, `redactor load without redactSecrets: ${l.slice(0, 120)}`);
 });
 
-test('az-login-retry: announces ::add-mask:: for a non-empty secret and never for an empty one', () => {
-  const run = (secret) => {
+test('az-login-retry: announces ::add-mask:: for a token and never for a missing one', () => {
+  const run = (token) => {
     const dir = mkdtempSync(join(tmpdir(), 'mask-'));
     const bin = join(dir, 'bin');
     mkdirSync(bin);
     writeFileSync(join(bin, 'az'), '#!/usr/bin/env bash\nexit 0\n', { mode: 0o755 });
+    writeFileSync(join(bin, 'curl'), '#!/usr/bin/env bash\ncat >/dev/null\nprintf \'{"value":"%s"}\\n200\' "$STUB_TOKEN"\n', { mode: 0o755 });
     return spawnSync('bash', [fwd(join(ROOT, 'scripts', 'ci', 'az-login-retry.sh')), '--attempts', '1', '--backoff', '0'], {
       encoding: 'utf8',
-      env: { ...process.env, PATH: `${fwd(bin)}:${process.env.PATH}`, AZ_CLIENT_ID: 'c', AZ_CLIENT_SECRET: secret, AZ_TENANT_ID: 't', AZ_SUBSCRIPTION_ID: 'sub' },
+      env: { ...process.env, PATH: `${fwd(bin)}:${process.env.PATH}`, AZ_CLIENT_ID: 'c', AZ_TENANT_ID: 't', AZ_SUBSCRIPTION_ID: 'sub', AZURE_CONFIG_DIR: dir, RUNNER_TEMP: dir, STUB_TOKEN: token, ACTIONS_ID_TOKEN_REQUEST_URL: 'https://token.example/x?v=1', ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'r' },
     });
   };
-  assert.match(run('zzsecretzz').stdout, /::add-mask::zzsecretzz/, 'deleting the add-mask block turns this red');
+  assert.match(run('zztokenzz').stdout, /::add-mask::zztokenzz/, 'deleting the add-mask line turns this red');
   assert.doesNotMatch(run('').stdout, /::add-mask::/, 'masking an empty string would mask everything');
 });

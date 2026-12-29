@@ -100,6 +100,7 @@ const ALLOWLIST = new Set([
   'LOOM_TEMPLATE_TENANT',           // opt-in multi-tenant template mode
   'LOOM_SKIP_DEPLOY_PREFLIGHT',     // dev/opt-in escape hatch
   'LOOM_UDF_ALLOWED_FUNCTION_BASES',// OPT-IN operator approval list for per-item UDF function-host overrides (lib/azure/udf-endpoint-policy.ts). Unset by default: the bicep-emitted LOOM_UDF_FUNCTION_BASE is the only approved endpoint, which is the secure default — an operator adds a host here only to allow their own Azure Function App.
+  'LOOM_CLI_APP_IDS',               // OPT-IN list of client ids of the apps that may sign in as a service principal (app/api/auth/cli-session). Unset by default: no app can sign in, which is the secure default.
   'LOOM_GIT_ALLOWED_HOSTS',         // OPT-IN extra exact git hosts (GitHub Enterprise Server) a workspace PAT may be sent to (lib/azure/git-host-policy.ts). Unset by default: the built-in list (github.com, api.github.com, *.ghe.com, dev.azure.com) is sufficient, and nothing is deployed until a customer needs GHES.
   'LOOM_FABRIC_UDF_ALLOWED_HOSTS',  // OPT-IN extra approved hosts for the opt-in Fabric UDF backend (LOOM_UDF_BACKEND=fabric). Unset by default; LOOM_FABRIC_UDF_HOST alone is sufficient (no-fabric-dependency.md keeps Fabric off the default path).
   'LOOM_MAPS_GEOCODE_URL',          // opt-in self-hosted OSS Nominatim (OpenStreetMap) geocoder for the MapLibre (GCC-High) backend; unset => the map's address-geocode sub-feature honest-gates (503) while lat/long + filled layers render. Not a deploy dependency.
@@ -109,6 +110,8 @@ const ALLOWLIST = new Set([
   'LOOM_POWERPLATFORM_ASSUME_CRED', // opt-in Power Platform cred mode
   'LOOM_COPILOT_STUDIO_PORTAL_URL',  // opt-in cloud override for the Copilot Studio maker-portal deep link (default commercial copilotstudio.microsoft.com; set for Gov) — T93
   'LOOM_M365_ADMIN_CENTER_URL',      // opt-in cloud override for the M365 admin-center approval link (default commercial admin.microsoft.com; admin.microsoft.us for Gov) — T93
+  'LOOM_IQ_MCP_ALLOWED_OIDS',       // OPT-IN list of object ids an external agent may act as on /api/iq/mcp. Unset by default: no external caller, which is the secure default.
+  'LOOM_CI_ALLOWED_OIDS',           // OPT-IN list of object ids a CI token may act as on the deployment-pipeline routes. Unset by default: no CI caller, which is the secure default.
   'LOOM_INTERNAL_ALLOWED_OIDS',     // opt-in allowlist of automation oids for the token-gated internal surface (rel-T10/B3); unset default = any well-formed GUID
   'LOOM_MCP_EGRESS_ALLOW',          // opt-in SSRF egress allow-list for admin MCP test-connection (rel-T13)
   'LOOM_A2A_EGRESS_ALLOW',          // WS-5.2 gov-safe A2A OUTBOUND egress allow-list; runtime-only knob, unset = outbound A2A disabled (sovereign default). Inbound A2A needs no config. Also gates the WS-9 mesh A2A/MCP hops.

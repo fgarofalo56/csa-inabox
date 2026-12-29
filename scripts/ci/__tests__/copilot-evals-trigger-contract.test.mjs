@@ -596,6 +596,12 @@ test('(a) every file the workflow executes, and what it loads, is in the PR filt
   for (const s of ['scripts/ci/redact-secrets.mjs', 'scripts/ci/parse-reindex-poll.mjs', 'scripts/csa-loom/eval-regression-lib.mjs', 'scripts/ci/classify-reindex-result.mjs']) {
     assert.ok(all.has(s), `dependency walk missed ${s}`);
   }
+  // Not in the filter on purpose: the Azure sign-in refresher runs in every lane and cannot
+  // change an evaluation, so a PR that edits it must not queue a paid sweep. Both have to be
+  // in the walk, or this exemption is stale.
+  for (const s of ['scripts/ci/_github-oidc.sh', 'scripts/ci/azure-signin-refresh.sh']) {
+    assert.ok(all.delete(s), `${s} is no longer executed here; drop its exemption`);
+  }
   const uncovered = [...all].filter((f) => !isCovered(f, ON.pull_request.paths)).sort();
   assert.deepEqual(uncovered, [], `executed from the checkout but not in pull_request.paths: ${uncovered.join(', ')}`);
 });

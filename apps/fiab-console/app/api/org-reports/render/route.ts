@@ -19,7 +19,8 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { apiError, apiServerError } from '@/lib/api/respond';
-import { getSession } from '@/lib/auth/session';
+import { withSession } from '@/lib/api/route-toolkit';
+import { requireTenantAdmin } from '@/lib/auth/feature-gate';
 import { getPublishedReport, getTemplate, getTemplateFiles } from '@/lib/coe-library/coe-library-client';
 import { parseReportModel } from '@/lib/coe-library/report-render/pbir-parse';
 import { parseSampleData } from '@/lib/coe-library/report-render/tmdl-sample';
@@ -154,9 +155,15 @@ async function buildPayload(req: NextRequest, overrides: ReportParamOverrides): 
   }
 }
 
-export async function GET(req: NextRequest) {
-  const s = getSession();
-  if (!s) return apiError('unauthenticated', 401);
+/**
+ * The live queries run as the Console identity, which can read more than the caller.
+ * So only a tenant admin may point them at another scope.
+ */
+function denyScopeChange(s: Parameters<typeof requireTenantAdmin>[0], o: ReportParamOverrides) {
+  return Object.values(o).some(Boolean) ? requireTenantAdmin(s) : null;
+}
+
+export const GET = withSession(async (req, { session: s }) => {
   const url = new URL(req.url);
   const overrides: ReportParamOverrides = {
     subscriptionId: url.searchParams.get('subscriptionId')?.trim() || undefined,
@@ -164,12 +171,12 @@ export async function GET(req: NextRequest) {
     tenantId: url.searchParams.get('tenantId')?.trim() || undefined,
     managementApiBase: url.searchParams.get('managementApiBase')?.trim() || undefined,
   };
+  const denied = denyScopeChange(s, overrides);
+  if (denied) return denied;
   return buildPayload(req, overrides);
-}
+});
 
-export async function POST(req: NextRequest) {
-  const s = getSession();
-  if (!s) return apiError('unauthenticated', 401);
+export const POST = withSession(async (req, { session: s }) => {
   let body: any = {};
   try { body = await req.json(); } catch { /* empty → env defaults */ }
   const p = body?.params || {};
@@ -179,5 +186,7 @@ export async function POST(req: NextRequest) {
     tenantId: typeof p.tenantId === 'string' ? p.tenantId.trim() : undefined,
     managementApiBase: typeof p.managementApiBase === 'string' ? p.managementApiBase.trim() : undefined,
   };
+  const denied = denyScopeChange(s, overrides);
+  if (denied) return denied;
   return buildPayload(req, overrides);
-}
+});

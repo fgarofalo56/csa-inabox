@@ -162,6 +162,12 @@ jobs:
   evals:
     name: Run + gate Copilot quality evals
     runs-on: ${{ fromJSON(startsWith(vars.CI_RUNNER, '[') && vars.CI_RUNNER || '["ubuntu-latest"]') }}
+    environment: ${{ github.event_name == 'pull_request' && 'dev' || 'commercial-deploy' }}
+    permissions:
+      contents: read
+      pull-requests: write
+      actions: read
+      id-token: write
     timeout-minutes: 90
     # #3083 — ESTATE-WIDE serialization, on top of the per-ref supersede above.
     #
@@ -213,15 +219,14 @@ jobs:
           echo "::notice::corpus manifest commit $COMMIT"
 
       - name: Azure login
-        uses: Azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_SUBSCRIPTION_ID }}"
-            }
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
 
       - name: Discover the copilot-evaluator job (honest-gate if absent)
         id: func
@@ -293,6 +298,8 @@ jobs:
       - name: Run evals (start ONE job execution; lift the run receipt from its logs)
         id: run
         if: steps.func.outputs.found == 'true'
+        env:
+          IN_SURFACES: ${{ inputs.surfaces }}
         run: |
           set -uo pipefail
           RG='${{ steps.func.outputs.rg }}'
@@ -304,7 +311,7 @@ jobs:
             push|pull_request) TRIGGER=corpus ;;
             *) TRIGGER=manual ;;
           esac
-          SURFACES='${{ inputs.surfaces }}'
+          SURFACES="${IN_SURFACES}"
           if [ -z "$SURFACES" ]; then
             SURFACES=$(ls content/evals/*.jsonl | xargs -n1 basename | sed 's/\.jsonl$//' | grep -v '^_' | paste -sd, -)
           fi

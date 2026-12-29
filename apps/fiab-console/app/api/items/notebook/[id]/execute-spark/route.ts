@@ -25,6 +25,8 @@
  *   https://learn.microsoft.com/rest/api/synapse/data-plane/spark-session/create-spark-statement
  *   https://learn.microsoft.com/azure/machine-learning/how-to-submit-spark-jobs
  */
+import { mayUseSparkSession, NOT_YOUR_SPARK_SESSION, ownSparkSessionName } from '@/lib/api/synapse-access';
+import { recordSparkSession, savedSparkSession } from '@/lib/notebook/run-ownership';
 import { replaceItem } from '@/lib/azure/item-state-update';
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth/session';
@@ -140,17 +142,17 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     // Reuse a live pyspark session if one is cached for this pool.
     let sessionId: number | undefined;
     let sessState = 'starting';
-    const saved = state.sparkSession;
+    const saved = savedSparkSession(s, state);
     if (saved && saved.pool === pool && saved.kind === 'pyspark' && typeof saved.id === 'number') {
       try {
         const live = await getLivySession(pool, saved.id);
-        if (['idle', 'busy', 'starting', 'not_started'].includes(live.state)) {
+        if (mayUseSparkSession(s, live) && ['idle', 'busy', 'starting', 'not_started'].includes(live.state)) {
           sessionId = saved.id; sessState = live.state;
         }
       } catch { /* stale → recreate */ }
     }
     if (sessionId === undefined) {
-      const sess = await createLivySession(pool, { kind: 'pyspark', name: `loom-pyspark-${Date.now()}` });
+      const sess = await createLivySession(pool, { kind: 'pyspark', name: `${ownSparkSessionName(s)}pyspark-${Date.now()}` });
       sessionId = sess.id; sessState = sess.state;
     }
     const runId = `synapse-spark:${pool}:${sessionId}`;
@@ -162,7 +164,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       pendingRuns[runId] = { source: code, lang: 'pyspark', cellId };
       await replaceItem({
         ...nb,
-        state: { ...state, pendingRuns, sparkSession: { pool, id: sessionId, kind: 'pyspark' } },
+        state: { ...state, pendingRuns, ...recordSparkSession(s, state, { pool, id: sessionId, kind: 'pyspark' }) },
         updatedAt: new Date().toISOString(),
       } as WorkspaceItem);
     } catch { /* non-fatal */ }
@@ -238,12 +240,14 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
       if (!nb || nb.itemType !== 'notebook') return err('notebook not found', 404);
       const state = (nb.state as any) || {};
       const baseRunId = `synapse-spark:${pool}:${sessionId}`;
+      // runId comes from the caller and session ids are small numbers.
+      const sess = await getLivySession(pool, sessionId);
+      if (!mayUseSparkSession(s, sess)) return NextResponse.json(NOT_YOUR_SPARK_SESSION, { status: 403 });
       const pending = state.pendingRuns?.[baseRunId];
       const code: string = pending?.source || '';
 
       // Phase 1: session not yet idle → submit on idle, embed stmtId in runId.
       if (stmtId === undefined) {
-        const sess = await getLivySession(pool, sessionId);
         if (sess.state === 'idle') {
           if (!code.trim()) return err('pending cell source not found — re-run the cell', 409);
           const stmt = await submitLivyStatement(pool, sessionId, code, 'pyspark');

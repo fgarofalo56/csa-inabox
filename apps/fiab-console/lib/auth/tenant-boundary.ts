@@ -120,3 +120,15 @@ export function tenantUnconfirmedCause(
   if (normalizeTid(resourceTid) === null) missing.push('the record does not state which Entra tenant it belongs to');
   return missing.join('; and ');
 }
+
+/** Starts every log line about a refused foreign account. An alert rule searches for it. */
+export const FOREIGN_TENANT_LOG = '[auth/security] refused an account of another tenant';
+
+/**
+ * True when `tid` NAMES a tenant other than the one this deployment runs in, so
+ * the credential that carries it must be refused outright. False for an absent
+ * `tid`: that is `unconfirmed`, which every tenant boundary refuses on its own.
+ */
+export function namesForeignTenant(tid: string | undefined): boolean {
+  return classifyTenantMatch(tid, process.env.AZURE_TENANT_ID) === 'different-tenant';
+}

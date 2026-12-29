@@ -18,6 +18,7 @@
  */
 
 import { fetchWithTimeout } from './fetch-with-timeout';
+import { serviceCallerHeader } from '@/lib/auth/service-caller';
 
 /** Parsed components of a loom:// address. */
 export interface LoomUriParts {
@@ -129,14 +130,6 @@ export class OneLakeServiceError extends Error {
   }
 }
 
-/** Bearer header for the internal service call (MI token when running on ACA). */
-async function serviceAuthHeader(): Promise<Record<string, string>> {
-  // Internal-ingress ACA → ACA reaches the app over the CAE network. A token is
-  // optional for the internal hop; return empty headers by default. (A future
-  // hardening can add an Easy-Auth / UAMI bearer here without a caller change.)
-  return {};
-}
-
 /**
  * Resolve a loom:// address via the OneLake service. Throws OneLakeServiceError
  * (with the honest 503 when the service is unset) so the BFF maps it to a
@@ -162,7 +155,7 @@ export async function resolveLoomUri(uri: string): Promise<ResolvedLoomUri> {
   try {
     res = await fetchWithTimeout(`${base.replace(/\/$/, '')}/resolve`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', ...(await serviceAuthHeader()) },
+      headers: { 'content-type': 'application/json', ...serviceCallerHeader('loom-onelake') },
       body: JSON.stringify({ uri }),
     });
   } catch (e) {

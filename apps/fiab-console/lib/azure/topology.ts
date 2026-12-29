@@ -33,7 +33,7 @@
  * -----------
  * When the domain sub differs from the admin sub, the Console UAMI can only
  * create resources there if it holds Contributor at that DLZ RG scope (Azure
- * RBAC is additive per-scope — MS Learn). `dlz-attach-itemcreate-rbac.bicep`
+ * RBAC is additive per-scope — MS Learn). `console-operator-role.bicep`
  * grants exactly that. When the grant is missing the ARM PUT 403s; callers run
  * `assertItemCreateReachable(target)` (a real ARM RG GET) which returns a
  * `DeployTargetGate` naming the exact role + a copy-paste `az role assignment
@@ -311,9 +311,6 @@ const credential: ChainedTokenCredential | DefaultAzureCredential = uamiClientId
     )
   : new DefaultAzureCredential();
 
-/** Contributor — built-in role GUID (global across every tenant/cloud). */
-const CONTRIBUTOR_ROLE_ID = 'b24988ac-6180-42a0-ab88-20f7382dd24c';
-
 /**
  * Build the honest remediation for a missing item-create grant on the resolved
  * domain subscription. Pure — unit-testable. Names the EXACT role + scope and a
@@ -326,19 +323,17 @@ export function buildItemCreateGate(target: DeployTarget, reason?: string): Depl
   const principalObjectId = (process.env.LOOM_UAMI_PRINCIPAL_ID || '').trim() || '<uami-object-id>';
   const scope = `/subscriptions/${target.subscriptionId}/resourceGroups/${target.resourceGroup}`;
   const missingGrant =
-    `Console UAMI (clientId ${principal}) needs role "Contributor" ` +
-    `(${CONTRIBUTOR_ROLE_ID}) on resource group ${target.resourceGroup} in subscription ` +
+    `Console UAMI (clientId ${principal}) needs the custom role "Loom Console Operator" on resource group ${target.resourceGroup} in subscription ` +
     `${target.subscriptionId}${target.domainName ? ` (domain "${target.domainName}")` : ''}. ` +
-    `This is the grant wired by platform/fiab/bicep/modules/admin-plane/dlz-attach-itemcreate-rbac.bicep ` +
+    `This is the grant wired by platform/fiab/bicep/modules/admin-plane/console-operator-role.bicep ` +
     `(the dlzItemCreateRbac loop in main.bicep).`;
   const fixScript = [
-    '# CSA Loom — grant the Console UAMI Contributor on the domain DLZ resource group so item-create ARM PUTs succeed.',
-    '# Run in Azure Cloud Shell (PowerShell) or local pwsh with the Az CLI.',
-    `az account set --subscription "${target.subscriptionId}"`,
-    `az role assignment create \\`,
-    `  --assignee-object-id ${principalObjectId} --assignee-principal-type ServicePrincipal \\`,
-    `  --role "${CONTRIBUTOR_ROLE_ID}" \\`,
-    `  --scope "${scope}"`,
+    '# CSA Loom — grant the Console UAMI the "Loom Console Operator" role on the domain DLZ resource group.',
+    '# Run from the repo root, in pwsh with the Az CLI. It is Contributor without keys, secrets and identities.',
+    `az deployment group create --subscription "${target.subscriptionId}" --resource-group "${target.resourceGroup}" \\`,
+    `  --template-file platform/fiab/bicep/modules/admin-plane/console-operator-role.bicep \\`,
+    `  --parameters consolePrincipalId=${principalObjectId} purpose='create items in this domain landing zone'`,
+    `# scope: ${scope}`,
   ].join('\n');
   return {
     ok: false,

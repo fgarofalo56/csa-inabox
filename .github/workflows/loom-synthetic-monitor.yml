@@ -62,6 +62,11 @@ jobs:
   synthetic-journeys:
     name: Run + gate the six synthetic journeys
     runs-on: ${{ fromJSON(startsWith(vars.CI_RUNNER, '[') && vars.CI_RUNNER || '["ubuntu-latest"]') }}
+    environment: commercial-deploy
+    permissions:
+      contents: read
+      issues: write
+      id-token: write
     steps:
       # This job never checked out the repo — it only called `az` to start an ACA
       # job. The edge-health step below runs a SCRIPT from the tree, so it needs
@@ -70,15 +75,14 @@ jobs:
       - uses: actions/checkout@v7.0.1
 
       - name: Azure login
-        uses: azure/login@v2.3.0
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_SUBSCRIPTION_ID }}"
-            }
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
 
       - name: Start (or adopt) a synthetic-monitor execution + poll to completion
         id: run

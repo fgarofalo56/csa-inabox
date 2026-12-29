@@ -48,7 +48,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 process.env.SESSION_SECRET = 'test-secret-test-secret-test-secret-0123456789';
 process.env.LOOM_MSAL_CLIENT_ID = 'test-client-id';
 process.env.LOOM_MSAL_CLIENT_SECRET = 'test-client-secret';
-process.env.AZURE_TENANT_ID = 'test-tenant-id';
+process.env.AZURE_TENANT_ID = 'tid-2222'; // the tenant the fake id tokens below come from
 
 // ── Mocks (see header for why each one cannot weaken the proof) ─────────────
 

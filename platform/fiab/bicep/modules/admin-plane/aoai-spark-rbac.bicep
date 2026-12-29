@@ -53,7 +53,7 @@ resource synapseSparkOpenAiUser 'Microsoft.Authorization/roleAssignments@2022-04
 
 resource databricksSparkOpenAiUser 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!empty(aiServicesAccountName) && !empty(databricksAccessConnectorPrincipalId) && !skipRoleGrants) {
   scope: aiServices
-  name: guid(aiServices.id, databricksAccessConnectorPrincipalId, openAiUserRoleId)
+  name: guid(aiServices.id, empty(databricksAccessConnectorPrincipalId) ? 'databricksAccessConnectorPrincipalId' : databricksAccessConnectorPrincipalId, openAiUserRoleId)
   properties: {
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', openAiUserRoleId)
     principalId: databricksAccessConnectorPrincipalId

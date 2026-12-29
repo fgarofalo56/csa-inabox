@@ -21,6 +21,8 @@ RUN apt-get update \
 
 WORKDIR /app
 COPY requirements.txt .
+# The base image bundles old copies of setuptools and wheel with known vulnerabilities.
+RUN pip install --no-cache-dir --upgrade pip setuptools wheel
 RUN pip install --no-cache-dir -r requirements.txt
 
 # Bake the extensions into the image (build-time network, runtime none).

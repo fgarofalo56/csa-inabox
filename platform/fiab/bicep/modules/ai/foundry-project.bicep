@@ -393,7 +393,7 @@ resource raCognitiveServicesOpenAIUser 'Microsoft.Authorization/roleAssignments@
 // principalId is start-time-known (no BCP177 across modules).
 resource raMafOpenAIUser 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!empty(mafPrincipalId) && !skipRoleGrants) {
   scope: account
-  name: guid(account.id, mafPrincipalId, roleCognitiveServicesOpenAIUser)
+  name: guid(account.id, empty(mafPrincipalId) ? 'mafPrincipalId' : mafPrincipalId, roleCognitiveServicesOpenAIUser)
   properties: {
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roleCognitiveServicesOpenAIUser)
     principalId: mafPrincipalId
@@ -410,7 +410,7 @@ resource raMafOpenAIUser 'Microsoft.Authorization/roleAssignments@2022-04-01' = 
 // Without this grant the integrated vectorizer returns 401 at index/query time.
 resource raSearchOpenAIUser 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!empty(searchPrincipalId) && !skipRoleGrants) {
   scope: account
-  name: guid(account.id, searchPrincipalId, roleCognitiveServicesOpenAIUser)
+  name: guid(account.id, empty(searchPrincipalId) ? 'searchPrincipalId' : searchPrincipalId, roleCognitiveServicesOpenAIUser)
   properties: {
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roleCognitiveServicesOpenAIUser)
     principalId: searchPrincipalId
@@ -450,14 +450,12 @@ resource accountPe 'Microsoft.Network/privateEndpoints@2023-11-01' = if (!empty(
   // A CognitiveServices account can report back to ARM while still in provisioning
   // state 'Accepted', which makes a private endpoint PUT race ahead and fail
   // ("Call to Microsoft.CognitiveServices/accounts failed ... Account ... in state
-  // Accepted" — seen live in usgovvirginia). The model deployments below only
-  // succeed once the account has fully reached 'Succeeded', so depending on them
-  // (embedDeployment transitively depends on chatDeployment -> account)
-  // deterministically holds the PE until the account is ready.
+  // Accepted" — seen live in usgovvirginia). Each model deployment puts the account back
+  // into that state, so the endpoint waits for the last one. completionDeployment is
+  // optional, and a skipped resource holds nothing back, so strongDeployment is listed too.
   dependsOn: [
-    account
-    chatDeployment
-    embedDeployment
+    strongDeployment
+    completionDeployment
   ]
   properties: {
     subnet: { id: privateEndpointSubnetId }

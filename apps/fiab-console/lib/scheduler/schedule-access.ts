@@ -89,3 +89,12 @@ export async function scheduleOwner(s: ScheduleDoc): Promise<SessionPayload | nu
   const oid = s.savedBy ?? s.createdBy;
   return oid && RULES[s.jobKind] ? storedUserSession(oid, s.tenantId) : null;
 }
+
+/** A 403, or null when `session` may replace or delete this stored schedule. */
+export async function scheduleChangeRefusal(
+  session: SessionPayload, s: Job & Pick<ScheduleDoc, 'createdBy' | 'savedBy'>,
+): Promise<NextResponse | null> {
+  const oid = session.claims.oid;
+  if (oid && (s.createdBy === oid || s.savedBy === oid)) return null;
+  return scheduleSaveRefusal(session, s);
+}

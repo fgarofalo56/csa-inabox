@@ -25,6 +25,9 @@ param workspaceId string = ''
 @description('Compliance tags')
 param complianceTags object
 
+@description('Open the Application Gateway subnet to the internet on 80 and 443. False when no Application Gateway is published.')
+param publicEdgeEnabled bool = true
+
 @description('Console UAMI principal id (F15). Granted Network Contributor on this RG so the Console BFF can write NSG security rules + create private endpoints for the workspace Advanced-networking pane. Empty skips the grant.')
 param consolePrincipalId string = ''
 
@@ -294,6 +297,10 @@ var appgwNsgRules = [
       destinationPortRange: '*'
     }
   }
+]
+
+// Only a deployment that publishes Loom through the Application Gateway accepts traffic from the internet.
+var appGatewayInternetRules = [
   {
     name: 'AllowInternetHttpsInbound'
     properties: {
@@ -383,7 +390,7 @@ resource nsgs 'Microsoft.Network/networkSecurityGroups@2024-05-01' = [for s in n
           destinationPortRange: '*'
         }
       }
-    ], s.name == 'snet-apim' ? apimNsgRules : (s.name == 'snet-appgw' ? appgwNsgRules : []))
+    ], s.name == 'snet-apim' ? apimNsgRules : (s.name == 'snet-appgw' ? concat(appgwNsgRules, publicEdgeEnabled ? appGatewayInternetRules : []) : []))
   }
 }]
 

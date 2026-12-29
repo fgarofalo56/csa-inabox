@@ -6,8 +6,9 @@
  *   PATCH  → update a schedule. Two shapes:
  *              • { enabled: boolean }            — quick enable/disable toggle
  *              • a full validated schedule body  — edit cron/job/notify/etc.
- *            Enabling or editing a pipeline job needs the caller's right to run it.
- *   DELETE → remove the schedule.
+ *            Enabling or editing a job needs the caller's right to run it.
+ *   DELETE → remove the schedule. Deleting needs that right too, or to be the
+ *            person who made or last saved the schedule. Anyone may disable it.
  *
  * Tenant isolation: the schedule's partition key IS its tenantId, so a point
  * read/write with the caller's tenantScopeId can only ever touch the caller's
@@ -24,7 +25,7 @@ import {
   type ScheduleDoc,
 } from '@/lib/azure/scheduler-store';
 import { validateScheduleInput } from '@/lib/scheduler/schedule-input';
-import { scheduleSaveRefusal } from '@/lib/scheduler/schedule-access';
+import { scheduleChangeRefusal, scheduleSaveRefusal } from '@/lib/scheduler/schedule-access';
 import { nextFireTimes } from '@/lib/scheduler/cron';
 
 export const runtime = 'nodejs';
@@ -77,7 +78,7 @@ export const PATCH = withSession<{ id: string }>(async (req: NextRequest, { sess
     // Full edit — validate the whole body.
     const parsed = validateScheduleInput(body);
     if ('errors' in parsed) return apiError(parsed.errors.join('; '), 400, { errors: parsed.errors });
-    const refused = await scheduleSaveRefusal(session, parsed.value);
+    const refused = (await scheduleChangeRefusal(session, existing)) ?? (await scheduleSaveRefusal(session, parsed.value));
     if (refused) return refused;
     const updated: ScheduleDoc = {
       ...existing,
@@ -108,6 +109,8 @@ export const DELETE = withSession<{ id: string }>(async (_req: NextRequest, { se
   try {
     const existing = await getSchedule(tenantId, id);
     if (!existing) return apiNotFound('schedule not found');
+    const refused = await scheduleChangeRefusal(session, existing);
+    if (refused) return refused;
     await deleteSchedule(tenantId, id);
     return apiOk({ deleted: id });
   } catch (e) {

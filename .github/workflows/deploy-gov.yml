@@ -109,10 +109,7 @@ on:
         type: string
 
 permissions:
-  # No id-token: write — this workflow authenticates with a service-principal
-  # secret (see the login steps). It carried id-token: write while taking an
-  # OIDC path that could never succeed, which made the over-permission look
-  # load-bearing.
+  # The jobs that sign in to Azure ask for id-token: write themselves.
   contents: read
 
 env:
@@ -148,43 +145,37 @@ jobs:
   what-if:
     name: What-If Analysis
     runs-on: ${{ fromJSON(startsWith(vars.CI_RUNNER, '[') && vars.CI_RUNNER || '["ubuntu-latest"]') }}
+    permissions:
+      contents: read
+      id-token: write
     timeout-minutes: 45
     needs: validate
     environment: ${{ github.event.inputs.environment }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
 
-      # Service-principal secret, NOT OIDC. The Gov app registration
-      # (csa-loom-gov-deploy) has no federated identity credentials configured,
-      # so the OIDC path this step used to take failed 100% of the time with
-      # AADSTS70025 — which is why this workflow has never once succeeded. Every
-      # Gov lane that DOES produce receipts (gov-verify-facts, gov-console-roll,
-      # gov-build-images, gov-workspace-identity, gov-selfaudit) authenticates
-      # this way. Migrating the whole Gov fleet to OIDC is tracked separately and
-      # requires the FICs to exist first.
+      # OIDC through the environment chosen at dispatch. The Gov app registration
+      # needs a federated credential for that environment, or this step fails with
+      # AADSTS70025 (docs/fiab/runbooks/ci-oidc-setup.md).
       - name: Azure Gov Login
-        uses: azure/login@d19a4f1b3c068b799dff7574ac265b0144f415fe # v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_GOV_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_GOV_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_GOV_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}",
-              "activeDirectoryEndpointUrl": "https://login.microsoftonline.us",
-              "resourceManagerEndpointUrl": "https://management.usgovcloudapi.net/",
-              "sqlManagementEndpointUrl": "https://management.core.usgovcloudapi.net:8443/",
-              "galleryEndpointUrl": "https://gallery.usgovcloudapi.net/",
-              "managementEndpointUrl": "https://management.core.usgovcloudapi.net/"
-            }
+          client-id: ${{ secrets.AZURE_GOV_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_GOV_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}
           environment: ${{ env.AZURE_GOV_ENVIRONMENT }}
+
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
 
       - name: Determine parameters file
         id: params
+        env:
+          IN_ENVIRONMENT: ${{ github.event.inputs.environment }}
         run: |
           # CSA-0057: gov-staging now has its own params file so it
           # cannot silently drift with gov-dev.
-          case "${{ github.event.inputs.environment }}" in
+          case "${IN_ENVIRONMENT}" in
             gov-dev)           echo "file=params.gov-dev.json" >> "$GITHUB_OUTPUT" ;;
             gov-staging)       echo "file=params.gov-staging.json" >> "$GITHUB_OUTPUT" ;;
             gov-prod)          echo "file=params.gov-prod.json" >> "$GITHUB_OUTPUT" ;;
@@ -206,6 +197,11 @@ jobs:
         run: bash .github/scripts/gov-purview-adopt.sh
 
       - name: What-If
+        env:
+          IN_DEPLOY_DLZ: ${{ github.event.inputs.deploy_dlz }}
+          IN_DEPLOY_STREAMING: ${{ github.event.inputs.deploy_streaming }}
+          IN_DEPLOY_AI: ${{ github.event.inputs.deploy_ai }}
+          IN_DEPLOY_OSS: ${{ github.event.inputs.deploy_oss }}
         run: |
           az deployment sub what-if \
             --location usgovvirginia \
@@ -213,14 +209,17 @@ jobs:
             --parameters deploy/bicep/gov/${{ steps.params.outputs.file }} \
             --parameters "$RUNNER_TEMP/adopt.json" \
             --parameters \
-              deployDLZ=${{ github.event.inputs.deploy_dlz }} \
-              deployStreaming=${{ github.event.inputs.deploy_streaming }} \
-              deployAIServices=${{ github.event.inputs.deploy_ai }} \
-              deployOSSAlternatives=${{ github.event.inputs.deploy_oss }}
+              deployDLZ="${IN_DEPLOY_DLZ}" \
+              deployStreaming="${IN_DEPLOY_STREAMING}" \
+              deployAIServices="${IN_DEPLOY_AI}" \
+              deployOSSAlternatives="${IN_DEPLOY_OSS}"
 
   deploy:
     name: Deploy to ${{ github.event.inputs.environment }}
     runs-on: ${{ fromJSON(startsWith(vars.CI_RUNNER, '[') && vars.CI_RUNNER || '["ubuntu-latest"]') }}
+    permissions:
+      contents: read
+      id-token: write
     timeout-minutes: 45
     needs: what-if
     if: github.event.inputs.what_if == 'false'
@@ -228,37 +227,28 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
 
-      # Service-principal secret, NOT OIDC. The Gov app registration
-      # (csa-loom-gov-deploy) has no federated identity credentials configured,
-      # so the OIDC path this step used to take failed 100% of the time with
-      # AADSTS70025 — which is why this workflow has never once succeeded. Every
-      # Gov lane that DOES produce receipts (gov-verify-facts, gov-console-roll,
-      # gov-build-images, gov-workspace-identity, gov-selfaudit) authenticates
-      # this way. Migrating the whole Gov fleet to OIDC is tracked separately and
-      # requires the FICs to exist first.
+      # OIDC through the environment chosen at dispatch. The Gov app registration
+      # needs a federated credential for that environment, or this step fails with
+      # AADSTS70025 (docs/fiab/runbooks/ci-oidc-setup.md).
       - name: Azure Gov Login
-        uses: azure/login@d19a4f1b3c068b799dff7574ac265b0144f415fe # v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_GOV_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_GOV_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_GOV_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}",
-              "activeDirectoryEndpointUrl": "https://login.microsoftonline.us",
-              "resourceManagerEndpointUrl": "https://management.usgovcloudapi.net/",
-              "sqlManagementEndpointUrl": "https://management.core.usgovcloudapi.net:8443/",
-              "galleryEndpointUrl": "https://gallery.usgovcloudapi.net/",
-              "managementEndpointUrl": "https://management.core.usgovcloudapi.net/"
-            }
+          client-id: ${{ secrets.AZURE_GOV_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_GOV_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}
           environment: ${{ env.AZURE_GOV_ENVIRONMENT }}
+
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
 
       - name: Determine parameters file
         id: params
+        env:
+          IN_ENVIRONMENT: ${{ github.event.inputs.environment }}
         run: |
           # CSA-0057: gov-staging now has its own params file so it
           # cannot silently drift with gov-dev.
-          case "${{ github.event.inputs.environment }}" in
+          case "${IN_ENVIRONMENT}" in
             gov-dev)           echo "file=params.gov-dev.json" >> "$GITHUB_OUTPUT" ;;
             gov-staging)       echo "file=params.gov-staging.json" >> "$GITHUB_OUTPUT" ;;
             gov-prod)          echo "file=params.gov-prod.json" >> "$GITHUB_OUTPUT" ;;
@@ -277,6 +267,12 @@ jobs:
         run: bash .github/scripts/gov-purview-adopt.sh
 
       - name: Deploy
+        env:
+          IN_ENVIRONMENT: ${{ github.event.inputs.environment }}
+          IN_DEPLOY_DLZ: ${{ github.event.inputs.deploy_dlz }}
+          IN_DEPLOY_STREAMING: ${{ github.event.inputs.deploy_streaming }}
+          IN_DEPLOY_AI: ${{ github.event.inputs.deploy_ai }}
+          IN_DEPLOY_OSS: ${{ github.event.inputs.deploy_oss }}
         run: |
           # RETRY WITH CLASSIFICATION (#3017, deploy-integrity R6): the Gov
           # deploy previously ran bare — a throttle or replication lag failed
@@ -287,7 +283,7 @@ jobs:
           node scripts/ci/deploy-retry.mjs \
             --class-allow transient,eventual-consistency \
             --max-attempts 4 --backoff 45 --jitter 0.3 --wall-clock 100m \
-            --step "az deployment sub create (deploy-gov ${{ github.event.inputs.environment }})" \
+            --step "az deployment sub create (deploy-gov ${IN_ENVIRONMENT})" \
             --artifact "$GITHUB_WORKSPACE/deploy-failure.json" \
             --remediate \
             --arm-deployment "$DEPLOY_NAME" --arm-scope sub \
@@ -297,10 +293,10 @@ jobs:
             --parameters deploy/bicep/gov/${{ steps.params.outputs.file }} \
             --parameters "$RUNNER_TEMP/adopt.json" \
             --parameters \
-              deployDLZ=${{ github.event.inputs.deploy_dlz }} \
-              deployStreaming=${{ github.event.inputs.deploy_streaming }} \
-              deployAIServices=${{ github.event.inputs.deploy_ai }} \
-              deployOSSAlternatives=${{ github.event.inputs.deploy_oss }} \
+              deployDLZ="${IN_DEPLOY_DLZ}" \
+              deployStreaming="${IN_DEPLOY_STREAMING}" \
+              deployAIServices="${IN_DEPLOY_AI}" \
+              deployOSSAlternatives="${IN_DEPLOY_OSS}" \
             --name "$DEPLOY_NAME"
 
       # deploy-integrity R7 — an error must not assert a cause it did not

@@ -102,11 +102,13 @@ jobs:
           pip install dbt-databricks==1.8.* dbt-core==1.8.*
 
       - name: Configure dbt profiles
+        env:
+          EXPR_ENVIRONMENT: ${{ github.event.inputs.environment || 'dev' }}
         run: |
           mkdir -p $DBT_PROFILES_DIR
           cat > $DBT_PROFILES_DIR/profiles.yml << 'PROFILES'
           csa_${{ matrix.vertical }}:
-            target: ${{ github.event.inputs.environment || 'dev' }}
+            target: __TARGET__
             outputs:
               dev:
                 type: databricks
@@ -133,6 +135,10 @@ jobs:
                 schema: analytics
                 threads: 8
           PROFILES
+          case "$EXPR_ENVIRONMENT" in
+            dev | staging | prod) sed -i "s/__TARGET__/$EXPR_ENVIRONMENT/" "$DBT_PROFILES_DIR/profiles.yml" ;;
+            *) echo "::error::environment must be dev, staging or prod."; exit 1 ;;
+          esac
 
       - name: Determine dbt project path
         id: dbt-path
@@ -149,21 +155,28 @@ jobs:
 
       - name: dbt seed
         working-directory: ${{ steps.dbt-path.outputs.path }}
-        run: dbt seed --target ${{ github.event.inputs.environment || 'dev' }}
+        env:
+          EXPR_ENVIRONMENT: ${{ github.event.inputs.environment || 'dev' }}
+        run: dbt seed --target "${EXPR_ENVIRONMENT}"
         if: github.event.inputs.environment != 'prod'
 
       - name: dbt run
         working-directory: ${{ steps.dbt-path.outputs.path }}
+        env:
+          EXPR_ENVIRONMENT: ${{ github.event.inputs.environment || 'dev' }}
+          IN_FULL_REFRESH: ${{ github.event.inputs.full_refresh }}
         run: |
-          ARGS="--target ${{ github.event.inputs.environment || 'dev' }}"
-          if [ "${{ github.event.inputs.full_refresh }}" = "true" ]; then
+          ARGS="--target ${EXPR_ENVIRONMENT}"
+          if [ "${IN_FULL_REFRESH}" = "true" ]; then
             ARGS="$ARGS --full-refresh"
           fi
           dbt run $ARGS
 
       - name: dbt test
         working-directory: ${{ steps.dbt-path.outputs.path }}
-        run: dbt test --target ${{ github.event.inputs.environment || 'dev' }}
+        env:
+          EXPR_ENVIRONMENT: ${{ github.event.inputs.environment || 'dev' }}
+        run: dbt test --target "${EXPR_ENVIRONMENT}"
 
       - name: Upload dbt artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v4

@@ -117,6 +117,9 @@ param spokeVnetCidr string = '10.100.0.0/16'
 @description('Compliance tags')
 param complianceTags object
 
+@description('Private estate: deploy nothing with a public address. Leaves out the Snowflake staging account, the approval Logic App, Analysis Services and the Synapse deployment scripts (their staging account must be public), and puts the business-events topic behind a private endpoint. Synapse roles are then granted by the in-VNet job.')
+param privateEstate bool = false
+
 @description('Skip role-assignment grants — set true when re-provisioning an environment that already has the grants, to avoid RoleAssignmentExists.')
 param skipRoleGrants bool = false
 
@@ -331,7 +334,7 @@ module synapse 'synapse.bicep' = if (loomSynapseEnabled) {
     // the UAMI holds Synapse Administrator (granted by the GHA mirror); a
     // re-deploy after that applies them directly. Empty = scripts skip (today's
     // behaviour) so this is strictly non-breaking.
-    synapseRoleAssignmentUamiId: databricksUcScriptUamiId
+    synapseRoleAssignmentUamiId: privateEstate ? '' : databricksUcScriptUamiId
   }
 }
 
@@ -375,7 +378,7 @@ module synapseSparkPools 'synapse-spark-pools.bicep' = if (loomSynapseEnabled &&
 //       No Fabric / Power BI capacity required.
 // =====================================================================
 
-module aas 'aas.bicep' = if (deployAas) {
+module aas 'aas.bicep' = if (deployAas && !privateEstate) {
   name: 'dlz-aas'
   params: {
     location: location
@@ -544,6 +547,8 @@ module eventhubs 'eventhubs.bicep' = if (provisionEventHub) {
 // the Real-Time hub. Console UAMI granted EventGrid Data Sender + Contributor.
 module eventgridBusiness 'eventgrid-business.bicep' = {
   name: 'dlz-eventgrid-business'
+  // Writes a private endpoint into the shared spoke subnet, so it goes last (see databricks header).
+  dependsOn: [ storage, databricks, synapse, cosmos, adf, servicebus, eventgrid, cosmosGraphVector ]
   params: {
     location: location
     consolePrincipalId: consolePrincipalId
@@ -554,11 +559,11 @@ module eventgridBusiness 'eventgrid-business.bicep' = {
     workspaceId: adminPlaneLawId
     skipRoleGrants: skipRoleGrants
     complianceTags: complianceTags
-    // The always-on Business Events topic has no private-endpoint wiring in this
-    // DLZ — pass false so it stays publish-reachable over Entra-only public access
-    // (disableLocalAuth keeps SAS off). Compliance carve-out per
-    // docs/best-practices/security-compliance.md; set true after adding a PE.
-    privateEndpointsEnabled: false
+    // Public with Entra-only publish by default (disableLocalAuth keeps SAS off; see
+    // docs/best-practices/security-compliance.md). A private estate uses the endpoint.
+    privateEndpointsEnabled: privateEstate
+    privateEndpointSubnetId: network.outputs.privateEndpointSubnetId
+    eventGridPrivateDnsZoneId: string(adminPlanePrivateDnsZoneIds.?eventgrid ?? '')
   }
 }
 
@@ -790,7 +795,7 @@ module adf 'adf.bicep' = if (adfOn) {
 // on the same `adfOn` — with no factory there is no Copy pipeline to stage for.
 // The ADF factory MSI grant is why this runs AFTER `adf`: it needs the factory's
 // principal id, which only exists once the factory does.
-module mirrorStaging 'mirror-staging.bicep' = if (adfOn) {
+module mirrorStaging 'mirror-staging.bicep' = if (adfOn && !privateEstate) {
   name: 'dlz-mirror-staging'
   params: {
     location: location
@@ -822,7 +827,7 @@ module mirrorStaging 'mirror-staging.bicep' = if (adfOn) {
 @description('Provision the approval Logic App (F25) backing the pipeline Approval activity.')
 param approvalLogicAppEnabled bool = true
 
-module approvalLogicApp '../integration/approval-logicapp.bicep' = if (approvalLogicAppEnabled) {
+module approvalLogicApp '../integration/approval-logicapp.bicep' = if (approvalLogicAppEnabled && !privateEstate) {
   name: 'dlz-approval-logicapp'
   params: {
     location: location
@@ -1066,18 +1071,18 @@ output weavePgDatabase string = weavePgActive ? postgresWeave!.outputs.weavePgDa
 // CSA Loom no-cuts-sweep — ADF wiring outputs
 output adfFactoryId string = adfOn ? adf!.outputs.factoryId : ''
 output adfFactoryName string = adfOn ? adf!.outputs.factoryName : ''
-output approvalLogicAppName string = approvalLogicAppEnabled ? approvalLogicApp!.outputs.workflowName : ''
+output approvalLogicAppName string = (approvalLogicAppEnabled && !privateEstate) ? approvalLogicApp!.outputs.workflowName : ''
 output adfFactoryPrincipalId string = adfOn ? adf!.outputs.factoryPrincipalId : ''
 // Snowflake mirror staging scratch (#4083). The console is told this name by a
 // deterministic expression in the ROOT template rather than by this output —
 // the DLZ deploys after admin-plane, so these outputs are not available to the
 // console env block. Exported anyway so a caller can assert the two agree.
-output mirrorStagingAccountName string = adfOn ? mirrorStaging!.outputs.stagingAccountName : ''
-output mirrorStagingContainerName string = adfOn ? mirrorStaging!.outputs.stagingContainerName : ''
+output mirrorStagingAccountName string = (adfOn && !privateEstate) ? mirrorStaging!.outputs.stagingAccountName : ''
+output mirrorStagingContainerName string = (adfOn && !privateEstate) ? mirrorStaging!.outputs.stagingContainerName : ''
 // CSA Loom semantic-model AAS (opt-in) — empty when enableAas is false. One
 // server backs both the Model view XMLA write path and the Power Query ingest
 // refresh. xmlaEndpoint → LOOM_AAS_XMLA_ENDPOINT; aasConnectionString →
 // LOOM_AAS_SERVER (LOOM_AAS_MODEL is set per deployed tabular model by the operator).
-output aasXmlaEndpoint string = enableAas ? aas!.outputs.xmlaEndpoint : ''
-output aasServerName string = enableAas ? aas!.outputs.serverName : ''
-output aasConnectionString string = enableAas ? aas!.outputs.aasConnectionString : ''
+output aasXmlaEndpoint string = (enableAas && !privateEstate) ? aas!.outputs.xmlaEndpoint : ''
+output aasServerName string = (enableAas && !privateEstate) ? aas!.outputs.serverName : ''
+output aasConnectionString string = (enableAas && !privateEstate) ? aas!.outputs.aasConnectionString : ''

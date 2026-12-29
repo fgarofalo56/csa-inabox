@@ -50,7 +50,6 @@ vi.mock('@/lib/auth/feature-gate', () => ({ isTenantAdmin: () => false }));
 
 vi.mock('@/lib/auth/msal', () => ({
   getSpConfidentialClient: (...a: any[]) => getSpConfidentialClient(...(a as [])),
-  graphBase: () => 'https://graph.microsoft.com',
 }));
 vi.mock('@/lib/auth/session', () => ({
   encodeSessionCookie: (...a: any[]) => encodeSessionCookie(...(a as [])),
@@ -59,11 +58,14 @@ vi.mock('@/lib/auth/session', () => ({
 }));
 
 import { POST } from '../route';
+import { __resetRateLimiter } from '@/lib/azure/rate-limiter';
 import { createPatToken, resolvePat, PAT_MAX_TTL_DAYS } from '@/lib/auth/pat';
 
 const CLIENT_ID = '11111111-1111-1111-1111-111111111111';
 const SP_OID = '22222222-2222-2222-2222-222222222222';
-const REQ_TENANT = '33333333-3333-3333-3333-333333333333';
+/** Some other organisation's tenant. */
+const OTHER_TENANT = '33333333-3333-3333-3333-333333333333';
+/** The tenant this deployment runs in. */
 const TOKEN_TENANT = '44444444-4444-4444-4444-444444444444';
 
 /** Build a JWT whose PAYLOAD carries exactly the claims a case needs. */
@@ -73,20 +75,20 @@ function jwt(payload: Record<string, unknown>): string {
 }
 
 function req(body: unknown): any {
-  return { json: async () => body };
+  return { json: async () => body, headers: new Headers() };
 }
 
 async function loginSp(
   tokenPayload: Record<string, unknown>,
   body: Record<string, unknown> = {},
 ): Promise<any> {
-  acquireTokenByClientCredential.mockResolvedValue({ accessToken: jwt(tokenPayload) });
+  acquireTokenByClientCredential.mockResolvedValue({ accessToken: jwt({ aud: CLIENT_ID, ...tokenPayload }) });
   const res = await POST(
     req({
       flow: 'service-principal',
       clientId: CLIENT_ID,
       clientSecret: 'not-a-real-secret',
-      tenantId: REQ_TENANT,
+      tenantId: TOKEN_TENANT,
       ...body,
     }),
   );
@@ -99,7 +101,9 @@ beforeEach(() => {
   vi.clearAllMocks();
   patDocs.clear();
   process.env.LOOM_MSAL_CLIENT_ID = CLIENT_ID;
-  process.env.AZURE_TENANT_ID = REQ_TENANT;
+  process.env.AZURE_TENANT_ID = TOKEN_TENANT;
+  process.env.LOOM_CLI_APP_IDS = `someone-else, ${CLIENT_ID.toUpperCase()}`;
+  __resetRateLimiter();
   process.env.SESSION_SECRET = 'x'.repeat(32);
 });
 
@@ -115,41 +119,20 @@ describe('#3845 — the service-principal branch stamps a tenant', () => {
     expect(out.claims.tid).toBe(TOKEN_TENANT);
   });
 
-  it('the TOKEN tid wins over the request-supplied tenantId', async () => {
-    // The token's `tid` is what Entra asserted about the principal that actually
-    // authenticated; `tenantId` is what the caller ASKED for. They are asserted
-    // to be DIFFERENT values here so the precedence is genuinely observable —
-    // with one value both branches of `||` produce the same answer and the spec
-    // could not tell a correct implementation from a reversed one.
-    const out = await loginSp({ oid: SP_OID, tid: TOKEN_TENANT });
-    expect(out.claims.tid).toBe(TOKEN_TENANT);
-    expect(out.claims.tid).not.toBe(REQ_TENANT);
-  });
-
-  it('falls back to the request tenantId when the token carries no tid', async () => {
+  it('a token without a tid mints nothing: the request does not stand in for it', async () => {
     const out = await loginSp({ oid: SP_OID });
-    expect(out.claims.tid).toBe(REQ_TENANT);
+    expect(out.code).toBe('token_not_for_loom');
+    expect(encodeSessionCookie).not.toHaveBeenCalled();
   });
 
-  it('falls back to AZURE_TENANT_ID when the body omits tenantId', async () => {
-    process.env.AZURE_TENANT_ID = TOKEN_TENANT;
-    const out = await loginSp({ oid: SP_OID }, { tenantId: undefined });
+  it('signs in to the deployment tenant when the body omits tenantId', async () => {
+    const out = await loginSp({ oid: SP_OID, tid: TOKEN_TENANT }, { tenantId: undefined });
     expect(out.claims.tid).toBe(TOKEN_TENANT);
+    expect(getSpConfidentialClient).toHaveBeenCalledWith(CLIENT_ID, 'not-a-real-secret', TOKEN_TENANT);
   });
 
   it('A TID-LESS SP SESSION IS NOW UNREACHABLE BY CONSTRUCTION, not merely unlikely', async () => {
-    // MEASURED WHILE WRITING THIS SUITE, and it strengthens the claim rather
-    // than weakening it. The first draft asserted that an unresolvable tenant
-    // "stays honestly absent" — but that state cannot be reached at all: the
-    // handler's own `configured()` preflight refuses with 503 `not_configured`
-    // when `AZURE_TENANT_ID` is empty, and `tenantId` is
-    // `body?.tenantId || process.env.AZURE_TENANT_ID`. So on every path that
-    // reaches the token exchange, the fallback is guaranteed non-empty and the
-    // minted claims ALWAYS carry a tid.
-    //
-    // That is what closes the generator completely instead of narrowing it:
-    // there is no residual shape of this request that still produces the
-    // tid-less session the consumers were being hardened against.
+    // With no home tenant there is nothing to compare with, so nothing is minted.
     process.env.AZURE_TENANT_ID = '';
     const res = await POST(
       req({ flow: 'service-principal', clientId: CLIENT_ID, clientSecret: 'x', tenantId: '' }),
@@ -182,9 +165,8 @@ describe('#3845 — the service-principal branch stamps a tenant', () => {
 });
 
 describe('#3845 — the generator is closed, proved by DIFFERENTIAL not by assertion', () => {
-  it('every supported token shape yields a stamped session — 0 unstamped outcomes', async () => {
-    // EXACT COUNTS, not "greater than zero": a sweep that reports "some cases
-    // stamped" is green on a fix that repaired one branch of the `||` chain.
+  it('a session exists only for a token with this tenant AND an oid', async () => {
+    // EXACT COUNTS: two shapes sign in, four mint nothing.
     const shapes = [
       { oid: SP_OID, tid: TOKEN_TENANT },
       { oid: SP_OID, tid: TOKEN_TENANT, app_displayname: 'ci' },
@@ -193,12 +175,11 @@ describe('#3845 — the generator is closed, proved by DIFFERENTIAL not by asser
       { sub: SP_OID },
       {},
     ];
-    const tids: (string | undefined)[] = [];
-    for (const s of shapes) tids.push((await loginSp(s)).claims.tid);
-    expect(tids).toHaveLength(6);
-    expect(tids.filter((t) => t === undefined)).toHaveLength(0);
-    expect(tids.filter((t) => t === TOKEN_TENANT)).toHaveLength(3);
-    expect(tids.filter((t) => t === REQ_TENANT)).toHaveLength(3);
+    const outs: any[] = [];
+    for (const s of shapes) outs.push(await loginSp(s));
+    expect(outs.map((o) => o.ok)).toEqual([true, true, false, false, false, false]);
+    expect(outs.slice(0, 2).map((o) => o.claims.tid)).toEqual([TOKEN_TENANT, TOKEN_TENANT]);
+    expect(encodeSessionCookie).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -251,17 +232,6 @@ describe('#3845 — a PAT minted from an SP session CARRIES the tenant, and resu
     expect(resumed!.claims.tid).toBe(TOKEN_TENANT);
     expect(resumed!.claims.oid).toBe(SP_OID);
     expect(resumed!.pat?.tokenId).toBe(view.id);
-  });
-
-  it('carries the FALLBACK tid too — a token-tid-less SP login is still tenant-stamped', async () => {
-    // The `|| tenantId` arm of the fix has to survive the round trip as well;
-    // asserting only the token-tid case would leave half the generator uncovered.
-    const minted = await loginSp({ oid: SP_OID });
-    expect(minted.claims.tid).toBe(REQ_TENANT);
-
-    const { token } = await createPatToken({ name: 't', scope: 'read-only', creator: minted.claims });
-    const resumed = await resolvePat(`Bearer ${token}`);
-    expect(resumed!.claims.tid).toBe(REQ_TENANT);
   });
 
   it('CONTROL — deleting `tid` from the minted claims propagates the ABSENCE all the way through', async () => {
@@ -363,5 +333,65 @@ describe('#3845 — a workspace created via an SP session records a tid at all f
     const preFixDoc: Record<string, unknown> = { ownerOid: preFix.oid, ...(preFix.tid ? { tid: preFix.tid } : {}) };
     expect(Object.prototype.hasOwnProperty.call(preFixDoc, 'tid')).toBe(false);
     expect(preFixDoc.tid).toBeUndefined();
+  });
+});
+
+describe('only an app of this tenant, with a token for Loom, gets a session', () => {
+  async function post(token: Record<string, unknown>, body: Record<string, unknown> = {}) {
+    acquireTokenByClientCredential.mockResolvedValue({ accessToken: jwt(token) });
+    return POST(req({ flow: 'service-principal', clientId: CLIENT_ID, clientSecret: 'x', ...body }));
+  }
+  const GOOD = { oid: SP_OID, tid: TOKEN_TENANT, aud: CLIENT_ID };
+
+  it.each([
+    ['another tenant', OTHER_TENANT],
+    ['common', 'common'],
+    ['organizations', 'organizations'],
+    ['a value that is not text', { tid: TOKEN_TENANT }],
+  ])('refuses %s before it sends the secret to Entra', async (_n, tenantId) => {
+    // The token is a good one, so only the tenantId check can refuse this.
+    const res = await post(GOOD, { tenantId });
+    expect(res.status).toBe(400);
+    expect((await res.json()).code).toBe('bad_tenant');
+    expect(getSpConfidentialClient).not.toHaveBeenCalled();
+    expect(encodeSessionCookie).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['of another tenant', { ...GOOD, tid: OTHER_TENANT }],
+    ['for Graph', { ...GOOD, aud: 'https://graph.microsoft.com' }],
+    ['without an audience', { ...GOOD, aud: undefined }],
+  ])('refuses a token %s', async (_n, token) => {
+    const res = await post(token);
+    expect(res.status).toBe(401);
+    expect((await res.json()).code).toBe('token_not_for_loom');
+    expect(encodeSessionCookie).not.toHaveBeenCalled();
+  });
+
+  it('accepts both audience forms Entra uses, and asks for a token for Loom', async () => {
+    expect((await post(GOOD)).status).toBe(200);
+    expect((await post({ ...GOOD, aud: `api://${CLIENT_ID}` })).status).toBe(200);
+    expect(acquireTokenByClientCredential).toHaveBeenCalledWith({ scopes: [`${CLIENT_ID}/.default`] });
+  });
+
+  it.each([
+    ['nothing is configured', undefined],
+    ['another app is allowed', '99999999-9999-9999-9999-999999999999'],
+    ['the list has only a part of the id', CLIENT_ID.slice(0, 20)],
+  ])('refuses the app when %s, before it sends the secret to Entra', async (_n, list) => {
+    if (list === undefined) delete process.env.LOOM_CLI_APP_IDS;
+    else process.env.LOOM_CLI_APP_IDS = list;
+    const res = await post(GOOD);
+    expect(res.status).toBe(403);
+    expect((await res.json()).code).toBe('app_not_allowed');
+    expect(getSpConfidentialClient).not.toHaveBeenCalled();
+  });
+
+  it('limits sign-ins per address: ten in a row, then 429', async () => {
+    process.env.LOOM_RATE_LIMIT = 'on'; // vitest.setup turns it off
+    process.env.LOOM_RATE_LIMIT_BACKEND = 'memory';
+    const codes: number[] = [];
+    for (let i = 0; i < 11; i++) codes.push((await post(GOOD)).status);
+    expect(codes).toEqual([...Array(10).fill(200), 429]);
   });
 });

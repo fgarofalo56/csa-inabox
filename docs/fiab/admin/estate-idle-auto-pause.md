@@ -616,7 +616,7 @@ replicas in about 20 s; `POST .../start` restored the previous state.
   cannot tell which. `Stopped` is a valid paused state there. The same Running-revision and 10-minute
   rules apply.
 - **Permissions.** The console identity holds Contributor on the admin-plane resource group
-  (`modules/admin-plane/scaling-rbac.bicep`, deployed by `admin-plane/main.bicep` for every boundary
+  (`modules/admin-plane/console-operator-role.bicep`, deployed by `admin-plane/main.bicep` for every boundary
   unless `skipRoleGrants` is set), which includes `Microsoft.App/containerApps/stop/action` and
   `start/action`; no role change is needed. The deploy service principal that runs the workflows
   already writes to these apps and tags.

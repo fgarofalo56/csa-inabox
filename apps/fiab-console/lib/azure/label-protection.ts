@@ -212,7 +212,7 @@ export async function checkLabelChangeRights(
  *
  * Requires the Console UAMI to hold "Role Based Access Control Administrator"
  * (f58310d9-a9f6-439a-9e8d-f62e7b41a168) on the backing storage account — see
- * platform/fiab/bicep/modules/admin-plane/label-rbac-grants.bicep. When that
+ * platform/fiab/bicep/modules/admin-plane/access-policy-rbac.bicep. When that
  * role is missing the ARM PUT returns 403, surfaced honestly as
  * `{ status: 'error', detail: <arm error> }`.
  */

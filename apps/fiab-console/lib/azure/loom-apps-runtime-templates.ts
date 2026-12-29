@@ -406,7 +406,7 @@ def invoke(req: InvokeRequest) -> dict[str, Any]:
     },
     {
       path: 'requirements.txt',
-      content: 'fastapi==0.115.5\nuvicorn[standard]==0.32.1\nopenai==1.57.0\nazure-identity==1.19.0\npydantic==2.10.3\n',
+      content: 'fastapi==0.165.0\nuvicorn[standard]==0.55.0\nopenai==1.57.0\nazure-identity==1.19.0\npydantic==2.10.3\n',
     },
   ],
 };
@@ -1117,6 +1117,8 @@ export interface BuildAcaBodyOptions {
   location: string;
   /** UAMI assigned to the app (resolves ACR pull + KV secrets). */
   uamiId: string;
+  /** Resolves `secretRef` env from the key vault. The app's code never gets it. */
+  secretReaderUamiId?: string;
   /** Full image reference (loginServer/repo:tag). */
   image: string;
   /** Ingress target port (matches the container's listen port). */
@@ -1175,7 +1177,7 @@ export function buildAcaAppBody(opts: BuildAcaBodyOptions): Record<string, unkno
 
   // Key Vault-backed secrets: each secretRef env names a KV secret. ACA needs a
   // matching configuration.secrets[] entry that maps a lowercase ACA secret name
-  // → the KV secret URI, resolved with the app UAMI. WITHOUT this block a
+  // → the KV secret URI, resolved with the secret reader. WITHOUT this block a
   // secretRef env is rejected by ARM (the audited latent bug — a secretRef that
   // pointed at nothing). The env's secretRef is rewritten to the sanitized ACA
   // secret name. Dedup by ACA name so two envs can share one KV secret.
@@ -1202,12 +1204,18 @@ export function buildAcaAppBody(opts: BuildAcaBodyOptions): Record<string, unkno
         `set LOOM_KEY_VAULT_URI (or LOOM_APPS_KEY_VAULT_URI) on the Console so the app can resolve it.`,
       );
     }
+    if (!opts.secretReaderUamiId) {
+      throw new LoomAppSpecError(
+        `env "${e.name}" references Key Vault secret "${kvName}" but LOOM_SECRET_READER_UAMI_ID is not set on the Console — ` +
+        'it is the identity that resolves app secrets (uami-loom-secret-reader, identity.bicep).',
+      );
+    }
     const acaName = acaSecretName(`kv-${kvName}`);
     if (!secretsByAca.has(acaName)) {
       secretsByAca.set(acaName, {
         name: acaName,
         keyVaultUrl: `${opts.keyVaultUri.replace(/\/+$/, '')}/secrets/${encodeURIComponent(kvName)}`,
-        identity: opts.uamiId,
+        identity: opts.secretReaderUamiId,
       });
     }
     return { name: e.name, secretRef: acaName };
@@ -1221,7 +1229,10 @@ export function buildAcaAppBody(opts: BuildAcaBodyOptions): Record<string, unkno
     tags: { 'csa-loom': 'loom-app-runtime' },
     identity: {
       type: 'UserAssigned',
-      userAssignedIdentities: { [opts.uamiId]: {} },
+      userAssignedIdentities: {
+        [opts.uamiId]: {},
+        ...(secrets.length && opts.secretReaderUamiId ? { [opts.secretReaderUamiId]: {} } : {}),
+      },
     },
     properties: {
       managedEnvironmentId: opts.environmentId,
@@ -1235,7 +1246,11 @@ export function buildAcaAppBody(opts: BuildAcaBodyOptions): Record<string, unkno
           traffic: [{ latestRevision: true, weight: 100 }],
         },
         registries: [{ server: opts.acrLoginServer, identity: opts.uamiId }],
-        ...(secrets.length ? { secrets } : {}),
+        // Container Apps resolves the secrets with this identity. 'None' keeps it out of
+        // reach of the app's own code, which a user wrote.
+        ...(secrets.length
+          ? { secrets, identitySettings: [{ identity: opts.secretReaderUamiId, lifecycle: 'None' }] }
+          : {}),
       },
       template: {
         containers: [

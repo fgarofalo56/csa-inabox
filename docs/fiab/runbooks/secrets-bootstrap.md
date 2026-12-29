@@ -7,7 +7,11 @@
 
 The 4 boundary deploy workflows
 (`deploy-fiab-{commercial,gcc,gcch,il5}.yml`) each authenticate to a
-different Azure subscription. Each requires its own SP credentials.
+different Azure subscription. They sign in with OpenID Connect, so each needs
+the ids below as secrets and a federated credential on its app registration:
+see [Azure sign-in for GitHub Actions](ci-oidc-setup.md). There is no client
+secret to create or rotate.
+
 Without these secrets, the workflow precheck skips with a clear
 warning rather than failing — except `deploy-fiab-gcc.yml`, whose
 **scheduled** runs fail rather than report a green no-op.
@@ -19,7 +23,6 @@ warning rather than failing — except `deploy-fiab-gcc.yml`, whose
 | Secret | Purpose |
 |---|---|
 | `AZURE_CLIENT_ID` | SP application (client) ID |
-| `AZURE_CLIENT_SECRET` | SP secret |
 | `AZURE_TENANT_ID` | Entra tenant ID |
 | `AZURE_SUBSCRIPTION_ID` | Target subscription |
 | `FIAB_ADMIN_GROUP_ID` | Entra group object ID for CSA Loom Admins. Read as `secrets.FIAB_ADMIN_GROUP_ID \|\| vars.FIAB_ADMIN_GROUP_ID` — a repo **variable** of the same name works too |
@@ -35,7 +38,6 @@ Plus one repo **variable**, which is not a secret and is easy to miss:
 | Secret | Purpose |
 |---|---|
 | `AZURE_GCC_CLIENT_ID` | SP application ID (Azure Public AAD; M365 GCC identity) |
-| `AZURE_GCC_CLIENT_SECRET` | SP secret |
 | `AZURE_GCC_TENANT_ID` | GCC tenant ID |
 | `AZURE_GCC_SUBSCRIPTION_ID` | Target GCC sub |
 | `FIAB_GCC_ADMIN_GROUP_ID` | Entra group object ID for CSA Loom Admins (GCC) |
@@ -48,7 +50,6 @@ Both Gov boundaries share one secret set. `deploy-fiab-gcch.yml` and
 | Secret | Purpose |
 |---|---|
 | `AZURE_GOV_CLIENT_ID` | SP application ID (Azure Government AAD) |
-| `AZURE_GOV_CLIENT_SECRET` | SP secret |
 | `AZURE_GOV_TENANT_ID` | Azure Government tenant ID |
 | `AZURE_GOV_SUBSCRIPTION_ID` | Target Gov sub |
 | `FIAB_GOV_ADMIN_GROUP_ID` | Entra group object ID for CSA Loom Admins (Gov) |
@@ -66,7 +67,8 @@ az ad sp create-for-rbac \
   --role Contributor \
   --scopes "/subscriptions/$SUB_ID" \
   --output json
-# Capture appId (== client-id) and password (== client-secret) from output.
+# Capture appId (== client-id) from the output. If it also printed a password,
+# delete that credential: the workflows use the federated credentials instead.
 
 # 2. Add User Access Administrator role for role-assignment ops
 SP_OBJECT_ID=$(az ad sp list --display-name "$SP_NAME" --query "[0].id" -o tsv)
@@ -87,7 +89,6 @@ echo "Add operators to this group: $ADMIN_GROUP"
 #    Omit --body: `gh` then prompts and reads from stdin, so the value never
 #    lands in your shell history or a process listing.
 gh secret set AZURE_CLIENT_ID
-gh secret set AZURE_CLIENT_SECRET
 gh secret set AZURE_TENANT_ID
 gh secret set AZURE_SUBSCRIPTION_ID
 gh secret set FIAB_ADMIN_GROUP_ID
@@ -119,51 +120,9 @@ az login   # interactive Gov login
 # Then steps 1-4 above using the Gov sub
 ```
 
-The deploy workflow's `Azure/login@v2` step uses the Gov endpoint
-overrides (already in `deploy-fiab-gcch.yml`):
-
-```yaml
-"activeDirectoryEndpointUrl": "https://login.microsoftonline.us",
-"resourceManagerEndpointUrl": "https://management.usgovcloudapi.net/",
-...
-```
-
-## Federated credential migration (future)
-
-To switch any workflow from client-secret to OIDC (no secret on disk):
-
-```bash
-# Configure federated credential on the SP for the workflow subject.
-# Subject format: "repo:<owner>/<repo>:<scope>"
-
-az ad app federated-credential create --id $SP_APP_ID --parameters '{
-  "name": "github-main-branch",
-  "issuer": "https://token.actions.githubusercontent.com",
-  "subject": "repo:fgarofalo56/csa-inabox:ref:refs/heads/main",
-  "audiences": ["api://AzureADTokenExchange"]
-}'
-
-# For workflow_dispatch on any branch:
-az ad app federated-credential create --id $SP_APP_ID --parameters '{
-  "name": "github-workflow-dispatch",
-  "issuer": "https://token.actions.githubusercontent.com",
-  "subject": "repo:fgarofalo56/csa-inabox:environment:production",
-  "audiences": ["api://AzureADTokenExchange"]
-}'
-
-# For environment-protected runs (GCC-High uses `gcc-high-deploy`):
-az ad app federated-credential create --id $SP_APP_ID --parameters '{
-  "name": "github-gcc-high-env",
-  "issuer": "https://token.actions.githubusercontent.com",
-  "subject": "repo:fgarofalo56/csa-inabox:environment:gcc-high-deploy",
-  "audiences": ["api://AzureADTokenExchange"]
-}'
-```
-
-Then in the workflow:
-- Restore `id-token: write` in permissions
-- Drop `clientSecret` from the creds JSON
-- Drop the `AZURE_*_CLIENT_SECRET` GitHub secrets
+The deploy workflow's `azure/login` step sets `environment: AzureUSGovernment`,
+which selects the Gov endpoints. The federated credential has the same issuer
+and audience as in Commercial.
 
 ## Verification
 

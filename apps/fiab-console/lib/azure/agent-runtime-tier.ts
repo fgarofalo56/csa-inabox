@@ -25,6 +25,7 @@
  * (FoundryAgentNotConfiguredError → 501) still fires.
  */
 import { signedAsker } from '@/lib/copilot/asker-token';
+import { INTERNAL_TOKEN_HEADER } from '@/lib/auth/internal-token';
 import { isGovCloud } from './cloud-endpoints';
 import { fetchWithTimeout, LLM_FETCH_TIMEOUT_MS } from './fetch-with-timeout';
 import {
@@ -128,6 +129,7 @@ async function runViaMaf(opts: RunAgentInspectTieredOptions): Promise<AgentRunIn
         'content-type': 'application/json',
         // VNet-internal trust — the MAF app forwards this oid for tool-dispatch OBO.
         'x-user-oid': opts.userOid,
+        [INTERNAL_TOKEN_HEADER]: process.env.LOOM_INTERNAL_TOKEN || '',
       },
       body: JSON.stringify({
         instructions,

@@ -38,12 +38,12 @@ export async function saveA2aTask(task: A2aTask, tenantId: string, actorOid: str
   await c.items.upsert(doc);
 }
 
-/** Load a delegated task by id, tenant-scoped. Returns null when unknown. */
-export async function loadA2aTask(id: string, tenantId: string): Promise<A2aTask | null> {
+/** Load a task that `actorOid` delegated. Null when unknown, and for a task of someone else. */
+export async function loadA2aTask(id: string, tenantId: string, actorOid: string): Promise<A2aTask | null> {
   const c = await a2aTasksContainer();
   try {
     const { resource } = await c.item(id, tenantId).read<StoredA2aTask>();
-    return resource?.task ?? null;
+    return resource && actorOid && resource.actorOid === actorOid ? resource.task : null;
   } catch (e: any) {
     if (e?.code === 404) return null;
     throw e;

@@ -50,25 +50,17 @@
  *  2. Service principal (non-interactive / CI).  Single JSON response:
  *       { ok:true, cookie, expiresAt, claims }
  *     Body: { flow:"service-principal", clientId, clientSecret, tenantId }.
- *     A client-credentials token is acquired and the session is stamped with
+ *     A client-credentials token for Loom is acquired in this deployment's
+ *     tenant (`tenantId` may be omitted) and the session is stamped with
  *     BOTH the SP object id (`oid`) and the Entra tenant (`tid`) — the same
  *     shape a user sign-in produces.
  *
- * TENANCY, PER BRANCH — the two chains are DIFFERENT, and conflating them is
- * what hid #3845 for as long as it lived:
- *
- *   device code        `tid` = id_token `tid` → client_info `utid` (MSAL's homeAccountId[1])
- *   service principal  `tid` = access-token `tid` → the request's `tenantId`
- *
- * The SP branch has no id token and no MSAL account object, so it shares none of
- * the device-code fallbacks; it reads the claim off the access token Entra just
- * issued, and falls back to the tenant the client-credentials grant was made
- * against. Until #3845 it stamped no `tid` at all, and THIS DOCBLOCK SAID THE
- * SP `oid` "becomes the tenant partition key", which made the absence read as a
- * design rather than as the defect it was. It is not the partition key:
- * `tenantScopeId(session)` is `claims.tid ?? claims.oid`, so the `oid` is only
- * reached when `tid` is absent — a state this branch no longer produces, and one
- * every tenant-boundary consumer treats as `unconfirmed`, i.e. a refusal.
+ * TENANCY. Both flows mint a session only for this deployment's tenant
+ * (`AZURE_TENANT_ID`), and `tid` always comes from the token that Entra issued.
+ * The service-principal flow asks for a token for Loom itself, so that Entra
+ * applies "assignment required" of the enterprise app to it. A token without a
+ * `tid` or `oid`, for another tenant or for another audience mints nothing. The app
+ * must also be named in LOOM_CLI_APP_IDS; with that unset, no app can sign in.
  *
  * Security: this only re-uses the existing session crypto + Entra app; it adds
  * no new secret and no new Azure resource. The cookie is returned in the body
@@ -80,7 +72,6 @@ import { NextRequest, NextResponse } from 'next/server';
 import {
   getAuthority,
   getSpConfidentialClient,
-  graphBase,
   type UserClaims,
 } from '@/lib/auth/msal';
 import { encodeSessionCookie, COOKIE_NAME, MAX_AGE_SECS } from '@/lib/auth/session';
@@ -99,6 +90,9 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const LOGIN_SCOPES = ['openid', 'profile', 'email', 'User.Read'];
+
+const BAD_TENANT =
+  "tenantId must be this deployment's Entra tenant id (the one the Console runs in); omit it to use that tenant";
 
 /** Open device-code streams allowed per client IP at once (operator decision 2026-09-30). */
 export const MAX_OPEN_STREAMS_PER_IP = 2;
@@ -138,7 +132,11 @@ export function __resetCliSessionStreams(): void {
  * `x-ratelimit-*` trio), plus a `message` and `hint` a person can act on. The
  * clients add the wait from `retryAfter`, so the sentence does not repeat it.
  */
-async function signInRateLimited(limited: Response): Promise<Response> {
+async function signInRateLimited(
+  limited: Response,
+  message = 'Too many device-code sign-in attempts from this network.',
+  hint = 'Wait, then run the sign-in again. An attempt that is already waiting can still be completed in the browser.',
+): Promise<Response> {
   const prior = (await limited.clone().json().catch(() => ({}))) as { retryAfter?: unknown };
   const headerWait = Number(limited.headers.get('Retry-After'));
   const retryAfter =
@@ -156,8 +154,8 @@ async function signInRateLimited(limited: Response): Promise<Response> {
       ok: false,
       error: 'rate_limited',
       code: 'rate_limited',
-      message: 'Too many device-code sign-in attempts from this network.',
-      hint: 'Wait, then run the sign-in again. An attempt that is already waiting can still be completed in the browser.',
+      message,
+      hint,
       retryAfter,
     },
     { status: 429, headers },
@@ -219,43 +217,54 @@ export async function POST(req: NextRequest) {
   if (flow === 'service-principal') {
     const clientId = body?.clientId as string | undefined;
     const clientSecret = body?.clientSecret as string | undefined;
-    const tenantId = (body?.tenantId as string | undefined) || process.env.AZURE_TENANT_ID!;
     if (!clientId || !clientSecret) {
       return NextResponse.json(
         { ok: false, error: 'clientId and clientSecret are required for service-principal login', code: 'missing_sp_creds' },
         { status: 400 },
       );
     }
+    // The app must belong to THIS deployment's tenant. A caller chooses `tenantId`,
+    // so holding a valid secret in some tenant says nothing about this one. Refused
+    // before anything is sent to Entra.
+    const homeTenant = process.env.AZURE_TENANT_ID as string; // configured() guarantees it
+    const asked: unknown = body?.tenantId || homeTenant;
+    if (typeof asked !== 'string' || !sameTenantConfirmed(asked, homeTenant)) {
+      return NextResponse.json({ ok: false, error: BAD_TENANT, code: 'bad_tenant' }, { status: 400 });
+    }
+    // Off until an operator names the app: every app of the tenant could otherwise sign
+    // in, and with it everyone who can create one.
+    const allowed = (process.env.LOOM_CLI_APP_IDS || '').split(',').map((v) => v.trim().toLowerCase()).filter(Boolean);
+    if (typeof clientId !== 'string' || !allowed.includes(clientId.toLowerCase())) {
+      return NextResponse.json(
+        { ok: false, error: 'This app may not sign in to Loom. An operator allows it by adding its client id to LOOM_CLI_APP_IDS on the Console.', code: 'app_not_allowed' },
+        { status: 403 },
+      );
+    }
+    const limited = await enforceRateLimitForKey(`cli-session-sp:${clientIp(req.headers)}`, 'cli-session-sp');
+    if (limited) {
+      return signInRateLimited(limited, 'Too many service-principal sign-ins from this network.', 'Wait, then sign in again. Reuse a session instead of signing in for every command.');
+    }
     try {
-      const cca = getSpConfidentialClient(clientId, clientSecret, tenantId);
-      const result = await cca.acquireTokenByClientCredential({ scopes: [`${graphBase()}/.default`] });
+      const cca = getSpConfidentialClient(clientId, clientSecret, homeTenant);
+      // A token for LOOM, not for Graph: Entra gives any app of the tenant a Graph
+      // token, but refuses one for Loom to an app that is not assigned to it when
+      // the enterprise app requires assignment.
+      const loom = (process.env.LOOM_MSAL_CLIENT_ID || process.env.AZURE_CLIENT_ID) as string;
+      const result = await cca.acquireTokenByClientCredential({ scopes: [`${loom}/.default`] });
       if (!result?.accessToken) {
         return NextResponse.json({ ok: false, error: 'Client-credentials token acquisition returned no token', code: 'no_token' }, { status: 401 });
       }
       const p = decodeJwtPayload(result.accessToken);
-      const oid = (p.oid as string) || (p.sub as string) || clientId;
+      const tid = p.tid as string | undefined;
+      const oid = typeof p.oid === 'string' ? p.oid : '';
+      // What Entra asserted decides. Nothing the caller sent stands in for a missing claim.
+      if (!sameTenantConfirmed(tid, homeTenant) || !oid || (p.aud !== loom && p.aud !== `api://${loom}`)) {
+        return NextResponse.json(
+          { ok: false, error: "The token from Entra is not for Loom, or not for an app of this deployment's tenant. No session was created.", code: 'token_not_for_loom' },
+          { status: 401 },
+        );
+      }
       const name = (p.app_displayname as string) || `service-principal:${clientId}`;
-      // #3845 — STAMP THE ENTRA TENANT, exactly as the device-code branch below
-      // does. This branch used to mint `{ oid, name, upn, email }` with NO `tid`
-      // while `tenantId` was in scope three lines up, which made this route the
-      // LIVE GENERATOR of tid-less sessions: every consumer of the tenant
-      // boundary (`resolveWorkspaceAccessByOid` step 4 / step 6,
-      // `listAccessibleWorkspaces`, `resolveWorkspaceRole`) treats an absent
-      // caller `tid` as `unconfirmed`, so a session minted here could never be
-      // POSITIVELY matched to a tenant — and under the pre-#3840 truthiness
-      // guard it was not FILTERED either, it simply fell through. Fixing the
-      // consumers without fixing this would leave the generator refilling them.
-      //
-      // THE TOKEN'S OWN `tid` IS PREFERRED over the request's `tenantId`,
-      // because it is what Entra asserted about the principal that actually
-      // authenticated rather than what the caller asked for. `tenantId` is the
-      // documented fallback and is not forgeable in a way that matters here:
-      // the client-credentials grant above only succeeds if the caller genuinely
-      // holds that SP's secret in that tenant. `undefined` remains reachable
-      // (a token with neither) and stays an HONEST absence — `UserClaims.tid`
-      // is optional by design, and per `tenant-boundary.ts` an absent tid is
-      // `unconfirmed`, which is a refusal, never a grant.
-      const tid = (p.tid as string) || tenantId || undefined;
       const claims: UserClaims = { oid, tid, name, upn: clientId, email: undefined };
       const exp = sessionExp();
       const cookie = encodeSessionCookie({ claims, exp });
@@ -274,7 +283,7 @@ export async function POST(req: NextRequest) {
   }
 
   const rawTenant: unknown = body?.tenantId || undefined;
-  const homeTenant = process.env.AZURE_TENANT_ID as string; // configured() guarantees it
+  const homeTenant = process.env.AZURE_TENANT_ID as string;
   // The override is interpolated into the authority URL path, so it must be a
   // tenant-segment shape — never a path, query or host fragment — AND it must be
   // the deployment's own tenant: the minted session must belong to the
@@ -295,7 +304,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         ok: false,
-        error: "tenantId must be this deployment's Entra tenant id (the one the Console runs in); omit it to use that tenant",
+        error: BAD_TENANT,
         code: 'bad_tenant',
       },
       { status: 400 },

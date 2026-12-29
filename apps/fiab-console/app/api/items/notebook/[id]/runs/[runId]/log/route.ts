@@ -14,9 +14,12 @@
  *   databricks:<runId>             → honest 501 (cluster log delivery is a
  *     cluster-config concern, not a per-run API).
  *
- * Session-guarded + workspace-owner-guarded like the sibling poll route.
+ * Needs access to the notebook, and the run must be the caller's own Spark session
+ * or a run this notebook started (`lib/notebook/run-ownership`).
  */
 import { NextRequest, NextResponse } from 'next/server';
+import { NOT_THIS_NOTEBOOKS_RUN, openRunId } from '@/lib/notebook/run-ownership';
+import { denyOthersSession } from '@/lib/notebook/deny-others-session';
 import { apiError } from '@/lib/api/respond';
 import { getSession } from '@/lib/auth/session';
 import { authorizeItemWorkspace } from '@/lib/auth/workspace-guard';
@@ -40,7 +43,9 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string;
     if (denied) return denied;
   }
 
-  const runId = decodeURIComponent((await ctx.params).runId);
+  const requested = decodeURIComponent((await ctx.params).runId);
+  const runId = requested.startsWith('spark:') ? requested : openRunId((await ctx.params).id, requested);
+  if (!runId) return NextResponse.json(NOT_THIS_NOTEBOOKS_RUN, { status: 403 });
   const from = Math.max(0, Number(req.nextUrl.searchParams.get('from')) || 0);
   const size = Math.min(1000, Math.max(1, Number(req.nextUrl.searchParams.get('size')) || 200));
 
@@ -49,6 +54,8 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string;
     const sessionId = Number(sessionIdStr);
     if (!pool || !Number.isFinite(sessionId)) return apiError('malformed runId', 400);
     try {
+      const denied = await denyOthersSession(s, (await ctx.params).id, workspaceId, pool, sessionId);
+      if (denied) return denied;
       const { getLivySessionLog } = await import('@/lib/azure/synapse-livy-client');
       const slice = await getLivySessionLog(pool, sessionId, from, size);
       return NextResponse.json({ ok: true, from: slice.from, total: slice.total, lines: slice.log });

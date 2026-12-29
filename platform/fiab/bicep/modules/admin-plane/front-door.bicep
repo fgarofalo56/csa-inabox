@@ -237,7 +237,7 @@ resource wafPolicy 'Microsoft.Network/FrontDoorWebApplicationFirewallPolicies@20
               matchVariable: 'RequestUri'
               operator: 'Contains'
               negateCondition: false
-              transforms: ['Lowercase']
+              transforms: ['UrlDecode', 'Lowercase']
               matchValue: ['/api/internal/']
             }
           ]
@@ -250,18 +250,13 @@ resource wafPolicy 'Microsoft.Network/FrontDoorWebApplicationFirewallPolicies@20
           action: 'Allow'
           matchConditions: [
             {
+              // RequestUri holds the query string too, and Allow skips every managed rule.
+              // So this matches the path from its start: text in a query cannot trigger it.
               matchVariable: 'RequestUri'
-              operator: 'Contains'
+              operator: 'RegEx'
               negateCondition: false
               transforms: ['Lowercase']
-              matchValue: ['/api/admin/workspaces/']
-            }
-            {
-              matchVariable: 'RequestUri'
-              operator: 'Contains'
-              negateCondition: false
-              transforms: ['Lowercase']
-              matchValue: ['/git']
+              matchValue: ['^(https?://[^/?#]+)?/api/admin/workspaces/[^/?#]+/git([/?]|$)']
             }
           ]
         }

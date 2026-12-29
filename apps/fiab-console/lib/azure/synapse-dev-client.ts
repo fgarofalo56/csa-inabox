@@ -15,6 +15,7 @@
  * No mocks. Every call hits the real API and surfaces errors verbatim.
  */
 
+import { sparkCredential } from './spark-identity';
 import { stampSparkName } from '@/lib/azure/spark-run-marker';
 import { withSparkLedger, statusError, ensureSessionDeleted } from '@/lib/azure/spark-run-ledger';
 import { armCountedFetch } from '@/lib/azure/arm-counted-fetch';
@@ -28,6 +29,7 @@ import {
 } from '@azure/identity';
 import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
 import { armHost, detectLoomCloud } from './cloud-endpoints';
+import { synapseDevHostSuffix } from './synapse-dev-host';
 import { discoverResourceCoordsByName } from './resource-graph-coords';
 import {
   PagingBudget,
@@ -48,25 +50,6 @@ import {
 
 // Cloud-aware endpoint hosts. ARM host comes from cloud-endpoints (AZURE_CLOUD /
 // LOOM_ARM_ENDPOINT aware); AZURE_ARM_HOST stays as an explicit per-call override.
-//
-// The Synapse Studio dev-plane host is sovereign-cloud aware and AUTO-DERIVED
-// from detectLoomCloud() — identical to synapse-artifacts-client.ts so the Livy
-// Spark-batch submit path (Spark job definition Run) and the artifact CRUD path
-// resolve to the SAME host in every boundary. Commercial / GCC run on
-// `dev.azuresynapse.net`; GCC-High / IL5 / DoD run on the Azure Government host
-// `dev.azuresynapse.usgovcloudapi.net`. Without this split a Gov deployment's
-// Livy submit silently hits the Commercial host and 401s on the wrong token
-// audience. An explicit env override (AZURE_SYNAPSE_DEV_HOST_SUFFIX) still wins
-// for clouds we don't enumerate (e.g. China: `dev.azuresynapse.azure.cn`). Only
-// the host (and so the token audience) changes across clouds.
-function synapseDevHostSuffix(): string {
-  const override = process.env.AZURE_SYNAPSE_DEV_HOST_SUFFIX;
-  if (override) return override.replace(/^\.+/, '').replace(/\/+$/, '');
-  const cloud = detectLoomCloud();
-  return cloud === 'GCC-High' || cloud === 'DoD'
-    ? 'dev.azuresynapse.usgovcloudapi.net'
-    : 'dev.azuresynapse.net';
-}
 
 const ARM_HOST = process.env.AZURE_ARM_HOST || armHost();
 const DEV_HOST_SUFFIX = synapseDevHostSuffix();
@@ -223,7 +206,8 @@ async function callArm(url: string, init?: RequestInit): Promise<Response> {
  * all beyond 30s x pages (see `paging-budget.ts`).
  */
 async function callDev(path: string, init?: RequestInit, timeoutMs?: number): Promise<Response> {
-  const tok = await credential.getToken(DEV_SCOPE);
+  // Livy runs users' code as the identity that submits it: never as the Console.
+  const tok = await (path.startsWith('/livyApi/') ? sparkCredential : credential).getToken(DEV_SCOPE);
   if (!tok?.token) throw new Error('Failed to acquire Synapse dev token');
   return armCountedFetch(
     `${devBase()}${path}`,

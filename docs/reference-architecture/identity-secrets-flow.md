@@ -179,7 +179,7 @@ GitHub Actions:
       # No client-secret. OIDC token issued by GitHub, validated by Entra.
 ```
 
-The SP has a **federated credential** trust configured for the specific repo + branch (`repo:fgarofalo56/csa-inabox:ref:refs/heads/main`). Tokens are short-lived (1 hour) and scoped to that trust.
+The SP has a **federated credential** trust configured for the repo and the GitHub environment the job runs in (`repo:<owner>/<repo>:environment:commercial-deploy`), and the environment accepts protected branches only. See [Azure sign-in for GitHub Actions](../fiab/runbooks/ci-oidc-setup.md). Tokens are short-lived (1 hour) and scoped to that trust.
 
 This eliminates the entire class of "the SP secret leaked from CI" incidents.
 

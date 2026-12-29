@@ -194,6 +194,7 @@ jobs:
   roll:
     name: Build + roll Gov console
     runs-on: ubuntu-latest
+    environment: gcc-high-deploy
     # #2706 — this job inherited the 6-hour default. Two consecutive runs spent
     # 4h25m and 3h29m+ in `az acr build` (Commercial builds the same commit in
     # ~30min) and burned most of a day before anyone could learn anything. A
@@ -285,27 +286,26 @@ jobs:
             --allow-stale "$ALLOW_STALE"
 
       - name: Azure login (Gov sub) — deploy SP
-        uses: Azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_GOV_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_GOV_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_GOV_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}",
-              "activeDirectoryEndpointUrl": "https://login.microsoftonline.us",
-              "resourceManagerEndpointUrl": "https://management.usgovcloudapi.net/",
-              "sqlManagementEndpointUrl": "https://management.core.usgovcloudapi.net:8443/",
-              "galleryEndpointUrl": "https://gallery.usgovcloudapi.net/",
-              "managementEndpointUrl": "https://management.core.usgovcloudapi.net/"
-            }
+          client-id: ${{ secrets.AZURE_GOV_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_GOV_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}
           environment: AzureUSGovernment
+
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
 
       - name: Set Azure cloud to Gov
         run: az cloud set --name AzureUSGovernment
 
       - name: Build + push console image on the Gov ACR
         id: build
+        env:
+          IN_AGENT_POOL_NAME: ${{ inputs.agent_pool_name }}
+          IN_AGENT_POOL_TIER: ${{ inputs.agent_pool_tier }}
+          IN_RECREATE_AGENT_POOL: ${{ inputs.recreate_agent_pool }}
+          IN_BYPASS_AGENT_POOL: ${{ inputs.bypass_agent_pool }}
         run: |
           set -euo pipefail
           SHA=$(git rev-parse --short=8 HEAD)
@@ -363,13 +363,13 @@ jobs:
             # name that fixed it and is now the DEFAULT (8+ consecutive green rolls,
             # 17-23min each). Recreating the wedged pool did NOT work (run
             # 30565655935) — a fresh NAME is the reliable move.
-            POOL="${{ inputs.agent_pool_name }}"
+            POOL="${IN_AGENT_POOL_NAME}"
             POOL="${POOL:-loombuild2}"
             # #5102 — pool tier is an input (default S3, the proven 16 GB tier).
             # S1 (3 GB) / S2 (8 GB) exist only to test whether a smaller tier fits
             # in the capacity ACR Tasks still has; the Next.js build is expected to
             # OOM below S3, so treat an S1/S2 result as a measurement, not a roll.
-            TIER="${{ inputs.agent_pool_tier }}"
+            TIER="${IN_AGENT_POOL_TIER}"
             TIER="${TIER:-S3}"
             echo "::notice::building on ACR agent pool: $POOL"
 
@@ -379,7 +379,7 @@ jobs:
             # 7min with real streaming logs. Deleting is safe — an agent pool is
             # stateless build compute, and the `|| create` below rebuilds it, so this
             # is self-healing rather than destructive.
-            if [ "${{ inputs.recreate_agent_pool }}" = "true" ]; then
+            if [ "${IN_RECREATE_AGENT_POOL}" = "true" ]; then
               echo "::warning::#2706 — recreating the $POOL agent pool."
               echo "  runs before delete (evidence for Azure support if this does not fix it):"
               az acr task list-runs -r "$ACR" --top 10 -o table 2>&1 | sed 's/^/    /' | head -14 || true
@@ -459,7 +459,7 @@ jobs:
             # broken". An OOM on the default agent is a MEANINGFUL result (the pool
             # is genuinely required); a successful build indicts the pool.
             POOL_ARGS=(--agent-pool "$POOL")
-            if [ "${{ inputs.bypass_agent_pool }}" = "true" ]; then
+            if [ "${IN_BYPASS_AGENT_POOL}" = "true" ]; then
               echo "::warning::#2706 DIAGNOSTIC — building on the DEFAULT hosted agent, NOT the $POOL S3 pool. This is EXPECTED to fail: run 30564119314 proved the default 8 GB agent SIGKILLs the Next.js build worker at ~7min."
               POOL_ARGS=()
             fi

@@ -21,29 +21,27 @@
 #   It exits non-zero unless all three roles are present, for BOTH ids, when it
 #   lists the assignments afterwards.
 #
-# AUTH model: the job authenticates as the DEPLOY SP, which is the workspace
-#   Synapse AAD admin. Its credentials reach the job as a container-app SECRET.
-#   That secret outlives the run unless removed, so this script DELETES the job on
-#   every exit (success, failure, timeout) and exits non-zero if it could not.
+# AUTH model: the job acts as the DEPLOY SP, which is the workspace Synapse AAD
+#   admin, through a short-lived access token for the Synapse dev endpoint only,
+#   minted here from the runner's own sign-in. The token reaches the job as a
+#   container-app SECRET, and this script DELETES the job on every exit (success,
+#   failure, timeout) and exits non-zero if it could not.
 #   Remaining exposure, stated rather than hidden: `az containerapp job secret set`
 #   takes the value as a command-line argument (no az option reads it from a file
 #   or stdin), so it is visible in this process's argv on the runner while the
-#   command runs. The script never echoes it and never runs with `set -x`.
+#   command runs. The script never runs with `set -x`.
 #
 # EXIT: 0 only when the job execution is confirmed Succeeded (or DRY_RUN=1 and
 #   everything it read resolved). Non-zero when the environment cannot be resolved,
 #   the job cannot be created or started, the execution ends Failed/Degraded, the
-#   poll times out, or the job (and its secret) could not be removed.
+#   poll times out, or the job (and its token) could not be removed.
 #
-# REQUIRES (caller env):
+# REQUIRES `az` signed in as the deploy SP of THIS cloud, and (caller env):
 #   ADMIN_RG / ADMIN_SUB         hub admin RG + sub (holds the CAE + console UAMI)
 #   CAE                          console Container App Environment name (VNet-integrated)
-#   DLZ_SUB                      subscription holding the Synapse workspace
 #   SYNAPSE_WS                   Synapse workspace name (PE-only)
 #   CONSOLE_UAMI_PRINCIPAL       Console UAMI object (principal) id (Studio-visible assignment)
 #   CONSOLE_UAMI_APPID           Console UAMI application (client) id (the functional login)
-#   DEPLOY_SP_CLIENT_ID / DEPLOY_SP_SECRET / DEPLOY_SP_TENANT
-#                                the deploy SP creds for THIS cloud (workspace admin)
 #   AZ_CLOUD (optional)          AzureCloud (default) | AzureUSGovernment
 #   DRY_RUN (optional)           1 = resolve and report; create, start and delete nothing
 #   LOCATION, JOB_NAME, CLI_IMAGE, POLLS, POLL_SECONDS (optional)
@@ -52,17 +50,14 @@ set -uo pipefail
 ADMIN_RG="${ADMIN_RG:?set ADMIN_RG to the hub admin resource group}"
 ADMIN_SUB="${ADMIN_SUB:?set ADMIN_SUB to the hub admin subscription id}"
 CAE="${CAE:?set CAE to the console Container App Environment name (VNet-integrated)}"
-DLZ_SUB="${DLZ_SUB:?set DLZ_SUB to the Synapse workspace subscription id}"
 SYNAPSE_WS="${SYNAPSE_WS:?set SYNAPSE_WS to the Synapse workspace name}"
 CONSOLE_UAMI_PRINCIPAL="${CONSOLE_UAMI_PRINCIPAL:?set CONSOLE_UAMI_PRINCIPAL to the Console UAMI object id (grantee)}"
 CONSOLE_UAMI_APPID="${CONSOLE_UAMI_APPID:?set CONSOLE_UAMI_APPID to the Console UAMI application (client) id}"
-DEPLOY_SP_CLIENT_ID="${DEPLOY_SP_CLIENT_ID:?set DEPLOY_SP_CLIENT_ID (deploy SP app id, workspace Synapse admin)}"
-DEPLOY_SP_SECRET="${DEPLOY_SP_SECRET:?set DEPLOY_SP_SECRET (deploy SP client secret)}"
-DEPLOY_SP_TENANT="${DEPLOY_SP_TENANT:?set DEPLOY_SP_TENANT (AAD tenant id)}"
 
 AZ_CLOUD="${AZ_CLOUD:-AzureCloud}"
 case "$AZ_CLOUD" in
-  AzureCloud|AzureUSGovernment) ;;
+  AzureCloud) DEV_RESOURCE="https://dev.azuresynapse.net" ;;
+  AzureUSGovernment) DEV_RESOURCE="https://dev.azuresynapse.usgovcloudapi.net" ;;
   *) echo "::error::AZ_CLOUD '$AZ_CLOUD' is not AzureCloud or AzureUSGovernment. Nothing was changed."; exit 2 ;;
 esac
 DRY_RUN="${DRY_RUN:-0}"
@@ -73,6 +68,8 @@ POLL_SECONDS="${POLL_SECONDS:-10}"
 ROLE_LIST="Synapse Administrator, Synapse SQL Administrator, Synapse Artifact Publisher"
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=scripts/csa-loom/_deploy-token.sh
+. "$HERE/_deploy-token.sh"
 REPO_ROOT="$(cd "$HERE/../.." && pwd)"
 mkdir -p "$REPO_ROOT/temp"
 ERRF="$(mktemp "$REPO_ROOT/temp/synapse-rbac-err.XXXXXX")"
@@ -85,13 +82,13 @@ cleanup() {
   [ -n "$TMP" ] && rm -f "$TMP"
   if [ "$JOB_TOUCHED" = 1 ]; then
     if az containerapp job delete -n "$JOB_NAME" -g "$ADMIN_RG" --subscription "$ADMIN_SUB" --yes -o none 2>"$ERRF"; then
-      echo "Removed job '$JOB_NAME' (and the deploy SP secret it held)."
+      echo "Removed job '$JOB_NAME' (and the access token it held)."
     elif az containerapp job show -n "$JOB_NAME" -g "$ADMIN_RG" --subscription "$ADMIN_SUB" -o none 2>"$ERRF.show" \
          || ! grep -qiE 'ResourceNotFound|could not be found|not found' "$ERRF.show"; then
-      echo "::error::Could not remove job '$JOB_NAME' in $ADMIN_RG: $(head -c 300 "$ERRF"). It still holds the deploy service principal secret. Remove it: az containerapp job delete -n $JOB_NAME -g $ADMIN_RG --subscription <admin subscription> --yes"
+      echo "::error::Could not remove job '$JOB_NAME' in $ADMIN_RG: $(head -c 300 "$ERRF"). It still holds a deploy access token, valid for about an hour. Remove it: az containerapp job delete -n $JOB_NAME -g $ADMIN_RG --subscription <admin subscription> --yes"
       [ "$rc" = 0 ] && rc=1
     else
-      echo "Job '$JOB_NAME' is already absent; no secret remains."
+      echo "Job '$JOB_NAME' is already absent; no token remains."
     fi
   fi
   rm -f "$ERRF" "$ERRF.show"
@@ -114,6 +111,16 @@ if [ -z "${LOCATION:-}" ]; then
   LOCATION="${LOCATION//$'\r'/}"
 fi
 
+# The identity that runs users' Spark code (identity.bicep). Without its roles no Spark
+# session starts, so a missing identity is said, not skipped in silence.
+SPARK_IDS="$(az identity list -g "$ADMIN_RG" --subscription "$ADMIN_SUB" --query "[?starts_with(name,'uami-loom-spark-')] | [0].[principalId,clientId]" -o tsv 2>"$ERRF" | tr '\r\n' '  ')" || SPARK_IDS=""
+read -r SPARK_UAMI_PRINCIPAL SPARK_UAMI_APPID <<<"$SPARK_IDS" || true
+SPARK_UAMI_PRINCIPAL="${SPARK_UAMI_PRINCIPAL:-}"; SPARK_UAMI_APPID="${SPARK_UAMI_APPID:-}"
+if [ -z "$SPARK_UAMI_PRINCIPAL" ] || [ -z "$SPARK_UAMI_APPID" ]; then
+  SPARK_UAMI_PRINCIPAL=""; SPARK_UAMI_APPID=""
+  echo "::warning::No uami-loom-spark identity could be read in $ADMIN_RG ($(head -c 200 "$ERRF")). Notebooks cannot start Spark until it exists and this grant has run again."
+fi
+
 if [ "$DRY_RUN" = 1 ]; then
   echo "DRY RUN (nothing created, started or deleted)."
   echo "  cloud:      $AZ_CLOUD"
@@ -126,6 +133,11 @@ fi
 
 GRANT_B64="$(base64 -w0 <"$HERE/synapse-rbac-grant-container.sh" 2>/dev/null || base64 <"$HERE/synapse-rbac-grant-container.sh" | tr -d '\n')"
 [ -n "$GRANT_B64" ] || { echo "::error::Could not encode synapse-rbac-grant-container.sh. Nothing was changed."; exit 1; }
+
+if ! mint_deploy_token "$DEV_RESOURCE"; then
+  echo "::error::$DEPLOY_TOKEN_ERROR. Nothing was changed."
+  exit 1
+fi
 
 TMP="$REPO_ROOT/temp/loom-synapse-rbac-job-$$.yaml"
 TMP_AZ="$(cygpath -w "$TMP" 2>/dev/null || echo "$TMP")"
@@ -142,7 +154,7 @@ properties:
       parallelism: 1
       replicaCompletionCount: 1
     secrets:
-      - name: sp-secret
+      - name: access-token
         value: "PLACEHOLDER"
   template:
     containers:
@@ -151,14 +163,12 @@ properties:
         command: ["/bin/bash", "-c", "eval \"\$(echo \$GRANT_B64 | base64 -d)\""]
         resources: { cpu: 0.5, memory: 1.0Gi }
         env:
-          - { name: SP_CLIENT_ID, value: "${DEPLOY_SP_CLIENT_ID}" }
-          - { name: SP_TENANT, value: "${DEPLOY_SP_TENANT}" }
-          - { name: SP_SECRET, secretRef: sp-secret }
-          - { name: DLZ_SUB, value: "${DLZ_SUB}" }
+          - { name: SYNAPSE_TOKEN, secretRef: access-token }
           - { name: SYNAPSE_WS, value: "${SYNAPSE_WS}" }
           - { name: UAMI, value: "${CONSOLE_UAMI_PRINCIPAL}" }
           - { name: UAMI_APPID, value: "${CONSOLE_UAMI_APPID}" }
-          - { name: CONSOLE_SQL_UAMI, value: "${CONSOLE_SQL_UAMI:-}" }
+          - { name: SPARK_UAMI, value: "${SPARK_UAMI_PRINCIPAL}" }
+          - { name: SPARK_UAMI_APPID, value: "${SPARK_UAMI_APPID}" }
           - { name: AZ_CLOUD, value: "${AZ_CLOUD}" }
           - { name: GRANT_B64, value: "${GRANT_B64}" }
 YAML
@@ -174,7 +184,7 @@ if ! az containerapp job create -n "$JOB_NAME" -g "$ADMIN_RG" --subscription "$A
 fi
 rm -f "$TMP"; TMP=""
 
-# Set the real SP secret (never written to the YAML on disk, never printed).
+# Set the real token (never written to the YAML on disk).
 # RETRY WITH CLASSIFICATION (#5872, deploy-integrity R6): a TCP reset mid-call is
 # transient (run 50688257721: ConnectionResetError(104) failed the bootstrap).
 # Only the connection/throttle classes below are retried (3 attempts, bounded
@@ -187,19 +197,19 @@ SECRET_OK=0
 SECRET_ERR=""
 for attempt in 1 2 3; do
   if az containerapp job secret set -n "$JOB_NAME" -g "$ADMIN_RG" --subscription "$ADMIN_SUB" \
-       --secrets "sp-secret=$DEPLOY_SP_SECRET" -o none 2>"$ERRF"; then
+       --secrets "access-token=$DEPLOY_TOKEN" -o none 2>"$ERRF"; then
     SECRET_OK=1; break
   fi
   SECRET_ERR="$(tr '\r' '\n' <"$ERRF" | sed -E 's/[-/|\\] Running \.*//g' | tr '\n' ' ' | tail -c 400 | sed -E 's/^ +//; s/ +$//')"
   if [ "$attempt" -lt 3 ] && printf '%s' "$SECRET_ERR" | grep -qE "$SECRET_TRANSIENT"; then
-    echo "::warning::Setting the deploy credential on job '$JOB_NAME' hit a transient error (attempt $attempt/3), retrying: $SECRET_ERR"
+    echo "::warning::Setting the access token on job '$JOB_NAME' hit a transient error (attempt $attempt/3), retrying: $SECRET_ERR"
     sleep "$(( attempt * ${SECRET_RETRY_SECONDS:-5} ))"
     continue
   fi
   break
 done
 if [ "$SECRET_OK" != 1 ]; then
-  echo "::error::Could not set the deploy credential on job '$JOB_NAME' after $attempt attempt(s): ${SECRET_ERR:-no stderr captured}. The grant did not run."
+  echo "::error::Could not set the access token on job '$JOB_NAME' after $attempt attempt(s): ${SECRET_ERR:-no stderr captured}. The grant did not run."
   exit 1
 fi
 

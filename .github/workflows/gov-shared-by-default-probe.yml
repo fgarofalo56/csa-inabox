@@ -23,8 +23,7 @@ name: gov-shared-by-default-probe
 # and the `stood-down-not-a-pass` job then FAILS the run: a probe that measured nothing
 # must not look like a pass. Re-run after resuming, or dispatch with override_estate_pause.
 #
-# permissions: contents:read only. No OIDC token is requested because login uses the
-# deploy service principal creds, as every sibling Gov lane does.
+# Signs in with GitHub OIDC through `gcc-high-deploy`, as every sibling Gov lane does.
 on:
   workflow_dispatch:
     inputs:
@@ -48,6 +47,9 @@ env:
 jobs:
   estate-gate:
     name: Estate pause gate
+    permissions:
+      contents: read
+      id-token: write   # the called job signs in to Azure with OIDC
     uses: ./.github/workflows/estate-pause-gate.yml
     secrets: inherit
     with:
@@ -77,6 +79,10 @@ jobs:
     needs: estate-gate
     if: ${{ !cancelled() && needs.estate-gate.result == 'success' && needs.estate-gate.outputs.standdown != 'true' }}
     runs-on: ${{ fromJSON(startsWith(vars.CI_RUNNER, '[') && vars.CI_RUNNER || '["ubuntu-latest"]') }}
+    environment: gcc-high-deploy
+    permissions:
+      contents: read
+      id-token: write
     timeout-minutes: 60
     env:
       BASE: ${{ vars.CSA_LOOM_GCCH_CONSOLE_URL }}
@@ -90,21 +96,15 @@ jobs:
           node-version: '24'
 
       - name: Azure login (Gov sub) - deploy SP
-        uses: Azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_GOV_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_GOV_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_GOV_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}",
-              "activeDirectoryEndpointUrl": "https://login.microsoftonline.us",
-              "resourceManagerEndpointUrl": "https://management.usgovcloudapi.net/",
-              "sqlManagementEndpointUrl": "https://management.core.usgovcloudapi.net:8443/",
-              "galleryEndpointUrl": "https://gallery.usgovcloudapi.net/",
-              "managementEndpointUrl": "https://management.core.usgovcloudapi.net/"
-            }
+          client-id: ${{ secrets.AZURE_GOV_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_GOV_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}
           environment: AzureUSGovernment
+
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
 
       - name: Set Azure cloud to Gov
         run: az cloud set --name AzureUSGovernment

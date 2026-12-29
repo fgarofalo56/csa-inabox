@@ -22,7 +22,7 @@ prove the path works **before** a customer relies on it.
   for the first rehearsal). You are a **tenant admin** on it (member of
   `LOOM_TENANT_ADMIN_GROUP_ID` or `LOOM_TENANT_ADMIN_OID`).
 - The Console UAMI holds **Container Apps Contributor** on the admin RG (wired by
-  `platform/fiab/bicep/modules/admin-plane/scaling-rbac.bicep`). No extra grant
+  `platform/fiab/bicep/modules/admin-plane/console-operator-role.bicep`). No extra grant
   is needed for the image roll.
 - Repo release rights (release-please runs on merge to `main`) and GitHub
   **package admin** on the owner account (to flip package visibility once).

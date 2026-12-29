@@ -62,6 +62,8 @@ export const VARIABLE_SCOPES = {
   'lib/admin/secret-health.ts': 'helper for Microsoft Graph and Key Vault',
   'lib/azure/alert-dispatch.ts': 'helper for Azure Resource Manager',
   'lib/azure/budgets-client.ts': 'helper for Azure Resource Manager',
+  'lib/azure/databricks-run-identity.ts': 'the Azure Databricks scope from its two clients',
+  'lib/azure/spark-identity.ts': 'a credential that hands the scope of its caller to another credential; the caller has the scope',
   'lib/azure/monitor-arm.ts': 'helper for Azure Resource Manager and Log Analytics',
   'lib/azure/trigger-param-resolver.ts': 'helper for Key Vault and App Configuration',
   'lib/azure/workspace-credential-factory.ts': 'a credential that hands the scope of its caller to another credential; the caller has the scope',
