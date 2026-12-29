@@ -1297,6 +1297,7 @@ describe('the two resolver copies cannot silently diverge', () => {
    */
   const CONSOLE_RESOLVER = 'apps/fiab-console/lib/util/same-origin-url.ts';
   const COPY_RESOLVER = 'azure-functions/report-subscriptions/src/same-origin-url.ts';
+  const COPIES = [COPY_RESOLVER, 'azure-functions/secret-expiry-monitor/src/same-origin-url.ts'];
   /** The four the copy defines. It omits `sameOriginUrlOrNull` / `assertSameOrigin`. */
   const SHARED = ['isAbsoluteHttpUrl', 'originOf', 'isSameOrigin', 'resolveSameOriginUrl'];
 
@@ -1321,9 +1322,9 @@ describe('the two resolver copies cannot silently diverge', () => {
     return null;
   }
 
-  it('every function the copy defines has the SAME body as the console module', () => {
+  it.each(COPIES)('every function %s defines has the SAME body as the console module', (copy) => {
     const consoleSrc = readFileSync(path.join(REPO_ROOT, CONSOLE_RESOLVER), 'utf8');
-    const copySrc = readFileSync(path.join(REPO_ROOT, COPY_RESOLVER), 'utf8');
+    const copySrc = readFileSync(path.join(REPO_ROOT, copy), 'utf8');
     const differing: string[] = [];
     // The one intended difference: the console also shape-checks ARM URLs.
     // Removing that statement from the console is a failure here, and so is any

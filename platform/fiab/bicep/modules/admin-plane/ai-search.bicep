@@ -241,7 +241,7 @@ resource diag 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = {
 // https://learn.microsoft.com/azure/search/search-region-support and the
 // Azure Government developer guidance (audience `https://search.azure.us`).
 var isSovereignCloud = environment().suffixes.storage != 'core.windows.net'
-var searchDnsSuffix = isSovereignCloud ? 'search.usgovcloudapi.net' : 'search.windows.net'
+var searchDnsSuffix = isSovereignCloud ? 'search.azure.us' : 'search.windows.net'
 var searchTokenAudience = isSovereignCloud ? 'https://search.azure.us/' : 'https://search.azure.com/'
 var searchDataPlaneEndpoint = 'https://${search.name}.${searchDnsSuffix}'
 

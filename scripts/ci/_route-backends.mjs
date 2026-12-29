@@ -239,7 +239,7 @@ export const HOST_SUFFIX_BACKEND = new Map([
   ['web.azuresynapse.net', 'Synapse'],
   // AI Search
   ['search.windows.net', 'AI Search'],
-  ['search.usgovcloudapi.net', 'AI Search'],
+  ['search.azure.us', 'AI Search'],
   ['search.azure.com', 'AI Search'],
   ['search.azure.us', 'AI Search'],
   // Messaging

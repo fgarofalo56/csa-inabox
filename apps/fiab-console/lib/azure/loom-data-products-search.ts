@@ -31,7 +31,7 @@ import {
   DefaultAzureCredential,
 } from '@azure/identity';
 import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
-import { searchAadScope } from './cloud-endpoints';
+import { searchAadScope, searchEndpointBase } from './cloud-endpoints';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import { escapeSqlLiteral } from '@/lib/sql/quoting';
 import { resolveLifecycleState, toPublishStatus } from '@/lib/dataproducts/lifecycle';
@@ -100,7 +100,7 @@ function serviceBase(service: string): string {
   if (service.includes('.')) {
     return `https://${service.replace(/^https?:\/\//, '').replace(/\/$/, '')}`;
   }
-  return `https://${service}.search.windows.net`;
+  return searchEndpointBase(service);
 }
 
 async function searchToken(): Promise<string> {

@@ -91,12 +91,12 @@ export interface TablesRegistration {
   engineObject: string;
 }
 
-const ABFSS_RE = /^abfss:\/\/([^@]+)@([^/]+)\.dfs\.core\.windows\.net\/(.*)$/i;
-const HTTPS_DFS_RE = /^https:\/\/([^.]+)\.dfs\.core\.windows\.net\/([^/]+)\/(.*)$/i;
+const ABFSS_RE = /^abfss:\/\/([^@]+)@([^/]+)\.dfs\.core\.(?:windows\.net|usgovcloudapi\.net)\/(.*)$/i;
+const HTTPS_DFS_RE = /^https:\/\/([^.]+)\.dfs\.core\.(windows\.net|usgovcloudapi\.net)\/([^/]+)\/(.*)$/i;
 // ADLS Gen2 accounts expose the SAME data over a blob.core.windows.net endpoint.
 // Catalogs / public datasets often hand out the blob URL; normalize it to the dfs
 // endpoint (the listPaths/data-plane API is dfs-only) so a blob URL is accepted.
-const HTTPS_BLOB_RE = /^https:\/\/([^.]+)\.blob\.core\.windows\.net\/([^/]+)\/(.*)$/i;
+const HTTPS_BLOB_RE = /^https:\/\/([^.]+)\.blob\.core\.(windows\.net|usgovcloudapi\.net)\/([^/]+)\/(.*)$/i;
 // Internal Loom OneLake reference: onelake://<workspace>/<lakehouse>/<path>.
 // Same-tenant cross-workspace — resolves against the deployment's internal
 // OneLake/ADLS account (internalAccount()), workspace = container, the lakehouse
@@ -128,17 +128,17 @@ export function parseAbfss(targetUri: string, internalAccount?: () => string): A
   }
   m = u.match(HTTPS_DFS_RE);
   if (m) {
-    const [, account, container, path] = m;
+    const [, account, cloud, container, path] = m;
     const clean = path.replace(/^\/+/, '');
-    return { container, account, path: clean, abfss: `abfss://${container}@${account}.dfs.core.windows.net/${clean}` };
+    return { container, account, path: clean, abfss: `abfss://${container}@${account}.dfs.core.${cloud}/${clean}` };
   }
   // blob.core.windows.net is the same ADLS Gen2 account over the blob endpoint —
   // normalize to the dfs form the data-plane API requires.
   m = u.match(HTTPS_BLOB_RE);
   if (m) {
-    const [, account, container, path] = m;
+    const [, account, cloud, container, path] = m;
     const clean = path.replace(/^\/+/, '');
-    return { container, account, path: clean, abfss: `abfss://${container}@${account}.dfs.core.windows.net/${clean}` };
+    return { container, account, path: clean, abfss: `abfss://${container}@${account}.dfs.core.${cloud}/${clean}` };
   }
   // onelake://<workspace>/<lakehouse>/<path> → internal OneLake/ADLS account,
   // workspace as the container, lakehouse + sub-path as the path.
@@ -147,14 +147,14 @@ export function parseAbfss(targetUri: string, internalAccount?: () => string): A
     const [, workspace, lakehouse, path] = onelake;
     const account = internalAccount();
     const clean = `${lakehouse}/${(path || '')}`.replace(/\/+$/, '').replace(/^\/+/, '');
-    return { container: workspace, account, path: clean, abfss: `abfss://${workspace}@${account}.dfs.core.windows.net/${clean}` };
+    return { container: workspace, account, path: clean, abfss: `abfss://${workspace}@${account}.${getDfsSuffix()}/${clean}` };
   }
   const internal = u.match(/^internal:\/\/([^/]+)\/?(.*)$/i);
   if (internal && internalAccount) {
     const [, container, path] = internal;
     const account = internalAccount();
     const clean = (path || '').replace(/^\/+/, '');
-    return { container, account, path: clean, abfss: `abfss://${container}@${account}.dfs.core.windows.net/${clean}` };
+    return { container, account, path: clean, abfss: `abfss://${container}@${account}.${getDfsSuffix()}/${clean}` };
   }
   return null;
 }
@@ -781,7 +781,8 @@ export async function createTablesShortcut(args: {
       throw Object.assign(new Error(`Cannot resolve abfss for Synapse OPENROWSET: ${args.abfssUri}`), { code: 'bad_target' });
     }
     // Synapse OPENROWSET BULK takes the https DFS endpoint, not abfss://.
-    const bulkUrl = `https://${parts.account}.dfs.core.windows.net/${parts.container}/${parts.path}`;
+    const bulkHost = parts.abfss.slice(parts.abfss.indexOf('@') + 1).split('/')[0];
+    const bulkUrl = `https://${bulkHost}/${parts.container}/${parts.path}`;
     // Idempotent external view: drop + recreate so re-creating a shortcut is an
     // upsert (matches the registry's deterministic id).
     // BULK '…' sits inside EXEC('…'): two literal levels.

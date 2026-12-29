@@ -24,7 +24,7 @@ const IPV4_RE  = /\b(?:\d{1,3}\.){3}\d{1,3}\b/g;
 const IPV6_RE  = /\b(?:[A-Fa-f0-9]{1,4}:){5,7}[A-Fa-f0-9]{1,4}\b/g;
 const CC_RE    = /\b(?:\d[ -]?){13,19}\b/g;
 const LONG_HEX_RE = /\b[A-Fa-f0-9]{32,}\b/g;
-const TENANT_HOST_RE = /\b(loom-[a-z0-9-]+|[a-z0-9-]+\.fabric\.microsoft\.com|[a-z0-9-]+\.dfs\.core\.windows\.net|[a-z0-9-]+\.blob\.core\.windows\.net|[a-z0-9-]+\.azurecontainerapps\.io)\b/g;
+const TENANT_HOST_RE = /\b(loom-[a-z0-9-]+|[a-z0-9-]+\.fabric\.microsoft\.com|[a-z0-9-]+\.(?:dfs|blob)\.core\.(?:windows|usgovcloudapi)\.net|(?:[a-z0-9-]{1,63}\.){1,5}azurecontainerapps\.(?:io|us))\b/g;
 
 const SAFE_STACK_PREFIXES = ['/lib/', '/app/', 'webpack-internal:///./lib/', 'webpack-internal:///./app/'];
 

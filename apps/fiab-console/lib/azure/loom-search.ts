@@ -22,7 +22,7 @@
 import { fetchWithTimeout } from '@/lib/azure/fetch-with-timeout';
 import { ChainedTokenCredential, ManagedIdentityCredential, DefaultAzureCredential } from '@azure/identity';
 import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
-import { searchAadScope } from './cloud-endpoints';
+import { searchAadScope, searchEndpointBase } from './cloud-endpoints';
 import { FoundryError, NotDeployedError } from './foundry-client';
 import { escapeSqlLiteral } from '@/lib/sql/quoting';
 import { LOOM_ITEMS_INDEX } from './loom-internal-indexes';
@@ -94,11 +94,11 @@ export async function ensureLoomIndex(): Promise<{ created: boolean; ok: boolean
   try {
     const svc = searchService();
     const tok = await searchToken();
-    const get = await fetchWithTimeout(`https://${svc}.search.windows.net/indexes/${INDEX}?api-version=${SEARCH_API}`, {
+    const get = await fetchWithTimeout(`${searchEndpointBase(svc)}/indexes/${INDEX}?api-version=${SEARCH_API}`, {
       headers: { authorization: `Bearer ${tok}` },
     });
     if (get.status === 200) return { created: false, ok: true };
-    const put = await fetchWithTimeout(`https://${svc}.search.windows.net/indexes/${INDEX}?api-version=${SEARCH_API}`, {
+    const put = await fetchWithTimeout(`${searchEndpointBase(svc)}/indexes/${INDEX}?api-version=${SEARCH_API}`, {
       method: 'PUT',
       headers: { authorization: `Bearer ${tok}`, 'content-type': 'application/json' },
       body: JSON.stringify({ name: INDEX, ...INDEX_DEFINITION }),
@@ -120,7 +120,7 @@ export async function upsertLoomDoc(doc: LoomDoc): Promise<void> {
   try {
     const svc = searchService();
     const tok = await searchToken();
-    await fetchWithTimeout(`https://${svc}.search.windows.net/indexes/${INDEX}/docs/index?api-version=${SEARCH_API}`, {
+    await fetchWithTimeout(`${searchEndpointBase(svc)}/indexes/${INDEX}/docs/index?api-version=${SEARCH_API}`, {
       method: 'POST',
       headers: { authorization: `Bearer ${tok}`, 'content-type': 'application/json' },
       body: JSON.stringify({ value: [{ '@search.action': 'mergeOrUpload', ...doc }] }),
@@ -136,7 +136,7 @@ export async function deleteLoomDoc(id: string): Promise<void> {
     const svc = searchService();
     const tok = await searchToken();
     const key = id.replace(/:/g, '_');
-    await fetchWithTimeout(`https://${svc}.search.windows.net/indexes/${INDEX}/docs/index?api-version=${SEARCH_API}`, {
+    await fetchWithTimeout(`${searchEndpointBase(svc)}/indexes/${INDEX}/docs/index?api-version=${SEARCH_API}`, {
       method: 'POST',
       headers: { authorization: `Bearer ${tok}`, 'content-type': 'application/json' },
       body: JSON.stringify({ value: [{ '@search.action': 'delete', id: key }] }),
@@ -165,7 +165,7 @@ export async function searchLoomItems(opts: {
     filter: filters.join(' and '),
     select: 'id,kind,itemType,tenantId,workspaceId,displayName,description,url,touchedAt',
   };
-  const res = await fetchWithTimeout(`https://${svc}.search.windows.net/indexes/${INDEX}/docs/search?api-version=${SEARCH_API}`, {
+  const res = await fetchWithTimeout(`${searchEndpointBase(svc)}/indexes/${INDEX}/docs/search?api-version=${SEARCH_API}`, {
     method: 'POST',
     headers: { authorization: `Bearer ${tok}`, 'content-type': 'application/json' },
     body: JSON.stringify(body),
@@ -213,7 +213,7 @@ export async function searchLoomItemsInWorkspaces(opts: {
     filter: filters.join(' and '),
     select: 'id,kind,itemType,tenantId,workspaceId,displayName,description,url,touchedAt',
   };
-  const res = await fetchWithTimeout(`https://${svc}.search.windows.net/indexes/${INDEX}/docs/search?api-version=${SEARCH_API}`, {
+  const res = await fetchWithTimeout(`${searchEndpointBase(svc)}/indexes/${INDEX}/docs/search?api-version=${SEARCH_API}`, {
     method: 'POST',
     headers: { authorization: `Bearer ${tok}`, 'content-type': 'application/json' },
     body: JSON.stringify(body),

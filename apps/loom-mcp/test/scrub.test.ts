@@ -31,6 +31,11 @@ test('scrub strips a connection string and its account key', () => {
   assert.ok(!json.includes('Zm9vYmFyS0VZ=='), 'account key must not appear');
 });
 
+test('scrub hides vault addresses of both clouds', () => {
+  const out = scrubString('a https://v1.vault.azure.net/secrets/x b https://v2.vault.usgovcloudapi.net/secrets/y c');
+  assert.equal(out, 'a [REDACTED_KEYVAULT] b [REDACTED_KEYVAULT] c');
+});
+
 test('scrub redacts secret-named keys wholesale', () => {
   const out = scrub({
     connectionString: CONN,

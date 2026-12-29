@@ -28,6 +28,7 @@
 import { getEntityByQualifiedName, isPurviewConfigured } from './purview-client';
 import { listSensitivityLabels } from './mip-graph-client';
 import type { MipLabelInfo } from './mip-file-inject';
+import { getDfsSuffix } from './cloud-endpoints';
 
 export type { MipLabelInfo };
 
@@ -41,7 +42,7 @@ const GUID_SUBSTR_RE = /[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]
 /** Build the canonical Purview qualifiedName for an ADLS Gen2 path. */
 export function adlsQualifiedName(account: string, container: string, path: string): string {
   const clean = String(path || '').replace(/^\/+/, '');
-  return `https://${account}.dfs.core.windows.net/${container}/${clean}`;
+  return `https://${account}.${getDfsSuffix()}/${container}/${clean}`;
 }
 
 /**

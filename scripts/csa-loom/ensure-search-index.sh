@@ -30,7 +30,7 @@
 #   SEARCH_RG        Resource group of the search service. Required.
 #   SUBSCRIPTION     Subscription id holding the search service. Optional.
 #   SEARCH_SUFFIX    Data-plane host suffix. Default search.windows.net
-#                    (set search.usgovcloudapi.net for Azure US Government).
+#                    (set search.azure.us for Azure US Government).
 #   SEARCH_API       Data-plane API version. Default 2024-07-01.
 #   INDEX_NAME       Override index name. Default loom-governance-items.
 

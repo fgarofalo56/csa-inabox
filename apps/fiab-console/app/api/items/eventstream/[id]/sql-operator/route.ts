@@ -159,8 +159,10 @@ function sinkToOutputSpec(sink: SqlSink, idx: number): { spec: AsaOutputCreateSp
   if (kind === 'kusto') {
     const cluster =
       (sink.kustoClusterUrl && sink.kustoClusterUrl.trim()) ||
-      process.env.LOOM_KUSTO_CLUSTER_URI ||
-      'https://adx-csa-loom-shared.eastus2.kusto.windows.net';
+      process.env.LOOM_KUSTO_CLUSTER_URI || '';
+    if (!cluster) {
+      return { error: `Sink "${name}" (KQL Database) needs an Azure Data Explorer cluster (set it here or LOOM_KUSTO_CLUSTER_URI).` };
+    }
     if (!sink.table || !sink.table.trim()) {
       return { error: `Sink "${name}" (KQL Database) needs a Table name.` };
     }

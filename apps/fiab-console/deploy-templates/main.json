@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.47.16.16243",
-      "templateHash": "2229984803843100799"
+      "templateHash": "1820003627943791478"
     }
   },
   "definitions": {
@@ -2768,7 +2768,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.47.16.16243",
-              "templateHash": "17640214700433390410"
+              "templateHash": "2226576665795891435"
             }
           },
           "definitions": {
@@ -11695,7 +11695,7 @@
                     "_generator": {
                       "name": "bicep",
                       "version": "0.47.16.16243",
-                      "templateHash": "12058569855321649982"
+                      "templateHash": "9576922114721440352"
                     }
                   },
                   "parameters": {
@@ -11839,7 +11839,7 @@
                   "variables": {
                     "searchName": "[take(format('search-loom-{0}', uniqueString(resourceGroup().id)), 60)]",
                     "isSovereignCloud": "[not(equals(environment().suffixes.storage, 'core.windows.net'))]",
-                    "searchDnsSuffix": "[if(variables('isSovereignCloud'), 'search.usgovcloudapi.net', 'search.windows.net')]",
+                    "searchDnsSuffix": "[if(variables('isSovereignCloud'), 'search.azure.us', 'search.windows.net')]",
                     "searchTokenAudience": "[if(variables('isSovereignCloud'), 'https://search.azure.us/', 'https://search.azure.com/')]",
                     "searchDataPlaneEndpoint": "[format('https://{0}.{1}', variables('searchName'), variables('searchDnsSuffix'))]"
                   },

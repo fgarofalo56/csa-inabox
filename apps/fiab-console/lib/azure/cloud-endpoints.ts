@@ -319,12 +319,13 @@ export function httpsToAbfss(httpsUrl: string): string {
  * AI Search data-plane hostname suffix (no leading dot).
  *
  * Commercial / GCC (GCC runs on Commercial Azure) → `search.windows.net`.
- * GCC-High / IL5 (`AzureUSGovernment`) → `search.usgovcloudapi.net`. Hard-coding
+ * GCC-High / IL5 (`AzureUSGovernment`) → `search.azure.us`, the name the
+ * service reports (`search.usgovcloudapi.net` does not resolve). Hard-coding
  * the Commercial suffix silently fails AI Search auth + data-plane in Gov, so
  * every search client builds its base URL from this helper.
  */
 export function searchSuffix(): string {
-  return isGovCloud() ? 'search.usgovcloudapi.net' : 'search.windows.net';
+  return isGovCloud() ? 'search.azure.us' : 'search.windows.net';
 }
 
 /** Build the AI Search data-plane base URL from a bare service name (FQDNs pass through). */

@@ -12,6 +12,7 @@
  */
 import { DefaultAzureCredential } from '@azure/identity';
 import { buildRules, parseIdentities, parseMode, toFindings, DEFAULT_SECRET_LIMIT, type Finding } from './guard-core';
+import { resolveSameOriginUrl } from './same-origin-url';
 
 const cred = new DefaultAzureCredential();
 const APPS_API = '2026-01-01';
@@ -49,7 +50,8 @@ async function listAll(url: string, arm: string): Promise<any[]> {
   while (next) {
     const page: any = await call('GET', next, arm);
     out.push(...(page.value || []));
-    next = page.nextLink;
+    // The link comes from a response body; the token goes only to the same service.
+    next = page.nextLink ? resolveSameOriginUrl(page.nextLink, arm, 'the ARM token') : undefined;
   }
   return out;
 }

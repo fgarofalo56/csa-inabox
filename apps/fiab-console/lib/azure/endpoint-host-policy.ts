@@ -306,9 +306,16 @@ export async function admitDatabricksHost(
   return h;
 }
 
-/** Loom's own cluster; `kusto-client.ts` uses the same value. */
+/**
+ * Loom's own cluster; `kusto-client.ts` uses the same value.
+ *
+ * Unset means there is no cluster. The answer is then a name under the reserved
+ * `.invalid` domain, which nobody can register. ADX names are globally unique
+ * and free to claim, so a fixed default could send queries and tokens to a
+ * cluster that belongs to someone else.
+ */
 export function loomKustoClusterUri(): string {
-  return process.env.LOOM_KUSTO_CLUSTER_URI || kustoClusterUri('adx-csa-loom-shared', 'eastus2');
+  return process.env.LOOM_KUSTO_CLUSTER_URI || 'https://adx-not-configured.invalid';
 }
 
 /** Does this address name Loom's own cluster? */

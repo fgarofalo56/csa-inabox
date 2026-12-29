@@ -86,7 +86,9 @@ describe('generateDockerfile', () => {
     const sdk = t.files.find((f) => f.path === 'loom_ontology.py')!.content;
     expect(sdk).toContain('APP_ONT_');
     expect(sdk).toContain('ag_catalog.cypher');
-    expect(sdk).toContain('ossrdbms-aad.database.windows.net');
+    // The audience follows the host: a fixed one fails in the other cloud.
+    expect(sdk).toContain('get_token(_pg_scope(self.host))');
+    expect(sdk).toContain('("usgovcloudapi.net" if gov else "windows.net")');
   });
 
   it('emits a node image + npm start for express', () => {

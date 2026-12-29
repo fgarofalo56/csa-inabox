@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildRules, parseIdentities, parseMode, toFindings } from './guard-core';
+import { OffOriginUrlError, resolveSameOriginUrl } from './same-origin-url';
 
 const A = '11111111-1111-4111-8111-111111111111';
 const B = '22222222-2222-4222-8222-222222222222';
@@ -56,4 +57,15 @@ describe('security guard', () => {
     expect(parseMode('alrt')).toBe('block');
     expect(parseMode(' Alert ')).toBe('alert');
   });
+});
+
+describe('page links the guard follows', () => {
+  const ARM = 'https://management.usgovcloudapi.net';
+  it('stay on the service the token is for', () => {
+    expect(resolveSameOriginUrl(`${ARM}/x?page=2`, ARM, 'the ARM token')).toBe(`${ARM}/x?page=2`);
+  });
+  it.each([`${ARM}.evil.test/x`, `${ARM}@evil.test/x`, 'https://evil.test/x', 'http://management.usgovcloudapi.net/x'])(
+    'refuse %s', (link) => {
+      expect(() => resolveSameOriginUrl(link, ARM, 'the ARM token')).toThrow(OffOriginUrlError);
+    });
 });

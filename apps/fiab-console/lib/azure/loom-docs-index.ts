@@ -36,7 +36,7 @@ import {
   ManagedIdentityCredential,
 } from '@azure/identity';
 import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
-import { searchAadScope } from './cloud-endpoints';
+import { searchAadScope, searchEndpointBase } from './cloud-endpoints';
 import type { Container } from '@azure/cosmos';
 
 import { copilotSessionsContainer } from './cosmos-client';
@@ -169,11 +169,11 @@ export async function ensureDocsIndex(): Promise<{ ok: boolean; created: boolean
   if (!svc) return { ok: false, created: false, error: 'LOOM_AI_SEARCH_SERVICE not set' };
   try {
     const tok = await searchToken();
-    const get = await fetchWithTimeout(`https://${svc}.search.windows.net/indexes/${INDEX}?api-version=${SEARCH_API}`, {
+    const get = await fetchWithTimeout(`${searchEndpointBase(svc)}/indexes/${INDEX}?api-version=${SEARCH_API}`, {
       headers: { authorization: `Bearer ${tok}` },
     });
     if (get.status === 200) return { ok: true, created: false };
-    const put = await fetchWithTimeout(`https://${svc}.search.windows.net/indexes/${INDEX}?api-version=${SEARCH_API}`, {
+    const put = await fetchWithTimeout(`${searchEndpointBase(svc)}/indexes/${INDEX}?api-version=${SEARCH_API}`, {
       method: 'PUT',
       headers: { authorization: `Bearer ${tok}`, 'content-type': 'application/json' },
       body: JSON.stringify({ name: INDEX, ...INDEX_DEFINITION }),
@@ -224,7 +224,7 @@ async function indexBatch(
   tok: string,
   actions: Array<Record<string, unknown>>,
 ): Promise<IndexBatchOutcome> {
-  const r = await fetchWithTimeout(`https://${svc}.search.windows.net/indexes/${INDEX}/docs/index?api-version=${SEARCH_API}`, {
+  const r = await fetchWithTimeout(`${searchEndpointBase(svc)}/indexes/${INDEX}/docs/index?api-version=${SEARCH_API}`, {
     method: 'POST',
     headers: { authorization: `Bearer ${tok}`, 'content-type': 'application/json' },
     body: JSON.stringify({ value: actions }),
@@ -330,7 +330,7 @@ async function searchSearch(query: string, top: number, kind?: DocChunk['kind'])
     select: 'id,kind,path,heading,content,url,touchedAt',
   };
   if (filter) body.filter = filter;
-  const r = await fetchWithTimeout(`https://${svc}.search.windows.net/indexes/${INDEX}/docs/search?api-version=${SEARCH_API}`, {
+  const r = await fetchWithTimeout(`${searchEndpointBase(svc)}/indexes/${INDEX}/docs/search?api-version=${SEARCH_API}`, {
     method: 'POST',
     headers: { authorization: `Bearer ${tok}`, 'content-type': 'application/json' },
     body: JSON.stringify(body),
@@ -716,7 +716,7 @@ function decodeFiles(b64: string): Record<string, ManifestFileEntry> {
 /** One AI Search document lookup by key. Returns null on 404/transient. */
 async function lookupSearchDoc(svc: string, tok: string, key: string): Promise<any | null> {
   const r = await fetchWithTimeout(
-    `https://${svc}.search.windows.net/indexes/${INDEX}/docs/${encodeURIComponent(key)}?api-version=${SEARCH_API}`,
+    `${searchEndpointBase(svc)}/indexes/${INDEX}/docs/${encodeURIComponent(key)}?api-version=${SEARCH_API}`,
     { headers: { authorization: `Bearer ${tok}` } },
   );
   if (!r.ok) return null; // 404 (never indexed) or transient → full rebuild

@@ -135,7 +135,7 @@ User Access Administrator (or Owner) on `rg-csa-loom-admin-usgovvirginia`.
 # 1) deploy the service (skip role grants the SP can't make)
 az deployment group create -g rg-csa-loom-admin-usgovvirginia -f platform/fiab/bicep/modules/admin-plane/ai-search.bicep \
   -p location=usgovvirginia sku=standard privateEndpointSubnetId=<snet-private-endpoints id> \
-     privateDnsZoneSearchId=<privatelink.search.usgovcloudapi.net zone id (create+link if missing)> \
+     privateDnsZoneSearchId=<privatelink.search.azure.us zone id (create+link if missing)> \
      workspaceId=<law-csa-loom-usgovvirginia id> consolePrincipalId=791fb231-cbba-4e49-b6ac-c812e0c6ec3f \
      skipRoleGrants=true deployGovernanceIndex=false complianceTags='{"env":"gov"}'
 # 2) grant the Console UAMI the two Search roles (needs UAA/Owner)

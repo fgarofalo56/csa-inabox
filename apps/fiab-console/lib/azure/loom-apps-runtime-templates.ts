@@ -304,6 +304,8 @@ app = FastAPI(title="Loom Agent")
 # --- Azure OpenAI wiring (same env the Loom AOAI clients read) ---------------
 # Managed identity (the app's UAMI) is preferred; an API key is the fallback.
 AOAI_ENDPOINT = os.environ.get("AZURE_OPENAI_ENDPOINT", "").rstrip("/")
+# Azure Government endpoints end in .us and take their own token audience.
+AOAI_SCOPE = "https://cognitiveservices.azure." + ("us" if AOAI_ENDPOINT.endswith(".us") else "com") + "/.default"
 AOAI_DEPLOYMENT = os.environ.get("AZURE_OPENAI_DEPLOYMENT", "gpt-4o")
 AOAI_API_VERSION = os.environ.get("AZURE_OPENAI_API_VERSION", "2024-10-21")
 AOAI_API_KEY = os.environ.get("AZURE_OPENAI_API_KEY", "")
@@ -322,7 +324,7 @@ def _aoai_client():
     from azure.identity import DefaultAzureCredential, get_bearer_token_provider
 
     token_provider = get_bearer_token_provider(
-        DefaultAzureCredential(), "https://cognitiveservices.azure.com/.default"
+        DefaultAzureCredential(), AOAI_SCOPE
     )
     return AzureOpenAI(
         azure_endpoint=AOAI_ENDPOINT,
@@ -442,7 +444,12 @@ import json
 import os
 import re
 
-PG_AAD_SCOPE = "https://ossrdbms-aad.database.windows.net/.default"
+def _pg_scope(host: str) -> str:
+    """Token audience for the cloud the PostgreSQL host is in."""
+    gov = host.endswith(".usgovcloudapi.net")
+    return "https://ossrdbms-aad.database." + ("usgovcloudapi.net" if gov else "windows.net") + "/.default"
+
+
 _IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
 
 
@@ -511,7 +518,7 @@ class Ontology:
 
         # AZURE_CLIENT_ID (the app UAMI) is injected by the Loom deploy, so
         # DefaultAzureCredential resolves the app's own managed identity.
-        token = DefaultAzureCredential().get_token(PG_AAD_SCOPE).token
+        token = DefaultAzureCredential().get_token(_pg_scope(self.host)).token
         self._conn = psycopg.connect(
             host=self.host, dbname=self.database, user=self.user,
             password=token, sslmode="require", autocommit=True,
@@ -671,6 +678,9 @@ import streamlit as st
 SEARCH = os.environ.get("LOOM_AI_SEARCH_SERVICE", "")
 INDEX = os.environ.get("LOOM_AI_SEARCH_INDEX", "default")
 AOAI = os.environ.get("LOOM_AOAI_ENDPOINT", "").rstrip("/")
+GOV = AOAI.endswith(".us")  # Azure Government endpoints end in .us
+SEARCH_SUFFIX = "search.azure.us" if GOV else "search.windows.net"
+AOAI_SCOPE = "https://cognitiveservices.azure." + ("us" if GOV else "com") + "/.default"
 DEPLOY = os.environ.get("LOOM_AOAI_DEPLOYMENT", "gpt-4o")
 API_VERSION = os.environ.get("AZURE_OPENAI_API_VERSION", "2024-10-21")
 
@@ -695,7 +705,7 @@ def _cred():
 def retrieve(query: str, k: int = 4):
     from azure.search.documents import SearchClient
     from azure.core.credentials import AzureKeyCredential  # noqa: F401 (AAD below)
-    client = SearchClient(f"https://{SEARCH}.search.windows.net", INDEX, _cred())
+    client = SearchClient(f"https://{SEARCH}.{SEARCH_SUFFIX}", INDEX, _cred())
     hits = client.search(search_text=query, top=k)
     return [d.get("content") or d.get("text") or str(d) for d in hits]
 
@@ -703,7 +713,7 @@ def retrieve(query: str, k: int = 4):
 def answer(query: str, passages: list[str]) -> str:
     from openai import AzureOpenAI
     from azure.identity import get_bearer_token_provider
-    tp = get_bearer_token_provider(_cred(), "https://cognitiveservices.azure.com/.default")
+    tp = get_bearer_token_provider(_cred(), AOAI_SCOPE)
     client = AzureOpenAI(azure_endpoint=AOAI, azure_ad_token_provider=tp, api_version=API_VERSION)
     context = "\\n\\n".join(f"[{i+1}] {p}" for i, p in enumerate(passages))
     resp = client.chat.completions.create(

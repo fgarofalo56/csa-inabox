@@ -73,7 +73,7 @@ import {
   type TokenCredential,
 } from '@azure/identity';
 import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
-import { kvScope } from './cloud-endpoints';
+import { kvScope, kvSuffix } from './cloud-endpoints';
 
 const uamiClientId = process.env.LOOM_UAMI_CLIENT_ID || process.env.AZURE_CLIENT_ID;
 const credential: TokenCredential = uamiClientId
@@ -100,7 +100,7 @@ function vaultBaseUrl(): string {
   const uri = process.env.LOOM_KEY_VAULT_URI;
   if (uri) return uri.replace(/\/+$/, '');
   const name = process.env.LOOM_KEY_VAULT_NAME;
-  if (name) return `https://${name}.vault.azure.net`;
+  if (name) return `https://${name}.${kvSuffix()}`;
   throw Object.assign(
     new Error('Key Vault not configured — set LOOM_KEY_VAULT_URI or LOOM_KEY_VAULT_NAME'),
     { code: 'kv_not_configured' },
