@@ -352,11 +352,16 @@ export function searchAadScope(): string {
 }
 
 /**
- * @deprecated Cloud-INVARIANT literal — wrong in Azure Government. Use
- * `searchAadScope()` instead. Retained only so any straggler import resolves;
- * it returns the Commercial audience and MUST NOT be used on a Gov data path.
+ * AAD scope for the Azure AI Foundry Agent Service data plane. Not
+ * cloud-invariant: an Azure Government tenant has no `https://ai.azure.com`
+ * resource principal (AADSTS500011) and does have `https://ai.azure.us`
+ * (both measured against a GCC-High tenant, 2026-12-29).
  */
-export const SEARCH_AAD_SCOPE = 'https://search.azure.com/.default';
+export function foundryAgentAadScope(): string {
+  return isGovCloud()
+    ? 'https://ai.azure.us/.default'
+    : 'https://ai.azure.com/.default';
+}
 
 // ---------------------------------------------------------------------------
 // Azure Batch (data plane — jobs / tasks over the account endpoint)

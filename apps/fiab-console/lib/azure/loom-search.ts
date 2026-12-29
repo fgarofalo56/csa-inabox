@@ -22,6 +22,7 @@
 import { fetchWithTimeout } from '@/lib/azure/fetch-with-timeout';
 import { ChainedTokenCredential, ManagedIdentityCredential, DefaultAzureCredential } from '@azure/identity';
 import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
+import { searchAadScope } from './cloud-endpoints';
 import { FoundryError, NotDeployedError } from './foundry-client';
 import { escapeSqlLiteral } from '@/lib/sql/quoting';
 import { LOOM_ITEMS_INDEX } from './loom-internal-indexes';
@@ -42,7 +43,7 @@ function searchService(): string {
 }
 
 async function searchToken(): Promise<string> {
-  const t = await credential.getToken('https://search.azure.com/.default');
+  const t = await credential.getToken(searchAadScope());
   if (!t?.token) throw new Error('Failed to acquire token for AI Search');
   return t.token;
 }

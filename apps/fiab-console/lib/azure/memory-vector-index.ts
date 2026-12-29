@@ -20,6 +20,7 @@ import {
   ManagedIdentityCredential,
 } from '@azure/identity';
 import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
+import { searchAadScope } from './cloud-endpoints';
 import { embedText } from '@/lib/azure/embeddings-client';
 import { escapeSqlLiteral } from '@/lib/sql/quoting';
 import { embeddingModelDimensions } from '@/lib/azure/vectorizer-consistency';
@@ -54,7 +55,7 @@ function embedDim(): number {
 }
 
 async function searchToken(): Promise<string> {
-  const t = await credential.getToken('https://search.azure.com/.default');
+  const t = await credential.getToken(searchAadScope());
   if (!t?.token) throw new Error('Failed to acquire token for AI Search');
   return t.token;
 }

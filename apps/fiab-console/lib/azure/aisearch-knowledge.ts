@@ -20,7 +20,7 @@
  * resolution + honest-gate + error types, and re-implements only the tiny
  * authenticated-call helper it needs. Same ChainedTokenCredential
  * (ACA-MSI → UAMI → DefaultAzureCredential) and same AAD scope
- * (https://search.azure.com/.default). No mocks, no Fabric, no Power BI —
+ * (scope from `searchAadScope()`, per cloud). No mocks, no Fabric, no Power BI —
  * pure AI Search REST (per no-fabric-dependency.md).
  *
  * Grounded in Microsoft Learn (Search Service REST, api-version 2026-04-01 GA /
@@ -42,13 +42,12 @@ import {
   searchServiceEndpoint,
   SearchDataError,
 } from './search-index-client';
-import { detectLoomCloud, type LoomCloud } from './cloud-endpoints';
+import { searchAadScope, detectLoomCloud, type LoomCloud } from './cloud-endpoints';
 
 /** GA agentic-retrieval REST version (knowledge sources + bases + extractive retrieve). */
 export const KB_GA_API = '2026-04-01';
 /** Preview version — adds `messages` conversational input + answer synthesis. */
 export const KB_PREVIEW_API = '2026-05-01-preview';
-const SEARCH_SCOPE = 'https://search.azure.com/.default';
 
 const uamiClientId = process.env.LOOM_UAMI_CLIENT_ID || process.env.AZURE_CLIENT_ID;
 const credential: ChainedTokenCredential | DefaultAzureCredential = uamiClientId
@@ -94,7 +93,7 @@ export function knowledgeGovGate(): { cloud: LoomCloud; reason: string } | null 
 }
 
 async function searchToken(): Promise<string> {
-  const t = await credential.getToken(SEARCH_SCOPE);
+  const t = await credential.getToken(searchAadScope());
   if (!t?.token) throw new SearchDataError(401, undefined, 'Failed to acquire AAD token for AI Search');
   return t.token;
 }

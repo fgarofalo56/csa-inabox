@@ -73,6 +73,7 @@ import {
   type TokenCredential,
 } from '@azure/identity';
 import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
+import { kvScope } from './cloud-endpoints';
 
 const uamiClientId = process.env.LOOM_UAMI_CLIENT_ID || process.env.AZURE_CLIENT_ID;
 const credential: TokenCredential = uamiClientId
@@ -83,7 +84,6 @@ const credential: TokenCredential = uamiClientId
     )
   : new DefaultAzureCredential();
 
-const KV_SCOPE = 'https://vault.azure.net/.default';
 const KV_API_VERSION = '7.4';
 const DBX_SCOPE = '2ff814a6-3304-4ab8-85cb-cd0e6f879c1d/.default';
 
@@ -114,7 +114,7 @@ function vaultBaseUrl(): string {
  */
 export async function getKeyVaultSecret(secretName: string): Promise<string> {
   const base = vaultBaseUrl();
-  const token = await credential.getToken(KV_SCOPE);
+  const token = await credential.getToken(kvScope());
   if (!token?.token) {
     throw Object.assign(new Error('Failed to acquire Key Vault AAD token'), { code: 'kv_token' });
   }

@@ -178,6 +178,13 @@ ADF="$(q resource list --subscription "$DLZ_SUB" -g "$DLZ_RG" --resource-type Mi
 # exactly why these are DISCOVERED, like the lake in #3327.
 SB="$(q resource list --subscription "$DLZ_SUB" -g "$DLZ_RG" --resource-type Microsoft.ServiceBus/namespaces --query "[0].name" -o tsv)"
 BATCH="$(q resource list --subscription "$DLZ_SUB" -g "$DLZ_RG" --resource-type Microsoft.Batch/batchAccounts --query "[0].name" -o tsv)"
+# The landing zone also creates these four. The Console got no name for them, so
+# stream jobs, business events, graph and vector features stayed off. The Cosmos
+# accounts are picked by the name prefix cosmos-graph-vector.bicep gives them.
+ASA="$(q resource list --subscription "$DLZ_SUB" -g "$DLZ_RG" --resource-type Microsoft.StreamAnalytics/streamingjobs --query "[?starts_with(name, 'asa-loom-')] | [0].name" -o tsv)"
+EGT="$(q resource list --subscription "$DLZ_SUB" -g "$DLZ_RG" --resource-type Microsoft.EventGrid/topics --query "[?name=='loom-business-events'] | [0].name" -o tsv)"
+COSMOS_GREMLIN="$(q resource list --subscription "$DLZ_SUB" -g "$DLZ_RG" --resource-type Microsoft.DocumentDB/databaseAccounts --query "[?starts_with(name, 'cosmos-loom-gremlin-')] | [0].name" -o tsv)"
+COSMOS_VECTOR="$(q resource list --subscription "$DLZ_SUB" -g "$DLZ_RG" --resource-type Microsoft.DocumentDB/databaseAccounts --query "[?starts_with(name, 'cosmos-loom-vec-')] | [0].name" -o tsv)"
 
 # Where each adopted service was FOUND. Defaults to the DLZ for every lookup
 # above; the #4665 fallback below overrides only the two it actually resolves.
@@ -629,6 +636,10 @@ add "databricks"   "$DBX_N" "$DLZ_RG"    "$DLZ_SUB" "$DBX_EXTRA"
 add "adf"          "$ADF"   "$DLZ_RG"    "$DLZ_SUB"
 add "servicebus"   "$SB"    "$SB_RG"     "$SB_SUB"
 add "batch"        "$BATCH" "$BATCH_RG"  "$BATCH_SUB"
+add "streamanalytics" "$ASA" "$DLZ_RG" "$DLZ_SUB"
+add "eventgrid"       "$EGT" "$DLZ_RG" "$DLZ_SUB"
+add "cosmos-gremlin"  "$COSMOS_GREMLIN" "$DLZ_RG" "$DLZ_SUB"
+add "cosmos-vector"   "$COSMOS_VECTOR"  "$DLZ_RG" "$DLZ_SUB"
 
 if [ -z "$entries" ]; then
   echo "[discover-dlz-adopt] DLZ RG exists but held none of the adoptable services — empty plan" >&2

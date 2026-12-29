@@ -36,6 +36,7 @@ import {
   ManagedIdentityCredential,
 } from '@azure/identity';
 import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
+import { searchAadScope } from './cloud-endpoints';
 import type { Container } from '@azure/cosmos';
 
 import { copilotSessionsContainer } from './cosmos-client';
@@ -141,7 +142,7 @@ export function isSearchConfigured(): boolean {
 }
 
 async function searchToken(): Promise<string> {
-  const t = await credential.getToken('https://search.azure.com/.default');
+  const t = await credential.getToken(searchAadScope());
   if (!t?.token) throw new Error('Failed to acquire token for AI Search');
   return t.token;
 }

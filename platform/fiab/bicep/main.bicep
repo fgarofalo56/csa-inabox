@@ -1445,6 +1445,11 @@ module adminPlane 'modules/admin-plane/main.bicep' = if (deployAdminPlane) {
     //            Otherwise '' — naming a group nobody created would point the
     //            console at a 404.
     eventsConfig: {
+      // The business-events topic is a landing-zone resource; without its real
+      // group the Console looked for it in the admin group.
+      loomEventGridRg: adoptRg(adopt, 'eventgrid')
+      loomEventGridSub: adoptSub(adopt, 'eventgrid')
+      loomEventGridBusinessTopic: !empty(adoptName(adopt, 'eventgrid')) ? adoptName(adopt, 'eventgrid') : 'loom-business-events'
       // #4774 — dlz-attach's landing-zone module creates the group exactly
       // like single-sub's does (both deploy modules/landing-zone/main.bicep
       // with loomEventHubEnabled: provisionEventHubs), and dlz-attach is the
@@ -1759,12 +1764,14 @@ module adminPlane 'modules/admin-plane/main.bicep' = if (deployAdminPlane) {
     // creates, so a bare endpoint would target a non-existent db/graph.
     // Multi-sub mode can't be wired from a single admin-plane (one Console env,
     // N DLZs) — operators run scripts/csa-loom/patch-navigator-env.sh there.
-    loomCosmosVectorEndpoint: ''
-    loomCosmosVectorDatabase: ''
-    loomCosmosVectorContainer: ''
-    loomCosmosGremlinEndpoint: ''
-    loomCosmosGremlinDatabase: ''
-    loomCosmosGremlinGraph: ''
+    // The names come from the adopt plan (discover-dlz-adopt-plan.sh), so they
+    // are empty until the landing zone exists.
+    loomCosmosVectorEndpoint: !empty(adoptName(adopt, 'cosmos-vector')) ? 'https://${adoptName(adopt, 'cosmos-vector')}.documents.${cosmosDocSuffix}:443/' : ''
+    loomCosmosVectorDatabase: !empty(adoptName(adopt, 'cosmos-vector')) ? 'loom-vectors' : ''
+    loomCosmosVectorContainer: !empty(adoptName(adopt, 'cosmos-vector')) ? 'docs-vec' : ''
+    loomCosmosGremlinEndpoint: !empty(adoptName(adopt, 'cosmos-gremlin')) ? 'wss://${adoptName(adopt, 'cosmos-gremlin')}.${gremlinHostSuffix}:443/' : ''
+    loomCosmosGremlinDatabase: !empty(adoptName(adopt, 'cosmos-gremlin')) ? 'loom-graph' : ''
+    loomCosmosGremlinGraph: !empty(adoptName(adopt, 'cosmos-gremlin')) ? 'default' : ''
     // Weave (Semantic Ontology) graph store — the DLZ postgres-weave module
     // (weaveOntologyEnabled, default on) provisions a PG flexible server named
     // deterministically as psql-loom-weave-default-<uniq> (max 63) over the DLZ

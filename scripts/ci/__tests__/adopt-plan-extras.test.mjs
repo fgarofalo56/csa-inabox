@@ -746,8 +746,12 @@ test('compiled template: admin-plane receives the warehouse id and the schema gr
     // variable reappearing in this expression (re-adding the topology to main.bicep) fails here.
     "[if(not(empty(variables('existingEventHubSchemaGroup'))), variables('existingEventHubSchemaGroup'), if(and(equals(variables('effectiveTopology'), 'dlz-attach'), variables('provisionEventHubs')), 'loom-schemas', ''))]",
   );
-  assert.deepEqual(Object.keys(passed.eventsConfig.value), ['loomEhSchemaGroup'],
-    'only the schema group is set; every other eventsConfigT field must keep its admin-plane default');
+  assert.deepEqual(Object.keys(passed.eventsConfig.value).sort(),
+    ['loomEhSchemaGroup', 'loomEventGridBusinessTopic', 'loomEventGridRg', 'loomEventGridSub'],
+    'only these are set; every other eventsConfigT field must keep its admin-plane default');
+  // With no adopted topic the name equals the admin-plane default. Another literal here turns this red.
+  assert.match(passed.eventsConfig.value.loomEventGridBusinessTopic, /'eventgrid'.*'loom-business-events'\)\]$/);
+  assert.match(m.properties.template.variables.loomEventGridBusinessTopic, /'loom-business-events'/);
   // The receiving side exists under the SAME names — a rename in admin-plane
   // would otherwise make these params dead on arrival.
   const declared = m.properties.template.parameters;

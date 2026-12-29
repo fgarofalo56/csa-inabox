@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.47.16.16243",
-      "templateHash": "2660586032227359311"
+      "templateHash": "10909578316143179075"
     }
   },
   "definitions": {
@@ -2428,6 +2428,9 @@
           },
           "eventsConfig": {
             "value": {
+              "loomEventGridRg": "[__bicep.adoptRg(parameters('adopt'), 'eventgrid')]",
+              "loomEventGridSub": "[__bicep.adoptSub(parameters('adopt'), 'eventgrid')]",
+              "loomEventGridBusinessTopic": "[if(not(empty(__bicep.adoptName(parameters('adopt'), 'eventgrid'))), __bicep.adoptName(parameters('adopt'), 'eventgrid'), 'loom-business-events')]",
               "loomEhSchemaGroup": "[if(not(empty(variables('existingEventHubSchemaGroup'))), variables('existingEventHubSchemaGroup'), if(and(equals(variables('effectiveTopology'), 'dlz-attach'), variables('provisionEventHubs')), 'loom-schemas', ''))]"
             }
           },
@@ -2569,24 +2572,12 @@
           "deployConsoleCosmos": {
             "value": "[variables('provisionConsoleCosmos')]"
           },
-          "loomCosmosVectorEndpoint": {
-            "value": ""
-          },
-          "loomCosmosVectorDatabase": {
-            "value": ""
-          },
-          "loomCosmosVectorContainer": {
-            "value": ""
-          },
-          "loomCosmosGremlinEndpoint": {
-            "value": ""
-          },
-          "loomCosmosGremlinDatabase": {
-            "value": ""
-          },
-          "loomCosmosGremlinGraph": {
-            "value": ""
-          },
+          "loomCosmosVectorEndpoint": "[if(not(empty(__bicep.adoptName(parameters('adopt'), 'cosmos-vector'))), createObject('value', format('https://{0}.documents.{1}:443/', __bicep.adoptName(parameters('adopt'), 'cosmos-vector'), variables('cosmosDocSuffix'))), createObject('value', ''))]",
+          "loomCosmosVectorDatabase": "[if(not(empty(__bicep.adoptName(parameters('adopt'), 'cosmos-vector'))), createObject('value', 'loom-vectors'), createObject('value', ''))]",
+          "loomCosmosVectorContainer": "[if(not(empty(__bicep.adoptName(parameters('adopt'), 'cosmos-vector'))), createObject('value', 'docs-vec'), createObject('value', ''))]",
+          "loomCosmosGremlinEndpoint": "[if(not(empty(__bicep.adoptName(parameters('adopt'), 'cosmos-gremlin'))), createObject('value', format('wss://{0}.{1}:443/', __bicep.adoptName(parameters('adopt'), 'cosmos-gremlin'), variables('gremlinHostSuffix'))), createObject('value', ''))]",
+          "loomCosmosGremlinDatabase": "[if(not(empty(__bicep.adoptName(parameters('adopt'), 'cosmos-gremlin'))), createObject('value', 'loom-graph'), createObject('value', ''))]",
+          "loomCosmosGremlinGraph": "[if(not(empty(__bicep.adoptName(parameters('adopt'), 'cosmos-gremlin'))), createObject('value', 'default'), createObject('value', ''))]",
           "loomWeavePgFqdn": {
             "value": ""
           },
