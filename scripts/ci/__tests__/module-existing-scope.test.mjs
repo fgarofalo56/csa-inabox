@@ -1986,8 +1986,6 @@ const crossSubKey = (s) => `${s.file} ${s.symbol} -> ${s.resolved ?? s.target}`;
 const CROSS_SUB_CALLSITE_REGISTER = {
   [`${ORCHESTRATOR_REPO_REL} dlz -> ${PLATFORM_PREFIX}modules/landing-zone/main.bicep`]:
     'The DLZ landing zone itself, deployed per domain subscription. Creates the domain resources; the grant-bearing leaves below are split out of it deliberately.',
-  [`${ORCHESTRATOR_REPO_REL} dlzAccessPolicyRbac -> ${PLATFORM_PREFIX}modules/admin-plane/access-policy-rbac.bicep`]:
-    'Access-policy role assignments in each DLZ subscription. Pre-dates this guard; registered as inventory, not as a new grant.',
   [`${ORCHESTRATOR_REPO_REL} dlzAppResourcesRbac -> ${PLATFORM_PREFIX}modules/admin-plane/app-resources-rbac.bicep`]:
     'The app-resources leaf whose collision gating main.bicep documents ("failed RoleAssignmentExists on EVERY deploy in BOTH topologies") — the precedent the pass header cites.',
   [`${ORCHESTRATOR_REPO_REL} dlzItemCreateRbac -> ${PLATFORM_PREFIX}modules/admin-plane/console-operator-role.bicep`]:
@@ -2233,8 +2231,6 @@ function storageReachingGrants(src, rel) {
 const CROSS_SUB_STORAGE_GRANT_REGISTER = {
   [`${GRANT_PASS_REPO_REL} s3GatewayLakeRead`]:
     'THE pass. Additionally held to SELF_MINTED_PASS_PRINCIPALS and PASS_GRANTED_ROLES by the lake-scope tooth above — this row is inventory, not an exemption from those.',
-  [`${PLATFORM_PREFIX}modules/admin-plane/access-policy-rbac.bicep consoleRbacAdmin`]:
-    'Grants the console UAMI the RBAC-admin role needed to make ACCESS-POLICY grants on a DLZ storage account. Pre-dates this guard; registered as inventory.',
   [`${PLATFORM_PREFIX}modules/admin-plane/app-resources-rbac.bicep consoleAppResourcesRbacAdmin`]:
     'Resource-group-scoped (no scope:), in the DLZ RG. The collision-gated leaf main.bicep documents as having "failed RoleAssignmentExists on EVERY deploy in BOTH topologies" — the precedent the pass header cites.',
   [`${PLATFORM_PREFIX}modules/admin-plane/console-operator-role.bicep grant`]:

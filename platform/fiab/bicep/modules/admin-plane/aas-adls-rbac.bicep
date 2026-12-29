@@ -6,7 +6,7 @@
 // AAS. It only READS the lake — it never writes — so Storage Blob Data Reader
 // is sufficient (least privilege; the ADX export MI is the one that writes).
 //
-// Like adx-export-rbac.bicep / access-policy-rbac.bicep, the ADLS Gen2 account
+// Like adx-export-rbac.bicep / storage-rbac-admin.bicep, the ADLS Gen2 account
 // lives in the DLZ resource group, not the admin RG where AAS + the shim UAMI
 // are created. A role assignment scoped to a cross-RG resource can't be
 // authored inline, so this dedicated RG-scoped module is invoked from

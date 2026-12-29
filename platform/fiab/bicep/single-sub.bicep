@@ -526,20 +526,6 @@ module singleDlz 'modules/landing-zone/main.bicep' = {
   }
 }
 
-// F8 (Manage Policies) / T14 — let the Console UAMI assign container-scoped
-// Storage Blob Data roles on the lake account when an access request is
-// approved. Constrained RBAC-Administrator (data-plane roles only) — see the
-// module header. Scoped to the DLZ RG where the storage account lives.
-module singleDlzAccessPolicyRbac 'modules/admin-plane/access-policy-rbac.bicep' = {
-  name: 'dlz-single-access-policy-rbac'
-  scope: singleDlzRg
-  params: {
-    consolePrincipalId: hub.consolePrincipalId
-    storageAccountName: singleDlz!.outputs.storageAccountName
-    skipRoleGrants: skipRoleGrants
-  }
-}
-
 // F16 (Notebook AI functions) — grant the DLZ Spark identities (Synapse
 // workspace MSI + Databricks Access Connector MSI) Cognitive Services OpenAI
 // User on the admin-plane AOAI account, so ai.summarize / classify / extract /

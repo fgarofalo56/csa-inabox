@@ -159,3 +159,13 @@ def test_the_data_part_does_not_repeat_the_admin_role() -> None:
     calls = re.findall(r"^module \w+ 'modules/admin-plane/app-resources-rbac\.bicep' = \{(.*?)^\}", src, re.M | re.S)
     assert len(calls) == 1
     assert "adminPlaneRgName" not in calls[0]
+
+
+def test_the_console_gets_one_admin_role_on_the_lake() -> None:
+    # The same identity, role and scope twice fails with RoleAssignmentExists. A second copy turns this red.
+    hits = [
+        p.name
+        for p in BICEP.rglob("*.bicep")
+        if "resource consoleRbacAdmin 'Microsoft.Authorization/roleAssignments" in p.read_text(encoding="utf-8")
+    ]
+    assert hits == ["storage-rbac-admin.bicep"]

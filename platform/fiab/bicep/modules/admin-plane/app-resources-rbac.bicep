@@ -16,7 +16,7 @@
 // CONSTRAINED by an ARM ABAC condition to the five data-plane roles the
 // Resources tab assigns — the UAMI cannot hand out Owner / Contributor /
 // RBAC-Admin, preventing privilege escalation (same least-privilege shape as
-// access-policy-rbac.bicep). ADX principal-assignments and Cosmos
+// storage-rbac-admin.bicep). ADX principal-assignments and Cosmos
 // sqlRoleAssignments are separate resource types already covered by the
 // UAMI's Contributor and are NOT classic role assignments.
 //

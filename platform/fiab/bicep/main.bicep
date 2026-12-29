@@ -2220,18 +2220,6 @@ module dlz 'modules/landing-zone/main.bicep' = [for (subId, i) in dlzSubscriptio
   }
 }]
 
-// Multi-sub: per-DLZ access-policy RBAC-Admin grant (F8 / T14), one per DLZ.
-@batchSize(1)
-module dlzAccessPolicyRbac 'modules/admin-plane/access-policy-rbac.bicep' = [for (subId, i) in dlzSubscriptionIds: if (useMultiDlz) {
-  name: 'dlz-${i}-access-policy-rbac'
-  scope: resourceGroup(subId, 'rg-csa-loom-dlz-${dlzDomainNames[i]}-${location}')
-  params: {
-    consolePrincipalId: hub.consolePrincipalId
-    storageAccountName: dlz[i]!.outputs.storageAccountName
-    skipRoleGrants: skipRoleGrants
-  }
-}]
-
 // Mirrored-database auto-bind (Snowflake), multi-sub: each DLZ has its own
 // factory, and every one of them needs to read Loom Connection secrets from the
 // SHARED admin-plane vault. Scoped to the admin-plane RG (where the vault is),
@@ -2266,7 +2254,7 @@ module dlzAppResourcesRbac 'modules/admin-plane/app-resources-rbac.bicep' = [for
 // Contributor on each domain DLZ resource group (in the DLZ's own subscription)
 // so domain-scoped item-create ARM PUTs — lakehouse/warehouse/eventhouse/
 // notebook/mirroring — succeed instead of 403'ing cross-sub. Mirrors the RG-name
-// contract `rg-csa-loom-dlz-{domain}-{location}` used by the dlz / dlzAccessPolicyRbac
+// contract `rg-csa-loom-dlz-{domain}-{location}` used by the dlz / dlzAppResourcesRbac
 // loops above + scripts/csa-loom/bootstrap-dlz-rgs.sh; resolved at runtime by
 // apps/fiab-console/lib/azure/topology.ts → resolveDeployTarget.
 @batchSize(1)
@@ -2446,20 +2434,6 @@ module dlzAttach 'modules/landing-zone/main.bicep' = if (topology == 'dlz-attach
     // names flow back via dlzAttach outputs into the hub-console env patch above.
     deployServiceBus: deployServiceBus
     deployEventGrid: deployEventGrid
-  }
-}
-
-// dlz-attach: grant the existing hub Console UAMI the constrained
-// RBAC-Administrator (data-plane role assignments only) on the attached DLZ's
-// storage account, so access-request approvals can grant container-scoped
-// Storage Blob Data roles — same as the single-sub / multi-sub paths.
-module dlzAttachAccessPolicyRbac 'modules/admin-plane/access-policy-rbac.bicep' = if (topology == 'dlz-attach') {
-  name: 'dlz-attach-access-policy-rbac'
-  scope: resourceGroup('rg-csa-loom-dlz-${attachDomainName}-${location}')
-  params: {
-    consolePrincipalId: effHubConsolePrincipalId
-    storageAccountName: dlzAttach!.outputs.storageAccountName
-    skipRoleGrants: skipRoleGrants
   }
 }
 

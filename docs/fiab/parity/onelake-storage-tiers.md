@@ -46,5 +46,5 @@ Zero ❌, zero stub banners.
 No new Azure resource, role, or env var. Tier read/write and Copy Blob are
 data-plane operations within the **Storage Blob Data Contributor** role the
 Console UAMI already holds on the DLZ containers (wired in
-`platform/fiab/bicep/modules/admin-plane/access-policy-rbac.bicep`). No Fabric
+`platform/fiab/bicep/modules/landing-zone/storage-rbac-admin.bicep`). No Fabric
 dependency — works with `LOOM_DEFAULT_FABRIC_WORKSPACE` unset.

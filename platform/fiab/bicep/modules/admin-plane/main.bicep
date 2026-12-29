@@ -4363,8 +4363,8 @@ module adxExportRbac 'adx-export-rbac.bicep' = if (adxEnabled && empty(existingA
 }
 
 // F21 — Protected-label → RBAC enforcement needs no grant of its own: the constrained
-// "Role Based Access Control Administrator" on the lake (landing-zone/storage-rbac-admin.bicep
-// and access-policy-rbac.bicep) covers the Storage Blob Data roles that enforceLabelRbac()
+// "Role Based Access Control Administrator" on the lake (landing-zone/storage-rbac-admin.bicep)
+// covers the Storage Blob Data roles that enforceLabelRbac()
 // assigns. An unconstrained one here let the Console give anyone Owner on the lake.
 
 // Governance autopilot W3 (DESIGN s5.6) — Purview account MSI scan grants as

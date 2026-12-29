@@ -97,7 +97,7 @@ export function checkConsolePower(read) {
   for (const a of ['*/listKeys/action', '*/listSecrets/action', '*/listConnectionStrings/action', '*/listAdminKeys/action', '*/listQueryKeys/action', '*/listAuthKeys/action', '*/readonlykeys/action', '*/regenerateKeys/action', 'Microsoft.Authorization/*/Write', 'Microsoft.ManagedIdentity/userAssignedIdentities/assign/action', 'Microsoft.App/containerApps/getAuthToken/action', 'Microsoft.KeyVault/vaults/write']) {
     if (!role.includes(`'${a}'`)) bad.push(`console-operator-role.bicep no longer excludes ${a}.`);
   }
-  for (const f of ['workspace-rbac.bicep', 'sql-database-share-rbac.bicep', 'app-resources-rbac.bicep', 'access-policy-rbac.bicep']) {
+  for (const f of ['workspace-rbac.bicep', 'sql-database-share-rbac.bicep', 'app-resources-rbac.bicep', '../landing-zone/storage-rbac-admin.bicep']) {
     const s = code(read(ADMIN + f));
     if (s.includes(CONTRIBUTOR) || s.includes(KV_SECRETS_USER)) bad.push(`${f}: the Console may not hand out Contributor or Key Vault Secrets User.`);
     if (!/condition: /.test(s)) bad.push(`${f}: the right to assign roles must carry a condition.`);

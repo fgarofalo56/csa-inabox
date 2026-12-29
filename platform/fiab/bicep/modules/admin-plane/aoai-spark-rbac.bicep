@@ -16,7 +16,7 @@
 // Access Connector identities do not exist yet at admin-plane time. This module
 // therefore lives at the orchestrator level (platform/fiab/bicep/main.bicep),
 // scoped to the Admin Plane RG, and is fed the Spark identities from the DLZ
-// outputs — mirroring how access-policy-rbac.bicep grants the (admin-plane)
+// outputs — mirroring how storage-rbac-admin.bicep grants the (admin-plane)
 // Console UAMI a role on a (DLZ) storage account in reverse.
 
 targetScope = 'resourceGroup'

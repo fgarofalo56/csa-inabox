@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.47.16.16243",
-      "templateHash": "10769907569749204160"
+      "templateHash": "13283730867277826370"
     }
   },
   "definitions": {
@@ -43586,94 +43586,6 @@
         "adminPlane"
       ]
     },
-    "dlzAccessPolicyRbac": {
-      "copy": {
-        "name": "dlzAccessPolicyRbac",
-        "count": "[length(parameters('dlzSubscriptionIds'))]",
-        "mode": "serial",
-        "batchSize": 1
-      },
-      "condition": "[variables('useMultiDlz')]",
-      "type": "Microsoft.Resources/deployments",
-      "apiVersion": "2025-04-01",
-      "name": "[format('dlz-{0}-access-policy-rbac', copyIndex())]",
-      "subscriptionId": "[parameters('dlzSubscriptionIds')[copyIndex()]]",
-      "resourceGroup": "[format('rg-csa-loom-dlz-{0}-{1}', parameters('dlzDomainNames')[copyIndex()], parameters('location'))]",
-      "properties": {
-        "expressionEvaluationOptions": {
-          "scope": "inner"
-        },
-        "mode": "Incremental",
-        "parameters": {
-          "consolePrincipalId": {
-            "value": "[if(variables('deployAdminPlane'), createObject('hubVnetId', reference('adminPlane').outputs.hubVnetId.value, 'lawId', reference('adminPlane').outputs.lawId.value, 'appInsightsConnectionString', reference('adminPlane').outputs.appInsightsConnectionString.value, 'privateDnsZoneIds', reference('adminPlane').outputs.privateDnsZoneIds.value, 'adxClusterPrincipalId', reference('adminPlane').outputs.adxClusterPrincipalId.value, 'consolePrincipalId', reference('adminPlane').outputs.uamiConsolePrincipalId.value, 'consoleUamiName', reference('adminPlane').outputs.uamiConsoleName.value, 'consoleUamiAppId', reference('adminPlane').outputs.uamiConsoleClientId.value, 'consoleUamiResourceId', reference('adminPlane').outputs.uamiConsoleId.value, 'activatorPrincipalId', reference('adminPlane').outputs.uamiActivatorPrincipalId.value, 'catalogEndpoint', reference('adminPlane').outputs.catalogEndpoint.value, 'aiServicesAccountName', reference('adminPlane').outputs.aiServicesAccountName.value), createObject('hubVnetId', variables('dlzAttachHubVnetId'), 'lawId', string(coalesce(tryGet(parameters('hubCoordinates'), 'lawId'), '')), 'appInsightsConnectionString', string(coalesce(tryGet(parameters('hubCoordinates'), 'appInsightsConnectionString'), '')), 'privateDnsZoneIds', coalesce(tryGet(parameters('hubCoordinates'), 'privateDnsZoneIds'), createObject()), 'adxClusterPrincipalId', string(coalesce(tryGet(parameters('hubCoordinates'), 'adxClusterPrincipalId'), '')), 'consolePrincipalId', string(coalesce(tryGet(parameters('hubCoordinates'), 'consolePrincipalId'), '')), 'consoleUamiName', string(coalesce(tryGet(parameters('hubCoordinates'), 'consoleUamiName'), '')), 'consoleUamiAppId', string(coalesce(tryGet(parameters('hubCoordinates'), 'consoleUamiAppId'), '')), 'consoleUamiResourceId', string(coalesce(tryGet(parameters('hubCoordinates'), 'consoleUamiResourceId'), '')), 'activatorPrincipalId', string(coalesce(tryGet(parameters('hubCoordinates'), 'activatorPrincipalId'), '')), 'catalogEndpoint', string(coalesce(tryGet(parameters('hubCoordinates'), 'catalogEndpoint'), '')), 'aiServicesAccountName', string(coalesce(tryGet(parameters('hubCoordinates'), 'aiServicesAccountName'), '')))).consolePrincipalId]"
-          },
-          "storageAccountName": {
-            "value": "[reference(format('dlz[{0}]', copyIndex())).outputs.storageAccountName.value]"
-          },
-          "skipRoleGrants": {
-            "value": "[parameters('skipRoleGrants')]"
-          }
-        },
-        "template": {
-          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
-          "contentVersion": "1.0.0.0",
-          "metadata": {
-            "_generator": {
-              "name": "bicep",
-              "version": "0.47.16.16243",
-              "templateHash": "13786661395007098627"
-            }
-          },
-          "parameters": {
-            "consolePrincipalId": {
-              "type": "string",
-              "metadata": {
-                "description": "Console UAMI principalId — granted RBAC Administrator (constrained to Storage Blob Data roles) on the lake storage account so access-request approvals can assign container-scoped grants. Empty string skips the grant."
-              }
-            },
-            "storageAccountName": {
-              "type": "string",
-              "metadata": {
-                "description": "Name of the DLZ lake ADLS Gen2 storage account that holds the data-product containers."
-              }
-            },
-            "skipRoleGrants": {
-              "type": "bool",
-              "defaultValue": false,
-              "metadata": {
-                "description": "When true, skip all role grants (re-deploy where RBAC already exists or the deployer lacks User Access Administrator)."
-              }
-            }
-          },
-          "variables": {
-            "blobDataReader": "2a2b9908-6ea1-4ae2-8e65-a410df84e7d1",
-            "blobDataContributor": "ba92f5b4-2d11-453d-a403-e96b0029c9fe",
-            "blobDataOwner": "b7e6dc6d-f1e8-4753-8033-0f276bb0955b"
-          },
-          "resources": [
-            {
-              "condition": "[and(not(empty(parameters('consolePrincipalId'))), not(parameters('skipRoleGrants')))]",
-              "type": "Microsoft.Authorization/roleAssignments",
-              "apiVersion": "2022-04-01",
-              "scope": "[resourceId('Microsoft.Storage/storageAccounts', parameters('storageAccountName'))]",
-              "name": "[guid(resourceId('Microsoft.Storage/storageAccounts', parameters('storageAccountName')), parameters('consolePrincipalId'), 'access-policy-rbac-admin')]",
-              "properties": {
-                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'f58310d9-a9f6-439a-9e8d-f62e7b41a168')]",
-                "principalId": "[parameters('consolePrincipalId')]",
-                "principalType": "ServicePrincipal",
-                "conditionVersion": "2.0",
-                "condition": "[format('((!(ActionMatches{{''Microsoft.Authorization/roleAssignments/write''}})) OR (@Request[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals {{{0}, {1}, {2}}})) AND ((!(ActionMatches{{''Microsoft.Authorization/roleAssignments/delete''}})) OR (@Resource[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals {{{3}, {4}, {5}}}))', variables('blobDataReader'), variables('blobDataContributor'), variables('blobDataOwner'), variables('blobDataReader'), variables('blobDataContributor'), variables('blobDataOwner'))]"
-              }
-            }
-          ]
-        }
-      },
-      "dependsOn": [
-        "adminPlane",
-        "[format('dlz[{0}]', copyIndex())]"
-      ]
-    },
     "dlzAdfKeyVaultRbac": {
       "copy": {
         "name": "dlzAdfKeyVaultRbac",
@@ -53984,85 +53896,6 @@
       "dependsOn": [
         "adminPlane",
         "dlzAttachRg"
-      ]
-    },
-    "dlzAttachAccessPolicyRbac": {
-      "condition": "[equals(parameters('topology'), 'dlz-attach')]",
-      "type": "Microsoft.Resources/deployments",
-      "apiVersion": "2025-04-01",
-      "name": "dlz-attach-access-policy-rbac",
-      "resourceGroup": "[format('rg-csa-loom-dlz-{0}-{1}', parameters('attachDomainName'), parameters('location'))]",
-      "properties": {
-        "expressionEvaluationOptions": {
-          "scope": "inner"
-        },
-        "mode": "Incremental",
-        "parameters": {
-          "consolePrincipalId": "[if(not(empty(parameters('hubConsolePrincipalId'))), createObject('value', parameters('hubConsolePrincipalId')), createObject('value', if(variables('deployAdminPlane'), createObject('hubVnetId', reference('adminPlane').outputs.hubVnetId.value, 'lawId', reference('adminPlane').outputs.lawId.value, 'appInsightsConnectionString', reference('adminPlane').outputs.appInsightsConnectionString.value, 'privateDnsZoneIds', reference('adminPlane').outputs.privateDnsZoneIds.value, 'adxClusterPrincipalId', reference('adminPlane').outputs.adxClusterPrincipalId.value, 'consolePrincipalId', reference('adminPlane').outputs.uamiConsolePrincipalId.value, 'consoleUamiName', reference('adminPlane').outputs.uamiConsoleName.value, 'consoleUamiAppId', reference('adminPlane').outputs.uamiConsoleClientId.value, 'consoleUamiResourceId', reference('adminPlane').outputs.uamiConsoleId.value, 'activatorPrincipalId', reference('adminPlane').outputs.uamiActivatorPrincipalId.value, 'catalogEndpoint', reference('adminPlane').outputs.catalogEndpoint.value, 'aiServicesAccountName', reference('adminPlane').outputs.aiServicesAccountName.value), createObject('hubVnetId', variables('dlzAttachHubVnetId'), 'lawId', string(coalesce(tryGet(parameters('hubCoordinates'), 'lawId'), '')), 'appInsightsConnectionString', string(coalesce(tryGet(parameters('hubCoordinates'), 'appInsightsConnectionString'), '')), 'privateDnsZoneIds', coalesce(tryGet(parameters('hubCoordinates'), 'privateDnsZoneIds'), createObject()), 'adxClusterPrincipalId', string(coalesce(tryGet(parameters('hubCoordinates'), 'adxClusterPrincipalId'), '')), 'consolePrincipalId', string(coalesce(tryGet(parameters('hubCoordinates'), 'consolePrincipalId'), '')), 'consoleUamiName', string(coalesce(tryGet(parameters('hubCoordinates'), 'consoleUamiName'), '')), 'consoleUamiAppId', string(coalesce(tryGet(parameters('hubCoordinates'), 'consoleUamiAppId'), '')), 'consoleUamiResourceId', string(coalesce(tryGet(parameters('hubCoordinates'), 'consoleUamiResourceId'), '')), 'activatorPrincipalId', string(coalesce(tryGet(parameters('hubCoordinates'), 'activatorPrincipalId'), '')), 'catalogEndpoint', string(coalesce(tryGet(parameters('hubCoordinates'), 'catalogEndpoint'), '')), 'aiServicesAccountName', string(coalesce(tryGet(parameters('hubCoordinates'), 'aiServicesAccountName'), '')))).consolePrincipalId))]",
-          "storageAccountName": {
-            "value": "[reference('dlzAttach').outputs.storageAccountName.value]"
-          },
-          "skipRoleGrants": {
-            "value": "[parameters('skipRoleGrants')]"
-          }
-        },
-        "template": {
-          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
-          "contentVersion": "1.0.0.0",
-          "metadata": {
-            "_generator": {
-              "name": "bicep",
-              "version": "0.47.16.16243",
-              "templateHash": "13786661395007098627"
-            }
-          },
-          "parameters": {
-            "consolePrincipalId": {
-              "type": "string",
-              "metadata": {
-                "description": "Console UAMI principalId — granted RBAC Administrator (constrained to Storage Blob Data roles) on the lake storage account so access-request approvals can assign container-scoped grants. Empty string skips the grant."
-              }
-            },
-            "storageAccountName": {
-              "type": "string",
-              "metadata": {
-                "description": "Name of the DLZ lake ADLS Gen2 storage account that holds the data-product containers."
-              }
-            },
-            "skipRoleGrants": {
-              "type": "bool",
-              "defaultValue": false,
-              "metadata": {
-                "description": "When true, skip all role grants (re-deploy where RBAC already exists or the deployer lacks User Access Administrator)."
-              }
-            }
-          },
-          "variables": {
-            "blobDataReader": "2a2b9908-6ea1-4ae2-8e65-a410df84e7d1",
-            "blobDataContributor": "ba92f5b4-2d11-453d-a403-e96b0029c9fe",
-            "blobDataOwner": "b7e6dc6d-f1e8-4753-8033-0f276bb0955b"
-          },
-          "resources": [
-            {
-              "condition": "[and(not(empty(parameters('consolePrincipalId'))), not(parameters('skipRoleGrants')))]",
-              "type": "Microsoft.Authorization/roleAssignments",
-              "apiVersion": "2022-04-01",
-              "scope": "[resourceId('Microsoft.Storage/storageAccounts', parameters('storageAccountName'))]",
-              "name": "[guid(resourceId('Microsoft.Storage/storageAccounts', parameters('storageAccountName')), parameters('consolePrincipalId'), 'access-policy-rbac-admin')]",
-              "properties": {
-                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'f58310d9-a9f6-439a-9e8d-f62e7b41a168')]",
-                "principalId": "[parameters('consolePrincipalId')]",
-                "principalType": "ServicePrincipal",
-                "conditionVersion": "2.0",
-                "condition": "[format('((!(ActionMatches{{''Microsoft.Authorization/roleAssignments/write''}})) OR (@Request[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals {{{0}, {1}, {2}}})) AND ((!(ActionMatches{{''Microsoft.Authorization/roleAssignments/delete''}})) OR (@Resource[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals {{{3}, {4}, {5}}}))', variables('blobDataReader'), variables('blobDataContributor'), variables('blobDataOwner'), variables('blobDataReader'), variables('blobDataContributor'), variables('blobDataOwner'))]"
-              }
-            }
-          ]
-        }
-      },
-      "dependsOn": [
-        "adminPlane",
-        "dlzAttach"
       ]
     },
     "dlzAttachOrgVisualsRbac": {
