@@ -254,7 +254,7 @@ export function otherDatabaseReference(kql: string, allowed: string | Iterable<s
   if (head) return `.${head[1].toLowerCase()} ${head[2].toLowerCase()}`;
 
   const verb = (/^\s*\.\s*([a-z][a-z0-9-]*)/i.exec(code)?.[1] ?? '').toLowerCase();
-  const tokRe = /\bdatabase\b\s*(?:\[\s*\u0001(\d+)\u0001\s*\]|\u0001(\d+)\u0001|\[\s*([A-Za-z0-9_][A-Za-z0-9_\-. ]*)\s*\]|([A-Za-z0-9_][A-Za-z0-9_\-.]*))/gi;
+  const tokRe = /\bdatabase\b\s*(?:\[\s*\u0001(\d+)\u0001\s*\]|\u0001(\d+)\u0001|\[\s*([A-Za-z0-9_][A-Za-z0-9_\-.\s]*)\]|([A-Za-z0-9_][A-Za-z0-9_\-.]*))/gi;
   for (const m of code.matchAll(tokRe)) {
     const idx = m[1] ?? m[2];
     const name = idx !== undefined ? strings[Number(idx)] : (m[3] ?? m[4] ?? '').trim();

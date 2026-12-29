@@ -112,3 +112,17 @@ describe('platform and contextless databases', () => {
     expect(contextlessDatabaseRefusal('loomdb-default')).not.toBeNull();
   });
 });
+
+describe('a bracketed database name', () => {
+  it('is read with any whitespace around it', () => {
+    expect(q('.show database [ other db ] schema')).toBe('database other db');
+    expect(q(`.show database [ ${OWN} ] schema`)).toBeNull();
+  });
+
+  // BREAKS IF the name and the space after it can match the same characters: 60,000 spaces then took about 5 s.
+  it('is checked in linear time when the bracket never closes', () => {
+    const started = performance.now();
+    expect(q(`.show database [a${' '.repeat(60_000)}x!`)).toBeNull();
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+});
