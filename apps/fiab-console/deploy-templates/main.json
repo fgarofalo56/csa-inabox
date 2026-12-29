@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.47.16.16243",
-      "templateHash": "10909578316143179075"
+      "templateHash": "7751990315047014916"
     }
   },
   "definitions": {
@@ -33975,7 +33975,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.47.16.16243",
-              "templateHash": "2533739384181617510"
+              "templateHash": "13935366463784254308"
             }
           },
           "functions": [
@@ -42611,7 +42611,7 @@
                     "_generator": {
                       "name": "bicep",
                       "version": "0.47.16.16243",
-                      "templateHash": "3796904473864703759"
+                      "templateHash": "13042117713552586082"
                     }
                   },
                   "parameters": {
@@ -42806,11 +42806,11 @@
                     },
                     {
                       "condition": "[and(not(empty(parameters('consolePrincipalId'))), not(parameters('skipRoleGrants')))]",
-                      "type": "Microsoft.DocumentDB/databaseAccounts/sqlRoleAssignments",
-                      "apiVersion": "2024-12-01-preview",
-                      "name": "[format('{0}/{1}', variables('gremlinAccountName'), guid(resourceId('Microsoft.DocumentDB/databaseAccounts', variables('gremlinAccountName')), parameters('consolePrincipalId'), '00000000-0000-0000-0000-000000000002'))]",
+                      "type": "Microsoft.DocumentDB/databaseAccounts/gremlinRoleAssignments",
+                      "apiVersion": "2026-03-15",
+                      "name": "[format('{0}/{1}', variables('gremlinAccountName'), guid(resourceId('Microsoft.DocumentDB/databaseAccounts', variables('gremlinAccountName')), parameters('consolePrincipalId'), '00000000-0000-0000-0000-000000000004'))]",
                       "properties": {
-                        "roleDefinitionId": "[format('{0}/sqlRoleDefinitions/00000000-0000-0000-0000-000000000002', resourceId('Microsoft.DocumentDB/databaseAccounts', variables('gremlinAccountName')))]",
+                        "roleDefinitionId": "[format('{0}/gremlinRoleDefinitions/00000000-0000-0000-0000-000000000004', resourceId('Microsoft.DocumentDB/databaseAccounts', variables('gremlinAccountName')))]",
                         "principalId": "[parameters('consolePrincipalId')]",
                         "scope": "[resourceId('Microsoft.DocumentDB/databaseAccounts', variables('gremlinAccountName'))]"
                       },
@@ -44350,7 +44350,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.47.16.16243",
-              "templateHash": "2533739384181617510"
+              "templateHash": "13935366463784254308"
             }
           },
           "functions": [
@@ -52986,7 +52986,7 @@
                     "_generator": {
                       "name": "bicep",
                       "version": "0.47.16.16243",
-                      "templateHash": "3796904473864703759"
+                      "templateHash": "13042117713552586082"
                     }
                   },
                   "parameters": {
@@ -53181,11 +53181,11 @@
                     },
                     {
                       "condition": "[and(not(empty(parameters('consolePrincipalId'))), not(parameters('skipRoleGrants')))]",
-                      "type": "Microsoft.DocumentDB/databaseAccounts/sqlRoleAssignments",
-                      "apiVersion": "2024-12-01-preview",
-                      "name": "[format('{0}/{1}', variables('gremlinAccountName'), guid(resourceId('Microsoft.DocumentDB/databaseAccounts', variables('gremlinAccountName')), parameters('consolePrincipalId'), '00000000-0000-0000-0000-000000000002'))]",
+                      "type": "Microsoft.DocumentDB/databaseAccounts/gremlinRoleAssignments",
+                      "apiVersion": "2026-03-15",
+                      "name": "[format('{0}/{1}', variables('gremlinAccountName'), guid(resourceId('Microsoft.DocumentDB/databaseAccounts', variables('gremlinAccountName')), parameters('consolePrincipalId'), '00000000-0000-0000-0000-000000000004'))]",
                       "properties": {
-                        "roleDefinitionId": "[format('{0}/sqlRoleDefinitions/00000000-0000-0000-0000-000000000002', resourceId('Microsoft.DocumentDB/databaseAccounts', variables('gremlinAccountName')))]",
+                        "roleDefinitionId": "[format('{0}/gremlinRoleDefinitions/00000000-0000-0000-0000-000000000004', resourceId('Microsoft.DocumentDB/databaseAccounts', variables('gremlinAccountName')))]",
                         "principalId": "[parameters('consolePrincipalId')]",
                         "scope": "[resourceId('Microsoft.DocumentDB/databaseAccounts', variables('gremlinAccountName'))]"
                       },

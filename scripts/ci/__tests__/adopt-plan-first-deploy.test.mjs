@@ -53,3 +53,11 @@ test('main.bicep points the Console at the adopted graph and vector accounts', (
   assert.match(main, /loomCosmosGremlinEndpoint: .*'wss:\/\/\$\{adoptName\(adopt, 'cosmos-gremlin'\)\}\.\$\{gremlinHostSuffix\}:443\/'/);
   assert.match(main, /loomCosmosVectorEndpoint: .*'https:\/\/\$\{adoptName\(adopt, 'cosmos-vector'\)\}\.documents\.\$\{cosmosDocSuffix\}:443\/'/);
 });
+
+test('the Console gets the graph API data role on the graph account, not the SQL API one', () => {
+  // A sqlRoleAssignments grant on this account carries no gremlin data action, so every query is refused.
+  const mod = readFileSync(new URL('../../../platform/fiab/bicep/modules/landing-zone/cosmos-graph-vector.bicep', import.meta.url), 'utf8');
+  const role = mod.slice(mod.indexOf('resource gremlinDataRole'), mod.indexOf('// Private endpoint'));
+  assert.ok(role.includes('databaseAccounts/gremlinRoleAssignments@'));
+  assert.ok(role.includes('/gremlinRoleDefinitions/00000000-0000-0000-0000-000000000004'));
+});
