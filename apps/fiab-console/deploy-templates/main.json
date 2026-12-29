@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.47.16.16243",
-      "templateHash": "7751990315047014916"
+      "templateHash": "2229984803843100799"
     }
   },
   "definitions": {
@@ -2768,7 +2768,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.47.16.16243",
-              "templateHash": "15495291960979386876"
+              "templateHash": "17640214700433390410"
             }
           },
           "definitions": {
@@ -10856,7 +10856,7 @@
                     "_generator": {
                       "name": "bicep",
                       "version": "0.47.16.16243",
-                      "templateHash": "12918710780512069501"
+                      "templateHash": "4098827425398507142"
                     }
                   },
                   "parameters": {
@@ -11113,6 +11113,9 @@
                           },
                           "defaultDomainVnetId": {
                             "value": "[parameters('defaultDomainVnetId')]"
+                          },
+                          "complianceTags": {
+                            "value": "[parameters('complianceTags')]"
                           }
                         },
                         "template": {
@@ -11122,7 +11125,7 @@
                             "_generator": {
                               "name": "bicep",
                               "version": "0.47.16.16243",
-                              "templateHash": "5322865972064673175"
+                              "templateHash": "17605986826513497915"
                             }
                           },
                           "parameters": {
@@ -11149,6 +11152,12 @@
                               "defaultValue": "",
                               "metadata": {
                                 "description": "Hub VNet id. Set it where Azure publishes no public name for an internal environment (measured in Azure Government: NXDOMAIN): the default domain then gets its own private zone, linked to this VNet. Empty = no zone."
+                              }
+                            },
+                            "complianceTags": {
+                              "type": "object",
+                              "metadata": {
+                                "description": "Tags for the default-domain zone, including the ownership tag."
                               }
                             }
                           },
@@ -11187,7 +11196,8 @@
                               "type": "Microsoft.Network/privateDnsZones",
                               "apiVersion": "2024-06-01",
                               "name": "[parameters('defaultDomain')]",
-                              "location": "global"
+                              "location": "global",
+                              "tags": "[parameters('complianceTags')]"
                             },
                             {
                               "condition": "[not(empty(parameters('defaultDomainVnetId')))]",

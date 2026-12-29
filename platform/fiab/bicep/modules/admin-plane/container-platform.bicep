@@ -240,6 +240,7 @@ module caeDnsRecords 'cae-dns-records.bicep' = if (containerPlatform == 'contain
     defaultDomain: cae!.properties.defaultDomain
     staticIp: cae!.properties.staticIp
     defaultDomainVnetId: defaultDomainVnetId
+    complianceTags: complianceTags
   }
 }
 

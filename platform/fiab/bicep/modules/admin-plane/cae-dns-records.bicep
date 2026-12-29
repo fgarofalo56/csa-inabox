@@ -25,6 +25,9 @@ param staticIp string
 @description('Hub VNet id. Set it where Azure publishes no public name for an internal environment (measured in Azure Government: NXDOMAIN): the default domain then gets its own private zone, linked to this VNet. Empty = no zone.')
 param defaultDomainVnetId string = ''
 
+@description('Tags for the default-domain zone, including the ownership tag.')
+param complianceTags object
+
 var envLabel = split(defaultDomain, '.')[0]
 
 resource zone 'Microsoft.Network/privateDnsZones@2024-06-01' existing = {
@@ -52,6 +55,7 @@ resource wildcardA 'Microsoft.Network/privateDnsZones/A@2024-06-01' = {
 resource domainZone 'Microsoft.Network/privateDnsZones@2024-06-01' = if (!empty(defaultDomainVnetId)) {
   name: defaultDomain
   location: 'global'
+  tags: complianceTags
 }
 
 resource domainZoneLink 'Microsoft.Network/privateDnsZones/virtualNetworkLinks@2024-06-01' = if (!empty(defaultDomainVnetId)) {
