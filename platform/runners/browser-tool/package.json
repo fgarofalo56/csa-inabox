@@ -8,6 +8,6 @@
     "start": "node runner.mjs"
   },
   "dependencies": {
-    "playwright": "1.55.1"
+    "playwright": "1.65.1"
   }
 }

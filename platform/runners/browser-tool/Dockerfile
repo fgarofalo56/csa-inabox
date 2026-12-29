@@ -23,7 +23,10 @@
 # ---------------------------------------------------------------------------
 # Pinned Playwright base image (browsers pre-installed under /ms-playwright).
 # Bump the tag in lockstep with the playwright pin in package.json.
-FROM mcr.microsoft.com/playwright:v1.48.0-jammy
+FROM mcr.microsoft.com/playwright:v1.65.1-noble
+
+# The base tag is a snapshot, so the Ubuntu packages are brought up to date here.
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
 
 ENV NODE_ENV=production \
     PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
@@ -33,7 +36,9 @@ WORKDIR /app
 # Install ONLY the playwright npm package (the base image already carries the
 # browser binaries) so `import { chromium } from 'playwright'` resolves.
 COPY package.json ./
-RUN npm install --omit=dev --no-audit --no-fund
+# npm is not used at run time and bundles an outdated tar, so it is removed.
+RUN npm install --omit=dev --no-audit --no-fund \
+    && rm -rf "$(npm root -g)/npm" /usr/bin/npm /usr/bin/npx /root/.npm
 
 COPY runner.mjs ./
 
