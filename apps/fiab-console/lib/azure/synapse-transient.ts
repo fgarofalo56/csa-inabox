@@ -25,7 +25,7 @@ export interface TransientClassification {
 export function classifyTransientSynapseError(raw: string): TransientClassification | null {
   const msg = (raw || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 
-  if (/login timeout|timeout expired|connection (was )?closed|ETIMEOUT|ESOCKET|ELOGIN|websocket|cold.?start|paused/i.test(msg)) {
+  if (/login timeout|timeout expired|failed to connect to .* in \d+ ?ms|connection lost|ECONNRESET|connection (was )?closed|ETIMEOUT|ESOCKET|ELOGIN|websocket|cold.?start|paused/i.test(msg)) {
     return {
       code: 'synapse_cold_start',
       friendly:

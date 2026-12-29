@@ -23,6 +23,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { KNOWN_CONTAINERS, pathToHttpsUrl, pathToHttpsUrlFor } from '@/lib/azure/adls-client';
 import { executeQuery, serverlessTarget } from '@/lib/azure/synapse-sql-client';
 import { classifyTransientSynapseError } from '@/lib/azure/synapse-transient';
+import { logSafe } from '@/lib/util/log-safe';
 import { escapeSqlLiteral } from '@/lib/sql/quoting';
 import { withSession } from '@/lib/api/route-toolkit';
 import { scopeItem } from '../_lib/refusal-envelope';
@@ -207,6 +208,7 @@ FROM OPENROWSET(BULK N'${safeUrl}', FORMAT = '${fmt}') AS r;`;
         { status: 503 },
       );
     }
+    console.warn('[lakehouse/preview] query failed', logSafe(e?.code), logSafe(e?.message));
     return NextResponse.json(
       {
         ok: false,

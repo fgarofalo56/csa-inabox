@@ -1928,7 +1928,7 @@ export function NotebookEditor({ item, id }: Props) {
         const p = await pollRes.json();
         if (!p.ok) { patchCell(cell.id, { output: { status: 'error', ename: 'PollError', evalue: p.error || String(pollRes.status) } }); break; }
         if (p.runId && p.runId !== runId) { runId = p.runId; cellRunIdRef.current.set(cell.id, runId); }
-        const phaseHint = p.phase === 'session-starting' ? ' · Spark pool warming (~60-90s)' : p.phase ? ` · ${p.phase}` : '';
+        const phaseHint = p.phase === 'session-starting' ? ' · Spark pool starting (1 to 5 min)' : p.phase ? ` · ${p.phase}` : '';
         const elapsed = Math.floor((Date.now() - start) / 1000);
         setRunMsg(`%%pyspark ${cell.id.slice(0, 6)}: ${p.status}${phaseHint} · ${elapsed}s · ${p.backend || ''}`);
         if (p.phase === 'statement-running' || p.phase === 'job-running') pollInterval = 1500;
@@ -2054,7 +2054,7 @@ export function NotebookEditor({ item, id }: Props) {
         if (p.runId && p.runId !== runId) { runId = p.runId; cellRunIdRef.current.set(cell.id, runId); }
         const elapsed = Math.floor((Date.now() - start) / 1000);
         const phaseHint = p.phase === 'session-starting'
-          ? ` · cold-start: Spark pool warming up (~60-90s on first cell)`
+          ? ` · cold-start: Spark pool starting (1 to 5 min on first cell)`
           : p.phase ? ` · ${p.phase}` : '';
         // A streaming cell legitimately never completes — say so instead of
         // reading as a hung "running" (ADF/Databricks show the same live state).

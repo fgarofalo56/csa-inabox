@@ -316,7 +316,7 @@ export function LoadToTableWizard(props: LoadToTableWizardProps) {
                     <div className={s.row}><Caption1>Spark pool</Caption1><span>{poolName}</span></div>
                     <div className={s.row}><Caption1>Mode</Caption1><span>{writeMode === 'overwrite' ? 'Overwrite' : 'Append'}</span></div>
                   </div>
-                  <Caption1>The Spark pool may cold-start (60-90s) if auto-paused.</Caption1>
+                  <Caption1>The Spark pool may cold-start (1 to 5 min) if auto-paused.</Caption1>
                 </>
               )}
 
