@@ -21,7 +21,7 @@
 // Subscription scope (own module, vs. inlining in main.bicep) so the Console
 // UAMI principalId — a main.bicep module OUTPUT — arrives as a plain
 // start-time-known param, satisfying the roleAssignment name/if requirement
-// (avoids BCP177/BCP120). Same pattern as rti-hub-rbac.bicep / scaling-rbac.bicep.
+// (avoids BCP177/BCP120). Same pattern as rti-hub-rbac.bicep / console-operator-role.bicep.
 
 targetScope = 'subscription'
 

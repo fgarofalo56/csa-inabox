@@ -4,7 +4,7 @@
 // where the ADX cluster is created. Same cross-RG (BCP139) + runtime-principalId
 // (BCP120) constraints as adx-mi-storage-rbac.bicep — solved with the same
 // RG-scoped module-indirection pattern used elsewhere in this repo
-// (see scaling-rbac.bicep).
+// (see console-operator-role.bicep).
 //
 // Role: Azure Event Hubs Data Receiver (a638d3c7-ab3a-418d-83e6-5f17a39d4fde) —
 // required so ARM dataConnections (EventHub kind) can pull events via the

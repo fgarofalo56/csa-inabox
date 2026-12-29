@@ -104,7 +104,7 @@ resource consoleContributorGrant 'Microsoft.Authorization/roleAssignments@2022-0
 // + query_acceleration read the _delta_log + Parquet data files as the cluster MI.
 // Read-only — external tables never write back. No Fabric/OneLake dependency.
 resource adxReaderGrant 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!empty(adxClusterPrincipalId)) {
-  name: guid(sa.id, adxClusterPrincipalId, storageBlobDataReaderRoleId)
+  name: guid(sa.id, empty(adxClusterPrincipalId) ? 'adxClusterPrincipalId' : adxClusterPrincipalId, storageBlobDataReaderRoleId)
   scope: sa
   properties: {
     principalId: adxClusterPrincipalId

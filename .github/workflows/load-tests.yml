@@ -59,22 +59,27 @@ jobs:
         run: pip install locust
 
       - name: Validate inputs
+        env:
+          IN_BASE_URL: ${{ inputs.base_url }}
         run: |
-          if [ -z "${{ inputs.base_url }}" ]; then
+          if [ -z "${IN_BASE_URL}" ]; then
             echo "::error::base_url input is required for the locust target"
             exit 1
           fi
 
       - name: Run Locust (headless)
         env:
+          IN_BASE_URL: ${{ inputs.base_url }}
+          IN_VUS: ${{ inputs.vus }}
+          IN_DURATION: ${{ inputs.duration }}
           FUNCTION_KEY: ${{ secrets.AI_ENRICHMENT_FUNCTION_KEY }}
         run: |
           mkdir -p reports
           locust -f tests/load/locustfile_ai_enrichment.py \
-            --host="${{ inputs.base_url }}" \
-            --users=${{ inputs.vus }} \
+            --host="${IN_BASE_URL}" \
+            --users="${IN_VUS}" \
             --spawn-rate=5 \
-            --run-time=${{ inputs.duration }} \
+            --run-time="${IN_DURATION}" \
             --headless \
             --csv=reports/locust-ai-enrichment
 
@@ -103,22 +108,26 @@ jobs:
           sudo apt-get install k6
 
       - name: Validate inputs
+        env:
+          IN_BASE_URL: ${{ inputs.base_url }}
         run: |
-          if [ -z "${{ inputs.base_url }}" ]; then
+          if [ -z "${IN_BASE_URL}" ]; then
             echo "::error::base_url input is required for the k6 target"
             exit 1
           fi
 
       - name: Run k6
         env:
+          IN_VUS: ${{ inputs.vus }}
+          IN_DURATION: ${{ inputs.duration }}
           BASE_URL: ${{ inputs.base_url }}
           FUNCTION_KEY: ${{ secrets.AI_ENRICHMENT_FUNCTION_KEY }}
         run: |
           k6 run tests/load/k6_ai_enrichment.js \
             --env BASE_URL="$BASE_URL" \
             --env FUNCTION_KEY="$FUNCTION_KEY" \
-            --vus ${{ inputs.vus }} \
-            --duration ${{ inputs.duration }} \
+            --vus "${IN_VUS}" \
+            --duration "${IN_DURATION}" \
             --summary-export=reports/k6-ai-enrichment.json
 
       - name: Upload k6 report

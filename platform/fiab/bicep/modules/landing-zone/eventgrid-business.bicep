@@ -39,6 +39,12 @@ param complianceTags object
 @description('Deny public network access (publicNetworkAccess=Disabled) — reachable only over a private endpoint / VNet path. Hardened default true. The orchestrator passes false in topologies with no private-endpoint wiring for this service, keeping it reachable over Entra-only public access until a private endpoint is added. Derivation mirrors admin-plane/ai-foundry.bicep.')
 param privateEndpointsEnabled bool = true
 
+@description('Subnet for the private endpoint. Used only when privateEndpointsEnabled is true; empty deploys no endpoint.')
+param privateEndpointSubnetId string = ''
+
+@description('Private DNS zone id for Event Grid. Empty skips the DNS zone group.')
+param eventGridPrivateDnsZoneId string = ''
+
 var effectivePublicNetworkAccess = privateEndpointsEnabled ? 'Disabled' : 'Enabled'
 
 resource topic 'Microsoft.EventGrid/topics@2024-06-01-preview' = {
@@ -49,6 +55,34 @@ resource topic 'Microsoft.EventGrid/topics@2024-06-01-preview' = {
     inputSchema: inputSchema
     disableLocalAuth: disableLocalAuth
     publicNetworkAccess: effectivePublicNetworkAccess
+  }
+}
+
+resource pe 'Microsoft.Network/privateEndpoints@2024-03-01' = if (privateEndpointsEnabled && !empty(privateEndpointSubnetId)) {
+  name: 'pe-egt-loom-${topicName}'
+  location: location
+  tags: complianceTags
+  properties: {
+    subnet: { id: privateEndpointSubnetId }
+    privateLinkServiceConnections: [
+      {
+        name: 'egt-link'
+        properties: {
+          privateLinkServiceId: topic.id
+          groupIds: [ 'topic' ]
+        }
+      }
+    ]
+  }
+}
+
+resource peDnsGroup 'Microsoft.Network/privateEndpoints/privateDnsZoneGroups@2024-03-01' = if (privateEndpointsEnabled && !empty(privateEndpointSubnetId) && !empty(eventGridPrivateDnsZoneId)) {
+  parent: pe
+  name: 'default'
+  properties: {
+    privateDnsZoneConfigs: [
+      { name: 'eg-zone', properties: { privateDnsZoneId: eventGridPrivateDnsZoneId } }
+    ]
   }
 }
 

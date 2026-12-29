@@ -48,13 +48,13 @@ param location string = resourceGroup().location
 @description('Container Apps Environment (managed environment) resource ID — the Console CAE. The Airflow host runs here so the Console reaches it over the VNet.')
 param caeId string
 
-@description('Console UAMI resource ID — attached to the Airflow host so in-DAG Azure operators can auth via managed identity (AZURE_CLIENT_ID) and, when a mirrored image tag is used, pull it from ACR.')
+@description('Resource ID of uami-loom-airflow (DAGs are user code: never a platform identity) — attached to the Airflow host so in-DAG Azure operators can auth via managed identity (AZURE_CLIENT_ID) and, when a mirrored image tag is used, pull it from ACR.')
 param uamiId string
 
-@description('Console UAMI client ID — injected as AZURE_CLIENT_ID for managed-identity auth from DAGs.')
+@description('Client ID of uami-loom-airflow — injected as AZURE_CLIENT_ID for managed-identity auth from DAGs.')
 param uamiClientId string
 
-@description('Estate ACR login server (e.g. <name>.azurecr.io) the Airflow image is pulled from. The deploy workflow (full-app-deploy-commercial.yml / gov-provision-dataplane-images.yml) mirrors the upstream image into THIS registry with `az acr import`, and the host pulls the mirrored copy via the Console UAMI — NO public-registry egress on any shipped lane. REQUIRED: the admin-plane call site always supplies registry.outputs.acrLoginServer, so the effective image is always <acrLoginServer>/<airflowImage>.')
+@description('Estate ACR login server (e.g. <name>.azurecr.io) the Airflow image is pulled from. The deploy workflow (full-app-deploy-commercial.yml / gov-provision-dataplane-images.yml) mirrors the upstream image into THIS registry with `az acr import`, and the host pulls the mirrored copy via uami-loom-airflow — NO public-registry egress on any shipped lane. REQUIRED: the admin-plane call site always supplies registry.outputs.acrLoginServer, so the effective image is always <acrLoginServer>/<airflowImage>.')
 param acrLoginServer string
 
 @description('Apache Airflow container image REPOSITORY:TAG (no registry host), mirrored UNCHANGED into the estate ACR. The upstream Docker Hub coordinate is recorded here as the mirror source-of-truth AND the LIC0 licence record (github.com/apache/airflow = Apache-2.0); the EFFECTIVE pull is always <acrLoginServer>/<this> — never docker.io. Bump this to re-point the mirror; the workflow imports exactly this ref.')
@@ -513,8 +513,8 @@ resource airflow 'Microsoft.App/containerApps@2025-02-02-preview' = {
         { name: 'admin-password', value: adminPassword }
         { name: 'webserver-secret-key', value: webserverSecretKey }
       ]
-      // Pull the mirrored Airflow image from the estate ACR with the Console
-      // UAMI — the ONLY registry this host authenticates to. No admin-enabled
+      // Pull the mirrored Airflow image from the estate ACR with
+      // uami-loom-airflow — the ONLY registry this host authenticates to. No admin-enabled
       // registry, no public-registry egress (issue #2682).
       registries: [
         {

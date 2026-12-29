@@ -41,6 +41,10 @@ param image string
 @description('Internal ingress target port the host listens on (matches the gunicorn bind in apps/fiab-prpt-renderer/Dockerfile).')
 param targetPort int = 8080
 
+@description('The key the Console proves itself with (apps/fiab-console/lib/auth/service-caller.ts). Without it the service answers only its health probes.')
+@secure()
+param callerKey string = ''
+
 @description('Compliance/cost tags.')
 param complianceTags object = {}
 
@@ -60,6 +64,9 @@ resource app 'Microsoft.App/containerApps@2025-02-02-preview' = {
     environmentId: environmentId
     configuration: {
       activeRevisionsMode: 'Single'
+      secrets: empty(callerKey) ? [] : [
+        { name: 'caller-key', value: callerKey }
+      ]
       ingress: {
         // INTERNAL only — reached by the Console BFF over the CAE network, never public.
         external: false
@@ -79,12 +86,16 @@ resource app 'Microsoft.App/containerApps@2025-02-02-preview' = {
         {
           name: name
           image: image
-          env: [
+          env: concat([
             {
               name: 'PORT'
               value: string(targetPort)
             }
-          ]
+          ], empty(callerKey) ? [] : [
+            // The id starts a new revision when the key changes: a changed secret alone does not.
+            { name: 'LOOM_CALLER_KEY', secretRef: 'caller-key' }
+            { name: 'LOOM_CALLER_KEY_ID', value: uniqueString(callerKey) }
+          ])
           // 1 vCPU / 2Gi — two gunicorn workers rendering PDF / XLSX / DOCX in
           // memory from a request-body definition; no persistent state.
           resources: {

@@ -15,7 +15,7 @@
 // Subscription scope (vs. inlining in main.bicep) so consolePrincipalId - a
 // module OUTPUT in main.bicep - arrives as a plain start-time-known param,
 // satisfying the role-assignment name/if requirement (avoids BCP177/BCP120),
-// the same pattern as admin-plane/scaling-rbac.bicep.
+// the same pattern as admin-plane/console-operator-role.bicep.
 
 targetScope = 'subscription'
 

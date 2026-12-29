@@ -45,6 +45,7 @@
  */
 
 import crypto from 'node:crypto';
+import { FOREIGN_TENANT_LOG, namesForeignTenant } from './tenant-boundary';
 import { loomPatTokensContainer } from '@/lib/azure/cosmos-client';
 import { emitAuditEvent } from '@/lib/admin/audit-stream';
 import { isTenantAdmin } from '@/lib/auth/feature-gate';
@@ -289,6 +290,12 @@ export async function resolvePat(authorization: string | null | undefined): Prom
     return null;
   }
 
+  if (namesForeignTenant(doc.createdByTid)) {
+    console.error(FOREIGN_TENANT_LOG, 'with an access token');
+    auditUseDenied(doc, 'other-tenant');
+    return null;
+  }
+
   // Best-effort lastUsedAt stamp — never block the request on it.
   void stampLastUsed(doc.id).catch(() => { /* best-effort telemetry */ });
 
@@ -306,7 +313,7 @@ async function stampLastUsed(id: string): Promise<void> {
   await c.item(id, id).patch([{ op: 'set', path: '/lastUsedAt', value: new Date().toISOString() }]);
 }
 
-function auditUseDenied(doc: PatTokenDoc, reason: 'revoked' | 'expired'): void {
+function auditUseDenied(doc: PatTokenDoc, reason: 'revoked' | 'expired' | 'other-tenant'): void {
   emitAuditEvent({
     actorOid: doc.createdByOid,
     actorUpn: doc.createdByUpn,

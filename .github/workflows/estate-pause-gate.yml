@@ -95,6 +95,10 @@ jobs:
   gate:
     name: Estate pause gate (${{ inputs.boundary }})
     runs-on: ubuntu-latest
+    environment: ${{ inputs.boundary == 'IL5' && 'il5-deploy' || inputs.boundary == 'GCC-High' && 'gcc-high-deploy' || 'commercial-deploy' }}
+    permissions:
+      contents: read
+      id-token: write
     timeout-minutes: 10
     outputs:
       state: ${{ steps.state.outputs.state }}
@@ -117,45 +121,31 @@ jobs:
 
       - name: Azure login (Commercial)
         if: ${{ inputs.boundary == 'Commercial' }}
-        uses: Azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_SUBSCRIPTION_ID }}"
-            }
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
       - name: Azure login (GCC)
         if: ${{ inputs.boundary == 'GCC' }}
-        uses: Azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_GCC_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_GCC_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_GCC_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_GCC_SUBSCRIPTION_ID }}"
-            }
+          client-id: ${{ secrets.AZURE_GCC_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_GCC_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_GCC_SUBSCRIPTION_ID }}
 
       - name: Azure login (Gov)
         if: ${{ inputs.boundary == 'GCC-High' || inputs.boundary == 'IL5' }}
-        uses: Azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_GOV_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_GOV_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_GOV_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}",
-              "activeDirectoryEndpointUrl": "https://login.microsoftonline.us",
-              "resourceManagerEndpointUrl": "https://management.usgovcloudapi.net/",
-              "sqlManagementEndpointUrl": "https://management.core.usgovcloudapi.net:8443/",
-              "galleryEndpointUrl": "https://gallery.usgovcloudapi.net/",
-              "managementEndpointUrl": "https://management.core.usgovcloudapi.net/"
-            }
+          client-id: ${{ secrets.AZURE_GOV_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_GOV_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}
           environment: AzureUSGovernment
+
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
 
       - name: Set Azure cloud to Gov
         if: ${{ inputs.boundary == 'GCC-High' || inputs.boundary == 'IL5' }}

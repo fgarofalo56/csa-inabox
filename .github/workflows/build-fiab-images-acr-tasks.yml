@@ -232,11 +232,13 @@ jobs:
   resolve:
     name: Resolve ACR + filter apps
     runs-on: ubuntu-latest
+    environment: ${{ inputs.boundary == 'IL5' && 'il5-deploy' || inputs.boundary == 'GCC-High' && 'gcc-high-deploy' || 'commercial-deploy' }}
     # actions: read -- the matrix step asks which push run last SUCCEEDED (the diff
     # base for the changed-app plan). The workflow-level block grants neither.
     permissions:
       contents: read
       actions: read
+      id-token: write
     outputs:
       acr_name: ${{ steps.acr.outputs.acr_name }}
       acr_login_server: ${{ steps.acr.outputs.acr_login_server }}
@@ -259,7 +261,6 @@ jobs:
       - name: Verify the boundary's credential set is configured
         env:
           GC: ${{ secrets.AZURE_GOV_CLIENT_ID }}
-          GS: ${{ secrets.AZURE_GOV_CLIENT_SECRET }}
           GT: ${{ secrets.AZURE_GOV_TENANT_ID }}
           GU: ${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}
           CC: ${{ secrets.AZURE_CLIENT_ID }}
@@ -267,7 +268,7 @@ jobs:
           if [[ "$BOUNDARY" == "Commercial" ]]; then
             [[ -n "$CC" ]] || { echo "::error::AZURE_CLIENT_ID is not configured."; exit 1; }
           else
-            if [[ -z "$GC" || -z "$GS" || -z "$GT" || -z "$GU" ]]; then
+            if [[ -z "$GC" || -z "$GT" || -z "$GU" ]]; then
               echo "::error::boundary=$BOUNDARY needs the AZURE_GOV_* secret set (see docs/fiab/runbooks/secrets-bootstrap.md)."
               exit 1
             fi
@@ -278,7 +279,6 @@ jobs:
         if: env.BOUNDARY == 'Commercial'
         env:
           AZ_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-          AZ_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
           AZ_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
           AZ_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
         run: bash scripts/ci/az-login-retry.sh
@@ -290,7 +290,6 @@ jobs:
         if: env.BOUNDARY != 'Commercial'
         env:
           AZ_CLIENT_ID: ${{ secrets.AZURE_GOV_CLIENT_ID }}
-          AZ_CLIENT_SECRET: ${{ secrets.AZURE_GOV_CLIENT_SECRET }}
           AZ_TENANT_ID: ${{ secrets.AZURE_GOV_TENANT_ID }}
           AZ_SUBSCRIPTION_ID: ${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}
         run: bash scripts/ci/az-login-retry.sh --cloud AzureUSGovernment
@@ -322,9 +321,10 @@ jobs:
           echo "::notice::boundary=$BOUNDARY acr=$ACR login=$ACR_LOGIN"
       - id: matrix
         env:
+          EXPR_APPS: ${{ inputs.apps || 'all' }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          INPUT="${{ inputs.apps || 'all' }}"
+          INPUT="${EXPR_APPS}"
           # Single source of truth for every image build context. BOTH "all" and
           # an explicit apps list read this, so a matrix entry's ctx/file (e.g.
           # loom-health-cp needs the REPO ROOT as context) is never re-derived.
@@ -437,6 +437,7 @@ jobs:
     # run does not start new builds.
     if: ${{ !cancelled() && needs.resolve.result == 'success' && needs.acr_enable.result == 'success' && needs.resolve.outputs.build_count != '0' }}
     runs-on: ubuntu-latest
+    environment: ${{ inputs.boundary == 'IL5' && 'il5-deploy' || inputs.boundary == 'GCC-High' && 'gcc-high-deploy' || 'commercial-deploy' }}
     # A hung build must not hold billed pool agents indefinitely. The retry
     # harness caps the build at 110m wall-clock (the run poll gives up at 105m:
     # a measured default-agent queue + Rust compile was ~89m); 150m covers
@@ -455,7 +456,6 @@ jobs:
         if: env.BOUNDARY == 'Commercial'
         env:
           AZ_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-          AZ_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
           AZ_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
           AZ_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
         run: bash scripts/ci/az-login-retry.sh
@@ -467,7 +467,6 @@ jobs:
         if: env.BOUNDARY != 'Commercial'
         env:
           AZ_CLIENT_ID: ${{ secrets.AZURE_GOV_CLIENT_ID }}
-          AZ_CLIENT_SECRET: ${{ secrets.AZURE_GOV_CLIENT_SECRET }}
           AZ_TENANT_ID: ${{ secrets.AZURE_GOV_TENANT_ID }}
           AZ_SUBSCRIPTION_ID: ${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}
         run: bash scripts/ci/az-login-retry.sh --cloud AzureUSGovernment
@@ -492,9 +491,11 @@ jobs:
           bash scripts/csa-loom/stage-copilot-corpus.sh
 
       - name: Build + push via ACR Tasks
+        env:
+          EXPR_TAG_OVERRIDE: ${{ inputs.tag_override || 'v0.1' }}
         run: |
           set -e
-          TAG="${{ inputs.tag_override || 'v0.1' }}"
+          TAG="${EXPR_TAG_OVERRIDE}"
           STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
           ACR="${{ needs.resolve.outputs.acr_name }}"
           # v3.28: pass LOOM_BUILD_SHA + LOOM_BUILD_TIMESTAMP as build args
@@ -794,10 +795,12 @@ jobs:
       # pull the just-pushed image to scan it and push the signature artifact.
       - name: Resolve supply-chain gate + image digest
         id: sc
+        env:
+          IN_SKIP_SUPPLY_CHAIN: ${{ inputs.skip_supply_chain }}
         run: |
           set -e
           SKIP="false"
-          if [[ "${{ inputs.skip_supply_chain }}" == "true" || "${{ vars.LOOM_BUILD_SKIP_SUPPLY_CHAIN }}" == "true" ]]; then
+          if [[ "${IN_SKIP_SUPPLY_CHAIN}" == "true" || "${{ vars.LOOM_BUILD_SKIP_SUPPLY_CHAIN }}" == "true" ]]; then
             SKIP="true"
             echo "::warning::skip_supply_chain/LOOM_BUILD_SKIP_SUPPLY_CHAIN is set — SKIPPING the Trivy CRITICAL gate AND cosign signing for ${{ matrix.name }}. This image is UNSIGNED and will be rejected by the roll verification gates unless their skip valves are also used."
           fi
@@ -933,6 +936,7 @@ jobs:
     needs: [resolve, acr_enable]
     if: ${{ !cancelled() && needs.resolve.result == 'success' && needs.acr_enable.result == 'success' }}
     runs-on: ubuntu-latest
+    environment: ${{ inputs.boundary == 'IL5' && 'il5-deploy' || inputs.boundary == 'GCC-High' && 'gcc-high-deploy' || 'commercial-deploy' }}
     # 25: acquire waits up to 600 s for a `Queued`/`Updating` pool to settle
     # (acr-build-pool.mjs) on top of 5 update attempts (~150 s backoff).
     timeout-minutes: 25
@@ -944,7 +948,6 @@ jobs:
         if: env.BOUNDARY == 'Commercial'
         env:
           AZ_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-          AZ_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
           AZ_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
           AZ_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
         run: bash scripts/ci/az-login-retry.sh
@@ -952,7 +955,6 @@ jobs:
         if: env.BOUNDARY != 'Commercial'
         env:
           AZ_CLIENT_ID: ${{ secrets.AZURE_GOV_CLIENT_ID }}
-          AZ_CLIENT_SECRET: ${{ secrets.AZURE_GOV_CLIENT_SECRET }}
           AZ_TENANT_ID: ${{ secrets.AZURE_GOV_TENANT_ID }}
           AZ_SUBSCRIPTION_ID: ${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}
         run: bash scripts/ci/az-login-retry.sh --cloud AzureUSGovernment
@@ -986,6 +988,7 @@ jobs:
     name: Acquire ACR firewall lease + open (temp)
     needs: resolve
     runs-on: ubuntu-latest
+    environment: ${{ inputs.boundary == 'IL5' && 'il5-deploy' || inputs.boundary == 'GCC-High' && 'gcc-high-deploy' || 'commercial-deploy' }}
     # ACR_LEASE_STATE MUST CROSS THE JOB BOUNDARY (#3676).
     #
     # acr-firewall-lease.sh keeps `ACR_LEASE_STATE` so that `release` can tell
@@ -1008,7 +1011,6 @@ jobs:
         if: env.BOUNDARY == 'Commercial'
         env:
           AZ_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-          AZ_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
           AZ_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
           AZ_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
         run: bash scripts/ci/az-login-retry.sh
@@ -1020,7 +1022,6 @@ jobs:
         if: env.BOUNDARY != 'Commercial'
         env:
           AZ_CLIENT_ID: ${{ secrets.AZURE_GOV_CLIENT_ID }}
-          AZ_CLIENT_SECRET: ${{ secrets.AZURE_GOV_CLIENT_SECRET }}
           AZ_TENANT_ID: ${{ secrets.AZURE_GOV_TENANT_ID }}
           AZ_SUBSCRIPTION_ID: ${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}
         run: bash scripts/ci/az-login-retry.sh --cloud AzureUSGovernment
@@ -1052,6 +1053,7 @@ jobs:
     needs: [resolve, acr_enable]
     if: ${{ !cancelled() && needs.resolve.result == 'success' && needs.acr_enable.result == 'success' && needs.resolve.outputs.carry_apps != '' && needs.resolve.outputs.carry_apps != '[]' }}
     runs-on: ubuntu-latest
+    environment: ${{ inputs.boundary == 'IL5' && 'il5-deploy' || inputs.boundary == 'GCC-High' && 'gcc-high-deploy' || 'commercial-deploy' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7.0.1
@@ -1061,7 +1063,6 @@ jobs:
         if: env.BOUNDARY == 'Commercial'
         env:
           AZ_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-          AZ_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
           AZ_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
           AZ_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
         run: bash scripts/ci/az-login-retry.sh
@@ -1069,7 +1070,6 @@ jobs:
         if: env.BOUNDARY != 'Commercial'
         env:
           AZ_CLIENT_ID: ${{ secrets.AZURE_GOV_CLIENT_ID }}
-          AZ_CLIENT_SECRET: ${{ secrets.AZURE_GOV_CLIENT_SECRET }}
           AZ_TENANT_ID: ${{ secrets.AZURE_GOV_TENANT_ID }}
           AZ_SUBSCRIPTION_ID: ${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}
         run: bash scripts/ci/az-login-retry.sh --cloud AzureUSGovernment
@@ -1096,6 +1096,7 @@ jobs:
     needs: [resolve, build, acr_enable, carry_forward]
     if: always()
     runs-on: ubuntu-latest
+    environment: ${{ inputs.boundary == 'IL5' && 'il5-deploy' || inputs.boundary == 'GCC-High' && 'gcc-high-deploy' || 'commercial-deploy' }}
     steps:
       - uses: actions/checkout@v7.0.1
       # #5885: bounded-retry login (scripts/ci/az-login-retry.sh); azure/login
@@ -1104,7 +1105,6 @@ jobs:
         if: env.BOUNDARY == 'Commercial'
         env:
           AZ_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-          AZ_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
           AZ_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
           AZ_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
         run: bash scripts/ci/az-login-retry.sh
@@ -1116,7 +1116,6 @@ jobs:
         if: env.BOUNDARY != 'Commercial'
         env:
           AZ_CLIENT_ID: ${{ secrets.AZURE_GOV_CLIENT_ID }}
-          AZ_CLIENT_SECRET: ${{ secrets.AZURE_GOV_CLIENT_SECRET }}
           AZ_TENANT_ID: ${{ secrets.AZURE_GOV_TENANT_ID }}
           AZ_SUBSCRIPTION_ID: ${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}
         run: bash scripts/ci/az-login-retry.sh --cloud AzureUSGovernment
@@ -1157,6 +1156,7 @@ jobs:
     needs: [resolve, acr_enable, pool_acquire, build]
     if: always()
     runs-on: ubuntu-latest
+    environment: ${{ inputs.boundary == 'IL5' && 'il5-deploy' || inputs.boundary == 'GCC-High' && 'gcc-high-deploy' || 'commercial-deploy' }}
     # 50: release waits up to 1800 s, wall clock, for a pool that is busy or
     # unsettled (--settle-seconds).
     # Measured 2026-12-22: loombuild2 refused updates from 22:24:31Z (`Queued`,
@@ -1169,7 +1169,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
       # #5082: this job is the cost backstop, so its login must survive a
-      # transient. azure/login failed once with an empty creds read ("JSON is
+      # transient. azure/login failed once on a transient ("JSON is
       # invalid ... char 0") and loombuild2 stayed at count 2. These two steps
       # call scripts/ci/az-login-retry.sh (bounded retry, last error printed,
       # exit 1 on exhaustion) instead of azure/login or a discarded step result.
@@ -1177,7 +1177,6 @@ jobs:
         if: env.BOUNDARY == 'Commercial'
         env:
           AZ_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-          AZ_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
           AZ_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
           AZ_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
         run: bash scripts/ci/az-login-retry.sh
@@ -1185,7 +1184,6 @@ jobs:
         if: env.BOUNDARY != 'Commercial'
         env:
           AZ_CLIENT_ID: ${{ secrets.AZURE_GOV_CLIENT_ID }}
-          AZ_CLIENT_SECRET: ${{ secrets.AZURE_GOV_CLIENT_SECRET }}
           AZ_TENANT_ID: ${{ secrets.AZURE_GOV_TENANT_ID }}
           AZ_SUBSCRIPTION_ID: ${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}
         run: bash scripts/ci/az-login-retry.sh --cloud AzureUSGovernment

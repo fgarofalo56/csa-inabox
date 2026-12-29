@@ -3,7 +3,8 @@
  *
  * Auth: AAD token for resource `2ff814a6-3304-4ab8-85cb-cd0e6f879c1d`
  * (Azure Databricks). Container App MI must be a Workspace user/admin
- * (granted via SCIM bootstrap — see deployment notes). For ARM-level
+ * (granted via SCIM bootstrap — see deployment notes). Calls that run or store user code
+ * use the run identity instead (`databricks-run-identity.ts`). For ARM-level
  * operations (resource provider) we use the sovereign-cloud ARM scope.
  *
  * Hostname comes from env LOOM_DATABRICKS_HOSTNAME, e.g.
@@ -16,6 +17,9 @@ import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
 import { escapeSparkSqlLiteral } from '@/lib/sql/quoting';
 import { assertEstateAllowsWake } from '@/lib/estate/estate-wake-guard';
 import { recordDatabricksUnityAccess } from '@/lib/azure/unity-audit';
+import { allowRunInCatalog, allowRunOn, databricksRunToken, objectsInSpec, runsUserCode } from '@/lib/azure/databricks-run-identity';
+
+export { databricksConfigGate } from '@/lib/azure/databricks-config-gate';
 
 const DBX_SCOPE = '2ff814a6-3304-4ab8-85cb-cd0e6f879c1d/.default';
 
@@ -34,18 +38,8 @@ function host(): string {
   return h.replace(/^https?:\/\//, '').replace(/\/$/, '');
 }
 
-/**
- * Honest config gate for the workspace-level Databricks routes. Returns the
- * exact missing env var so each BFF route can 503 with a precise MessageBar
- * (`code: 'not_configured'`) instead of a generic 500. Returns null when the
- * workspace hostname is set. Mirrors synapseConfigGate / the ADF factory gate.
- */
-export function databricksConfigGate(): { missing: string } | null {
-  if (!process.env.LOOM_DATABRICKS_HOSTNAME) return { missing: 'LOOM_DATABRICKS_HOSTNAME' };
-  return null;
-}
-
-async function dbxToken(): Promise<string> {
+async function dbxToken(path: string): Promise<string> {
+  if (runsUserCode(path)) return databricksRunToken(DBX_SCOPE);
   const t = await credential.getToken(DBX_SCOPE);
   if (!t?.token) throw new Error('Failed to acquire Databricks AAD token');
   return t.token;
@@ -63,7 +57,7 @@ export async function dbxFetch(path: string, init?: RequestInit): Promise<Respon
   let res: Response | undefined;
   let err: unknown;
   try {
-    const token = await dbxToken();
+    const token = await dbxToken(path);
     res = await fetchWithTimeout(`https://${host()}${path}`, {
       ...init,
       headers: { ...(init?.headers || {}), authorization: `Bearer ${token}`, 'content-type': 'application/json' },
@@ -836,6 +830,7 @@ export async function runNotebook(
       },
     ],
   };
+  await allowRunOn(dbxFetch, objectsInSpec(payload));
   const res = await dbxFetch('/api/2.1/jobs/runs/submit', {
     method: 'POST',
     body: JSON.stringify(payload),
@@ -941,6 +936,7 @@ export async function getJob(jobId: number): Promise<Job> {
 }
 
 export async function createJob(spec: JobSpec): Promise<{ job_id: number }> {
+  await allowRunOn(dbxFetch, objectsInSpec(spec));
   const res = await dbxFetch('/api/2.1/jobs/create', {
     method: 'POST',
     body: JSON.stringify(spec),
@@ -949,6 +945,7 @@ export async function createJob(spec: JobSpec): Promise<{ job_id: number }> {
 }
 
 export async function updateJob(jobId: number, newSettings: JobSpec): Promise<void> {
+  await allowRunOn(dbxFetch, objectsInSpec(newSettings));
   const res = await dbxFetch('/api/2.1/jobs/reset', {
     method: 'POST',
     body: JSON.stringify({ job_id: jobId, new_settings: newSettings }),
@@ -1310,6 +1307,8 @@ export async function runOneTimeNotebook(args: {
   // 2) Import the notebook source
   await importNotebook(nbPath, lang, code, true);
 
+  await allowRunOn(dbxFetch, { clusters: [clusterId], paths: [nbPath] });
+
   // 3) Submit as one-time run
   const submitRes = await dbxFetch('/api/2.1/jobs/runs/submit', {
     method: 'POST',
@@ -1358,6 +1357,7 @@ export async function createExecutionContext(
   clusterId: string,
   language: CommandLanguage,
 ): Promise<ExecutionContext> {
+  await allowRunOn(dbxFetch, { clusters: [clusterId] });
   const res = await dbxFetch('/api/1.2/contexts/create', {
     method: 'POST',
     body: JSON.stringify({ clusterId, language }),
@@ -1627,7 +1627,9 @@ export async function createUcCatalog(spec: UcCatalogCreateSpec): Promise<UcCata
     method: 'POST',
     body: JSON.stringify(body),
   });
-  return asJsonOrThrow<UcCatalog>(res, 'createUcCatalog');
+  const created = await asJsonOrThrow<UcCatalog>(res, 'createUcCatalog');
+  if (!spec.catalog_type) await allowRunInCatalog(dbxFetch, spec.name);
+  return created;
 }
 
 /** DELETE /api/2.1/unity-catalog/catalogs/{name}?force= */
@@ -2037,7 +2039,7 @@ export async function deleteRepo(repoId: number): Promise<void> {
  * (not dbxFetch, which forces application/json) so the bytes land verbatim.
  */
 export async function writeUcVolumesFile(volumePath: string, content: string): Promise<void> {
-  const token = await dbxToken();
+  const token = await dbxToken('/api/2.0/fs/files');
   const res = await fetchWithTimeout(
     `https://${host()}/api/2.0/fs/files${volumePath.startsWith('/') ? '' : '/'}${volumePath}?overwrite=true`,
     {
@@ -2058,7 +2060,7 @@ export async function writeUcVolumesFile(volumePath: string, content: string): P
  * deleted. Never touches the shared source data.
  */
 export async function deleteUcVolumesFile(volumePath: string): Promise<void> {
-  const token = await dbxToken();
+  const token = await dbxToken('/api/2.0/fs/files');
   const res = await fetchWithTimeout(
     `https://${host()}/api/2.0/fs/files${volumePath.startsWith('/') ? '' : '/'}${volumePath}`,
     { method: 'DELETE', headers: { authorization: `Bearer ${token}` } },
@@ -2460,6 +2462,7 @@ export async function createDltPipeline(spec: DltPipelineCreateSpec): Promise<{ 
   if (spec.catalog) body.catalog = spec.catalog;
   if (spec.target) body.target = spec.target;
   if (spec.configuration && Object.keys(spec.configuration).length) body.configuration = spec.configuration;
+  await allowRunOn(dbxFetch, objectsInSpec(body));
   const res = await dbxFetch('/api/2.0/pipelines', { method: 'POST', body: JSON.stringify(body) });
   return asJsonOrThrow<{ pipeline_id: string }>(res, 'createDltPipeline');
 }

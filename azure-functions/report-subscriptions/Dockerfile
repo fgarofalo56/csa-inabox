@@ -13,14 +13,14 @@
 # Mirrors azure-functions/secret-expiry-monitor.
 #
 # Build context: azure-functions/report-subscriptions (self-contained).
-FROM node:20-bookworm-slim AS build
+FROM node:22-bookworm-slim AS build
 WORKDIR /app
 COPY package*.json tsconfig.json ./
 RUN npm ci
 COPY src ./src
 RUN npm run build
 
-FROM node:20-bookworm-slim AS runtime
+FROM node:22-bookworm-slim AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
 # SC1 (Trivy CRITICAL gate, #5823): pull patched Debian packages (perl etc.) at build

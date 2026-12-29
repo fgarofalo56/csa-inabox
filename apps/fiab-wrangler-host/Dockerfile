@@ -26,6 +26,8 @@ RUN useradd --create-home --uid 10001 wrangler
 
 WORKDIR /app
 COPY requirements.txt .
+# The base image bundles old copies of setuptools and wheel with known vulnerabilities.
+RUN pip install --no-cache-dir --upgrade pip setuptools wheel
 RUN pip install --no-cache-dir -r requirements.txt
 COPY app ./app
 

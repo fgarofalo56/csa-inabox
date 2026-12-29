@@ -31,7 +31,7 @@
 #   EXTRA_PG_PRINCIPALS ('')           — comma-separated ADDITIONAL Entra principal
 #                                        names to register + grant graph DML (no
 #                                        CREATE). APPS-W3: the shared apps UAMI
-#                                        (uami-loom-mcp-<region>) so hosted Loom
+#                                        (uami-loom-apps-<region>) so hosted Loom
 #                                        apps can query the ontology graph with
 #                                        their own identity.
 #   PG_HOST_SUFFIX (postgres.database.azure.com)

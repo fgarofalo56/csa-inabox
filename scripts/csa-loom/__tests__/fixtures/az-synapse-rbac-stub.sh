@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Stub `az` for grant-synapse-rbac.test.mjs. A stub of AZURE, not of the scripts under
-# test. State lives in $STUB_DIR: calls.log (every call), assign.txt ("ROLE|ID" lines),
+# test. State lives in $STUB_DIR: calls.log (every call),
 # secret (exists while the job holds the deploy credential), job (exists while the job does).
 # Knobs (env): STUB_ENV_FAIL STUB_CREATE_FAIL STUB_START_FAIL STUB_STATUS STUB_DELETE_FAIL
-#   STUB_ASSIGN_CREATE_FAIL_ID (create for this id exits 1)  STUB_NOPERSIST (create exits 0, stores nothing)
-#   STUB_LIST_FAIL (list exits 1)
+#   STUB_TOKEN (the access token handed out)  STUB_TOKEN_FAIL (get-access-token exits 1)
+#   STUB_SPARK_IDS ("principal client" of the Spark identity)
 echo "$*" >> "$STUB_DIR/calls.log"
 args=" $* "
 case "$1 $2 $3" in
@@ -39,25 +39,10 @@ case "$1 $2 $3" in
     echo "ERROR: (ResourceNotFound) The Resource was not found" >&2; exit 1 ;;
 esac
 case "$1 $2" in
-  "cloud set"|"login "*|"account set") exit 0 ;;
+  "account get-access-token")
+    if [ -n "${STUB_TOKEN_FAIL:-}" ]; then echo "ERROR: AADSTS700213: no matching federated identity" >&2; exit 1; fi
+    echo "${STUB_TOKEN:-tok}"; exit 0 ;;
+  "identity list") printf '%s\n' "${STUB_SPARK_IDS:-}"; exit 0 ;;
 esac
-if [ "$1 $2 $3" = "synapse role assignment" ]; then
-  role=""; id=""; prev=""
-  for a in "$@"; do
-    case "$prev" in --role) role="$a" ;; --assignee-object-id) id="$a" ;; --query) id="$(echo "$a" | sed -n "s/.*principalId=='\([^']*\)'.*/\1/p")" ;; esac
-    prev="$a"
-  done
-  # STUB_SEED: newline-separated "ROLE|ID" assignments present at the start.
-  if [ ! -f "$STUB_DIR/assign.txt" ]; then printf '%s\n' "${STUB_SEED:-}" | sed '/^$/d' > "$STUB_DIR/assign.txt"; fi
-  case "$4" in
-    list)
-      if [ -n "${STUB_LIST_FAIL:-}" ]; then echo "ERROR: list refused" >&2; exit 1; fi
-      grep -cxF "$role|$id" "$STUB_DIR/assign.txt" || true; exit 0 ;;
-    create)
-      if [ -n "${STUB_ASSIGN_CREATE_FAIL_ID:-}" ] && [ "$id" = "$STUB_ASSIGN_CREATE_FAIL_ID" ]; then echo "ERROR: (Forbidden) caller is not a Synapse admin" >&2; exit 1; fi
-      [ -n "${STUB_NOPERSIST:-}" ] || echo "$role|$id" >> "$STUB_DIR/assign.txt"
-      exit 0 ;;
-  esac
-fi
 echo "stub az: unexpected call: $*" >&2
 exit 99

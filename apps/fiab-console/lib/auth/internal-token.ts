@@ -78,3 +78,18 @@ export function validateInternalOid(presented: string | null | undefined): strin
   if (allow.length > 0 && !allow.includes(oid)) return null;
   return oid;
 }
+
+/**
+ * The account an EXTERNAL holder of a shared token acts as (an agent on the IQ MCP
+ * endpoint, a CI job on the pipeline routes). One token is handed to many places, and the
+ * account comes from a header, so without a list the holder could act as any person here.
+ *
+ * `listEnv` names the accounts (object ids, comma or space separated). Unset or empty
+ * refuses every external caller. `LOOM_INTERNAL_ALLOWED_OIDS` still applies when it is set.
+ */
+export function validateExternalOid(presented: string | null | undefined, listEnv: string): string | null {
+  const oid = validateInternalOid(presented);
+  if (!oid) return null;
+  const listed = (process.env[listEnv] || '').split(/[,\s]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
+  return listed.includes(oid) ? oid : null;
+}

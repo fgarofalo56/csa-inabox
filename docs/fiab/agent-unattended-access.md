@@ -55,12 +55,13 @@ Certificates & secrets → Federated credentials → Add credential**.
 | Federated credential scenario | GitHub Actions deploying Azure resources |
 | Organization | `fgarofalo56` (or your org) |
 | Repository | `csa-inabox` |
-| Entity type | **Branch** |
-| Branch | `main` |
-| Name | `loom-ui-verify-main` |
+| Entity type | **Environment** |
+| Environment | `commercial-deploy` |
+| Name | `loom-ui-verify` |
 
-Repeat for `workflow_dispatch` if you want manual runs on other branches; you
-can use **Environment** or **Pull request** entity types as needed.
+The job runs in that environment, which accepts protected branches only, so a
+manual run has to start from `main`. See
+[Azure sign-in for GitHub Actions](runbooks/ci-oidc-setup.md).
 
 CLI alternative:
 
@@ -68,9 +69,9 @@ CLI alternative:
 az ad app federated-credential create \
   --id <APP_OBJECT_ID> \
   --parameters '{
-    "name": "loom-ui-verify-main",
+    "name": "loom-ui-verify",
     "issuer": "https://token.actions.githubusercontent.com",
-    "subject": "repo:fgarofalo56/csa-inabox:ref:refs/heads/main",
+    "subject": "repo:<owner>/<repo>:environment:commercial-deploy",
     "audiences": ["api://AzureADTokenExchange"]
   }'
 ```

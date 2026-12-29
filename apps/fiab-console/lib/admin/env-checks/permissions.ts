@@ -19,9 +19,9 @@ export const PERMISSIONS_ENV_CHECKS: EnvSpec[] = [
     // gate by topology.ts when missing.
     required: ['LOOM_SUBSCRIPTION_ID'],
     warnOnMiss: true,
-    remediation: 'Domain-scoped item-creates (lakehouse/warehouse/eventhouse/notebook/mirroring) route to the owning domain\'s DLZ subscription (governance-domain registry → domain.subscriptionIds[0]) via lib/azure/topology.ts → resolveDeployTarget; shared/tenant items (catalog/marketplace/governance) stay in the admin plane. For multi-sub, set each domain\'s subscriptionIds in the Domains admin UI and ensure the Console UAMI has Contributor on rg-csa-loom-dlz-{domain}-{location} in that sub (deployed by modules/admin-plane/dlz-attach-itemcreate-rbac.bicep). Single-sub deployments need no extra config — routing falls back to LOOM_SUBSCRIPTION_ID + LOOM_DLZ_RG.',
-    provisionedBy: 'modules/admin-plane/dlz-attach-itemcreate-rbac.bicep (dlzItemCreateRbac loop in main.bicep, multi-sub mode)',
-    role: 'Contributor (b24988ac-…) on each domain DLZ resource group (Console UAMI)',
+    remediation: 'Domain-scoped item-creates (lakehouse/warehouse/eventhouse/notebook/mirroring) route to the owning domain\'s DLZ subscription (governance-domain registry → domain.subscriptionIds[0]) via lib/azure/topology.ts → resolveDeployTarget; shared/tenant items (catalog/marketplace/governance) stay in the admin plane. For multi-sub, set each domain\'s subscriptionIds in the Domains admin UI and ensure the Console UAMI has the Loom Console Operator role on rg-csa-loom-dlz-{domain}-{location} in that sub (deployed by modules/admin-plane/console-operator-role.bicep). Single-sub deployments need no extra config — routing falls back to LOOM_SUBSCRIPTION_ID + LOOM_DLZ_RG.',
+    provisionedBy: 'modules/admin-plane/console-operator-role.bicep (dlzItemCreateRbac loop in main.bicep, multi-sub mode)',
+    role: 'Loom Console Operator (custom role) on each domain DLZ resource group (Console UAMI)',
   },
   // ── permissions ──
   {

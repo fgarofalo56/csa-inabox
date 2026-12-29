@@ -80,11 +80,8 @@ run-name: >-
 # server image, removes the acceptance and with it this disposition.
 #
 # ── AUTH ───────────────────────────────────────────────────────────────────
-# Service-principal `creds:` login, matching deploy-copilot-evaluator.yml (the
-# #2815 template) and every gov-provision-* sibling. NOT OIDC: this repo's
-# federated credential is scoped to `repo:...:ref:refs/heads/main`, so an OIDC
-# login would authenticate only on a main-ref dispatch and fail for a branch
-# dispatch during a fix. `contents: read` only — this workflow signs nothing.
+# Signs in with GitHub OIDC as the deploy service principal, bound to the job's
+# `environment:` (docs/fiab/runbooks/ci-oidc-setup.md). No client secret.
 
 on:
   workflow_dispatch:
@@ -136,39 +133,33 @@ jobs:
   produce:
     name: Build + push loom-sharing (${{ inputs.apply || 'build-only' }})
     runs-on: ubuntu-latest
+    environment: ${{ inputs.boundary == 'IL5' && 'il5-deploy' || inputs.boundary == 'GCC-High' && 'gcc-high-deploy' || 'commercial-deploy' }}
+    permissions:
+      contents: read
+      id-token: write
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7.0.1
 
       - name: Azure login (Commercial)
         if: env.BOUNDARY == 'Commercial'
-        uses: Azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_SUBSCRIPTION_ID }}"
-            }
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
       - name: Azure login (Gov)
         if: env.BOUNDARY != 'Commercial'
-        uses: Azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_GOV_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_GOV_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_GOV_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}",
-              "activeDirectoryEndpointUrl": "https://login.microsoftonline.us",
-              "resourceManagerEndpointUrl": "https://management.usgovcloudapi.net/",
-              "sqlManagementEndpointUrl": "https://management.core.usgovcloudapi.net:8443/",
-              "galleryEndpointUrl": "https://gallery.usgovcloudapi.net/",
-              "managementEndpointUrl": "https://management.core.usgovcloudapi.net/"
-            }
+          client-id: ${{ secrets.AZURE_GOV_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_GOV_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}
           environment: AzureUSGovernment
+
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
 
       - name: Set Azure cloud to Gov
         if: env.BOUNDARY != 'Commercial'
@@ -497,11 +488,13 @@ jobs:
 
       - name: Summary
         if: always()
+        env:
+          EXPR_APPLY: ${{ inputs.apply || 'build-only' }}
         run: |
           set -uo pipefail
           echo "boundary      : $BOUNDARY"
           echo "admin RG      : ${ADMIN_RG:-<unresolved>}"
           echo "registry      : ${ACR:-<unresolved>}"
           echo "image         : ${IMAGE}:${IMAGE_TAG:-<not built>}"
-          echo "apply mode    : ${{ inputs.apply || 'build-only' }}"
+          echo "apply mode    : ${EXPR_APPLY}"
           echo "build commit  : ${GITHUB_SHA}"

@@ -32,11 +32,21 @@ vi.mock('@/lib/azure/synapse-dev-client', () => ({
   submitLivyStatement: vi.fn(),
   getLivyStatement: vi.fn(),
 }));
+const cancelLivyStatement = vi.fn();
+const getLivySessionLog = vi.fn();
+vi.mock('@/lib/azure/synapse-livy-client', () => ({ cancelLivyStatement: (...a: unknown[]) => cancelLivyStatement(...a), getLivySessionLog: (...a: unknown[]) => getLivySessionLog(...a) }));
+const getJobRun = vi.fn();
+const getRunOutput = vi.fn();
+vi.mock('@/lib/azure/databricks-client', () => ({ getJobRun: (...a: unknown[]) => getJobRun(...a), getRunOutput: (...a: unknown[]) => getRunOutput(...a) }));
 
-import { GET } from '../[id]/runs/[runId]/route';
+import { DELETE, GET } from '../[id]/runs/[runId]/route';
+import { GET as LOG } from '../[id]/runs/[runId]/log/route';
+import { ownSparkSessionName } from '@/lib/api/synapse-access';
+import { signRunId } from '@/lib/notebook/run-ownership';
 import { getSession } from '@/lib/auth/session';
 import { getLivySession, submitLivyStatement, getLivyStatement } from '@/lib/azure/synapse-dev-client';
 
+const sessionOf = (oid: string) => `${ownSparkSessionName({ claims: { oid } } as any)}nb-1`;
 const NB = { id: 'nb1', itemType: 'notebook', displayName: 'nb', state: {} };
 
 function getReq(ws = 'ws1') {
@@ -54,6 +64,8 @@ beforeEach(() => {
   (getSession as any).mockReturnValue({ claims: { oid: 'u1' } });
   replaceMock.mockResolvedValue({});
   patchMock.mockResolvedValue({});
+  process.env.SESSION_SECRET = 'unit-test-only';
+  (getLivySession as any).mockResolvedValue({ id: 5, state: 'busy', name: sessionOf('u1') });
 });
 
 describe('phase-2 cellOutputs accumulation (R3 #2)', () => {
@@ -140,7 +152,7 @@ describe('honest terminal-state mapping (R3 #3)', () => {
     withState({
       pendingRuns: { 'spark:pool1:5': { queue: [{ source: 'x', lang: 'pyspark', cellId: 'c1' }], qIdx: 0 } },
     });
-    (getLivySession as any).mockResolvedValue({ id: 5, state: 'shutting_down' });
+    (getLivySession as any).mockResolvedValue({ name: sessionOf('u1'), id: 5, state: 'shutting_down' });
 
     const res = await GET(getReq(), ctxFor('spark:pool1:5'));
     const j = await res.json();
@@ -169,7 +181,7 @@ describe('resume in-flight runs (R3 #4)', () => {
         },
       },
     });
-    (getLivySession as any).mockResolvedValue({ id: 5, state: 'idle' });
+    (getLivySession as any).mockResolvedValue({ name: sessionOf('u1'), id: 5, state: 'idle' });
     (submitLivyStatement as any).mockResolvedValue({ id: 20, state: 'running' });
 
     const res = await GET(getReq(), ctxFor('spark:pool1:5'));
@@ -285,5 +297,52 @@ describe('rich output shapes (R3 #5)', () => {
     // Over-cap image is not shipped; the text still is.
     expect(j.cellOutputs.c1.data).toBeUndefined();
     expect(j.cellOutputs.c1.textPlain).toBe('fig');
+  });
+});
+
+describe('a run belongs to whoever started it', () => {
+  const others = () => (getLivySession as any).mockResolvedValue({ id: 5, state: 'idle', name: sessionOf('u2') });
+  const statement = { id: 9, state: 'available', output: { status: 'ok', data: { 'text/plain': 'their data' } } };
+
+  // Each BREAKS IF the route goes back to notebook access alone.
+  it('refuses to send code into another user\'s session', async () => {
+    withState({ code: 'print(1)' }); others();
+    const res = await GET(getReq(), ctxFor('spark:pool1:5'));
+    expect(res.status).toBe(403);
+    expect(submitLivyStatement).not.toHaveBeenCalled();
+  });
+  it('refuses to read a result from another user\'s session', async () => {
+    withState({}); others();
+    (getLivyStatement as any).mockResolvedValue(statement);
+    const res = await GET(getReq(), ctxFor('spark:pool1:5:9'));
+    expect(res.status).toBe(403);
+    expect(JSON.stringify(await res.json())).not.toContain('their data');
+  });
+  it('refuses to stop another user\'s cell, and stops the caller\'s own', async () => {
+    withState({}); others();
+    expect((await DELETE(getReq(), ctxFor('spark:pool1:5:9'))).status).toBe(403);
+    expect(cancelLivyStatement).not.toHaveBeenCalled();
+    (getLivySession as any).mockResolvedValue({ id: 5, state: 'busy', name: sessionOf('u1') });
+    expect((await DELETE(getReq(), ctxFor('spark:pool1:5:9'))).status).toBe(200);
+    expect(cancelLivyStatement).toHaveBeenCalledTimes(1);
+  });
+  it('refuses another user\'s driver log, and serves the caller\'s own', async () => {
+    getLivySessionLog.mockResolvedValue({ from: 0, total: 1, log: ['line'] });
+    withState({}); others();
+    expect((await LOG(getReq(), ctxFor('spark:pool1:5'))).status).toBe(403);
+    expect(getLivySessionLog).not.toHaveBeenCalled();
+    (getLivySession as any).mockResolvedValue({ id: 5, state: 'busy', name: sessionOf('u1') });
+    expect((await (await LOG(getReq(), ctxFor('spark:pool1:5'))).json()).lines).toEqual(['line']);
+  });
+  it('reads a Databricks run only with the id this notebook was given', async () => {
+    withState({});
+    getJobRun.mockResolvedValue({ state: { life_cycle_state: 'RUNNING' } });
+    expect((await GET(getReq(), ctxFor('databricks:7'))).status).toBe(403);
+    expect((await GET(getReq(), ctxFor(signRunId('another', 'databricks:7')))).status).toBe(403);
+    expect(getJobRun).not.toHaveBeenCalled();
+    const mine = signRunId('nb1', 'databricks:7');
+    const j = await (await GET(getReq(), ctxFor(mine))).json();
+    expect(j).toMatchObject({ ok: true, status: 'RUNNING', runId: mine });
+    expect(getJobRun).toHaveBeenCalledWith(7);
   });
 });

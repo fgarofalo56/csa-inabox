@@ -92,6 +92,10 @@ jobs:
   map:
     name: Map an Entra user to a synthetic Practitioner fhirUser (in-VNet, Commercial dev01)
     runs-on: [self-hosted, loom-aca]
+    environment: commercial-deploy
+    permissions:
+      contents: read
+      id-token: write
     timeout-minutes: 45
     env:
       STAMP_ID: dev01
@@ -135,15 +139,14 @@ jobs:
           echo "inputs valid: tenant $TENANT; replace_missing $REPLACE_MISSING; bind ${BIND_GROUP_ID:-none} -> $BIND_ROLE; set_v2_scopes $SET_V2_SCOPES; seed_patient $SEED_PATIENT; oid secret present and GUID-shaped (value withheld)"
 
       - name: Azure login (Commercial - limitlessdata_deploy SP)
-        uses: azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_CLIENT_SECRET }}",
-              "subscriptionId": "${{ env.SUB }}",
-              "tenantId": "${{ secrets.AZURE_TENANT_ID }}"
-            }
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ env.SUB }}
+
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
 
       - name: Locate the stamp resource group (subscription of record)
         run: |

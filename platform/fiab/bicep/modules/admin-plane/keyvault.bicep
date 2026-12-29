@@ -34,8 +34,8 @@ param adminEntraGroupId string
 @description('Console UAMI principalId — granted Key Vault Secrets Officer so Loom Connections can write source-credential secrets. Empty skips the grant.')
 param consolePrincipalId string = ''
 
-@description('MCP UAMI principalId (uami-loom-mcp) — granted Key Vault Secrets User (read) so catalog-deployed MCP server Container Apps can resolve their per-field secrets at runtime. Empty skips the grant.')
-param mcpPrincipalId string = ''
+@description('Principal id of uami-loom-secret-reader — granted Key Vault Secrets User (read) so Container Apps can resolve the keyVaultUrl secrets of catalog MCP servers and hosted apps. Attached to them with lifecycle None only, so their code cannot use it. Empty skips the grant.')
+param secretReaderPrincipalId string = ''
 
 @description('Grant the Console UAMI "Key Vault Crypto Service Encryption User" so it can list keys and act as the storage account encryption identity for Customer-Managed Keys (F14). Off by default.')
 param consolePrincipalNeedsCmkRole bool = false
@@ -89,7 +89,10 @@ param redisOssPasswordSecretName string = ''
 @secure()
 param redisOssPassword string = ''
 
-var kvName = take('kv-loom-${uniqueString(resourceGroup().id)}', 24)
+@description('Changes the generated vault name. Use it when the default name is held by a soft-deleted, purge-protected vault that must not be recovered. Empty keeps the default name.')
+param nameSalt string = ''
+
+var kvName = take('kv-loom-${empty(nameSalt) ? uniqueString(resourceGroup().id) : uniqueString(resourceGroup().id, nameSalt)}', 24)
 
 resource keyVault 'Microsoft.KeyVault/vaults@2024-11-01' = {
   name: kvName
@@ -145,20 +148,22 @@ resource consoleKvSecretsRole 'Microsoft.Authorization/roleAssignments@2022-04-0
   }
 }
 
-// MCP UAMI (uami-loom-mcp) gets "Key Vault Secrets User" (read secret values) so
+// uami-loom-secret-reader gets "Key Vault Secrets User" (read secret values) so
 // catalog-deployed MCP server Container Apps can resolve their per-field secrets
 // (GITHUB_PERSONAL_ACCESS_TOKEN, GRAFANA_API_KEY, …) at runtime via the ACA
 // keyVaultUrl secretRef. Role: 4633458b-17de-408a-b874-0445c86b69e6 — built-in,
 // global GUID (all clouds). The Console UAMI writes those secrets (Secrets
 // Officer above); this identity only reads them.
-resource mcpKvSecretsUserRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!empty(mcpPrincipalId) && !skipRoleGrants) {
+resource mcpKvSecretsUserRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!empty(secretReaderPrincipalId) && !skipRoleGrants) {
   scope: keyVault
-  name: guid(keyVault.id, mcpPrincipalId, '4633458b-17de-408a-b874-0445c86b69e6')
+  // Two switched-off grants of one role would share a name, and ARM then rejects the template, so an empty
+  // principal is replaced by a label. The name of a grant that is deployed does not change.
+  name: guid(keyVault.id, empty(secretReaderPrincipalId) ? 'secretReaderPrincipalId' : secretReaderPrincipalId, '4633458b-17de-408a-b874-0445c86b69e6')
   properties: {
     roleDefinitionId: resourceId('Microsoft.Authorization/roleDefinitions', '4633458b-17de-408a-b874-0445c86b69e6')
-    principalId: mcpPrincipalId
+    principalId: secretReaderPrincipalId
     principalType: 'ServicePrincipal'
-    description: 'MCP UAMI: read per-field secrets for catalog-deployed MCP server Container Apps.'
+    description: 'Container Apps secret resolver: read secrets for catalog MCP servers and hosted apps.'
   }
 }
 
@@ -333,7 +338,7 @@ resource risingwaveRootPasswordSecret 'Microsoft.KeyVault/vaults/secrets@2024-11
 // user-supplied code — out of the streaming database.
 resource risingwaveKvSecretsUserRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!empty(risingwavePrincipalId) && !skipRoleGrants) {
   scope: keyVault
-  name: guid(keyVault.id, risingwavePrincipalId, '4633458b-17de-408a-b874-0445c86b69e6')
+  name: guid(keyVault.id, empty(risingwavePrincipalId) ? 'risingwavePrincipalId' : risingwavePrincipalId, '4633458b-17de-408a-b874-0445c86b69e6')
   properties: {
     roleDefinitionId: resourceId('Microsoft.Authorization/roleDefinitions', '4633458b-17de-408a-b874-0445c86b69e6')
     principalId: risingwavePrincipalId
@@ -362,7 +367,7 @@ resource redisOssPasswordSecret 'Microsoft.KeyVault/vaults/secrets@2024-11-01' =
 // and the code-execution apps that share its Container Apps environment.
 resource redisOssKvSecretsUserRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!empty(redisOssPrincipalId) && !skipRoleGrants) {
   scope: keyVault
-  name: guid(keyVault.id, redisOssPrincipalId, '4633458b-17de-408a-b874-0445c86b69e6')
+  name: guid(keyVault.id, empty(redisOssPrincipalId) ? 'redisOssPrincipalId' : redisOssPrincipalId, '4633458b-17de-408a-b874-0445c86b69e6')
   properties: {
     roleDefinitionId: resourceId('Microsoft.Authorization/roleDefinitions', '4633458b-17de-408a-b874-0445c86b69e6')
     principalId: redisOssPrincipalId

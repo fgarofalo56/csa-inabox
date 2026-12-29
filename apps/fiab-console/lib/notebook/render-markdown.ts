@@ -15,6 +15,8 @@
  * dependency-free GFM subset rather than pulling in react-markdown/remark.
  */
 
+import { safeHref } from '@/lib/util/safe-link';
+
 function escapeHtml(s: string): string {
   return s
     .replace(/&/g, '&amp;')
@@ -30,10 +32,10 @@ function inline(s: string): string {
   out = out.replace(/`([^`\n]+)`/g, (_m, c) => `<code>${c}</code>`);
   // images ![alt](url)  — before links
   out = out.replace(/!\[([^\]]*)\]\(([^)\s]+)(?:\s+&quot;[^&]*&quot;)?\)/g,
-    (_m, alt, url) => `<img src="${url}" alt="${alt}" style="max-width:100%" />`);
+    (_m, alt, url) => `<img src="${safeHref(url)}" alt="${alt}" style="max-width:100%" />`);
   // links [text](url)
   out = out.replace(/\[([^\]]+)\]\(([^)\s]+)(?:\s+&quot;[^&]*&quot;)?\)/g,
-    (_m, t, url) => `<a href="${url}" target="_blank" rel="noreferrer">${t}</a>`);
+    (_m, t, url) => `<a href="${safeHref(url)}" target="_blank" rel="noreferrer">${t}</a>`);
   // bold (** or __), then italic (* or _), then strikethrough (~~)
   out = out.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
   out = out.replace(/__([^_\n]+)__/g, '<strong>$1</strong>');

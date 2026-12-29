@@ -79,7 +79,7 @@ param containerPlatform string
 param functionsHostSku string
 
 @description('APIM SKU — PremiumV2 (Commercial/GCC) or Premium (Gov)')
-@allowed(['PremiumV2', 'Premium'])
+@allowed(['PremiumV2', 'Premium', 'Developer'])
 param apimSku string
 
 @description('Catalog primary backend')
@@ -2266,11 +2266,12 @@ module dlzAppResourcesRbac 'modules/admin-plane/app-resources-rbac.bicep' = [for
 // loops above + scripts/csa-loom/bootstrap-dlz-rgs.sh; resolved at runtime by
 // apps/fiab-console/lib/azure/topology.ts → resolveDeployTarget.
 @batchSize(1)
-module dlzItemCreateRbac 'modules/admin-plane/dlz-attach-itemcreate-rbac.bicep' = [for (subId, i) in dlzSubscriptionIds: if (deploymentMode == 'multi-sub') {
+module dlzItemCreateRbac 'modules/admin-plane/console-operator-role.bicep' = [for (subId, i) in dlzSubscriptionIds: if (deploymentMode == 'multi-sub') {
   name: 'dlz-${i}-itemcreate-rbac'
   scope: resourceGroup(subId, 'rg-csa-loom-dlz-${dlzDomainNames[i]}-${location}')
   params: {
     consolePrincipalId: adminPlane.outputs.uamiConsolePrincipalId
+    purpose: 'create items in this domain landing zone'
     skipRoleGrants: skipRoleGrants
   }
 }]
@@ -2667,6 +2668,17 @@ module dlzAttachAdfKeyVaultRbac 'modules/admin-plane/adf-keyvault-rbac.bicep' = 
 // above so existing param files and the Setup Wizard still bind.
 var dpConsolePrincipalId = hub.consolePrincipalId
 
+@description('Send the Activity Log of every subscription this deployment uses to the Loom workspace. The security alerts read it. Azure allows five such settings per subscription: turn this off if yours are used up, and send the log to the workspace with one that exists.')
+param activityLogExportEnabled bool = true
+
+module activityLogExport 'modules/admin-plane/activity-log-export.bicep' = [for subId in union([ subscription().subscriptionId ], dlzSubscriptionIds): if (activityLogExportEnabled && (deployAdminPlane || !empty(string(hubCoordinates.?lawId ?? '')))) {
+  name: 'activity-log-${take(uniqueString(subId), 8)}'
+  scope: subscription(subId)
+  params: {
+    workspaceId: hub.lawId
+  }
+}]
+
 // Console UAMI → Monitoring Reader at subscription scope, so the /monitor tabs
 // (metrics / activity / health / alerts) and the Activator run-history grid
 // (Microsoft.AlertsManagement/alerts) read live control-plane observability.
@@ -2787,7 +2799,7 @@ module programBudget 'modules/admin-plane/program-budget.bicep' = if (programBud
 //
 // Split into its own subscription-scoped module so consolePrincipalId arrives
 // as a plain start-time param (avoids BCP177/BCP120 on the roleAssignment
-// name/if — same pattern as admin-plane/scaling-rbac.bicep).
+// name/if — same pattern as admin-plane/console-operator-role.bicep).
 // =====================================================================
 module rtiHubRbac 'modules/admin-plane/rti-hub-rbac.bicep' = {
   name: 'rti-hub-rbac'
@@ -2824,7 +2836,8 @@ module asaQueryTesterRbac 'modules/admin-plane/asa-query-tester-rbac.bicep' = {
 // Setup Orchestrator deploy-auth — Contributor at SUBSCRIPTION scope.
 //
 // The Setup Orchestrator (setup-orchestrator.bicep) runs `az deployment sub
-// create` AS the Console UAMI. To deploy a Data Landing Zone it needs
+// create` as uami-loom-orchestrator, never as the Console: Contributor on a subscription
+// lists every key in it. To deploy a Data Landing Zone it needs
 // Contributor at the TARGET subscription scope — for multi-sub rollouts that
 // means Contributor on the Admin Plane (hub) sub AND every spoke sub in
 // dlzSubscriptionIds. Both grants are made only when setupOrchestratorEnabled
@@ -2834,7 +2847,7 @@ module setupOrchestratorHubRbac 'modules/admin-plane/setup-orchestrator-rbac.bic
   name: 'setup-orchestrator-hub-rbac'
   scope: subscription()
   params: {
-    orchestratorPrincipalId: setupOrchestratorEnabled ? dpConsolePrincipalId : ''
+    orchestratorPrincipalId: topology == 'tenant' ? adminPlane!.outputs.setupOrchestratorPrincipalId : ''
     skipRoleGrants: skipRoleGrants
   }
 }
@@ -2843,7 +2856,7 @@ module setupOrchestratorSpokeRbac 'modules/admin-plane/setup-orchestrator-rbac.b
   name: 'setup-orchestrator-spoke-rbac-${i}'
   scope: subscription(subId)
   params: {
-    orchestratorPrincipalId: dpConsolePrincipalId
+    orchestratorPrincipalId: topology == 'tenant' ? adminPlane!.outputs.setupOrchestratorPrincipalId : ''
     skipRoleGrants: skipRoleGrants
   }
 }]

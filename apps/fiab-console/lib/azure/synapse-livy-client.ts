@@ -13,7 +13,7 @@
  *     image/png passthrough for display(df) rich rendering
  *   - resolveNotebookBackend — LOOM_NOTEBOOK_BACKEND opt-in routing
  *
- * Auth: ChainedTokenCredential(UAMI, DefaultAzureCredential), DEV_SCOPE
+ * Auth: sparkCredential (uami-loom-spark, never the Console identity), DEV_SCOPE
  * (https://dev.azuresynapse.net/.default) — identical to synapse-dev-client.
  * The console UAMI needs the Synapse data-plane role "Synapse Compute Operator"
  * at the Spark-pool scope to submit interactive sessions/statements (granted by
@@ -34,24 +34,13 @@ import { stampSparkName } from '@/lib/azure/spark-run-marker';
 import { withSparkLedger } from '@/lib/azure/spark-run-ledger';
 import { fetchWithTimeout } from '@/lib/azure/fetch-with-timeout';
 import { PagingBudget, PAGE_DEADLINE, type PagingTruncation } from '@/lib/azure/paging-budget';
-import {
-  DefaultAzureCredential,
-  ManagedIdentityCredential,
-  ChainedTokenCredential,
-} from '@azure/identity';
-import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
+import { sparkCredential } from '@/lib/azure/spark-identity';
+import { synapseDevHostSuffix } from '@/lib/azure/synapse-dev-host';
 
-const DEV_SCOPE = 'https://dev.azuresynapse.net/.default';
+const DEV_SCOPE = `https://${synapseDevHostSuffix()}/.default`;
 const LIVY_API = '2019-11-01-preview';
 
-const uamiClientId = process.env.LOOM_UAMI_CLIENT_ID || process.env.AZURE_CLIENT_ID;
-const credential: ChainedTokenCredential | DefaultAzureCredential = uamiClientId
-  ? new ChainedTokenCredential(
-      new AcaManagedIdentityCredential(),
-      new ManagedIdentityCredential({ clientId: uamiClientId }),
-      new DefaultAzureCredential(),
-    )
-  : new DefaultAzureCredential();
+const credential = sparkCredential;
 
 function ws(): string {
   const v = process.env.LOOM_SYNAPSE_WORKSPACE;
@@ -61,13 +50,10 @@ function ws(): string {
 
 function devBase(): string {
   // Sovereign-cloud aware (parity with synapse-dev-client.ts::devBase). Prefer
-  // the explicit LOOM_SYNAPSE_DEV_SUFFIX (e.g. `azuresynapse.us` for GCC-High /
-  // DoD) so Livy calls hit the right dev endpoint; default to the Commercial
-  // host. Without this the perf/telemetry reads 404 in Gov and the persona
-  // silently falls back (best-effort), but parity demands the real endpoint.
+  // the explicit LOOM_SYNAPSE_DEV_SUFFIX, else the host of the cloud Loom runs in.
   const suffix = process.env.LOOM_SYNAPSE_DEV_SUFFIX;
   if (suffix) return `https://${ws()}.dev.${suffix.replace(/^\.+|\/+$/g, '')}`;
-  return `https://${ws()}.dev.azuresynapse.net`;
+  return `https://${ws()}.${synapseDevHostSuffix()}`;
 }
 
 function livyBase(pool: string): string {

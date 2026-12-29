@@ -103,6 +103,8 @@ COPY scripts ./scripts
 # `failed to run step ID: build: failed to scan dependencies: exit status 1`
 # after ~3s, before any layer runs — an opaque message that names neither the
 # heredoc nor the parser. Keep this Dockerfile BuildKit-feature-free.
+# The base image bundles old copies of setuptools and wheel with known vulnerabilities.
+RUN pip install --no-cache-dir --upgrade pip setuptools wheel
 RUN pip install --no-cache-dir -r requirements.txt \
     && pip install --no-cache-dir -r requirements-security.txt \
     && python scripts/assert_security_pins.py

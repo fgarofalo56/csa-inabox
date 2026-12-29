@@ -2531,8 +2531,8 @@ test('aggregate: the redaction keeps the receipt a MARKDOWN document (one table 
 
 const val = (n) => (n && typeof n === 'object' && !Array.isArray(n) && 'v' in n ? n.v : n);
 const WF = {
-  gov: { file: 'apiplane-w0-gov-probe.yml', cloud: 'gov', runner: 'hosted', secrets: ['AZURE_GOV_CLIENT_ID', 'AZURE_GOV_CLIENT_SECRET', 'AZURE_GOV_TENANT_ID', 'AZURE_GOV_SUBSCRIPTION_ID'], envNames: ['GOV_C', 'GOV_S', 'GOV_T', 'GOV_U'] },
-  commercial: { file: 'apiplane-w0-commercial-probe.yml', cloud: 'commercial', runner: 'in-vnet', secrets: ['AZURE_CLIENT_ID', 'AZURE_CLIENT_SECRET', 'AZURE_TENANT_ID', 'AZURE_SUBSCRIPTION_ID'], envNames: ['COM_C', 'COM_S', 'COM_T', 'COM_U'] },
+  gov: { file: 'apiplane-w0-gov-probe.yml', cloud: 'gov', runner: 'hosted', secrets: ['AZURE_GOV_CLIENT_ID', 'AZURE_GOV_TENANT_ID', 'AZURE_GOV_SUBSCRIPTION_ID'], envNames: ['GOV_C', 'GOV_T', 'GOV_U'] },
+  commercial: { file: 'apiplane-w0-commercial-probe.yml', cloud: 'commercial', runner: 'in-vnet', secrets: ['AZURE_CLIENT_ID', 'AZURE_TENANT_ID', 'AZURE_SUBSCRIPTION_ID'], envNames: ['COM_C', 'COM_T', 'COM_U'] },
 };
 const loadWf = (which) => {
   // normalise line endings: a Windows checkout may hold CRLF, and a CR inside a script would break bash and the regexes below
@@ -2592,7 +2592,7 @@ for (const which of ['gov', 'commercial']) {
   });
 
   test(`${W.file}: the precheck EXECUTES to exit 1 on any missing secret, even on a manual dispatch, and names the secret`, () => {
-    // BREAKS IF: the precheck can skip green (the deploy-fiab-gcc.yml shape: warn and exit 0 on dispatch). Each of the four
+    // BREAKS IF: the precheck can skip green (the deploy-fiab-gcc.yml shape: warn and exit 0 on dispatch). Each of the three
     // secrets is removed in turn; GITHUB_EVENT_NAME=workflow_dispatch is exported too, because that is the trigger the
     // old pattern excused.
     const good = Object.fromEntries(W.envNames.map((n) => [n, 'present']));
@@ -2641,24 +2641,19 @@ for (const which of ['gov', 'commercial']) {
     const steps = stepsOf(doc, 'probe');
     const login = steps.find((s) => /azure\/login@/i.test(String(val(s.uses))));
     assert.ok(login, 'an azure/login step is required');
-    const creds = String(val(login.with.creds));
-    for (const s of W.secrets) assert.ok(creds.includes(`secrets.${s}`), `login must use ${s}`);
-    assert.equal('permissions' in doc && 'id-token' in doc.permissions, false, 'client-secret login, not OIDC (the federated credential is pinned to main)');
-    assert.equal('client-id' in login.with, false, 'no OIDC client-id input');
+    assert.deepEqual(['client-id', 'tenant-id', 'subscription-id'].map((k) => String(val(login.with[k]))), W.secrets.map((s) => `\${{ secrets.${s} }}`), 'OIDC login with this cloud\'s three ids');
+    assert.equal('creds' in login.with, false, 'a creds input would bring the client secret back');
+    assert.equal(val(probeJob.permissions['id-token']), 'write', 'without it GitHub issues no OIDC token');
+    assert.match(String(val(login.uses)), /^azure\/login@[0-9a-f]{40}$/);
     if (which === 'gov') {
       assert.equal(val(probeJob['runs-on']), 'ubuntu-latest');
       assert.equal(val(probeJob.environment), 'gcc-high-deploy', 'one manual approval, as governance-w0-measure.yml');
-      assert.equal(val(login.uses), 'Azure/login@v2');
       assert.equal(val(login.with.environment), 'AzureUSGovernment');
-      const credsJson = JSON.parse(creds);
-      assert.equal(credsJson.resourceManagerEndpointUrl, 'https://management.usgovcloudapi.net/');
-      assert.equal(credsJson.activeDirectoryEndpointUrl, 'https://login.microsoftonline.us');
       const setCloud = steps.findIndex((s) => runOf(s).includes('az cloud set --name AzureUSGovernment'));
       assert.ok(setCloud > steps.indexOf(login), 'az cloud set must follow the login');
     } else {
       assert.equal(val(probeJob['runs-on']), '[self-hosted, loom-aca]');
-      assert.equal('environment' in probeJob, false, 'no approval environment on the Commercial pool run');
-      assert.equal(val(login.uses), 'azure/login@v2.3.0');
+      assert.equal(val(probeJob.environment), 'commercial-deploy', 'the federated credential is bound to this environment');
       assert.match(String(val(login.name)), /deploy SP/);
     }
   });

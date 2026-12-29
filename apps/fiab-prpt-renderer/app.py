@@ -3,22 +3,27 @@
 Same HTTP contract as the Azure Functions variant (POST /api/render,
 GET /api/health) so LOOM_PAGINATED_RENDER_URL points here unchanged. Runs as an
 internal-ingress Container App inside the CAE VNet — the Console BFF is the
-only caller. Optional shared key: when RENDER_KEY is set, /api/render requires
-a matching ?code= (mirrors the Function-key contract the Console client already
-speaks); leave unset for internal-ingress deployments.
+caller, with the scheduled-report job, and proves itself with the key in caller.py.
 """
 
 from __future__ import annotations
 
-import os
-
+from caller import HEADER, refusal, take_key
 from flask import Flask, jsonify, request
-
 from renderer_core import _MIME, _RENDERERS
 
 app = Flask(__name__)
 
-_RENDER_KEY = os.environ.get("RENDER_KEY", "")
+_CALLER_KEY = take_key().strip()
+
+
+@app.before_request
+def console_only():
+    refused = refusal(request.path, request.headers.get(HEADER, "").encode(), _CALLER_KEY)
+    if refused is None:
+        return None
+    status, reason = refused
+    return jsonify({"ok": False, "error": reason, "code": "caller_not_verified"}), status
 
 
 @app.get("/api/health")
@@ -28,9 +33,6 @@ def health():
 
 @app.post("/api/render")
 def render():
-    if _RENDER_KEY and request.args.get("code") != _RENDER_KEY:
-        return jsonify({"ok": False, "error": "invalid or missing key"}), 401
-
     body = request.get_json(silent=True)
     if body is None:
         return jsonify({"ok": False, "error": "invalid json body"}), 400
@@ -46,7 +48,7 @@ def render():
 
     try:
         data = _RENDERERS[fmt](definition)
-    except Exception as exc:  # noqa: BLE001 — surface render failure with detail
+    except Exception as exc:
         app.logger.exception("render failed (format=%s)", fmt)
         return jsonify({"ok": False, "error": f"render failed: {exc}"}), 500
 

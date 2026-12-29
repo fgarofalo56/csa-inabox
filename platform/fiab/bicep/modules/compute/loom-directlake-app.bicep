@@ -110,6 +110,10 @@ param cpu string = '2.0'
 @description('Memory for the columnar working set.')
 param memory string = '4Gi'
 
+@description('The key the Console proves itself with (apps/fiab-console/lib/auth/service-caller.ts). Without it the service answers only its health probes.')
+@secure()
+param callerKey string = ''
+
 @description('Compliance/cost tags.')
 param complianceTags object = {}
 
@@ -129,6 +133,9 @@ resource app 'Microsoft.App/containerApps@2025-02-02-preview' = {
     environmentId: environmentId
     configuration: {
       activeRevisionsMode: 'Single'
+      secrets: empty(callerKey) ? [] : [
+        { name: 'caller-key', value: callerKey }
+      ]
       ingress: {
         // INTERNAL only — reached by the Console BFF over the CAE network, never public.
         external: false
@@ -148,7 +155,7 @@ resource app 'Microsoft.App/containerApps@2025-02-02-preview' = {
         {
           name: name
           image: image
-          env: [
+          env: concat([
             {
               name: 'PORT'
               value: string(targetPort)
@@ -167,7 +174,11 @@ resource app 'Microsoft.App/containerApps@2025-02-02-preview' = {
               name: 'RUST_LOG'
               value: 'loom_directlake=info'
             }
-          ]
+          ], empty(callerKey) ? [] : [
+            // The id starts a new revision when the key changes: a changed secret alone does not.
+            { name: 'LOOM_CALLER_KEY', secretRef: 'caller-key' }
+            { name: 'LOOM_CALLER_KEY_ID', value: uniqueString(callerKey) }
+          ])
           resources: {
             cpu: json(cpu)
             memory: memory

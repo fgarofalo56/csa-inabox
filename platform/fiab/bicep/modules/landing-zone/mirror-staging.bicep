@@ -187,7 +187,7 @@ resource consoleBlobContributor 'Microsoft.Authorization/roleAssignments@2022-04
 // ADF reads the staged files back out to land them in Bronze. Without this the
 // staged copy fails on the SECOND leg, after Snowflake has already written.
 resource adfBlobContributor 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!empty(adfPrincipalId) && !skipRoleGrants) {
-  name: guid(sa.id, adfPrincipalId, storageBlobDataContributorRoleId)
+  name: guid(sa.id, empty(adfPrincipalId) ? 'adfPrincipalId' : adfPrincipalId, storageBlobDataContributorRoleId)
   scope: sa
   properties: {
     principalId: adfPrincipalId

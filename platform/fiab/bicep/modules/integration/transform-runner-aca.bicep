@@ -12,8 +12,9 @@
 // the Console's L6 dbt manifest-lineage parser already consumes, so lineage
 // keeps flowing with no parser change.
 //
-// Identity-based auth ONLY: the app runs as the Console UAMI (already holds the
-// Synapse SQL / Databricks / ADLS data-plane access) and authenticates over
+// Identity-based auth ONLY: the app runs as uami-loom-runner (a project is user code,
+// so never as the Console UAMI; the Console adds it to the SQL pool, and Databricks
+// access is granted to it separately) and authenticates over
 // ODBC / the Azure SDK with that identity. There are NO storage account keys,
 // NO connection strings, and NO secrets in app settings.
 //
@@ -52,6 +53,10 @@ param artifactsStorageAccountName string = ''
 @description('App Insights connection string')
 param appInsightsConnectionString string
 
+@description('The key the Console proves itself with (apps/fiab-console/lib/auth/service-caller.ts). Without it the service answers only its health probes.')
+@secure()
+param callerKey string = ''
+
 @description('Compliance tags')
 param complianceTags object
 
@@ -88,6 +93,9 @@ resource transformRunner 'Microsoft.App/containerApps@2025-02-02-preview' = {
     managedEnvironmentId: caeId
     configuration: {
       activeRevisionsMode: 'Single'
+      secrets: empty(callerKey) ? [] : [
+        { name: 'caller-key', value: callerKey }
+      ]
       ingress: {
         // VNet-internal only — reached by the Console over the CAE network.
         external: false
@@ -110,12 +118,16 @@ resource transformRunner 'Microsoft.App/containerApps@2025-02-02-preview' = {
         {
           name: 'loom-transform-runner'
           image: '${acrLoginServer}/loom-transform-runner:${imageTag}'
-          env: [
+          env: concat([
             { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: appInsightsConnectionString }
             { name: 'AZURE_CLIENT_ID', value: uamiClientId }
             { name: 'OTEL_RESOURCE_ATTRIBUTES', value: 'service.name=loom-transform-runner,csa-loom.app=transform-runner' }
             { name: 'LOOM_TRANSFORM_ARTIFACTS_ACCOUNT', value: artifactsStorageAccountName }
-          ]
+          ], empty(callerKey) ? [] : [
+            // The id starts a new revision when the key changes: a changed secret alone does not.
+            { name: 'LOOM_CALLER_KEY', secretRef: 'caller-key' }
+            { name: 'LOOM_CALLER_KEY_ID', value: uniqueString(callerKey) }
+          ])
           resources: { cpu: json('0.75'), memory: '1.5Gi' }
           probes: [
             {

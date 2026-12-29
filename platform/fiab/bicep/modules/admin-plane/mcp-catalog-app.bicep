@@ -23,7 +23,7 @@ param location string
 @description('Container Apps managed-environment (CAE) resource id.')
 param environmentId string
 
-@description('uami-loom-mcp resource id — assigned to the app; resolves KV secrets + pulls the image.')
+@description('uami-loom-secret-reader resource id — Container Apps uses it to resolve the KV secrets. The server code cannot use it (identitySettings lifecycle None).')
 param mcpUamiId string
 
 @description('Container image reference (e.g. ghcr.io/github/github-mcp-server:latest).')
@@ -69,6 +69,9 @@ resource app 'Microsoft.App/containerApps@2025-02-02-preview' = {
     environmentId: environmentId
     configuration: {
       activeRevisionsMode: 'Single'
+      identitySettings: [
+        { identity: mcpUamiId, lifecycle: 'None' }
+      ]
       ingress: {
         external: false
         targetPort: targetPort

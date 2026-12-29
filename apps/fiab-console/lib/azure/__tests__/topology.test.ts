@@ -136,11 +136,11 @@ describe('buildItemCreateGate — honest 403 remediation', () => {
     const gate = buildItemCreateGate(target);
     expect(gate.ok).toBe(false);
     expect(gate.redeploy).toBe(true);
-    expect(gate.missingGrant).toContain('Contributor');
-    expect(gate.missingGrant).toContain('b24988ac-6180-42a0-ab88-20f7382dd24c');
+    expect(gate.missingGrant).toContain('Loom Console Operator');
+    expect(gate.fixScript).not.toContain('b24988ac-6180-42a0-ab88-20f7382dd24c'); // never plain Contributor
     expect(gate.missingGrant).toContain('fin-sub-1111');
-    expect(gate.missingGrant).toContain('dlz-attach-itemcreate-rbac.bicep');
-    expect(gate.fixScript).toContain('az role assignment create');
+    expect(gate.missingGrant).toContain('console-operator-role.bicep');
+    expect(gate.fixScript).toContain('az deployment group create');
     expect(gate.fixScript).toContain('/subscriptions/fin-sub-1111/resourceGroups/rg-csa-loom-dlz-finance-eastus2');
   });
 });

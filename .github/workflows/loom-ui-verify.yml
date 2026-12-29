@@ -10,7 +10,8 @@ name: loom-ui-verify
 #
 # One-time setup per docs/fiab/agent-unattended-access.md:
 #   - Create/choose a service principal (e.g. loom-ui-verify-sp)
-#   - Add a GitHub OIDC federated credential for this repo + this workflow
+#   - Add a GitHub OIDC federated credential for the `commercial-deploy`
+#     environment (docs/fiab/runbooks/ci-oidc-setup.md)
 #   - Grant it: Key Vault Secrets User on the loom KV (for SESSION_SECRET)
 #               AND Reader on the admin RG (to read the console's tenant-admin
 #               binding — see LOOM_AUTOMATION_OID below)
@@ -166,6 +167,7 @@ jobs:
     # ubuntu-latest runner cannot reach it (AzureServices bypass excludes public
     # GH runners). The `loom-aca` label wakes the ACA-Job runner via KEDA.
     runs-on: [self-hosted, loom-aca]
+    environment: commercial-deploy
     timeout-minutes: 20
 
     steps:
@@ -205,11 +207,14 @@ jobs:
       #    repo (see docs/fiab/agent-unattended-access.md §one-time-setup).
       # -----------------------------------------------------------------------
       - name: Azure login (OIDC)
-        uses: azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
           client-id:       ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id:       ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
 
       # -----------------------------------------------------------------------
       # 2b. LOGIN-HEALTH PREFLIGHT — catch the exact P0 that this minted-session
@@ -557,7 +562,7 @@ jobs:
         # fails every attempt fails this step — the behaviour the sweep exists
         # for.
         run: |
-          IFS=',' read -ra PROJS <<< "${{ inputs.extra_projects }}"
+          IFS=',' read -ra PROJS <<< "${IN_EXTRA_PROJECTS}"
           rc=0
           for p in "${PROJS[@]}"; do
             p="$(echo "$p" | tr -d '[:space:]')"
@@ -570,6 +575,7 @@ jobs:
           done
           exit $rc
         env:
+          IN_EXTRA_PROJECTS: ${{ inputs.extra_projects }}
           SESSION_SECRET:       ${{ env.SESSION_SECRET }}
           LOOM_URL:             ${{ env.LOOM_URL }}
           LOOM_AUTOMATION_OID:  ${{ env.LOOM_AUTOMATION_OID }}

@@ -23,9 +23,9 @@ asgiref==3.11.1 \
     --hash=sha256:5f184dc43b7e763efe848065441eac62229c9f7b0475f41f80e207a114eda4ce \
     --hash=sha256:e8667a091e69529631969fd45dc268fa79b99c92c5fcdda727757e52146ec133
     # via opentelemetry-instrumentation-asgi
-azure-core==1.39.0 \
-    --hash=sha256:4ac7b70fab5438c3f68770649a78daf97833caa83827f91df9c14e0e0ea7d34f \
-    --hash=sha256:8a90a562998dd44ce84597590fff6249701b98c0e8797c95fcdd695b54c35d74
+azure-core==1.41.0 \
+    --hash=sha256:522b4011e8180b1a3dcd2024396a4e7fe9ac37fb8597db47163d230b5efe892d \
+    --hash=sha256:f46ff5dfcd230f25cf1c19e8a34b8dc08a337b2503e268bb600a16c00db8ad5a
     # via
     #   azure-identity
     #   azure-mgmt-core
@@ -56,9 +56,9 @@ cachetools==7.0.6 \
     --hash=sha256:4e94956cfdd3086f12042cdd29318f5ced3893014f7d0d059bf3ead3f85b7f8b \
     --hash=sha256:e5d524d36d65703a87243a26ff08ad84f73352adbeafb1cde81e207b456aaf24
     # via csa-inabox (pyproject.toml)
-certifi==2026.10.19 \
-    --hash=sha256:035c1e85572b141bf1c3a3eff0e33a8eb74917522f2559075ff8d2fea780a1ae \
-    --hash=sha256:42d35340cc5b9ba78e818ddbff0c5b1c2b779de448a340fd1b989f5fa8670e1b
+certifi==2026.11.20 \
+    --hash=sha256:7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f \
+    --hash=sha256:af1cb240a8133f105aa52684a3a3258339d7f2fd0bd4e2812698ff5cf5588c4e
     # via
     #   httpcore
     #   httpx
@@ -411,10 +411,6 @@ idna==3.15 \
     #   anyio
     #   httpx
     #   requests
-importlib-metadata==8.7.1 \
-    --hash=sha256:49fef1ae6440c182052f407c8d34a68f72efc36db9ca90dc0113398f2fdde8bb \
-    --hash=sha256:5a1f80bf1daa489495071efbb095d75a634cf28a8bc299581244063b53176151
-    # via opentelemetry-api
 isodate==0.7.2 \
     --hash=sha256:28009937d8031054830160fce6d409ed342816b543597cece116d966c6d99e15 \
     --hash=sha256:4cd1aa0f43ca76f4a6c6c0292a85f40b35ec2e43e315b59f06e6d32171a953e6
@@ -436,9 +432,9 @@ msal-extensions==1.3.1 \
     --hash=sha256:96d3de4d034504e969ac5e85bae8106c8373b5c6568e4c8fa7af2eca9dbe6bca \
     --hash=sha256:c5b0fd10f65ef62b5f1d62f4251d51cbcaf003fcedae8c91b040a488614be1a4
     # via azure-identity
-opentelemetry-api==1.41.0 \
-    --hash=sha256:0e77c806e6a89c9e4f8d372034622f3e1418a11bdbe1c80a50b3d3397ad0fa4f \
-    --hash=sha256:9421d911326ec12dee8bc933f7839090cad7a3f13fcfb0f9e82f8174dc003c09
+opentelemetry-api==1.46.2 \
+    --hash=sha256:8d740299afccbd592fce4e3b37cb48f5f4719ed1ace5415b6e5db9654725ad16 \
+    --hash=sha256:fabde235081afc2c5a5203d5df75e15297720295c423a6258ac729b60d6ac15e
     # via
     #   opentelemetry-instrumentation
     #   opentelemetry-instrumentation-asgi
@@ -447,38 +443,38 @@ opentelemetry-api==1.41.0 \
     #   opentelemetry-instrumentation-redis
     #   opentelemetry-instrumentation-sqlalchemy
     #   opentelemetry-semantic-conventions
-opentelemetry-instrumentation==0.62b0 \
-    --hash=sha256:30d4e76486eae64fb095264a70c2c809c4bed17b73373e53091470661f7d477c \
-    --hash=sha256:aa1b0b9ab2e1722c2a8a5384fb016fc28d30bba51826676c8036074790d2861e
+opentelemetry-instrumentation==0.67b2 \
+    --hash=sha256:8fc455d16876dedab0289262dcc98af304641fcffcbd76065f8aafa396fe9cd8 \
+    --hash=sha256:f4662fc4766db45abb49317c165540718f841610ce05fcdd96e5d0e91f68a656
     # via
     #   opentelemetry-instrumentation-asgi
     #   opentelemetry-instrumentation-fastapi
     #   opentelemetry-instrumentation-httpx
     #   opentelemetry-instrumentation-redis
     #   opentelemetry-instrumentation-sqlalchemy
-opentelemetry-instrumentation-asgi==0.62b0 \
-    --hash=sha256:89b62a6f996b260b162f515c25e6d78e39286e4cbe2f935899e51b32f31027e2 \
-    --hash=sha256:93cde8c62e5918a3c1ff9ba020518127300e5e0816b7e8b14baf46a26ba619fc
+opentelemetry-instrumentation-asgi==0.67b2 \
+    --hash=sha256:0621762c34254f4f9ee3b8164f1574c9324d8abc8f1b2e7afd60c8de4e1815c0 \
+    --hash=sha256:a701d61fea54e4ff3c9a81c20aa57c8410f9e8074ff71aabb1ebb3b3c2ba405d
     # via opentelemetry-instrumentation-fastapi
-opentelemetry-instrumentation-fastapi==0.62b0 \
-    --hash=sha256:06d3272ad15f9daea5a0a27c32831aff376110a4b0394197120256ef6d610e6e \
-    --hash=sha256:e4748e4e575077e08beaf2c5d2f369da63dd90882d89d73c4192a97356637dec
+opentelemetry-instrumentation-fastapi==0.67b2 \
+    --hash=sha256:973808b93bd5847f334b151b1af5d7776a77fdf3576c8bb98261320075a253ba \
+    --hash=sha256:d8d6d899096a75a323f78a0dfba5b4471b16f44ac9df5bac05decaf78296416a
     # via csa-inabox (pyproject.toml)
-opentelemetry-instrumentation-httpx==0.62b0 \
-    --hash=sha256:c7660b939c12608fec67743126e9b4dc23dceef0ed631c415924966b0d1579e3 \
-    --hash=sha256:d865398db3f3c289ba226e355bf4d94460a4301c0c8916e3136caea55ae18000
+opentelemetry-instrumentation-httpx==0.67b2 \
+    --hash=sha256:87e5585ecb86f249c0df33ca20902f06b69e72bfcd06d6faf5a30e3582e9ff3a \
+    --hash=sha256:d9798952a10b3a48304ff69b3cb772cc997a896179922c637343489c89f84396
     # via csa-inabox (pyproject.toml)
-opentelemetry-instrumentation-redis==0.62b0 \
-    --hash=sha256:513bc6679ee251436f0aff7be7ddab6186637dde09a795a8dc9659103f103bef \
-    --hash=sha256:92ada3d7bdf395785f660549b0e6e8e5bac7cab80e7f1369a7d02228b27684c3
+opentelemetry-instrumentation-redis==0.67b2 \
+    --hash=sha256:86f3ffebdf1a09c87ef4c20f86aa6f5cdf398f3aaf571d1cd030c7d2689b44a4 \
+    --hash=sha256:d5ef77f31a8910fe55d7dd684447798a10890fbd9a36257457e82dd2c5381355
     # via csa-inabox (pyproject.toml)
-opentelemetry-instrumentation-sqlalchemy==0.62b0 \
-    --hash=sha256:d02f85b83f349e9ef70a34cb3f4c3a3481fa15b11747f09209818663e161cac4 \
-    --hash=sha256:ec576e0660080d9d15ce4fa44d2a07fff8cb4b796a84344cb0f2c9e5d6e26f79
+opentelemetry-instrumentation-sqlalchemy==0.67b2 \
+    --hash=sha256:3606452308c8279f1a15796497053a8b2882e468abc2e446385d33084811bd34 \
+    --hash=sha256:f3a0ddef2a3b3652c959b1ee81756624dba7ec65622ca083fb2bd63e85167c1c
     # via csa-inabox (pyproject.toml)
-opentelemetry-semantic-conventions==0.62b0 \
-    --hash=sha256:0ddac1ce59eaf1a827d9987ab60d9315fb27aea23304144242d1fcad9e16b489 \
-    --hash=sha256:cbfb3c8fc259575cf68a6e1b94083cc35adc4a6b06e8cf431efa0d62606c0097
+opentelemetry-semantic-conventions==0.67b2 \
+    --hash=sha256:aae493a3c8c5947a905bc4ed4983b2a38d149f312e5cf43098bb697abcb3d8c5 \
+    --hash=sha256:cdde2abfd9599c97a4bcf297a1554806e5b006f86e5213897ec6c14505bc4f90
     # via
     #   opentelemetry-instrumentation
     #   opentelemetry-instrumentation-asgi
@@ -486,9 +482,9 @@ opentelemetry-semantic-conventions==0.62b0 \
     #   opentelemetry-instrumentation-httpx
     #   opentelemetry-instrumentation-redis
     #   opentelemetry-instrumentation-sqlalchemy
-opentelemetry-util-http==0.62b0 \
-    --hash=sha256:a62e4b19b8a432c0de657f167dee3455516136bb9c6ed463ca8063019970d835 \
-    --hash=sha256:c20462808d8cc95b69b0dc4a3e02a9d36beb663347e96c931f51ffd78bd318ad
+opentelemetry-util-http==0.67b2 \
+    --hash=sha256:6e8eee93e6fd6a3a2c1ee5bbc8d09393071d96aa394b31170483c39b4bbd0563 \
+    --hash=sha256:eed670c937cdc3627435a3f7890cbeb8b2038ae2a6d5af63f070c3b741da09ca
     # via
     #   opentelemetry-instrumentation-asgi
     #   opentelemetry-instrumentation-fastapi
@@ -767,9 +763,9 @@ typing-inspection==0.4.2 \
     #   fastapi
     #   pydantic
     #   pydantic-settings
-urllib3==2.7.0 \
-    --hash=sha256:231e0ec3b63ceb14667c67be60f2f2c40a518cb38b03af60abc813da26505f4c \
-    --hash=sha256:9fb4c81ebbb1ce9531cce37674bbc6f1360472bc18ca9a553ede278ef7276897
+urllib3==2.8.1 \
+    --hash=sha256:12e17a1ecf5a4b92c85b50e43c624b039033bf0ffadb98f77cd8e53fa57b0435 \
+    --hash=sha256:e7d3300530d62cdca7358781619e2d9ec169098e948ec0a2c5bef45b652f6b95
     # via requests
 uvicorn==0.45.0 \
     --hash=sha256:2db26f588131aeec7439de00f2dd52d5f210710c1f01e407a52c90b880d1fd4f \
@@ -1097,7 +1093,3 @@ wrapt==2.1.2 \
     #   opentelemetry-instrumentation-httpx
     #   opentelemetry-instrumentation-redis
     #   opentelemetry-instrumentation-sqlalchemy
-zipp==3.23.1 \
-    --hash=sha256:0b3596c50a5c700c9cb40ba8d86d9f2cc4807e9bedb06bcdf7fac85633e444dc \
-    --hash=sha256:32120e378d32cd9714ad503c1d024619063ec28aad2248dc6672ad13edfa5110
-    # via importlib-metadata

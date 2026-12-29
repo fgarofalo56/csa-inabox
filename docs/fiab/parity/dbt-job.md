@@ -94,7 +94,7 @@ not a Fabric dependency. The Databricks target works with no extra infra.
 
 ## Bicep sync
 
-- `platform/fiab/bicep/modules/integration/dbt-runner.bicep` — Container App (dbt-core + dbt-synapse + dbt-fabric + ODBC 18), scale-to-zero, VNet-internal, Console UAMI.
+- `platform/fiab/bicep/modules/integration/dbt-runner.bicep` — Container App (dbt-core + dbt-synapse + dbt-fabric + ODBC 18), scale-to-zero, VNet-internal, own identity `uami-loom-runner` (never the Console UAMI: a dbt project is user code).
 - `admin-plane/main.bicep` — `param dbtRunnerEnabled` + `var dbtRunnerActive` + module + `LOOM_DBT_RUNNER_URL` env on the console.
 - `apps/fiab-dbt-runner/` — the runner app (FastAPI + dbt) image source.
 

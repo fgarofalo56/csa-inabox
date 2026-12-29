@@ -30,10 +30,12 @@ from typing import Any
 from fastapi import FastAPI
 from pydantic import BaseModel
 
+from .caller import ConsoleOnly, take_key
 from .invoke import CONTAINER_SECRETS, child_env, command_problem, env_problem, run_dbt
 from .redact import redact  # dependency-free; see redact.py
 
 app = FastAPI(title="loom-dbt-runner", version="1.0.0")
+app.add_middleware(ConsoleOnly, key=take_key())
 
 ALLOWED_ADAPTERS = {"synapse", "fabric"}
 

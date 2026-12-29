@@ -77,56 +77,41 @@ az role assignment list --assignee $SP_ID --all -o table
 
 | Secret | Storage | Rotation cadence |
 |---|---|---|
-| OIDC federated credential | GitHub repo settings → Actions → Variables/Secrets | No expiration — federation is preferred over client secrets |
-| Client secret (if used) | GitHub secret `AZURE_CLIENT_SECRET` + Key Vault backup | 90 days (NIST 800-53 SC-12) |
+| OIDC federated credential | On the app registration in Entra ID; GitHub holds only the client, tenant and subscription ids | No expiration |
 
 > [!CAUTION]
 > **Never commit the client secret to the repo.** The `.gitleaks.toml` config will flag any leak; the `gitleaks` pre-commit hook will block the commit; CI's Secret Scan workflow will fail the build. If a secret is accidentally committed, follow [§6](#6-recovery-sp-credentials-lost-or-compromised) immediately.
 
-The repository's preferred posture is **OIDC federation** — no client secret on disk, GitHub Actions exchanges a short-lived OIDC token for an Azure access token at run time. Client-secret auth is supported as a fallback for legacy workflows.
+The workflows sign in with OIDC federation only: GitHub Actions exchanges a short-lived OIDC token for an Azure access token at run time. `scripts/ci/check-workflow-azure-login.mjs` fails a pull request that brings a client secret back. The environments and credentials to create are in [Azure sign-in for GitHub Actions](../fiab/runbooks/ci-oidc-setup.md).
 
 ## 5. Rotation procedure
 
-### 5.1 OIDC federation (preferred — no secret rotation needed)
+### 5.1 OIDC federation (no secret rotation needed)
 
 OIDC federated credentials do not need rotation. The trust relationship is verified by GitHub's OIDC issuer (`https://token.actions.githubusercontent.com`) at every run. Maintenance only required if:
 
 - Repository moves to a different org or is renamed → re-create the federated credential
-- A new branch or environment needs to deploy → add a new federated credential covering it
+- A new GitHub environment needs to deploy → add a new federated credential covering it
 
 ```bash
 az ad app federated-credential create \
   --id <appId> \
   --parameters '{
-    "name": "github-actions-main",
+    "name": "github-commercial-deploy",
     "issuer": "https://token.actions.githubusercontent.com",
-    "subject": "repo:<org>/<repo>:ref:refs/heads/main",
+    "subject": "repo:<org>/<repo>:environment:commercial-deploy",
     "audiences": ["api://AzureADTokenExchange"]
   }'
 ```
 
-### 5.2 Client-secret rotation (90-day cadence)
+### 5.2 Client secrets
 
-```bash
-# 1. Create a new secret on the App Registration
-APP_ID=$(az ad app list --display-name "<your-deploy-principal>" --query "[0].appId" -o tsv)
-NEW_SECRET=$(az ad app credential reset --id $APP_ID --years 1 --query password -o tsv)
-
-# 2. Update the GitHub secret (use the gh CLI or repo settings UI)
-echo $NEW_SECRET | gh secret set AZURE_CLIENT_SECRET -R <org>/<repo>
-
-# 3. Trigger a no-op CI run to confirm the new secret works
-gh workflow run validate.yml
-
-# 4. Wait for that run to complete green
-gh run watch
-
-# 5. ONLY THEN, remove the old credential. Find it by description or kid:
-az ad app credential list --id $APP_ID -o table
-az ad app credential delete --id $APP_ID --key-id <old-kid>
-
-# 6. Record the rotation in the runbook log (CONTROL_PROCESS table below)
-```
+The one workflow that still reads a client secret is
+`gov-provision-dbx-sql-invnet.yml` (`AZURE_GOV_CLIENT_SECRET`). Until it is
+converted, create the secret with a 90-day life (NIST 800-53 SC-12), set it with
+`gh secret set AZURE_GOV_CLIENT_SECRET` (it prompts, so the value stays out of
+the shell history), run the workflow once, then delete the old credential with
+`az ad app credential delete`.
 
 ## 6. Recovery — SP credentials lost or compromised
 
@@ -146,7 +131,7 @@ If the client secret is leaked, the federated credential trust is broken, or the
    ```
 2. **Pause deployments** by disabling deploy workflows: `gh workflow disable deploy.yml deploy-gov.yml deploy-portal.yml`.
 3. **Audit the principal's recent activity** — see [§7](#7-audit-and-observability). If anything unauthorized happened, treat as a security incident and follow [`security-incident.md`](security-incident.md).
-4. **Create new credentials** (prefer OIDC federation; client secret only if required).
+4. **Create new credentials** (federated credentials, as in 5.1).
 5. **Update GitHub secrets** and re-enable deploys via a smoke-test workflow first.
 6. **File a post-incident report** if the leak had real exposure window.
 

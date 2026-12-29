@@ -5,7 +5,7 @@
 // RG cannot be authored inline in adx-cluster.bicep (BCP139). It is also illegal
 // to use the freshly-created cluster's identity.principalId directly in a role
 // assignment name (BCP120, runtime value). Both constraints are solved the same
-// way the rest of this repo solves them (see scaling-rbac.bicep): a dedicated
+// way the rest of this repo solves them (see console-operator-role.bicep): a dedicated
 // RG-scoped module, called with scope: resourceGroup(dlzRg), that receives the
 // principalId as a plain start-time-known param.
 //

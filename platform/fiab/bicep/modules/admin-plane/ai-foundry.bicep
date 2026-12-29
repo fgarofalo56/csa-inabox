@@ -7,6 +7,9 @@ targetScope = 'resourceGroup'
 @description('Primary region')
 param location string
 
+@description('Suffix for the resource name. Set it when a soft-deleted resource still holds the default name.')
+param nameSalt string = ''
+
 @description('Boundary — controls Foundry vs Azure ML classic dispatch')
 @allowed(['Commercial', 'GCC', 'GCC-High', 'IL5'])
 param boundary string
@@ -112,8 +115,12 @@ var effectiveChatModelSkuName = isSovereignGov ? 'Standard' : defaultChatModelSk
 
 var workspaceKind = foundryPortalEnabled ? 'Hub' : 'Default'
 
+// Workspace names stop at 33 characters, so the salted form drops 'csa-'.
+var hubWorkspaceName = empty(nameSalt) ? 'aifoundry-csa-loom-${location}' : 'aifoundry-loom-${location}-${nameSalt}'
+var projectWorkspaceName = empty(nameSalt) ? 'aiproj-csa-loom-${location}' : 'aiproj-loom-${location}-${nameSalt}'
+
 resource foundryHub 'Microsoft.MachineLearningServices/workspaces@2024-10-01' = {
-  name: 'aifoundry-csa-loom-${location}'
+  name: hubWorkspaceName
   location: location
   tags: complianceTags
   kind: workspaceKind
@@ -147,7 +154,7 @@ resource foundryHub 'Microsoft.MachineLearningServices/workspaces@2024-10-01' = 
 // kind=Default boundaries skip it and LOOM_AML_WORKSPACE falls back to the hub.
 // Live mapping: aiproj-csa-loom-centralus (shipped imperatively 2026-07-17).
 resource amlProject 'Microsoft.MachineLearningServices/workspaces@2024-10-01' = if (foundryPortalEnabled) {
-  name: 'aiproj-csa-loom-${location}'
+  name: projectWorkspaceName
   location: location
   tags: complianceTags
   kind: 'Project'
@@ -301,7 +308,8 @@ resource aiServices 'Microsoft.CognitiveServices/accounts@2025-04-01-preview' = 
     allowProjectManagement: true
     publicNetworkAccess: boundary == 'Commercial' ? 'Enabled' : 'Disabled'
     networkAcls: { defaultAction: boundary == 'Commercial' ? 'Allow' : 'Deny' }
-    disableLocalAuth: false
+    // Entra tokens only outside Commercial: account keys do not work, so a stolen key is useless.
+    disableLocalAuth: boundary != 'Commercial'
   }
 }
 
@@ -394,7 +402,7 @@ resource aiServicesOpenAIUserRole 'Microsoft.Authorization/roleAssignments@2022-
 // disabled / BYO. Role id 5e0bd9bd-7b93-4f28-af87-19fc36ad61bd.
 resource searchOpenAIUserRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!empty(searchServicePrincipalId) && !skipRoleGrants) {
   scope: aiServices
-  name: guid(aiServices.id, searchServicePrincipalId, '5e0bd9bd-7b93-4f28-af87-19fc36ad61bd')
+  name: guid(aiServices.id, empty(searchServicePrincipalId) ? 'searchServicePrincipalId' : searchServicePrincipalId, '5e0bd9bd-7b93-4f28-af87-19fc36ad61bd')
   properties: {
     // Cognitive Services OpenAI User — inference-only (embeddings)
     roleDefinitionId: subscriptionResourceId(

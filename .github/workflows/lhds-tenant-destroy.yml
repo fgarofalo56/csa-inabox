@@ -30,7 +30,7 @@ name: lhds tenant destroy
 #     Commercial DMLZ subscription. Gov has no equivalent runner; a Gov leak
 #     needs its own path (cloud-parity.md: disclosed gap, tracked on #5405).
 #
-# CALLER: the deploy SP (client-secret `creds:` login, as the in-VNet
+# CALLER: the deploy SP (GitHub OIDC login, as the in-VNet
 # seed-automation-grant job of csa-loom-post-deploy-bootstrap.yml). It holds
 # HealthCP.Admin and is on the control plane caller allowlist (#5320, via the
 # post-deploy bootstrap). The control plane URL and token audience are read from
@@ -80,6 +80,10 @@ jobs:
   destroy:
     name: Destroy one health tenant via the control plane (in-VNet, Commercial dev01)
     runs-on: [self-hosted, loom-aca]
+    environment: commercial-deploy
+    permissions:
+      contents: read
+      id-token: write
     timeout-minutes: 45
     env:
       STAMP_ID: dev01
@@ -118,15 +122,14 @@ jobs:
           if [ -z "$SUB" ]; then echo "::error::AZURE_SUBSCRIPTION_ID secret is empty"; exit 1; fi
 
       - name: Azure login (Commercial - limitlessdata_deploy SP)
-        uses: azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_CLIENT_SECRET }}",
-              "subscriptionId": "${{ env.SUB }}",
-              "tenantId": "${{ secrets.AZURE_TENANT_ID }}"
-            }
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ env.SUB }}
+
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
 
       - name: Locate the stamp resource group (subscription of record)
         run: |

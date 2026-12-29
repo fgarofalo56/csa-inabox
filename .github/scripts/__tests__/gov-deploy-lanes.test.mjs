@@ -1396,8 +1396,9 @@ test('#3844 RATCHET — no lane may gate its only failure notice on a repo varia
   const il5NotifierJobs = il5Jobs.filter((j) => j.text.includes(NOTIFIER_SCRIPT));
   assert.ok(il5NotifierJobs.length > 0, 'no job in deploy-fiab-il5.yml hosts the notifier; the permissions assertion below would be vacuous');
   for (const j of il5NotifierJobs) {
+    // The job needs its own block for `id-token: write` (OIDC sign-in), so the block must repeat the grant.
     assert.equal(
-      jobDeclaresOwnPermissions(j.text),
+      jobDeclaresOwnPermissions(j.text) && !/^ {6}issues: write\b/m.test(j.text),
       false,
       `job '${j.name}' in deploy-fiab-il5.yml hosts the failure notifier AND declares its own \`permissions:\` block, which REPLACES the workflow-level grant instead of merging it — \`issues: write\` becomes \`issues: none\` and the filer 403s (#3844). Delete the job-level block, or add \`issues: write\` to it`,
     );

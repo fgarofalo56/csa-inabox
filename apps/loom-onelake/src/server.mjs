@@ -26,6 +26,7 @@
 import http from 'node:http';
 import { parseLoomUri, resolvePhysical, deriveStorageConfig } from './resolver.mjs';
 import { OneLakeRegistry } from './registry.mjs';
+import { refuseCaller } from './caller.mjs';
 import { publicErrorMessage, BadRequestError, isBadRequest } from './safe-error.mjs';
 
 const PORT = parseInt(process.env.PORT || process.env.LOOM_ONELAKE_PORT || '8080', 10);
@@ -110,6 +111,9 @@ const server = http.createServer(async (req, res) => {
         configured: { registry: registry.configured, storage: !!storage },
       });
     }
+
+    const refused = refuseCaller(req.headers['x-loom-caller']);
+    if (refused) return send(res, refused.status, refused.body);
 
     // ── Resolve (GET query-string form) ──────────────────────────────────
     if (path === '/resolve' && req.method === 'GET') {

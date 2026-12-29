@@ -14,18 +14,19 @@ Both tiers expose the same FastAPI surface to the Console wizard pane:
 from __future__ import annotations
 
 import asyncio
+import hmac
 import logging
 import os
 import uuid
 from contextlib import asynccontextmanager
 from typing import Any, Literal
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from .orchestrator import OrchestratorBase, FoundryOrchestrator, MafOrchestrator
 from .deployment_state import DeploymentStateStore
+from .orchestrator import FoundryOrchestrator, MafOrchestrator, OrchestratorBase
 from .telemetry import configure_telemetry
 
 logger = logging.getLogger(__name__)
@@ -38,6 +39,25 @@ configure_telemetry(
         "csa-loom.app": "setup-orchestrator",
     },
 )
+
+
+#: Deployments in progress.
+_running: set[asyncio.Task[None]] = set()
+
+
+def require_console(request: Request) -> None:
+    """Refuse every caller but the Console, which sends the shared internal token.
+
+    Internal ingress does not separate the apps of one Container Apps environment, and
+    this service starts subscription deployments. Without a configured token it serves
+    nobody.
+    """
+    expected = (os.environ.get("LOOM_INTERNAL_TOKEN") or "").strip()
+    if not expected:
+        raise HTTPException(503, "LOOM_INTERNAL_TOKEN is not set, so no caller can be verified.")
+    scheme, _, given = (request.headers.get("authorization") or "").partition(" ")
+    if scheme.lower() != "bearer" or not hmac.compare_digest(given.strip().encode(), expected.encode()):
+        raise HTTPException(401, "Only the Loom Console may call this service.")
 
 
 # =====================================================================
@@ -173,7 +193,7 @@ async def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@app.post("/api/setup/deploy", response_model=DeployResponse)
+@app.post("/api/setup/deploy", response_model=DeployResponse, dependencies=[Depends(require_console)])
 async def deploy(req: DeployRequest, request: Request) -> DeployResponse:
     if orchestrator is None or state_store is None:
         raise HTTPException(503, "Orchestrator not initialized")
@@ -191,7 +211,9 @@ async def deploy(req: DeployRequest, request: Request) -> DeployResponse:
     )
 
     # Kick off async deployment
-    asyncio.create_task(orchestrator.deploy(deployment_id, req, caller_oid))
+    task = asyncio.create_task(orchestrator.deploy(deployment_id, req, caller_oid))
+    _running.add(task)  # the event loop keeps only a weak reference
+    task.add_done_callback(_running.discard)
 
     return DeployResponse(
         deployment_id=deployment_id,
@@ -199,7 +221,7 @@ async def deploy(req: DeployRequest, request: Request) -> DeployResponse:
     )
 
 
-@app.get("/api/setup/{deployment_id}", response_model=DeploymentStatus)
+@app.get("/api/setup/{deployment_id}", response_model=DeploymentStatus, dependencies=[Depends(require_console)])
 async def get_status(deployment_id: str) -> DeploymentStatus:
     if state_store is None:
         raise HTTPException(503, "State store not initialized")
@@ -209,7 +231,7 @@ async def get_status(deployment_id: str) -> DeploymentStatus:
     return DeploymentStatus(**state)
 
 
-@app.get("/api/setup/{deployment_id}/sse")
+@app.get("/api/setup/{deployment_id}/sse", dependencies=[Depends(require_console)])
 async def stream_status(deployment_id: str) -> StreamingResponse:
     """Server-Sent Events stream of deployment progress."""
     if state_store is None:
@@ -220,7 +242,7 @@ async def stream_status(deployment_id: str) -> StreamingResponse:
         while True:
             state = await state_store.get(deployment_id)
             if state is None:
-                yield f"event: error\ndata: deployment not found\n\n"
+                yield "event: error\ndata: deployment not found\n\n"
                 return
             if state["progress"] != last_progress:
                 last_progress = state["progress"]

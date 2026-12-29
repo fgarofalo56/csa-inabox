@@ -23,6 +23,7 @@
  * Never import into a client component.
  */
 import type { EnumeratedInventory, MigrationSourceType } from './assessment';
+import { serviceCallerHeader } from '@/lib/auth/service-caller';
 
 /** True when the estate reader is wired for this deployment. */
 export function isMigrateConfigured(): boolean {
@@ -99,7 +100,7 @@ export async function enumerateEstate(
     // Callers must gate on isMigrateConfigured() first; this is a hard guard.
     throw new MigrateReaderError('LOOM_MIGRATE_URL is not configured', 503);
   }
-  const headers: Record<string, string> = { 'content-type': 'application/json' };
+  const headers: Record<string, string> = { 'content-type': 'application/json', ...serviceCallerHeader('loom-migrate') };
   const bearer = await readerBearer();
   if (bearer) headers.authorization = `Bearer ${bearer}`;
 

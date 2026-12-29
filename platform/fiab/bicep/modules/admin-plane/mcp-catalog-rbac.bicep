@@ -5,7 +5,7 @@
 // a Container App that carries a user-assigned identity (uami-loom-mcp, which
 // resolves the app's Key Vault secrets) requires the Console UAMI to hold the
 // "Managed Identity Operator" role on that identity — Contributor (granted by
-// scaling-rbac.bicep) covers Microsoft.App/containerApps/write but NOT the
+// console-operator-role.bicep) covers Microsoft.App/containerApps/write but NOT the
 // Microsoft.ManagedIdentity/userAssignedIdentities/*/assign/action needed to
 // attach the identity. Without it the create returns 403 "LinkedAuthorization
 // Failed" / "does not have authorization to perform action … assign/action".
@@ -22,13 +22,21 @@ param consolePrincipalId string
 @description('When true, skip all role grants (re-deploy where RBAC already exists or the deployer lacks User Access Administrator).')
 param skipRoleGrants bool = false
 
+@description('Names of the only identities the Console may attach: those of hosted apps and of their secret resolver.')
+param identityNames array
+
+resource attachable 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30' existing = [for n in identityNames: {
+  name: n
+}]
+
 // Managed Identity Operator — f1a07417-d97a-45cb-824c-7a7467783830
-resource consoleMiOperator 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!empty(consolePrincipalId) && !skipRoleGrants) {
-  name: guid(resourceGroup().id, consolePrincipalId, 'mcp-catalog-mi-operator')
+resource consoleMiOperator 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for (n, i) in identityNames: if (!empty(consolePrincipalId) && !skipRoleGrants) {
+  scope: attachable[i]
+  name: guid(resourceGroup().id, consolePrincipalId, n, 'mcp-catalog-mi-operator')
   properties: {
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'f1a07417-d97a-45cb-824c-7a7467783830')
     principalId: consolePrincipalId
     principalType: 'ServicePrincipal'
-    description: 'Console UAMI: assign uami-loom-mcp to catalog-deployed MCP server Container Apps.'
+    description: 'Console UAMI: attach this identity to hosted apps and catalog MCP servers.'
   }
-}
+}]

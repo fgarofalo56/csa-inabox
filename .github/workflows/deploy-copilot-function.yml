@@ -11,7 +11,6 @@
 #
 # Required repo secrets:
 #   AZURE_CLIENT_ID           — limitlessdata_deploy client/app ID
-#   AZURE_CLIENT_SECRET       — current secret for the SP
 #   AZURE_TENANT_ID           — limitlessdata.ai tenant
 #   AZURE_SUBSCRIPTION_ID     — MUST address the subscription that holds
 #                               func-csa-inabox-copilot-fg and rg-dlz-aiml-stack-dev.
@@ -39,8 +38,8 @@
 # originally created in a personal subscription (DEPLOYMENT.md, "What was wrong
 # before this PR").
 #
-# Follow-up: migrate to OIDC federated credential to drop the long-lived
-# client secret. Tracked under SEC-COPILOT.
+# Sign-in is GitHub OIDC through the `copilot-function-prod` environment
+# (docs/fiab/runbooks/ci-oidc-setup.md).
 name: Deploy Copilot Function
 
 on:
@@ -85,6 +84,9 @@ concurrency:
 jobs:
   deploy:
     runs-on: ${{ fromJSON(startsWith(vars.CI_RUNNER, '[') && vars.CI_RUNNER || '["ubuntu-latest"]') }}
+    permissions:
+      contents: read
+      id-token: write
     timeout-minutes: 15
     environment: copilot-function-prod
     env:
@@ -121,15 +123,14 @@ jobs:
         run: python -m pytest tests/ -v
 
       - name: Azure login (SP-based RBAC)
-        uses: azure/login@1384c340ab2dda50fed2bee3041d1d87018aa5e8 # v2.3.0
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_SUBSCRIPTION_ID }}"
-            }
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
 
       - name: Preflight — resolve the Function App and say what was ACTUALLY established
         id: preflight

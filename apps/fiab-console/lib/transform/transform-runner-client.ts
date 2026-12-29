@@ -12,6 +12,8 @@
  */
 
 import { workspaceScopedCredential } from '@/lib/azure/workspace-credential-factory';
+import { serviceCallerHeader } from '@/lib/auth/service-caller';
+import { ensureRunnerSqlAccess } from '@/lib/azure/runner-sql-access';
 import type { GeneratedFile } from './transform-codegen';
 import type { TransformBackend } from './transform-project-model';
 
@@ -76,9 +78,10 @@ export interface RunnerCallOpts {
 async function post(path: string, body: unknown): Promise<RunnerResponse> {
   const base = process.env.LOOM_TRANSFORM_RUNNER_URL;
   if (!base) throw new Error('LOOM_TRANSFORM_RUNNER_URL not configured');
+  const accessProblem = await ensureRunnerSqlAccess();
   const res = await fetch(`${base.replace(/\/$/, '')}${path}`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', ...(await runnerAuthHeader()) },
+    headers: { 'content-type': 'application/json', ...(await runnerAuthHeader()), ...serviceCallerHeader('loom-transform-runner') },
     body: JSON.stringify(body),
   });
   const text = await res.text();
@@ -88,6 +91,7 @@ async function post(path: string, body: unknown): Promise<RunnerResponse> {
   } catch {
     parsed = { ok: false, log: text };
   }
+  if (accessProblem && (!res.ok || !parsed.ok)) parsed = { ...parsed, note: accessProblem };
   if (!res.ok) {
     return {
       ...parsed,

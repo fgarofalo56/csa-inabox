@@ -66,6 +66,8 @@ const SELF = 'apps/fiab-console/lib/auth/workspace-guard.ts';
  * modify a baselined file without migrating it. Keep SHORT.
  */
 const TOUCH_EXEMPT = new Map([
+  ['apps/fiab-console/app/api/deployment-pipelines/loom/_lib/pipeline-store.ts',
+   'the change limits which accounts the CI token may act as; ownedWorkspace is untouched. Moving it to authorizeWorkspace would WIDEN who may bind a workspace to a pipeline stage, from its owner to its editors, and the promote routes still read by owner'],
   // #3549/#3551 touched this route ONLY inside Phase-1 item creation, to backfill
   // the bundle definition onto a name-matched EXISTING item that carries none.
   // It reads and replaces THAT ITEM through the already-resolved `items`

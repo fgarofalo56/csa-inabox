@@ -7,8 +7,8 @@ name: loom-drift-check
 #   - Commercial: sub AZURE_SUBSCRIPTION_ID, centralus,
 #     params/commercial-full.bicepparam (the canonical from-scratch paramfile
 #     per no-vaporware.md's three-step path)
-#   - Gov (GCC-High): sub AZURE_GOV_SUBSCRIPTION_ID via the gov SP secrets
-#     pattern (same creds block as gov-console-roll.yml / deploy-fiab-gcch.yml),
+#   - Gov (GCC-High): sub AZURE_GOV_SUBSCRIPTION_ID via GitHub OIDC
+#     (same sign-in as gov-console-roll.yml / deploy-fiab-gcch.yml),
 #     usgovvirginia, params/gcc-high.bicepparam
 #
 # Any Create/Delete/Modify delta = UNMANAGED DRIFT (a hand-portal change — e.g.
@@ -90,6 +90,11 @@ jobs:
     name: What-if vs live Commercial estate
     if: github.event_name == 'schedule' || inputs.cloud == 'both' || inputs.cloud == 'commercial'
     runs-on: ${{ fromJSON(startsWith(vars.CI_RUNNER, '[') && vars.CI_RUNNER || '["ubuntu-latest"]') }}
+    environment: commercial-deploy
+    permissions:
+      contents: read
+      issues: write
+      id-token: write
     timeout-minutes: 60
     env:
       CLOUD_LABEL: commercial
@@ -101,15 +106,14 @@ jobs:
       - uses: actions/checkout@v7.0.1
 
       - name: Azure login (Commercial)
-        uses: Azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_SUBSCRIPTION_ID }}"
-            }
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
 
       - name: What-if vs live estate + drift verdict
         id: whatif
@@ -499,20 +503,24 @@ jobs:
     name: Retired Function-host timers still disabled (Commercial)
     if: github.event_name == 'schedule' || inputs.cloud == 'both' || inputs.cloud == 'commercial'
     runs-on: ${{ fromJSON(startsWith(vars.CI_RUNNER, '[') && vars.CI_RUNNER || '["ubuntu-latest"]') }}
+    environment: commercial-deploy
+    permissions:
+      contents: read
+      issues: write
+      id-token: write
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7.0.1
 
       - name: Azure login (Commercial)
-        uses: Azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_SUBSCRIPTION_ID }}"
-            }
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
 
       - name: Verify the retired timers are still disabled
         id: op19
@@ -599,11 +607,10 @@ jobs:
       - id: check
         env:
           C: ${{ secrets.AZURE_GOV_CLIENT_ID }}
-          S: ${{ secrets.AZURE_GOV_CLIENT_SECRET }}
           T: ${{ secrets.AZURE_GOV_TENANT_ID }}
           U: ${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}
         run: |
-          if [[ -z "$C" || -z "$S" || -z "$T" || -z "$U" ]]; then
+          if [[ -z "$C" || -z "$T" || -z "$U" ]]; then
             echo "configured=false" >> "$GITHUB_OUTPUT"
             echo "::warning::AZURE_GOV_* secrets not configured — skipping the Gov drift check. Bootstrap per docs/fiab/runbooks/secrets-bootstrap.md"
           else
@@ -615,6 +622,11 @@ jobs:
     needs: precheck-gov
     if: needs.precheck-gov.outputs.configured == 'true'
     runs-on: ${{ fromJSON(startsWith(vars.CI_RUNNER, '[') && vars.CI_RUNNER || '["ubuntu-latest"]') }}
+    environment: gcc-high-deploy
+    permissions:
+      contents: read
+      issues: write
+      id-token: write
     timeout-minutes: 60
     env:
       CLOUD_LABEL: gov
@@ -625,21 +637,15 @@ jobs:
       - uses: actions/checkout@v7.0.1
 
       - name: Azure login (Gov sub) — deploy SP
-        uses: Azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_GOV_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_GOV_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_GOV_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}",
-              "activeDirectoryEndpointUrl": "https://login.microsoftonline.us",
-              "resourceManagerEndpointUrl": "https://management.usgovcloudapi.net/",
-              "sqlManagementEndpointUrl": "https://management.core.usgovcloudapi.net:8443/",
-              "galleryEndpointUrl": "https://gallery.usgovcloudapi.net/",
-              "managementEndpointUrl": "https://management.core.usgovcloudapi.net/"
-            }
+          client-id: ${{ secrets.AZURE_GOV_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_GOV_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}
           environment: AzureUSGovernment
+
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
 
       - name: Set Azure cloud to Gov
         run: az cloud set --name AzureUSGovernment

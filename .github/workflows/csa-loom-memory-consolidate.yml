@@ -40,18 +40,26 @@ jobs:
     # and calls the Console's ACA ingress FQDN directly, as the other loom-aca
     # lanes do. Hard-pinned (not vars.CI_RUNNER) because the public path is dead.
     runs-on: [self-hosted, loom-aca]
+    environment: commercial-deploy
+    permissions:
+      contents: read
+      id-token: write
     timeout-minutes: 10
     steps:
       - name: Azure login (Commercial)
-        uses: Azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_SUBSCRIPTION_ID }}"
-            }
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Fetch the sign-in refresher
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: scripts/ci
+          persist-credentials: false
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
 
       - name: Resolve the in-VNet Console URL
         env:

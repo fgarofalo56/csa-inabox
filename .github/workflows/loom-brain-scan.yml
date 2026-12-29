@@ -119,7 +119,7 @@ name: loom-brain-scan
 #
 # with `:130` appending the developer credentials when `AZURE_TOKEN_CREDENTIALS`
 # is unset — which it is: zero occurrences anywhere in `.github/workflows`.
-# THIS FILE set `AZURE_CLIENT_ID` / `AZURE_CLIENT_SECRET` / `AZURE_TENANT_ID` at
+# THIS FILE set the client id, client secret and tenant id variables at
 # JOB level, so `EnvironmentCredential` won every time, the managed-identity leg
 # was never evaluated, and `LOOM_UAMI_CLIENT_ID` was inert — the two resolution
 # steps below were establishing nothing at all.
@@ -135,7 +135,7 @@ name: loom-brain-scan
 # for an identity attached to nothing.
 #
 # So the three variables are GONE from both jobs. They were never needed:
-# `Azure/login` takes its credentials inline via `creds:`, and every `az` call
+# `azure/login` takes the ids inline and signs in with OIDC, and every `az` call
 # below uses the resulting login session. And because "we removed the env vars"
 # is a claim about a file rather than about a run, `lib/brain/run/token-identity.ts`
 # now DECODES the minted token and fails closed when the principal is not the one
@@ -260,6 +260,11 @@ jobs:
     name: Brain scan — Commercial
     if: github.event_name == 'schedule' || inputs.cloud == 'both' || inputs.cloud == 'commercial'
     runs-on: [self-hosted, loom-aca]
+    environment: commercial-deploy
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
     timeout-minutes: 30
     outputs:
       verdict: ${{ steps.scan.outputs.verdict }}
@@ -282,12 +287,12 @@ jobs:
       LOOM_BRAIN_RESOURCE_GROUPS: rg-csa-loom-admin-centralus
       ADMIN_RG: rg-csa-loom-admin-centralus
       CONSOLE_APP: loom-console
-      # AZURE_CLIENT_ID / AZURE_CLIENT_SECRET / AZURE_TENANT_ID are DELIBERATELY
+      # AZURE_CLIENT_ID / AZURE_TENANT_ID (and any secret) are DELIBERATELY
       # ABSENT here. See the credential-chain note in this file's header: their
       # presence made EnvironmentCredential outrank ManagedIdentityCredential, so
       # the scan authenticated as the deploy service principal — which holds no
-      # Cosmos data-plane role — and LOOM_UAMI_CLIENT_ID was inert. `Azure/login`
-      # below passes them inline via `creds:`, and every `az` call uses that
+      # Cosmos data-plane role — and LOOM_UAMI_CLIENT_ID was inert. `azure/login`
+      # below passes them inline, and every `az` call uses that
       # session, so nothing in this job needs them in the environment.
       AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
     steps:
@@ -298,15 +303,14 @@ jobs:
           node-version: '20'
 
       - name: Azure login (Commercial)
-        uses: Azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_SUBSCRIPTION_ID }}"
-            }
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
 
       - name: Install console dependencies
         working-directory: apps/fiab-console
@@ -581,6 +585,11 @@ jobs:
     # signal, which is why the schedule trigger came off above. Making this
     # green would be a false claim; running it nightly was a costly one.
     runs-on: ${{ fromJSON(startsWith(vars.CI_RUNNER, '[') && vars.CI_RUNNER || '["ubuntu-latest"]') }}
+    environment: gcc-high-deploy
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
     timeout-minutes: 30
     outputs:
       verdict: ${{ steps.scan.outputs.verdict }}
@@ -598,7 +607,7 @@ jobs:
       LOOM_BRAIN_RESOURCE_GROUPS: rg-csa-loom-admin-usgovvirginia
       ADMIN_RG: rg-csa-loom-admin-usgovvirginia
       CONSOLE_APP: loom-console
-      # AZURE_CLIENT_ID / AZURE_CLIENT_SECRET / AZURE_TENANT_ID are DELIBERATELY
+      # AZURE_CLIENT_ID / AZURE_TENANT_ID (and any secret) are DELIBERATELY
       # ABSENT here too, and for the SAME reason as Commercial — the defect was
       # identical in both jobs, so the removal is (cloud-parity.md).
       #
@@ -632,21 +641,15 @@ jobs:
           node-version: '20'
 
       - name: Azure login (Gov)
-        uses: Azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_GOV_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_GOV_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_GOV_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}",
-              "activeDirectoryEndpointUrl": "https://login.microsoftonline.us",
-              "resourceManagerEndpointUrl": "https://management.usgovcloudapi.net/",
-              "sqlManagementEndpointUrl": "https://management.core.usgovcloudapi.net:8443/",
-              "galleryEndpointUrl": "https://gallery.usgovcloudapi.net/",
-              "managementEndpointUrl": "https://management.core.usgovcloudapi.net/"
-            }
+          client-id: ${{ secrets.AZURE_GOV_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_GOV_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}
           environment: AzureUSGovernment
+
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
 
       - name: Set Azure cloud to Gov
         run: az cloud set --name AzureUSGovernment

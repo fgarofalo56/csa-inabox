@@ -23,15 +23,14 @@
 #   status, a class, and the first 300 bytes of the body. A network refusal
 #   reports the address the host resolved to INSIDE the job rather than guessing.
 #
-# env: SP_CLIENT_ID SP_SECRET SP_TENANT DBX_HOST CONSOLE_UAMI_CLIENT
-#      AZ_CLOUD (AzureCloud | AzureUSGovernment)  [CONSOLE_SQL_UAMI display name]
+# It holds no credential of the deploy SP: the caller passes a short-lived access
+# token for the Databricks workspace API and nothing else.
+#
+# env: DBX_TOKEN DBX_HOST CONSOLE_UAMI_CLIENT  [CONSOLE_SQL_UAMI display name]
 #      PATCH_B64 or PATCH_SCRIPT  [SCIM_MAX_ATTEMPTS=3] [SCIM_BACKOFF_SECONDS=2]
 # Last line is always `LOOM_DBX_SCIM_RESULT ok|failed ...`.
 set -uo pipefail
 
-# AzureDatabricks first-party application id: the token audience for the
-# workspace REST API (the same id the runner-side step used in every boundary).
-DBX_RESOURCE="2ff814a6-3304-4ab8-85cb-cd0e6f879c1d"
 WANT=(workspace-access databricks-sql-access allow-cluster-create allow-instance-pool-create)
 MAX_ATTEMPTS="${SCIM_MAX_ATTEMPTS:-3}"
 BACKOFF="${SCIM_BACKOFF_SECONDS:-2}"
@@ -40,14 +39,10 @@ trap 'rm -rf "$WORK"' EXIT
 
 result_fail() { echo "::error::$1"; echo "LOOM_DBX_SCIM_RESULT failed: $1"; exit 1; }
 
-for v in SP_CLIENT_ID SP_SECRET SP_TENANT DBX_HOST CONSOLE_UAMI_CLIENT; do
+for v in DBX_TOKEN DBX_HOST CONSOLE_UAMI_CLIENT; do
   [ -n "${!v:-}" ] || result_fail "$v is empty; nothing was sent to the workspace."
 done
-CLOUD="${AZ_CLOUD:-AzureCloud}"
-case "$CLOUD" in
-  AzureCloud|AzureUSGovernment) ;;
-  *) result_fail "AZ_CLOUD '$CLOUD' is not AzureCloud or AzureUSGovernment." ;;
-esac
+TOKEN="$DBX_TOKEN"
 
 PY=""
 for cand in python3 python; do
@@ -61,14 +56,6 @@ if [ -z "${PATCH_SCRIPT:-}" ]; then
   printf '%s' "$PATCH_B64" | base64 -d > "$PATCH_SCRIPT" 2>"$WORK/err" \
     || result_fail "could not decode PATCH_B64: $(head -c 200 "$WORK/err")"
 fi
-
-az cloud set --name "$CLOUD" -o none 2>"$WORK/err" \
-  || result_fail "could not select cloud $CLOUD: $(head -c 300 "$WORK/err")"
-az login --service-principal -u "$SP_CLIENT_ID" -p "$SP_SECRET" --tenant "$SP_TENANT" -o none 2>"$WORK/err" \
-  || result_fail "deploy service principal login failed: $(head -c 300 "$WORK/err")"
-TOKEN="$(az account get-access-token --resource "$DBX_RESOURCE" --query accessToken -o tsv 2>"$WORK/err")" || TOKEN=""
-TOKEN="${TOKEN//$'\r'/}"
-[ -n "$TOKEN" ] || result_fail "could not mint a Databricks token for the deploy SP: $(head -c 300 "$WORK/err")"
 
 RESOLVED="$("$PY" -c 'import socket,sys
 try: print(socket.gethostbyname(sys.argv[1]))

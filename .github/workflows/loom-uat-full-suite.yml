@@ -111,6 +111,9 @@ jobs:
   # "Stood down - estate paused" job, so it never reads as a pass of the suite.
   estate-gate:
     name: Estate pause gate
+    permissions:
+      contents: read
+      id-token: write   # the called job signs in to Azure with OIDC
     uses: ./.github/workflows/estate-pause-gate.yml
     secrets: inherit
     with:
@@ -122,6 +125,11 @@ jobs:
     needs: estate-gate
     if: ${{ !cancelled() && (github.event_name == 'schedule' && needs.estate-gate.result == 'success' && needs.estate-gate.outputs.standdown == 'false' || github.event_name != 'schedule' && needs.estate-gate.outputs.standdown != 'true') }}
     runs-on: ${{ fromJSON(startsWith(vars.CI_RUNNER, '[') && vars.CI_RUNNER || '["ubuntu-latest"]') }}
+    environment: commercial-deploy
+    permissions:
+      contents: read
+      issues: write
+      id-token: write
     # Above the 125m poll deadline so the poll owns the timeout decision, not
     # the runner. A runner-level kill would leave no verdict and no issue.
     timeout-minutes: 150
@@ -158,15 +166,15 @@ jobs:
 
       - name: Azure login
         if: steps.pause.outputs.declared_paused != 'true'
-        uses: azure/login@v2.3.0
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_SUBSCRIPTION_ID }}"
-            }
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Keep the Azure sign-in fresh
+        if: steps.pause.outputs.declared_paused != 'true'
+        run: bash scripts/ci/azure-signin-refresh.sh
 
       - name: Run the full UAT suite and wait for a verdict
         id: uat

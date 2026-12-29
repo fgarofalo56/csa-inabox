@@ -17,7 +17,7 @@
  *   1. Bearer token — external agents present `Authorization: Bearer <token>`
  *      matching LOOM_IQ_MCP_TOKEN (or, if unset, LOOM_INTERNAL_TOKEN — the same
  *      deterministic shared secret Bicep wires). The acting-tenant oid is taken
- *      from the `x-user-oid` header. This is the path Agent 365 / Foundry use.
+ *      from the `x-user-oid` header and must be listed in LOOM_IQ_MCP_ALLOWED_OIDS. This is the path Agent 365 / Foundry use.
  *   2. Cookie session — an authenticated Console user (admin testing / the IQ
  *      hub "Try it" panel) hits the same endpoint with their MSAL session; the
  *      tenant is the session oid.
@@ -33,7 +33,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getSession } from '@/lib/auth/session';
-import { isValidInternalToken, validateInternalOid, INTERNAL_USER_OID_HEADER } from '@/lib/auth/internal-token';
+import { isValidInternalToken, validateExternalOid, INTERNAL_USER_OID_HEADER } from '@/lib/auth/internal-token';
 import { IQ_MCP_TOOLS, callIqTool } from '@/lib/azure/iq-mcp-tools';
 
 export const runtime = 'nodejs';
@@ -80,10 +80,9 @@ function resolveTenant(req: NextRequest): { tenantId: string; mode: 'token' | 's
   const authz = req.headers.get('authorization') || '';
   const bearer = authz.toLowerCase().startsWith('bearer ') ? authz.slice(7).trim() : null;
   if (!isValidIqToken(bearer)) return null;
-  // The x-user-oid becomes the tenant partition for every IQ tool call, so past
-  // the token gate constrain it to a well-formed Entra object-id (and, when
-  // LOOM_INTERNAL_ALLOWED_OIDS is set, a known automation principal) — rel-T10/B3.
-  const oid = validateInternalOid(req.headers.get(INTERNAL_USER_OID_HEADER));
+  // The header picks whose items every tool call reads, so it must name an account
+  // listed in LOOM_IQ_MCP_ALLOWED_OIDS. No list, no external callers.
+  const oid = validateExternalOid(req.headers.get(INTERNAL_USER_OID_HEADER), 'LOOM_IQ_MCP_ALLOWED_OIDS');
   if (!oid) return null;
   return { tenantId: oid, mode: 'token' };
 }

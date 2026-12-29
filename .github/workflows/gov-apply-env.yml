@@ -29,33 +29,54 @@ jobs:
   apply:
     name: Set env + health-gate
     runs-on: ${{ fromJSON(startsWith(vars.CI_RUNNER, '[') && vars.CI_RUNNER || '["ubuntu-latest"]') }}
+    environment: gcc-high-deploy
+    permissions:
+      contents: read
+      id-token: write
     timeout-minutes: 15
     steps:
       - name: Azure login (Gov sub) — deploy SP
-        uses: Azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_GOV_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_GOV_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_GOV_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}",
-              "activeDirectoryEndpointUrl": "https://login.microsoftonline.us",
-              "resourceManagerEndpointUrl": "https://management.usgovcloudapi.net/",
-              "sqlManagementEndpointUrl": "https://management.core.usgovcloudapi.net:8443/",
-              "galleryEndpointUrl": "https://gallery.usgovcloudapi.net/",
-              "managementEndpointUrl": "https://management.core.usgovcloudapi.net/"
-            }
+          client-id: ${{ secrets.AZURE_GOV_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_GOV_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}
           environment: AzureUSGovernment
+
+      - name: Fetch the sign-in refresher
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: scripts/ci
+          persist-credentials: false
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
 
       - name: Set Azure cloud to Gov
         run: az cloud set --name AzureUSGovernment
 
       - name: Apply env vars
+        env:
+          IN_ENV_PAIRS: ${{ inputs.env_pairs }}
         run: |
           set -euo pipefail
           # Normalize newlines to spaces; keep KEY=VALUE tokens intact.
-          PAIRS=$(printf '%s' "${{ inputs.env_pairs }}" | tr '\n' ' ')
+          PAIRS=$(printf '%s' "${IN_ENV_PAIRS}" | tr '\n' ' ')
+
+          # Dispatch inputs are public and this value would be stored in clear, so
+          # refuse credential names before anything is read or written. The two
+          # session values are named as well, to say plainly that they are off limits.
+          REFUSED=""
+          set -f
+          for tok in $PAIRS; do
+            name="${tok%%=*}"
+            case "${name^^}" in
+              SESSION_SECRET | LOOM_INTERNAL_TOKEN | *SECRET* | *TOKEN* | *KEY* | *PASSWORD*) REFUSED="$REFUSED $name" ;;
+            esac
+          done
+          if [ -n "$REFUSED" ]; then
+            echo "::error::Refusing to set credential-like variable(s):${REFUSED}. Put the value in Key Vault and reference it with a secretRef. Nothing was changed."
+            exit 1
+          fi
 
           # Server-side resolution tokens.
           #

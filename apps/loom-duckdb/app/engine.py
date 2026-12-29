@@ -34,6 +34,7 @@ from typing import Any
 import duckdb
 import pyarrow as pa
 
+from .sourceguard import assert_sources
 from .sqlguard import assert_read_only
 
 log = logging.getLogger("loom-duckdb.engine")
@@ -254,6 +255,8 @@ class DuckDbEngine:
         engine work when the script is not read-only.
         """
         statements = assert_read_only(sql)
+        for statement in statements:
+            assert_sources(statement)
         cap = max(1, min(int(max_rows or DEFAULT_MAX_ROWS), DEFAULT_MAX_ROWS))
         con = self.connection()
         cursor = con.cursor()

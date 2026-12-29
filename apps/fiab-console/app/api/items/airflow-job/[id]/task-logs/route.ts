@@ -18,7 +18,7 @@ import { authorizeItemWorkspace } from '@/lib/auth/workspace-guard';
 import { itemsContainer } from '@/lib/azure/cosmos-client';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import { apiServerError, apiError } from '@/lib/api/respond';
-import { resolveAirflowConn, airflowAuthHeaders, AIRFLOW_NO_WEBSERVER_HINT } from '@/lib/airflow/endpoint';
+import { resolveAirflowConn, airflowAuthHeaders, assertAirflowTarget, AIRFLOW_NO_WEBSERVER_HINT } from '@/lib/airflow/endpoint';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -59,6 +59,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
         hint: AIRFLOW_NO_WEBSERVER_HINT,
       });
     }
+    await assertAirflowTarget(conn);
     const headers = airflowAuthHeaders(conn);
 
     const base = `/api/v1/dags/${encodeURIComponent(dagId)}/dagRuns/${encodeURIComponent(runId)}/taskInstances`;

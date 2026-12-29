@@ -14,8 +14,9 @@
  * LOOM_DAB_PREVIEW_URL is set — the full "Try it" surface still renders and the
  * gate names the exact remediation. 100% Azure-native (DAB on ACA), no Fabric.
  */
-import { NextRequest, NextResponse } from 'next/server';
-import { getSession } from '@/lib/auth/session';
+import { assertEgressAllowed, EgressError } from '@/lib/azure/egress-ssrf';
+import { NextResponse } from 'next/server';
+import { withSession } from '@/lib/api/route-toolkit';
 import { enforceRateLimit } from '@/lib/azure/rate-limiter';
 import { loadOwnedItem } from '../../../_lib/item-crud';
 
@@ -44,12 +45,10 @@ function shapeRows(arr: unknown): { columns: string[]; rows: unknown[][] } {
   return { columns, rows };
 }
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  const session = getSession();
-  if (!session) return err('unauthenticated', 401, 'unauthenticated');
+export const POST = withSession<{ id: string }>(async (req, { session, params }) => {
   const limited = await enforceRateLimit(session, 'query');
   if (limited) return limited;
-  const { id } = await ctx.params;
+  const { id } = params;
   if (!id || id === 'new') return err('save the Ontology SDK item first (no id yet)', 400, 'no_id');
 
   const item = await loadOwnedItem(id, ITEM_TYPE, session.claims.oid);
@@ -72,6 +71,14 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     mode?: string; objectType?: string; first?: number; filter?: string; orderby?: string; select?: string; graphql?: string;
   };
   const mode = body?.mode === 'graphql' ? 'graphql' : 'rest';
+  // The item's own service URL is chosen by its editor. The deployment's runtime is not.
+  if (String(state.serviceUrl || '').trim()) {
+    try {
+      await assertEgressAllowed(base, { allowSuffixes: [], allowListName: DAB_RUNTIME_ENV, makeError: (m) => new EgressError(m) });
+    } catch (e) {
+      return err(`The Data API URL was refused: ${e instanceof Error ? e.message : String(e)}`, 400, 'target_refused');
+    }
+  }
 
   try {
     if (mode === 'graphql') {
@@ -81,7 +88,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       const graphqlPath = String(state.graphqlPath || '/graphql');
       const url = `${base}${graphqlPath.startsWith('/') ? '' : '/'}${graphqlPath}`;
       const upstream = await fetch(url, {
-        method: 'POST', cache: 'no-store',
+        method: 'POST', cache: 'no-store', redirect: 'manual',
         headers: { 'content-type': 'application/json', accept: 'application/json' },
         body: JSON.stringify({ query }),
       });
@@ -113,7 +120,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     params.set('$first', String(Math.min(Math.max(Number(body?.first) || 25, 1), 200)));
     const path = `${restBase.replace(/\/+$/, '')}/${objectType}?${params.toString()}`;
     const url = `${base}${path.startsWith('/') ? '' : '/'}${path}`;
-    const upstream = await fetch(url, { cache: 'no-store', headers: { accept: 'application/json' } });
+    const upstream = await fetch(url, { cache: 'no-store', redirect: 'manual', headers: { accept: 'application/json' } });
     const text = await upstream.text();
     let raw: unknown = text;
     try { raw = text ? JSON.parse(text) : {}; } catch { /* leave as text */ }
@@ -124,4 +131,4 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   } catch (e: unknown) {
     return err(`Data API request failed: ${e instanceof Error ? e.message : String(e)}`, 502, 'request_failed');
   }
-}
+});

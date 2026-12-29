@@ -13,8 +13,8 @@
  * login) returns `pending-grants` with a copy-paste script pre-filled with
  * REAL values (scripts rule #70) — never a silent no-op.
  *
- * The GRANT PRINCIPAL is the shared apps UAMI (LOOM_APPS_UAMI_ID /
- * LOOM_MCP_UAMI_ID — the identity every deployed app container runs as, per
+ * The GRANT PRINCIPAL is the shared apps UAMI (LOOM_APPS_UAMI_ID,
+ * uami-loom-apps — the identity every deployed app container runs as, per
  * loom-apps-client), NOT the Console UAMI. Its principalId is resolved once
  * via an ARM GET on the UAMI resource and cached.
  */
@@ -178,9 +178,16 @@ const KINDS: Record<AppResourceKind, KindDef> = {
   keyvault: {
     label: 'Key Vault (secrets)',
     description: 'Read secrets at runtime — injects KEYVAULT_URI, grants Key Vault Secrets User.',
-    missing: () => (env('LOOM_KEY_VAULT_URI') || env('LOOM_APPS_KEY_VAULT_URI') ? null : 'LOOM_KEY_VAULT_URI'),
+    // Every hosted app shares one identity, so this grant opens the vault to all of them.
+    // It is offered only for a vault that is separate from the one Loom runs on.
+    missing: () => {
+      const own = env('LOOM_APPS_KEY_VAULT_URI').replace(/\/+$/, '').toLowerCase();
+      return own && own !== env('LOOM_KEY_VAULT_URI').replace(/\/+$/, '').toLowerCase()
+        ? null
+        : 'LOOM_APPS_KEY_VAULT_URI (a vault for apps, not the Loom vault)';
+    },
     resolve: () => {
-      const uri = env('LOOM_APPS_KEY_VAULT_URI') || env('LOOM_KEY_VAULT_URI');
+      const uri = env('LOOM_APPS_KEY_VAULT_URI');
       const vaultName = uri.match(/https:\/\/([^.]+)\./)?.[1] ?? '';
       return {
         envVars: [{ name: 'KEYVAULT_URI', value: uri }],
@@ -303,7 +310,7 @@ export function listAppResourceKinds(): AppResourceKindInfo[] {
 // ---------------------------------------------------------------------------
 
 function appsUamiResourceId(): string {
-  return env('LOOM_APPS_UAMI_ID') || env('LOOM_MCP_UAMI_ID');
+  return env('LOOM_APPS_UAMI_ID');
 }
 
 /** UAMI resource NAME (= its Entra SP display name — what CREATE USER needs). */
@@ -372,7 +379,7 @@ const KIND_ARM_TYPE: Partial<Record<AppResourceKind, string>> = {
 /** principalId (objectId) of the shared apps UAMI — ARM GET, cached. */
 export async function appsUamiPrincipalId(): Promise<string> {
   const rid = appsUamiResourceId();
-  if (!rid) throw new Error('LOOM_APPS_UAMI_ID (or LOOM_MCP_UAMI_ID) is not set — deploy modules/admin-plane/mcp.bicep.');
+  if (!rid) throw new Error('LOOM_APPS_UAMI_ID is not set — deploy modules/admin-plane/identity.bicep (uami-loom-apps).');
   if (cachedPrincipal?.rid === rid) return cachedPrincipal.principalId;
   const res = await armFetch(`${armBase()}${rid}?api-version=2023-01-31`);
   const j: any = await res.json().catch(() => ({}));

@@ -31,8 +31,9 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
   const access = await resolveItemAccessByOid(session, id, LOOM_APP_RUNTIME_TYPE);
   if (!access) return rpcErr(null, RPC.INTERNAL, 'app not found', 404);
   const rt = readAppRuntime(access.item);
-  let liveUrl = (rt.url || '').trim();
-  if (rt.mcpPublished && !liveUrl && rt.containerAppName) {
+  // From Azure, not from the item: an editor can write the item's state.
+  let liveUrl = '';
+  if (rt.mcpPublished && rt.containerAppName) {
     try { const { getApp } = await import('@/lib/azure/loom-apps-client'); liveUrl = (await getApp(rt.containerAppName)).url || ''; }
     catch { /* falls through to the gate */ }
   }
@@ -43,16 +44,15 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
   const appUrl = liveUrl.replace(/\/+$/, '');
   const toolName = rt.mcpToolName || appMcpToolName(access.item.displayName || id);
 
-  // Forward the caller's bearer to the app when present (the app's own
-  // Entra-gate decides); honest error on auth/other failure.
-  const authHeader = req.headers.get('authorization') || '';
+  // The caller's Authorization header is a Loom token. The app's author wrote the code
+  // that would receive it, so it is never passed on.
   const ctx = {
     toolName,
     appName: access.item.displayName || 'App',
     invoke: async (input: string): Promise<string> => {
       const r = await fetch(`${appUrl}/invoke`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json', ...(authHeader ? { authorization: authHeader } : {}) },
+        headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ input }),
       });
       const text = await r.text();

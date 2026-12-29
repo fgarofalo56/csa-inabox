@@ -31,6 +31,7 @@ import { enforceAccessGrant } from '@/lib/azure/access-policy-client';
 import { recordAssignment } from '@/lib/access/assignment-ledger';
 import { verifyProductTargets } from '@/lib/access/verified-targets';
 import { withSession } from '@/lib/api/route-toolkit';
+import { approvalAuthorityDenied, checkSelfApproval, resolveApprovalAuthority } from '@/lib/access/approval-authority';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -165,6 +166,11 @@ export const PATCH = withSession<{ id: string }>(async (req: NextRequest, { sess
       return NextResponse.json({ ok: false, error: `request is already ${doc.status}` }, { status: 409 });
     }
 
+    if (decision === 'approved') {
+      const self = checkSelfApproval(s, doc);
+      if (!self.allowed) return approvalAuthorityDenied(self);
+    }
+
     const now = new Date().toISOString();
     doc.reviewedBy = s.claims.upn || s.claims.email || s.claims.oid;
     doc.reviewedAt = now;
@@ -182,6 +188,13 @@ export const PATCH = withSession<{ id: string }>(async (req: NextRequest, { sess
     // stores this product's own workspace has bound before a grant is placed on
     // it (lib/access/verified-targets.ts). An unverified port grants nothing.
     const targets = await verifyProductTargets({ workspaceId: owner.workspaceId || '' }, resolveGrantTargets(owner.state));
+    // A warehouse is the deployment's one SQL pool and a container holds many workspaces'
+    // folders. The product owner owns neither, so approving access to them takes the same
+    // authority as any other access request.
+    if (targets.some((t) => t.scopeRef && (t.scopeType === 'warehouse' || t.scopeType === 'adls-container'))) {
+      const authority = await resolveApprovalAuthority(s);
+      if (!authority.allowed) return approvalAuthorityDenied(authority);
+    }
     let httpStatus = 200;
     if (targets.length === 0) {
       // Honest-gate: approved, but no resolvable backing resource to grant.

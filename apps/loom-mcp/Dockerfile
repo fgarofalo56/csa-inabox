@@ -10,7 +10,7 @@
 #   docker run --rm -i -e LOOM_API_URL -e LOOM_TOKEN loom-catalog-mcp
 #
 # ---- build stage -----------------------------------------------------------
-FROM node:20-slim AS build
+FROM node:22-slim AS build
 WORKDIR /build
 
 # 1) Build the SDK first so its dist/ exists (the file: dep packs dist/ in).
@@ -24,7 +24,7 @@ COPY apps/loom-mcp/ ./apps/loom-mcp/
 RUN cd apps/loom-mcp && npm install --no-audit --no-fund --install-links && npm run build
 
 # ---- runtime stage ---------------------------------------------------------
-FROM node:20-slim AS runtime
+FROM node:22-slim AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
 

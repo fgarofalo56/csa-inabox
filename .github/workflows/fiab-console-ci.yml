@@ -110,6 +110,8 @@ jobs:
       - name: Detect console changes
         id: changed
         working-directory: ${{ github.workspace }}
+        env:
+          GH_EVENT_MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             base="origin/${{ github.base_ref }}"
@@ -135,7 +137,7 @@ jobs:
             #
             # base_sha is the commit the WHOLE group was built on, so
             # base_sha...HEAD covers every PR in the batch.
-            mg_base="${{ github.event.merge_group.base_sha }}"
+            mg_base="${GH_EVENT_MERGE_GROUP_BASE_SHA}"
             if [ -z "$mg_base" ]; then
               # Never silently narrow. If the payload did not carry a base we do
               # not KNOW what the batch contains, so we build everything — the
@@ -400,6 +402,8 @@ jobs:
         # is preinstalled on ubuntu-latest, which matters because this step runs
         # BEFORE setup-node; the deriver is dependency-free and uses only
         # node: builtins so that ordering is safe.
+        env:
+          GH_EVENT_MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             base="origin/${{ github.base_ref }}"
@@ -425,7 +429,7 @@ jobs:
             #
             # base_sha is the commit the WHOLE group was built on, so
             # base_sha...HEAD covers every PR in the batch.
-            mg_base="${{ github.event.merge_group.base_sha }}"
+            mg_base="${GH_EVENT_MERGE_GROUP_BASE_SHA}"
             if [ -z "$mg_base" ]; then
               # Never silently narrow. If the payload did not carry a base we do
               # not KNOW what the batch contains, so we build everything — the

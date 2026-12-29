@@ -36,7 +36,7 @@ import time
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
 from ..models.ai import (
     AIServiceStatus,
@@ -50,9 +50,11 @@ from ..models.ai import (
     SourceReference,
     TokenUsage,
 )
+from ..services.auth import get_current_user
 
 logger = logging.getLogger(__name__)
-router = APIRouter()
+# Every route here spends model tokens or searches indexed data, so all need a signed-in user.
+router = APIRouter(dependencies=[Depends(get_current_user)])
 
 
 # ── AI_MODE control (W-C3) ───────────────────────────────────────────────────
@@ -107,11 +109,7 @@ def _dependency_readiness() -> list[dict[str, Any]]:
 
 
 def _readiness_reasons(deps: list[dict[str, Any]]) -> list[str]:
-    return [
-        f"{d['name']}: missing {', '.join(d['missing'])}"
-        for d in deps
-        if not d["configured"]
-    ]
+    return [f"{d['name']}: missing {', '.join(d['missing'])}" for d in deps if not d["configured"]]
 
 
 def _live_unavailable_error() -> HTTPException:
@@ -241,8 +239,7 @@ async def chat(request: ChatRequest) -> ChatResponse:
             SourceReference(
                 title=getattr(c, "source", "unknown"),
                 url=(c.metadata or {}).get("url") if hasattr(c, "metadata") else None,
-                chunk=(getattr(c, "metadata", {}) or {}).get("snippet", "")[:500]
-                or getattr(c, "source", ""),
+                chunk=(getattr(c, "metadata", {}) or {}).get("snippet", "")[:500] or getattr(c, "source", ""),
                 score=float(min(max(getattr(c, "score", 0.0), 0.0), 1.0)),
             )
             for c in (answer_response.sources or [])
@@ -400,9 +397,15 @@ async def ai_status() -> AIServiceStatus:
     # AI_MODE=disabled → the endpoints are off; report it plainly.
     if mode == "disabled":
         return AIServiceStatus(
-            status="disabled", mode=mode, ready=False,
-            embedding_model="disabled", chat_model="disabled", vector_store="disabled",
-            dependencies=deps, reasons=["AI_MODE=disabled"], last_check=now,
+            status="disabled",
+            mode=mode,
+            ready=False,
+            embedding_model="disabled",
+            chat_model="disabled",
+            vector_store="disabled",
+            dependencies=deps,
+            reasons=["AI_MODE=disabled"],
+            last_check=now,
         )
 
     service = _try_get_rag_service()
@@ -411,9 +414,12 @@ async def ai_status() -> AIServiceStatus:
         # must act on (endpoints 503); in demo mode the fallback is expected.
         return AIServiceStatus(
             status="unavailable",
-            mode=mode, ready=False,
-            embedding_model="not-configured", chat_model="not-configured",
-            vector_store="disconnected", dependencies=deps,
+            mode=mode,
+            ready=False,
+            embedding_model="not-configured",
+            chat_model="not-configured",
+            vector_store="disconnected",
+            dependencies=deps,
             reasons=reasons or ["RAGService could not be constructed from the current environment"],
             last_check=now,
         )
@@ -424,7 +430,13 @@ async def ai_status() -> AIServiceStatus:
         embed_model = "unknown"
         chat_model = "unknown"
     return AIServiceStatus(
-        status="healthy", mode=mode, ready=True,
-        embedding_model=str(embed_model), chat_model=str(chat_model),
-        vector_store="connected", dependencies=deps, reasons=[], last_check=now,
+        status="healthy",
+        mode=mode,
+        ready=True,
+        embedding_model=str(embed_model),
+        chat_model=str(chat_model),
+        vector_store="connected",
+        dependencies=deps,
+        reasons=[],
+        last_check=now,
     )

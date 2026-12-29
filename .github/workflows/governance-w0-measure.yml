@@ -63,23 +63,19 @@ jobs:
           BOUNDARY: ${{ inputs.boundary }}
           IN_SUBS: ${{ inputs.subscriptions }}
           COM_C: ${{ secrets.AZURE_CLIENT_ID }}
-          COM_S: ${{ secrets.AZURE_CLIENT_SECRET }}
           COM_T: ${{ secrets.AZURE_TENANT_ID }}
           COM_U: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
           GOV_C: ${{ secrets.AZURE_GOV_CLIENT_ID }}
-          GOV_S: ${{ secrets.AZURE_GOV_CLIENT_SECRET }}
           GOV_T: ${{ secrets.AZURE_GOV_TENANT_ID }}
           GOV_U: ${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}
         run: |
           missing=""
           if [[ "$BOUNDARY" == "GCC-High" ]]; then
             [[ -z "$GOV_C" ]] && missing="$missing AZURE_GOV_CLIENT_ID"
-            [[ -z "$GOV_S" ]] && missing="$missing AZURE_GOV_CLIENT_SECRET"
             [[ -z "$GOV_T" ]] && missing="$missing AZURE_GOV_TENANT_ID"
             [[ -z "$GOV_U" ]] && missing="$missing AZURE_GOV_SUBSCRIPTION_ID"
           else
             [[ -z "$COM_C" ]] && missing="$missing AZURE_CLIENT_ID"
-            [[ -z "$COM_S" ]] && missing="$missing AZURE_CLIENT_SECRET"
             [[ -z "$COM_T" ]] && missing="$missing AZURE_TENANT_ID"
             [[ -z "$COM_U" ]] && missing="$missing AZURE_SUBSCRIPTION_ID"
           fi
@@ -104,6 +100,10 @@ jobs:
     needs: [precheck]
     if: inputs.boundary == 'Commercial' && needs.precheck.outputs.configured == 'true'
     runs-on: ubuntu-latest
+    environment: commercial-deploy
+    permissions:
+      contents: read
+      id-token: write
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7.0.1
@@ -113,15 +113,14 @@ jobs:
           node-version: '24'
 
       - name: Azure login (Commercial)
-        uses: Azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_SUBSCRIPTION_ID }}"
-            }
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
 
       - name: Measure (read-only)
         env:
@@ -146,6 +145,9 @@ jobs:
     needs: [precheck]
     if: inputs.boundary == 'GCC-High' && needs.precheck.outputs.configured == 'true'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     timeout-minutes: 30
     environment: gcc-high-deploy   # requires manual approval (same gate as deploy-fiab-gcch.yml)
     steps:
@@ -156,21 +158,15 @@ jobs:
           node-version: '24'
 
       - name: Azure login (Gov sub) - limitlessdata_deploy SP
-        uses: Azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_GOV_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_GOV_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_GOV_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}",
-              "activeDirectoryEndpointUrl": "https://login.microsoftonline.us",
-              "resourceManagerEndpointUrl": "https://management.usgovcloudapi.net/",
-              "sqlManagementEndpointUrl": "https://management.core.usgovcloudapi.net:8443/",
-              "galleryEndpointUrl": "https://gallery.usgovcloudapi.net/",
-              "managementEndpointUrl": "https://management.core.usgovcloudapi.net/"
-            }
+          client-id: ${{ secrets.AZURE_GOV_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_GOV_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}
           environment: AzureUSGovernment
+
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
 
       - name: Set Azure cloud to Gov
         run: az cloud set --name AzureUSGovernment

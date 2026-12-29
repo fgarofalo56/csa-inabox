@@ -16,8 +16,9 @@
  * Envelope: { ok, ... } via apiOk / apiError / apiServerError (respond.ts).
  */
 import type { NextRequest } from 'next/server';
-import { getSession } from '@/lib/auth/session';
-import { apiOk, apiError, apiUnauthorized, apiServerError } from '@/lib/api/respond';
+import { serviceCallerHeader } from '@/lib/auth/service-caller';
+import { apiOk, apiError, apiServerError } from '@/lib/api/respond';
+import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -34,10 +35,7 @@ interface WranglerBody {
   outVar?: string;
 }
 
-export async function POST(req: NextRequest) {
-  const session = getSession();
-  if (!session) return apiUnauthorized();
-
+export const POST = withSession(async (req: NextRequest) => {
   // ── Honest gate FIRST (no-vaporware): without the host there is nothing real
   // to call, so name the exact env var + the bicep module that deploys it.
   const endpoint = process.env.LOOM_WRANGLER_ENDPOINT?.trim();
@@ -74,7 +72,7 @@ export async function POST(req: NextRequest) {
   try {
     res = await fetch(url, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', ...serviceCallerHeader('loom-wrangler-host') },
       body: JSON.stringify({
         columns,
         rows,
@@ -123,4 +121,4 @@ export async function POST(req: NextRequest) {
   } catch (e) {
     return apiServerError(e, 'Failed to shape the Data Wrangler response.');
   }
-}
+});

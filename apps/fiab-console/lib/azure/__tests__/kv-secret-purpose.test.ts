@@ -102,19 +102,24 @@ describe('a purpose that owns a name-space may read nothing else', () => {
 
 describe('an operator-named purpose may not borrow another feature credential', () => {
   it('a hosted app cannot mount a connection password', () => {
-    expect(() => assertSecretReadAllowed('loom-conn-abc', 'app-env-binding')).toThrow(/name-space/i);
+    expect(() => assertSecretReadAllowed('loom-conn-abc', 'app-env-binding')).toThrow(/name-space|loom-shared-/i);
   });
   it('a hosted app cannot mount a git PAT', () => {
-    expect(() => assertSecretReadAllowed('loom-app-git-deadbeef', 'app-env-binding')).toThrow(/name-space/i);
-    expect(() => assertSecretReadAllowed('loom-git-pat-ws1', 'app-env-binding')).toThrow(/name-space/i);
+    expect(() => assertSecretReadAllowed('loom-app-git-deadbeef', 'app-env-binding')).toThrow(/name-space|loom-shared-/i);
+    expect(() => assertSecretReadAllowed('loom-git-pat-ws1', 'app-env-binding')).toThrow(/name-space|loom-shared-/i);
   });
   it('a Variable Library cannot dereference a connection password', () => {
-    expect(() => assertSecretReadAllowed('loom-conn-abc', 'variable-library')).toThrow(/name-space/i);
+    expect(() => assertSecretReadAllowed('loom-conn-abc', 'variable-library')).toThrow(/name-space|loom-shared-/i);
   });
-  it('but an operator-created secret of its own is fine', () => {
-    for (const purpose of ['variable-library', 'directquery-source', 'app-env-binding', 'udf-function-key'] as KvSecretPurpose[]) {
-      expect(() => assertSecretReadAllowed('contoso-app-api-key', purpose)).not.toThrow();
+  it('an item author may name a secret published for authors, and no other', () => {
+    for (const purpose of ['variable-library', 'directquery-source', 'app-env-binding', 'pipeline-parameter'] as KvSecretPurpose[]) {
+      expect(() => assertSecretReadAllowed('loom-shared-app-api-key', purpose)).not.toThrow();
+      // Real names from the Loom vault that no deny-list had.
+      for (const n of ['pg-admin-server1', 'mcp-app-key', 'loom-mcp-api-key', 'loom-s3-gateway-secret-key', 'pbi-gateway-recovery-key', 'contoso-app-api-key']) {
+        expect(() => assertSecretReadAllowed(n, purpose), n).toThrow(/loom-shared-/);
+      }
     }
+    expect(() => assertSecretReadAllowed('contoso-function-key', 'udf-function-key')).not.toThrow();
   });
 });
 
@@ -168,7 +173,7 @@ describe('pipeline parameters cannot dereference a platform credential', () => {
     expect(() => assertSecretReadAllowed(n, 'pipeline-parameter')).toThrow(KeyVaultSecretPolicyError);
   });
   it('allows an operator-created pipeline secret', () => {
-    expect(() => assertSecretReadAllowed('contoso-pipeline-sas', 'pipeline-parameter')).not.toThrow();
+    expect(() => assertSecretReadAllowed('loom-shared-pipeline-sas', 'pipeline-parameter')).not.toThrow();
   });
 });
 

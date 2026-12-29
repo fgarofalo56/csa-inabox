@@ -47,23 +47,31 @@ permissions:
 jobs:
   grant:
     runs-on: ${{ fromJSON(startsWith(vars.CI_RUNNER, '[') && vars.CI_RUNNER || '["ubuntu-latest"]') }}
+    environment: commercial-deploy
     steps:
       - name: Azure login (limitlessdata_deploy SP)
-        uses: azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_CLIENT_SECRET }}",
-              "subscriptionId": "${{ inputs.login_subscription }}",
-              "tenantId": "${{ secrets.AZURE_TENANT_ID }}"
-            }
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ inputs.login_subscription }}
+
+      - name: Fetch the sign-in refresher
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: scripts/ci
+          persist-credentials: false
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
 
       - name: Grant CREATE SHARE / RECIPIENT / PROVIDER on the metastore
+        env:
+          IN_DBX_WORKSPACE_HOST: ${{ inputs.dbx_workspace_host }}
+          IN_UAMI_CLIENT_ID: ${{ inputs.uami_client_id }}
         run: |
           set -euo pipefail
-          HOST="${{ inputs.dbx_workspace_host }}"
-          UAMI="${{ inputs.uami_client_id }}"
+          HOST="${IN_DBX_WORKSPACE_HOST}"
+          UAMI="${IN_UAMI_CLIENT_ID}"
           # Azure Databricks AAD app — token works on the workspace UC REST.
           TOKEN="$(az account get-access-token --resource 2ff814a6-3304-4ab8-85cb-cd0e6f879c1d --query accessToken -o tsv)"
           auth=(-H "Authorization: Bearer ${TOKEN}" -H "Content-Type: application/json")
@@ -90,9 +98,13 @@ jobs:
         # So a subscribed Delta share / UC catalog is actually QUERYABLE from Loom.
         # A SQL warehouse is a Databricks data-plane resource (REST, not ARM).
         # Idempotent (reuses 'loom-default'); serverless when supported else classic PRO.
+        env:
+          IN_DBX_WORKSPACE_HOST: ${{ inputs.dbx_workspace_host }}
+          IN_CONSOLE_APP: ${{ inputs.console_app }}
+          IN_ADMIN_RG: ${{ inputs.admin_rg }}
         run: |
           set -uo pipefail
-          HOST="${{ inputs.dbx_workspace_host }}"
+          HOST="${IN_DBX_WORKSPACE_HOST}"
           TOKEN="$(az account get-access-token --resource 2ff814a6-3304-4ab8-85cb-cd0e6f879c1d --query accessToken -o tsv)"
           auth=(-H "Authorization: Bearer ${TOKEN}" -H "Content-Type: application/json")
           WID=$(curl -sf "${auth[@]}" "https://${HOST}/api/2.0/sql/warehouses" 2>/dev/null | jq -r '.warehouses[]? | select(.name=="loom-default") | .id' | head -1 || true)
@@ -108,6 +120,6 @@ jobs:
             [ -z "$WID" ] && { echo "ERROR: could not create SQL warehouse: $RESP" >&2; exit 1; }
           fi
           echo "    SQL warehouse id: $WID"
-          az containerapp update -n "${{ inputs.console_app }}" -g "${{ inputs.admin_rg }}" \
+          az containerapp update -n "${IN_CONSOLE_APP}" -g "${IN_ADMIN_RG}" \
             --set-env-vars "LOOM_DATABRICKS_SQL_WAREHOUSE_ID=$WID" "LOOM_DATABRICKS_LINEAGE_WAREHOUSE_ID=$WID" -o none
           echo "✓ SQL warehouse loom-default ($WID) provisioned + wired on the Console. Re-test: subscribe to a Delta share, then query its catalog."

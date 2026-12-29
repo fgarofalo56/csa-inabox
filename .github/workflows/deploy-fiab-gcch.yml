@@ -179,6 +179,12 @@ env:
   CSA_LOOM_CAPACITY_SKU: F8
   CSA_LOOM_TARGET_SUBSCRIPTION: ${{ inputs.target_subscription }}
   CSA_LOOM_VANITY_DOMAIN: ${{ inputs.vanity_domain }}
+  # Private unless the repository variable says otherwise (params/gcc-high.bicepparam).
+  LOOM_PUBLIC_EDGE_ENABLED: ${{ vars.LOOM_GOV_PUBLIC_EDGE_ENABLED || 'false' }}
+  # These three must match the running deployment: another salt creates a second Key Vault.
+  LOOM_KEY_VAULT_NAME_SALT: ${{ vars.LOOM_GOV_KEY_VAULT_NAME_SALT || '' }}
+  LOOM_APIM_SKU: ${{ vars.LOOM_GOV_APIM_SKU || 'Premium' }}
+  LOOM_PBI_GATEWAY: ${{ vars.LOOM_GOV_PBI_GATEWAY || 'disabled' }}
 
 jobs:
   precheck:
@@ -190,11 +196,10 @@ jobs:
       - id: check
         env:
           C: ${{ secrets.AZURE_GOV_CLIENT_ID }}
-          S: ${{ secrets.AZURE_GOV_CLIENT_SECRET }}
           T: ${{ secrets.AZURE_GOV_TENANT_ID }}
           U: ${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}
         run: |
-          if [[ -z "$C" || -z "$S" || -z "$T" || -z "$U" ]]; then
+          if [[ -z "$C" || -z "$T" || -z "$U" ]]; then
             echo "configured=false" >> $GITHUB_OUTPUT
             echo "::warning::AZURE_GOV_* secrets not configured — skipping."
             echo "::warning::Bootstrap per docs/fiab/runbooks/secrets-bootstrap.md"
@@ -260,6 +265,9 @@ jobs:
     name: Estate pause gate
     needs: precheck
     if: ${{ github.event_name != 'schedule' && needs.precheck.outputs.configured == 'true' }}
+    permissions:
+      contents: read
+      id-token: write   # the called job signs in to Azure with OIDC
     uses: ./.github/workflows/estate-pause-gate.yml
     secrets: inherit
     with:
@@ -337,6 +345,10 @@ jobs:
     # kept so the expression is identical in every lane. whatif-only applies nothing.
     if: always() && github.event_name != 'schedule' && needs.precheck.outputs.configured == 'true' && ((github.event_name == 'schedule' && needs.estate-gate.result == 'success' && needs.estate-gate.outputs.standdown == 'false' || github.event_name != 'schedule' && needs.estate-gate.outputs.standdown != 'true') || inputs.run_mode != 'full')
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+      id-token: write
     timeout-minutes: 120
     environment: gcc-high-deploy   # requires manual approval
     # Coordinates exported for the chained Gov post-deploy bootstrap (rel-T32).
@@ -417,21 +429,15 @@ jobs:
       - uses: actions/checkout@v7.0.1
 
       - name: Azure login (Gov sub) — limitlessdata_deploy SP
-        uses: Azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_GOV_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_GOV_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_GOV_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}",
-              "activeDirectoryEndpointUrl": "https://login.microsoftonline.us",
-              "resourceManagerEndpointUrl": "https://management.usgovcloudapi.net/",
-              "sqlManagementEndpointUrl": "https://management.core.usgovcloudapi.net:8443/",
-              "galleryEndpointUrl": "https://gallery.usgovcloudapi.net/",
-              "managementEndpointUrl": "https://management.core.usgovcloudapi.net/"
-            }
+          client-id: ${{ secrets.AZURE_GOV_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_GOV_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}
           environment: AzureUSGovernment
+
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
 
       - name: Set Azure cloud to Gov
         run: az cloud set --name AzureUSGovernment
@@ -1853,8 +1859,8 @@ jobs:
           # would report connection failures as Console failures, which is
           # exactly what redeploy-gov.sh Phase 4 refuses to do. The resolver
           # therefore answers only with a PUBLIC ingress and fails closed
-          # otherwise; on this lane gcc-high.bicepparam sets frontDoorEnabled and
-          # deployAppsEnabled true, so one exists by construction.
+          # otherwise. gcc-high.bicepparam publishes one only when
+          # LOOM_PUBLIC_EDGE_ENABLED is true; a private deployment skips the test below.
           PARAMS="$GITHUB_WORKSPACE/platform/fiab/bicep/params/gcc-high.bicepparam"
           # An UNREADABLE param file is UNKNOWN, not "apps are off": `grep` inside
           # an `if` is exempt from `set -e`, so a missing path would silently take
@@ -1871,6 +1877,9 @@ jobs:
           if [ "$CSA_LOOM_TOPOLOGY" = "dlz-attach" ]; then
             echo "console_url=" >> "$GITHUB_OUTPUT"
             echo "::notice::topology=dlz-attach stamps no Console, so there is no endpoint to smoke-test."
+          elif [ "$LOOM_PUBLIC_EDGE_ENABLED" != "true" ]; then
+            echo "console_url=" >> "$GITHUB_OUTPUT"
+            echo "::warning::This deployment is private (LOOM_PUBLIC_EDGE_ENABLED is not true), so a GitHub-hosted runner cannot reach the Console. The external smoke test is skipped and this run does NOT establish that the Console works. Check it over the VPN."
           elif [ "$EXPECT_CONSOLE" != "true" ]; then
             echo "console_url=" >> "$GITHUB_OUTPUT"
             echo "::warning::$(basename "$PARAMS") does not set deployAppsEnabled=true, so this deploy stands up no Console. The external smoke test is skipped and this run does NOT establish that the boundary serves Loom."
@@ -2166,6 +2175,9 @@ jobs:
     # (api.bap.microsoft.com) and the AI Search index step (search.windows.net
     # default). #5781 lists them. Remove `false &&` once each is boundary-aware.
     if: ${{ false && inputs.keep_resources && inputs.run_mode == 'full' && needs.deploy-validate.result == 'success' && needs.deploy-validate.outputs.estate_paused != 'true' }}
+    permissions:
+      contents: read
+      id-token: write   # the called job signs in to Azure with OIDC
     uses: ./.github/workflows/csa-loom-post-deploy-bootstrap.yml
     secrets: inherit
     with:

@@ -33,6 +33,8 @@ loom auth login --api-url https://loom-console.example.azurefd.net
 loom auth login --api-url https://loom... --service-principal \
   --client-id <appId> --client-secret <secret> --tenant-id <tid>
 #   (or set LOOM_SP_CLIENT_ID / LOOM_SP_CLIENT_SECRET / LOOM_SP_TENANT_ID)
+#   The app must be in the deployment's own tenant, and an operator must add its client
+#   id to LOOM_CLI_APP_IDS on the Console (comma separated). --tenant-id may be omitted.
 
 loom auth status      # show + verify the current session
 loom auth logout      # clear the stored session

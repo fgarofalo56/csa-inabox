@@ -1,11 +1,11 @@
 """The Python CI lane must measure the stack that actually SHIPS (#2615).
 
 `.github/workflows/test.yml` installs EVERY `requirements.txt` in the repo into
-ONE shared environment. Six of them pin ``fastapi==0.115.x``;
-``apps/loom-duckdb/requirements.txt`` — the file that describes the container
-image — pins ``fastapi==0.140.13``. Those are mutually exclusive (0.115.x
-requires ``starlette<0.42``, 0.140.13 requires ``starlette>=0.46``), so whichever
-``pip install`` runs LAST silently decides what `tests/loom_duckdb` measures.
+ONE shared environment. Six of them used to pin ``fastapi==0.115.x`` against a
+newer pin in ``apps/loom-duckdb/requirements.txt``, the file that describes the
+container image. Whichever ``pip install`` ran LAST silently decided what
+`tests/loom_duckdb` measured. All files now pin the same version, and a test
+below keeps it that way.
 
 `tests/loom_duckdb` passes on BOTH stacks — verified in a clean venv, 99 passed
 either way — so the skew produced no signal at all. That is the failure mode
@@ -242,17 +242,21 @@ def test_the_install_loop_is_not_empty(events: list[InstallEvent]) -> None:
     assert loop[0].constraints, "the loop expanded to zero pins — the `find` emulation is broken"
 
 
-def test_the_model_sees_the_competing_fastapi_pins(events: list[InstallEvent], shipped_pins: dict[str, str]) -> None:
-    """The hazard must be real: other files DO pin a different fastapi."""
+def test_every_file_in_the_loop_pins_the_shipped_fastapi(
+    events: list[InstallEvent], shipped_pins: dict[str, str]
+) -> None:
+    """All services moved to one fastapi (starlette 1.x). A file that pins another version turns this red."""
     loop = next(e for e in events if e.label.startswith("per-domain requirements loop"))
-    assert "fastapi" in loop.constraints, (
-        "no requirements.txt in the loop constrains fastapi — either the emulation "
-        "is broken or the conflict is gone; re-read #2615 before relaxing anything"
-    )
-    assert loop.constraints["fastapi"] != f"fastapi=={shipped_pins['fastapi']}", (
-        "the loop now pins the same fastapi as the shipped image; if that is a real "
-        "convergence, say so explicitly rather than deleting the ordering guard"
-    )
+    assert loop.constraints.get("fastapi") == f"fastapi=={shipped_pins['fastapi']}"
+    for path in (
+        "platform/runners/script-runner",
+        "apps/fiab-dbt-runner",
+        "apps/fiab-wrangler-host",
+        "apps/loom-migrate",
+        "apps/loom-transform-runner",
+    ):
+        pins = parse_pins((REPO_ROOT / path / "requirements.txt").read_text(encoding="utf-8"))
+        assert pins.get("fastapi") == shipped_pins["fastapi"], path
 
 
 # ---------------------------------------------------------------------------

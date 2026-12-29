@@ -27,7 +27,7 @@ import { fileURLToPath } from 'node:url';
 export const SECRET_NAME = 'flight-ticket-secret';
 export const SECRET_ENV = 'LOOM_FLIGHT_TICKET_SECRET';
 export const KEY_ID_ENV = 'LOOM_FLIGHT_TICKET_KEY_ID';
-const TOKEN_SECRET = 'loom-internal-token';
+export const TOKEN_SECRET = 'loom-internal-token';
 const PURPOSE = 'loom-flight-ticket-v1';
 
 /** ARM's and bicep's `guid(...)`: a version 5 UUID of the values joined with `-`. */
@@ -42,7 +42,7 @@ export function armGuid(...values) {
 
 export const ticketSecret = (internalToken) => armGuid(internalToken, PURPOSE);
 
-function runAz(args) {
+export function runAz(args) {
   const r = spawnSync('az', args, { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
   return { status: r.status ?? 1, stdout: r.stdout ?? '', stderr: r.stderr || (r.error ? String(r.error.message) : '') };
 }
@@ -50,7 +50,7 @@ function runAz(args) {
 const log = (line) => process.stderr.write(`[flight-ticket-secret] ${line}\n`);
 
 /** The app from ARM, or null when ARM says that it is not there. */
-function readApp(az, rg, name) {
+export function readApp(az, rg, name) {
   const r = az(['containerapp', 'show', '-g', rg, '-n', name, '-o', 'json']);
   if (r.status === 0) return JSON.parse(r.stdout);
   if (/ResourceNotFound|ResourceGroupNotFound/.test(r.stderr)) return null;
@@ -58,7 +58,7 @@ function readApp(az, rg, name) {
 }
 
 /** The value of a secret the app declares, or '' when it declares none. */
-function readSecret(az, rg, app, name) {
+export function readSecret(az, rg, app, name) {
   if (!(app.properties?.configuration?.secrets ?? []).some((s) => s.name === name)) return '';
   const r = az(['containerapp', 'secret', 'show', '-g', rg, '-n', app.name, '--secret-name', name, '--query', 'value', '-o', 'tsv']);
   if (r.status !== 0) throw new Error(`could not read secret ${name} of ${app.name}: ${r.stderr.trim()}`);
@@ -69,17 +69,19 @@ function must(r, what) {
   if (r.status !== 0) throw new Error(`could not ${what}: ${r.stderr.trim()}`);
 }
 
+const TICKET = { secret: SECRET_NAME, env: SECRET_ENV, idEnv: KEY_ID_ENV };
+
 /** Put `key` on one app. Returns whether it changed the app. */
-export function ensureApp(az, rg, app, key) {
+export function ensureApp(az, rg, app, key, names = TICKET) {
   const env = app.properties?.template?.containers?.[0]?.env ?? [];
-  const bound = env.some((e) => e.name === SECRET_ENV && e.secretRef === SECRET_NAME);
-  if (bound && readSecret(az, rg, app, SECRET_NAME) === key) return false;
-  must(az(['containerapp', 'secret', 'set', '-g', rg, '-n', app.name, '--secrets', `${SECRET_NAME}=${key}`, '-o', 'none']),
-    `write secret ${SECRET_NAME} on ${app.name}`);
+  const bound = env.some((e) => e.name === names.env && e.secretRef === names.secret);
+  if (bound && readSecret(az, rg, app, names.secret) === key) return false;
+  must(az(['containerapp', 'secret', 'set', '-g', rg, '-n', app.name, '--secrets', `${names.secret}=${key}`, '-o', 'none']),
+    `write secret ${names.secret} on ${app.name}`);
   // Container Apps starts a revision for a changed variable, not for a changed secret.
   const keyId = createHash('sha256').update(key).digest('hex').slice(0, 13);
   must(az(['containerapp', 'update', '-g', rg, '-n', app.name, '--set-env-vars',
-    `${SECRET_ENV}=secretref:${SECRET_NAME}`, `${KEY_ID_ENV}=${keyId}`, '-o', 'none']), `set ${SECRET_ENV} on ${app.name}`);
+    `${names.env}=secretref:${names.secret}`, `${names.idEnv}=${keyId}`, '-o', 'none']), `set ${names.env} on ${app.name}`);
   return true;
 }
 

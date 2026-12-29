@@ -293,12 +293,14 @@ jobs:
       # note further down about actionlint piping each script through shellcheck.)
       - name: Detect Python-relevant changes
         id: relevant
+        env:
+          GH_EVENT_PULL_REQUEST_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           # Always run for non-PR events (push to main / schedule / merge_group).
           if [ "${{ github.event_name }}" != "pull_request" ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          base='${{ github.event.pull_request.base.sha }}'
+          base="${GH_EVENT_PULL_REQUEST_BASE_SHA}"
           # FAIL OPEN, and say WHICH failure happened. These two conditions used
           # to share one branch behind a `2>/dev/null`, so "git could not diff"
           # and "the diff was empty" printed the same sentence and git's own
@@ -756,6 +758,8 @@ jobs:
         # The ONLY `relevant=false` is the clean-diff, scope-missed case at
         # the very end -- `test_drain_mutation_matrix_job.py` pins that there
         # is exactly one.
+        env:
+          GH_EVENT_MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: |
           # Anything other than pull_request/merge_group (push, dispatch,
           # schedule): run unconditionally, no diffing attempted.
@@ -776,7 +780,7 @@ jobs:
             range="$base...HEAD"
           else
             # merge_group: base_sha is the commit the WHOLE batch was built on.
-            mg_base="${{ github.event.merge_group.base_sha }}"
+            mg_base="${GH_EVENT_MERGE_GROUP_BASE_SHA}"
             if [ -z "$mg_base" ]; then
               echo "::warning::merge_group payload carried no base_sha, so the batch cannot be bounded -- running the drain mutation matrix rather than reporting it skipped over an unexamined tree."
               echo "relevant=true" >> "$GITHUB_OUTPUT"

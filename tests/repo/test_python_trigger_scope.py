@@ -79,6 +79,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -102,6 +103,7 @@ PATTERNS = _scope.load_patterns(WORKFLOW_TEXT)
 # helpers
 # --------------------------------------------------------------------------- #
 
+
 def _tracked(*globs: str) -> list[str]:
     """Tracked paths matching *globs*. Empty is a hard failure, never a pass."""
     result = subprocess.run(
@@ -112,21 +114,22 @@ def _tracked(*globs: str) -> list[str]:
         errors="replace",
     )
     if result.returncode != 0:
-        pytest.fail(
-            "git ls-files failed — this test CANNOT VALIDATE and is not a pass.\n"
-            f"stderr: {result.stderr}"
-        )
+        pytest.fail(f"git ls-files failed — this test CANNOT VALIDATE and is not a pass.\nstderr: {result.stderr}")
     return [p for p in result.stdout.split("\0") if p]
 
 
 def _detect_step_body() -> str:
     """The `run:` body of the `Detect Python-relevant changes` step."""
+    return str(_detect_step()["run"])
+
+
+def _detect_step() -> dict[str, Any]:
     doc = yaml.safe_load(WORKFLOW_TEXT)
     # PyYAML resolves the bare key `on:` to the boolean True (YAML 1.1).
     jobs = doc["jobs"]
     for step in jobs["python-tests"]["steps"]:
         if step.get("name") == "Detect Python-relevant changes":
-            return str(step["run"])
+            return dict(step)
     pytest.fail(
         "the 'Detect Python-relevant changes' step is gone from python-tests. "
         "This test models that step; it cannot silently pass without it."
@@ -144,10 +147,7 @@ def _detect_step_code() -> str:
     removal it exists to catch. A guard that a comment can satisfy is not a
     guard, so every assertion about what this step DOES reads code only.
     """
-    return "\n".join(
-        line for line in _detect_step_body().splitlines()
-        if not line.lstrip().startswith("#")
-    )
+    return "\n".join(line for line in _detect_step_body().splitlines() if not line.lstrip().startswith("#"))
 
 
 def _pytest_testpaths() -> list[str]:
@@ -175,11 +175,7 @@ def _bandit_dirs() -> list[str]:
     match = re.search(r"bandit -r ([^\r\n]+)", WORKFLOW_TEXT)
     if not match:
         pytest.fail("no `bandit -r` invocation found in test.yml — cannot derive its scope.")
-    dirs = [
-        token.rstrip("/")
-        for token in match.group(1).split()
-        if not token.startswith("-") and "/" in token
-    ]
+    dirs = [token.rstrip("/") for token in match.group(1).split() if not token.startswith("-") and "/" in token]
     if not dirs:
         pytest.fail("the bandit invocation named ZERO directories — refusing to pass.")
     return dirs
@@ -218,11 +214,7 @@ def _instantiate(pattern: str) -> str:
     instantiation that did not match its own pattern would turn the behavioural
     differential below into a comparison of two irrelevant answers.
     """
-    return (
-        pattern.replace("**/", f"{PROBE_SEG}_dir/")
-        .replace("**", f"{PROBE_SEG}_seg")
-        .replace("*", "probe")
-    )
+    return pattern.replace("**/", f"{PROBE_SEG}_dir/").replace("**", f"{PROBE_SEG}_seg").replace("*", "probe")
 
 
 def _shape_probes() -> list[str]:
@@ -259,6 +251,8 @@ def _shape_probes() -> list[str]:
 #: would silently change the branch the step takes and the differential would
 #: then be measuring a script GitHub never runs.
 _EVENT_NAME_EXPR = "${{ github.event_name }}"
+#: The step reads the base commit from this variable, so that no event text becomes part of the script.
+_BASE_SHA_VAR = "GH_EVENT_PULL_REQUEST_BASE_SHA"
 _BASE_SHA_EXPR = "${{ github.event.pull_request.base.sha }}"
 
 
@@ -299,17 +293,17 @@ def _bash() -> str:
         try:
             proc = subprocess.run(
                 [candidate, "-c", 'cd "$1" && printf ok', "_", posix_probe],
-                capture_output=True, encoding="utf-8", errors="replace", timeout=60,
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=60,
             )
         except OSError as exc:
             rejected.append(f"{candidate}: {exc}")
             continue
         if proc.returncode == 0 and proc.stdout.strip() == "ok":
             return candidate
-        rejected.append(
-            f"{candidate}: rc={proc.returncode} stdout={proc.stdout!r} "
-            f"stderr={proc.stderr!r}"
-        )
+        rejected.append(f"{candidate}: rc={proc.returncode} stdout={proc.stdout!r} stderr={proc.stderr!r}")
     pytest.fail(
         "no bash on this machine can reach the filesystem, so the detect step "
         "CANNOT BE EXECUTED and this test is not a pass. Set LOOM_TEST_BASH to "
@@ -329,11 +323,16 @@ class _DetectStep:
     """
 
     _GIT_FLAGS = (
-        "-c", "commit.gpgsign=false",
-        "-c", "core.hooksPath=",
-        "-c", "core.autocrlf=false",
-        "-c", "user.email=probe@loom.invalid",
-        "-c", "user.name=loom-probe",
+        "-c",
+        "commit.gpgsign=false",
+        "-c",
+        "core.hooksPath=",
+        "-c",
+        "core.autocrlf=false",
+        "-c",
+        "user.email=probe@loom.invalid",
+        "-c",
+        "user.name=loom-probe",
     )
     _CARRIED = (".github/workflows/test.yml", "scripts/ci/python_trigger_scope.py")
 
@@ -357,13 +356,17 @@ class _DetectStep:
         self.shim = workdir / "shim"
         self.shim.mkdir(exist_ok=True)
         launcher = self.shim / "python3"
-        launcher.write_bytes(
-            f'#!/bin/sh\nexec "{sys.executable.replace(chr(92), "/")}" "$@"\n'.encode()
-        )
+        launcher.write_bytes(f'#!/bin/sh\nexec "{sys.executable.replace(chr(92), "/")}" "$@"\n'.encode())
         launcher.chmod(launcher.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
 
         body = _detect_step_body()
-        for expr, value in ((_EVENT_NAME_EXPR, "pull_request"), (_BASE_SHA_EXPR, self.base)):
+        env = _detect_step().get("env") or {}
+        if env != {_BASE_SHA_VAR: _BASE_SHA_EXPR} or f"${{{_BASE_SHA_VAR}}}" not in body:
+            pytest.fail(
+                f"the detect step no longer reads the base commit from {_BASE_SHA_VAR} alone "
+                f"(env: {env}), so this harness would run it with the wrong input."
+            )
+        for expr, value in ((_EVENT_NAME_EXPR, "pull_request"),):
             if expr not in body:
                 pytest.fail(
                     f"the detect step no longer interpolates {expr}. The harness "
@@ -384,7 +387,9 @@ class _DetectStep:
     def _git(self, *args: str) -> str:
         proc = subprocess.run(
             ["git", "-C", str(self.repo), *self._GIT_FLAGS, *args],
-            capture_output=True, encoding="utf-8", errors="replace",
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
         )
         if proc.returncode != 0:
             pytest.fail(
@@ -423,19 +428,21 @@ class _DetectStep:
         runner_temp.mkdir(exist_ok=True)
         env = dict(os.environ)
         env["PATH"] = str(self.shim) + os.pathsep + env.get("PATH", "")
+        env[_BASE_SHA_VAR] = self.base
         env["GITHUB_OUTPUT"] = str(out).replace("\\", "/")
         env["RUNNER_TEMP"] = str(runner_temp).replace("\\", "/")
         proc = subprocess.run(
             [self.bash, "-e", str(self.script).replace("\\", "/")],
-            cwd=str(self.repo), env=env, capture_output=True,
-            encoding="utf-8", errors="replace", timeout=300,
+            cwd=str(self.repo),
+            env=env,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=300,
         )
         written = out.read_text(encoding="utf-8", errors="replace")
         # GitHub takes the LAST value written for a key.
-        verdicts = [
-            line.strip() for line in written.splitlines()
-            if line.strip().startswith("run=")
-        ]
+        verdicts = [line.strip() for line in written.splitlines() if line.strip().startswith("run=")]
         log = (
             f"changed={changed}\nbash rc={proc.returncode}\n"
             f"--- stdout ---\n{proc.stdout}\n--- stderr ---\n{proc.stderr}\n"
@@ -452,6 +459,7 @@ def detect_step(tmp_path_factory: pytest.TempPathFactory) -> _DetectStep:
 # --------------------------------------------------------------------------- #
 # 1. the parser the workflow relies on sees what GitHub sees
 # --------------------------------------------------------------------------- #
+
 
 def test_hand_parser_agrees_with_a_real_yaml_parser() -> None:
     """python_trigger_scope parses `on.push.paths` the way PyYAML does.
@@ -475,6 +483,7 @@ def test_hand_parser_agrees_with_a_real_yaml_parser() -> None:
 # 2. the population contract
 # --------------------------------------------------------------------------- #
 
+
 def test_every_tracked_python_file_is_matched() -> None:
     """Every tracked .py / .ipynb in the repo triggers the Python lane.
 
@@ -494,8 +503,7 @@ def test_every_tracked_python_file_is_matched() -> None:
     assert not missed, (
         f"{len(missed)} tracked Python file(s) are matched by NO entry in "
         "on.push.paths. A PR touching only these reports three REQUIRED green "
-        "Python contexts having executed nothing:\n  "
-        + "\n  ".join(missed[:40])
+        "Python contexts having executed nothing:\n  " + "\n  ".join(missed[:40])
     )
 
 
@@ -594,8 +602,7 @@ def test_the_filter_still_discriminates() -> None:
     ]
     matched = [p for p in must_not_match if _scope.matches(p, PATTERNS)]
     assert not matched, (
-        "these non-Python paths now trigger the Python lane, so the filter no "
-        f"longer discriminates: {matched}"
+        f"these non-Python paths now trigger the Python lane, so the filter no longer discriminates: {matched}"
     )
 
 
@@ -606,11 +613,11 @@ def test_the_instances_named_in_3862_are_covered() -> None:
     over an unexecuted suite.
     """
     for path in (
-        "apps/copilot/tools/readonly.py",              # the reported instance
-        "apps/fiab-setup-orchestrator/app/main.py",    # push-list-only drift
-        "tools/anything.py",                           # detector-only drift
-        "portal/shared/api/audit.py",                  # a testpaths reader
-        "requirements/ci-constraints.txt",             # this job's PIP_CONSTRAINT
+        "apps/copilot/tools/readonly.py",  # the reported instance
+        "apps/fiab-setup-orchestrator/app/main.py",  # push-list-only drift
+        "tools/anything.py",  # detector-only drift
+        "portal/shared/api/audit.py",  # a testpaths reader
+        "requirements/ci-constraints.txt",  # this job's PIP_CONSTRAINT
     ):
         assert _scope.matches(path, PATTERNS), f"{path} is matched by no pattern"
 
@@ -618,6 +625,7 @@ def test_the_instances_named_in_3862_are_covered() -> None:
 # --------------------------------------------------------------------------- #
 # 3. the durable half — the trigger is derived from the READERS
 # --------------------------------------------------------------------------- #
+
 
 def test_every_reader_of_the_python_job_is_covered() -> None:
     """Each directory the job READS must trigger it — for ALL of its files.
@@ -670,6 +678,7 @@ def test_the_pip_constraint_file_triggers_the_lane() -> None:
 # 4. there is only ONE list
 # --------------------------------------------------------------------------- #
 
+
 def test_the_detect_step_emits_no_verdict_of_its_own() -> None:
     """The step is a DELEGATE. It may force-run; it may not decide to skip.
 
@@ -707,8 +716,7 @@ def test_the_detect_step_emits_no_verdict_of_its_own() -> None:
     foreign = [ln for ln in assignments if "python_trigger_scope.py" not in ln]
     assert not foreign, (
         "`verdict` is assigned from something other than the module, so the "
-        "value the step reports is not the module's answer:\n  "
-        + "\n  ".join(ln.strip() for ln in foreign)
+        "value the step reports is not the module's answer:\n  " + "\n  ".join(ln.strip() for ln in foreign)
     )
 
     def emits(line: str) -> bool:
@@ -731,15 +739,12 @@ def test_the_detect_step_emits_no_verdict_of_its_own() -> None:
     )
 
     output_writes = [ln for ln in lines if "GITHUB_OUTPUT" in ln]
-    assert output_writes, (
-        "positive control failed: the step writes to no GITHUB_OUTPUT at all."
-    )
+    assert output_writes, "positive control failed: the step writes to no GITHUB_OUTPUT at all."
     unsourced = [ln for ln in output_writes if not carries_allowed_verdict(ln)]
     assert not unsourced, (
         "these lines write to GITHUB_OUTPUT without carrying `run=true` or the "
         "module's `$verdict`, so the value GitHub receives came from somewhere "
-        "this test cannot account for:\n  "
-        + "\n  ".join(ln.strip() for ln in unsourced)
+        "this test cannot account for:\n  " + "\n  ".join(ln.strip() for ln in unsourced)
     )
 
 
@@ -789,9 +794,7 @@ def _differential_probes() -> list[tuple[list[str], str]]:
         probes.append(([f"{directory}/{PROBE_SEG}.json"], f"pytest testpath {directory}"))
     for directory in _bandit_dirs():
         probes.append(([f"{directory}/{PROBE_SEG}.cfg"], f"bandit scope {directory}"))
-    probes.append(
-        ([f"{_fresh_resolve_app()}/Dockerfile"], "the app-fresh-resolve job's app")
-    )
+    probes.append(([f"{_fresh_resolve_app()}/Dockerfile"], "the app-fresh-resolve job's app"))
     probes.append(([_pip_constraint_path()], "this job's PIP_CONSTRAINT"))
 
     for probe in _shape_probes()[:4] + _shape_probes()[-2:]:
@@ -823,15 +826,18 @@ def _differential_probes() -> list[tuple[list[str], str]]:
         probes.append(([path], "non-Python path (must NOT trigger)"))
 
     # Mixed sets: one relevant path among irrelevant ones must still run.
-    probes.append((
-        ["apps/fiab-console/app/page.tsx", "docs/ARCHITECTURE.md",
-         f"{PROBE_SEG}_mixed/thing.py"],
-        "mixed set with one Python file",
-    ))
-    probes.append((
-        ["apps/fiab-console/app/page.tsx", "docs/ARCHITECTURE.md"],
-        "mixed set with no Python file",
-    ))
+    probes.append(
+        (
+            ["apps/fiab-console/app/page.tsx", "docs/ARCHITECTURE.md", f"{PROBE_SEG}_mixed/thing.py"],
+            "mixed set with one Python file",
+        )
+    )
+    probes.append(
+        (
+            ["apps/fiab-console/app/page.tsx", "docs/ARCHITECTURE.md"],
+            "mixed set with no Python file",
+        )
+    )
     return probes
 
 
@@ -861,19 +867,15 @@ def test_the_shipped_detect_step_agrees_with_the_module(detect_step: _DetectStep
         "a handful of paths would pass over most narrowings."
     )
 
-    expected = {
-        label: _scope.verdict(changed, PATTERNS) for changed, label in probes
-    }
+    expected = {label: _scope.verdict(changed, PATTERNS) for changed, label in probes}
     # ANTI-VACUITY for the differential itself: a matrix that was all-run=true
     # would be satisfied by a step hard-wired to `echo run=true`, and one that
     # was all-run=false by the failure this test exists to catch.
     assert _scope.VERDICT_RUN in expected.values(), (
-        "no probe in the matrix expects run=true — the differential cannot "
-        "detect a step that always skips."
+        "no probe in the matrix expects run=true — the differential cannot detect a step that always skips."
     )
     assert _scope.VERDICT_SKIP in expected.values(), (
-        "no probe in the matrix expects run=false — the differential cannot "
-        "detect a step that always runs."
+        "no probe in the matrix expects run=false — the differential cannot detect a step that always runs."
     )
 
     failures: list[str] = []
@@ -910,21 +912,19 @@ def test_the_workflow_self_reference_is_outside_the_parsed_list() -> None:
     # Not merely mentioned - USED as a test against the changed-path list. The
     # first draft of this assertion accepted the prose, and the M6 mutation
     # (delete the grep, keep the comment) stayed GREEN.
-    assert re.search(
-        r"(grep|case|match)[^\r\n]*\.github/workflows/test\.yml", body
-    ), (
+    assert re.search(r"(grep|case|match)[^\r\n]*\.github/workflows/test\.yml", body), (
         "test.yml appears in the detect step but not inside a command that "
         "tests the changed-path list for it. A mention is not a check."
     )
     assert ".github/workflows/test.yml" in PATTERNS, (
-        "test.yml is no longer in on.push.paths, so a PUSH to main that only "
-        "edits this workflow runs nothing."
+        "test.yml is no longer in on.push.paths, so a PUSH to main that only edits this workflow runs nothing."
     )
 
 
 # --------------------------------------------------------------------------- #
 # 5. the module refuses to invent a verdict
 # --------------------------------------------------------------------------- #
+
 
 def test_unsupported_filter_syntax_is_refused() -> None:
     """A pattern this module cannot evaluate is an error, never a `run=false`.
@@ -959,8 +959,7 @@ def test_cli_reports_cannot_run_rather_than_run_false() -> None:
         errors="replace",
     )
     assert empty.returncode == _scope.EXIT_CANNOT_RUN, (
-        f"expected EXIT_CANNOT_RUN on an empty input, got rc={empty.returncode} "
-        f"stdout={empty.stdout!r}"
+        f"expected EXIT_CANNOT_RUN on an empty input, got rc={empty.returncode} stdout={empty.stdout!r}"
     )
     assert "run=false" not in empty.stdout
 
@@ -979,6 +978,4 @@ def test_cli_answers_run_true_and_run_false() -> None:
             errors="replace",
         )
         assert proc.returncode == 0, f"rc={proc.returncode} stderr={proc.stderr}"
-        assert proc.stdout.strip() == expected, (
-            f"{path}: expected {expected}, got {proc.stdout.strip()!r}"
-        )
+        assert proc.stdout.strip() == expected, f"{path}: expected {expected}, got {proc.stdout.strip()!r}"

@@ -7,6 +7,7 @@
 import { createHash } from 'node:crypto';
 import { NextRequest } from 'next/server';
 import { getMsalClient } from '@/lib/auth/msal';
+import { FOREIGN_TENANT_LOG, namesForeignTenant } from '@/lib/auth/tenant-boundary';
 import { enforceRateLimitForKey, clientIp } from '@/lib/azure/rate-limiter';
 import { encodeSessionCookie, COOKIE_NAME, MAX_AGE_SECS, sessionSlidingEnabled, sessionGroupsDroppedForSize, setSessionCookieHeader } from '@/lib/auth/session';
 import {
@@ -464,6 +465,12 @@ export async function GET(req: NextRequest) {
       // defer to Graph rather than conclude the user has no groups.
       groups: groupsFromIdToken(account.idTokenClaims as Record<string, unknown> | undefined),
     };
+    // Before anything is stored: this user's tokens would otherwise be kept for a session
+    // that decodeSessionCookie refuses. An alert rule reads this line (monitoring-security-alerts.bicep).
+    if (namesForeignTenant(claims.tid)) {
+      console.error(logSafe(FOREIGN_TENANT_LOG), 'at sign-in, tenant', logSafe(claims.tid));
+      return htmlRedirect('/auth/blocked?cause=other_tenant&n=1', undefined, [...clearAuthflow, ...stamp('other_tenant')]);
+    }
     // SLIDING SESSION (LOOM_SESSION_SLIDING_ENABLED, default ON): the cookie
     // `exp` tracks the cookie LIFETIME (MAX_AGE_SECS, 8h), NOT the MSAL
     // ACCESS-token expiry (~60m). The access token is NOT in the cookie (claims

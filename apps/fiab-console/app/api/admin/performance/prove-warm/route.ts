@@ -105,7 +105,7 @@ export const POST = withTenantAdmin(async (_req, { session: s }) => {
     }
 
     // Non-destructive: return the lease so the session flips back to `warm`.
-    releaseSession(lease.leaseId);
+    releaseSession(lease.leaseId, { unused: true });
     const releasedAtIso = new Date().toISOString();
 
     return apiOk({

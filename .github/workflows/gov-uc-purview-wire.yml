@@ -102,26 +102,21 @@ jobs:
   wire:
     name: Wire OSS Unity Catalog + Purview into the Gov console
     runs-on: ${{ fromJSON(startsWith(vars.CI_RUNNER, '[') && vars.CI_RUNNER || '["ubuntu-latest"]') }}
+    environment: gcc-high-deploy
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7.0.1
 
       - name: Azure login (Gov sub) — deploy SP
-        uses: Azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_GOV_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_GOV_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_GOV_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}",
-              "activeDirectoryEndpointUrl": "https://login.microsoftonline.us",
-              "resourceManagerEndpointUrl": "https://management.usgovcloudapi.net/",
-              "sqlManagementEndpointUrl": "https://management.core.usgovcloudapi.net:8443/",
-              "galleryEndpointUrl": "https://gallery.usgovcloudapi.net/",
-              "managementEndpointUrl": "https://management.core.usgovcloudapi.net/"
-            }
+          client-id: ${{ secrets.AZURE_GOV_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_GOV_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}
           environment: AzureUSGovernment
+
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
 
       - name: Set Azure cloud to Gov
         run: az cloud set --name AzureUSGovernment
@@ -230,6 +225,8 @@ jobs:
 
       - name: Deploy the OSS Unity Catalog Container App (loom-unity-app.bicep)
         if: ${{ inputs.skip_unity != 'true' }}
+        env:
+          EXPR_UNITY_AUTH_MODE: ${{ inputs.unity_auth_mode || 'entra' }}
         run: |
           set -euo pipefail
           # svc-loom-unity-authz (#2643) — this workflow used to deploy the
@@ -262,7 +259,7 @@ jobs:
           # back to an anonymous catalog if it cannot resolve what enforcement
           # needs. `disabled` remains reachable only as a deliberate, audited
           # dispatch input, never as the default this file hard-codes.
-          UNITY_AUTH_MODE="${{ inputs.unity_auth_mode || 'entra' }}"
+          UNITY_AUTH_MODE="${EXPR_UNITY_AUTH_MODE}"
           UNITY_CLIENT_ID=$(az containerapp show -n "$APP" -g "$RG" \
             --query "properties.template.containers[0].env[?name=='LOOM_MSAL_CLIENT_ID'].value | [0]" -o tsv | tr -d '\r')
           # #3344 — PRESENCE COMES FROM THE NAME QUERY, NOT FROM THE VALUE.
@@ -547,10 +544,13 @@ jobs:
           echo "::notice::Gov Purview account: $PVW"
 
       - name: Set console env (LOOM_UC_BACKEND / LOOM_UNITY_URL / LOOM_PURVIEW_ACCOUNT) + roll
+        env:
+          IN_SKIP_UNITY: ${{ inputs.skip_unity }}
+          IN_SKIP_PURVIEW: ${{ inputs.skip_purview }}
         run: |
           set -euo pipefail
           VARS=""
-          if [ "${{ inputs.skip_unity }}" != "true" ] && [ -n "${UNITY_FQDN:-}" ]; then
+          if [ "${IN_SKIP_UNITY}" != "true" ] && [ -n "${UNITY_FQDN:-}" ]; then
             # svc-loom-unity-authz (#2643) — the CONSOLE half, kept in lockstep
             # with the authorization mode the deploy step actually applied.
             #
@@ -577,7 +577,7 @@ jobs:
               VARS="$VARS LOOM_UNITY_AUTH_MODE=anonymous"
             fi
           fi
-          if [ "${{ inputs.skip_purview }}" != "true" ] && [ -n "${PVW:-}" ]; then
+          if [ "${IN_SKIP_PURVIEW}" != "true" ] && [ -n "${PVW:-}" ]; then
             VARS="$VARS LOOM_PURVIEW_ACCOUNT=$PVW"
           fi
           if [ -z "$VARS" ]; then echo "::notice::nothing to set"; exit 0; fi
@@ -603,6 +603,8 @@ jobs:
           fi
 
       - name: Probe the wired backends from inside the console (DIAGNOSTIC ONLY)
+        env:
+          IN_SKIP_UNITY: ${{ inputs.skip_unity }}
         run: |
           set -euo pipefail
           # ── THIS STEP DOES NOT DECIDE ANYTHING, AND MUST NOT ────────────────
@@ -628,7 +630,7 @@ jobs:
           # return — and runs BEFORE the Console is pointed at the catalog. What
           # is left here is an in-VNet reachability trace for a human reading the
           # log, and it is explicitly allowed to produce nothing.
-          if [ "${{ inputs.skip_unity }}" != "true" ] && [ -n "${UNITY_FQDN:-}" ]; then
+          if [ "${IN_SKIP_UNITY}" != "true" ] && [ -n "${UNITY_FQDN:-}" ]; then
             REP=$(az containerapp replica list -n "$APP" -g "$RG" --query '[0].name' -o tsv | tr -d '\r')
             OUT=$(az containerapp exec -n "$APP" -g "$RG" --replica "$REP" --container "$APP" \
               --command "node -e \"fetch('https://$UNITY_FQDN/api/2.1/unity-catalog/catalogs').then(r=>r.text().then(t=>console.log('UC',r.status,t.slice(0,200)))).catch(e=>console.log('UC ERR',e.message))\"" 2>&1 || true)

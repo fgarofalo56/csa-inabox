@@ -11394,6 +11394,40 @@
           }
         },
         {
+          "id": "sec:authorizer:apps/fiab-console/app/api/admin/workspaces/[id]/spark/environment/route.ts#POST",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "POST /api/admin/workspaces/[id]/spark/environment",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "POST /api/admin/workspaces/[id]/spark/environment",
+            "params": [
+              "id"
+            ],
+            "resourceScoped": true,
+            "callerNamedResourceInputs": [
+              "id",
+              "clusterId"
+            ],
+            "allowPaths": [
+              {
+                "id": "post:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": true,
+                "ownsResolver": "authorizeWorkspace"
+              }
+            ],
+            "reachesPrivilegedSink": true,
+            "privilegedSinkKinds": [
+              "delete-cascade"
+            ]
+          }
+        },
+        {
           "id": "sec:verdict-call:apps/fiab-console/app/api/admin/workspaces/[id]/spark/environment/route.ts#POST:authorizeWorkspace:5",
           "kind": "verdict-call",
           "provenance": "declared",
@@ -11402,6 +11436,25 @@
             "kind": "verdict-call",
             "callSite": "POST /api/admin/workspaces/[id]/spark/environment:5",
             "symbol": "authorizeWorkspace",
+            "returnsVerdictUnion": true,
+            "pathsToPrivilegedSink": 2,
+            "pathsConsumingAsRefusal": 2,
+            "consumption": "returned",
+            "allowlisted": false,
+            "allowlistPremiseTested": false,
+            "sinkPrivileged": true,
+            "sinkKind": "delete-cascade"
+          }
+        },
+        {
+          "id": "sec:verdict-call:apps/fiab-console/app/api/admin/workspaces/[id]/spark/environment/route.ts#POST:requireTenantAdmin:32",
+          "kind": "verdict-call",
+          "provenance": "declared",
+          "label": "POST /api/admin/workspaces/[id]/spark/environment -> requireTenantAdmin",
+          "facet": {
+            "kind": "verdict-call",
+            "callSite": "POST /api/admin/workspaces/[id]/spark/environment:32",
+            "symbol": "requireTenantAdmin",
             "returnsVerdictUnion": true,
             "pathsToPrivilegedSink": 2,
             "pathsConsumingAsRefusal": 2,
@@ -33401,7 +33454,7 @@
             "declaredSinkCount": 18,
             "sinks": [
               {
-                "id": "console:member:248",
+                "id": "console:member:250",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -33411,7 +33464,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:249",
+                "id": "console:member:251",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -33421,7 +33474,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:253",
+                "id": "console:member:255",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -33431,7 +33484,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:261",
+                "id": "console:member:263",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -33441,7 +33494,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:271",
+                "id": "console:member:273",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -33451,7 +33504,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:281",
+                "id": "console:member:283",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -33461,7 +33514,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:284",
+                "id": "console:member:286",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -33471,7 +33524,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:285",
+                "id": "console:member:287",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -33481,17 +33534,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:290",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:294",
+                "id": "console:member:292",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -33511,16 +33554,6 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:297",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
                 "id": "console:member:298",
                 "surface": "console",
                 "accessPath": "member",
@@ -33531,7 +33564,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:300",
+                "id": "console:member:299",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -33541,7 +33574,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:301",
+                "id": "console:member:300",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -33572,6 +33605,26 @@
               },
               {
                 "id": "console:member:304",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:305",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:306",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -35353,7 +35406,7 @@
             "declaredSinkCount": 82,
             "sinks": [
               {
-                "id": "console:member:3774",
+                "id": "console:member:3777",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -35363,7 +35416,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3775",
+                "id": "console:member:3778",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -35373,7 +35426,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3776",
+                "id": "console:member:3779",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -35383,7 +35436,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3781",
+                "id": "console:member:3784",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -35393,37 +35446,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3786",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:3795",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:3796",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:3797",
+                "id": "console:member:3789",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -35473,7 +35496,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3805",
+                "id": "console:member:3802",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -35483,7 +35506,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3806",
+                "id": "console:member:3803",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -35493,7 +35516,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3807",
+                "id": "console:member:3804",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -35563,7 +35586,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3822",
+                "id": "console:member:3814",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -35573,7 +35596,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3827",
+                "id": "console:member:3815",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -35583,7 +35606,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3838",
+                "id": "console:member:3816",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -35593,7 +35616,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3839",
+                "id": "console:member:3825",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -35603,7 +35626,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3844",
+                "id": "console:member:3830",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -35613,7 +35636,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3860",
+                "id": "console:member:3841",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -35623,7 +35646,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3865",
+                "id": "console:member:3842",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -35633,7 +35656,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3881",
+                "id": "console:member:3847",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -35643,7 +35666,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3889",
+                "id": "console:member:3863",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -35653,7 +35676,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3890",
+                "id": "console:member:3868",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -35663,7 +35686,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3891",
+                "id": "console:member:3884",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -35753,7 +35776,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3910",
+                "id": "console:member:3900",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -35763,7 +35786,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3915",
+                "id": "console:member:3901",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -35773,7 +35796,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3921",
+                "id": "console:member:3902",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -35783,7 +35806,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3922",
+                "id": "console:member:3913",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -35793,7 +35816,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3927",
+                "id": "console:member:3918",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -35803,7 +35826,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3936",
+                "id": "console:member:3924",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -35813,7 +35836,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3937",
+                "id": "console:member:3925",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -35823,7 +35846,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3938",
+                "id": "console:member:3930",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -35873,7 +35896,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3948",
+                "id": "console:member:3943",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -35883,7 +35906,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3952",
+                "id": "console:member:3944",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -35893,7 +35916,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3962",
+                "id": "console:member:3945",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -35903,7 +35926,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3970",
+                "id": "console:member:3951",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -35913,7 +35936,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3977",
+                "id": "console:member:3955",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -35923,7 +35946,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3978",
+                "id": "console:member:3965",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -35933,7 +35956,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3979",
+                "id": "console:member:3973",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -36003,7 +36026,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3993",
+                "id": "console:member:3986",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -36013,7 +36036,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:3998",
+                "id": "console:member:3987",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -36023,7 +36046,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:4011",
+                "id": "console:member:3988",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -36033,7 +36056,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:4012",
+                "id": "console:member:3996",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -36043,7 +36066,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:4020",
+                "id": "console:member:4001",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -36053,7 +36076,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:4031",
+                "id": "console:member:4014",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -36063,7 +36086,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:4044",
+                "id": "console:member:4015",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -36073,7 +36096,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:4053",
+                "id": "console:member:4023",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -36083,7 +36106,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:4059",
+                "id": "console:member:4034",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -36093,7 +36116,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:4063",
+                "id": "console:member:4047",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -36103,7 +36126,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:4064",
+                "id": "console:member:4056",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -36113,7 +36136,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:4065",
+                "id": "console:member:4062",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -36163,7 +36186,37 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:4073",
+                "id": "console:member:4070",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:4071",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:4072",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:4076",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -36186,7 +36239,7 @@
             "declaredSinkCount": 6,
             "sinks": [
               {
-                "id": "console:member:726",
+                "id": "console:member:727",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -36196,7 +36249,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:731",
+                "id": "console:member:732",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -36206,17 +36259,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:738",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:758",
+                "id": "console:member:739",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -36237,6 +36280,16 @@
               },
               {
                 "id": "console:member:760",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:761",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -41578,7 +41631,7 @@
             "declaredSinkCount": 7,
             "sinks": [
               {
-                "id": "console:member:1273",
+                "id": "console:member:1299",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -41588,7 +41641,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:1274",
+                "id": "console:member:1300",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -41598,7 +41651,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:1279",
+                "id": "console:member:1305",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -41608,7 +41661,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:1280",
+                "id": "console:member:1306",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -41618,7 +41671,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:1281",
+                "id": "console:member:1307",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -41628,7 +41681,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:1326",
+                "id": "console:member:1352",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -41638,7 +41691,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:1334",
+                "id": "console:member:1360",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -42822,6 +42875,46 @@
             "declaredSinkCount": 22,
             "sinks": [
               {
+                "id": "console:member:655",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:663",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:664",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:665",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
                 "id": "console:member:669",
                 "surface": "console",
                 "accessPath": "member",
@@ -42832,7 +42925,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:677",
+                "id": "console:member:680",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -42842,7 +42935,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:678",
+                "id": "console:member:681",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -42852,7 +42945,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:679",
+                "id": "console:member:686",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -42862,7 +42955,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:683",
+                "id": "console:member:687",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -42872,7 +42965,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:694",
+                "id": "console:member:688",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -42882,7 +42975,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:695",
+                "id": "console:member:697",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -42892,17 +42985,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:700",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:701",
+                "id": "console:member:698",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -42922,7 +43005,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:711",
+                "id": "console:member:706",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -42932,7 +43015,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:712",
+                "id": "console:member:707",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -42942,7 +43025,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:716",
+                "id": "console:member:708",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -42952,7 +43035,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:720",
+                "id": "console:member:729",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -42962,7 +43045,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:721",
+                "id": "console:member:730",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -42972,7 +43055,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:722",
+                "id": "console:member:731",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -42982,7 +43065,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:743",
+                "id": "console:member:741",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -42992,7 +43075,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:744",
+                "id": "console:member:756",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -43002,37 +43085,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:745",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:755",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:770",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:773",
+                "id": "console:member:759",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -44002,7 +44055,7 @@
             "declaredSinkCount": 15,
             "sinks": [
               {
-                "id": "stdout:member:1497",
+                "id": "stdout:member:1496",
                 "surface": "stdout",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -44012,7 +44065,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "stdout:member:1504",
+                "id": "stdout:member:1503",
                 "surface": "stdout",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -44022,7 +44075,17 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "stdout:member:1506",
+                "id": "stdout:member:1505",
+                "surface": "stdout",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "stdout:member:1507",
                 "surface": "stdout",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -44052,7 +44115,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "stdout:member:1510",
+                "id": "stdout:member:1513",
                 "surface": "stdout",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -44072,7 +44135,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "stdout:member:1515",
+                "id": "stdout:member:1517",
                 "surface": "stdout",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -44082,7 +44145,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "stdout:member:1518",
+                "id": "stdout:member:1526",
                 "surface": "stdout",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -44092,17 +44155,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "stdout:member:1527",
-                "surface": "stdout",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "stderr:member:1465",
+                "id": "stderr:member:1464",
                 "surface": "stderr",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -44112,7 +44165,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "stderr:member:1476",
+                "id": "stderr:member:1475",
                 "surface": "stderr",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -44122,7 +44175,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "stderr:member:1487",
+                "id": "stderr:member:1486",
                 "surface": "stderr",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -44132,7 +44185,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "stderr:member:1499",
+                "id": "stderr:member:1498",
                 "surface": "stderr",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -44142,7 +44195,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "stderr:member:1520",
+                "id": "stderr:member:1519",
                 "surface": "stderr",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -45490,7 +45543,7 @@
             "declaredSinkCount": 4,
             "sinks": [
               {
-                "id": "console:member:280",
+                "id": "console:member:282",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -45500,7 +45553,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:284",
+                "id": "console:member:286",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -45510,7 +45563,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:290",
+                "id": "console:member:292",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -45520,7 +45573,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:293",
+                "id": "console:member:295",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -47544,6 +47597,49 @@
           }
         },
         {
+          "id": "sec:publication:scripts/ci/check-user-code-identity.mjs#module",
+          "kind": "publication",
+          "provenance": "declared",
+          "label": "scripts/ci/check-user-code-identity.mjs",
+          "facet": {
+            "kind": "publication",
+            "module": "scripts/ci/check-user-code-identity.mjs",
+            "declaredSinkCount": 3,
+            "sinks": [
+              {
+                "id": "console:member:157",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:158",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:161",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              }
+            ]
+          }
+        },
+        {
           "id": "sec:publication:scripts/ci/check-workflow-actionlint.mjs#module",
           "kind": "publication",
           "provenance": "declared",
@@ -47865,6 +47961,69 @@
               },
               {
                 "id": "console:member:722",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              }
+            ]
+          }
+        },
+        {
+          "id": "sec:publication:scripts/ci/check-workflow-azure-login.mjs#module",
+          "kind": "publication",
+          "provenance": "declared",
+          "label": "scripts/ci/check-workflow-azure-login.mjs",
+          "facet": {
+            "kind": "publication",
+            "module": "scripts/ci/check-workflow-azure-login.mjs",
+            "declaredSinkCount": 5,
+            "sinks": [
+              {
+                "id": "console:member:278",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:279",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:280",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:281",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:283",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -52443,7 +52602,7 @@
             "declaredSinkCount": 5,
             "sinks": [
               {
-                "id": "console:member:1862",
+                "id": "console:member:1871",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -52453,7 +52612,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:1879",
+                "id": "console:member:1888",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -52463,17 +52622,7 @@
                 "childProvenRedacting": null
               },
               {
-                "id": "console:member:1887",
-                "surface": "console",
-                "accessPath": "member",
-                "wholeExpressionBounded": false,
-                "boundary": null,
-                "unredactedByDesign": false,
-                "carriesSensitive": false,
-                "childProvenRedacting": null
-              },
-              {
-                "id": "console:member:1893",
+                "id": "console:member:1896",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -52484,6 +52633,16 @@
               },
               {
                 "id": "console:member:1902",
+                "surface": "console",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "console:member:1911",
                 "surface": "console",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -54892,6 +55051,39 @@
           }
         },
         {
+          "id": "sec:publication:scripts/csa-loom/ensure-caller-keys.mjs#module",
+          "kind": "publication",
+          "provenance": "declared",
+          "label": "scripts/csa-loom/ensure-caller-keys.mjs",
+          "facet": {
+            "kind": "publication",
+            "module": "scripts/csa-loom/ensure-caller-keys.mjs",
+            "declaredSinkCount": 2,
+            "sinks": [
+              {
+                "id": "stdout:member:23",
+                "surface": "stdout",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              },
+              {
+                "id": "stderr:member:21",
+                "surface": "stderr",
+                "accessPath": "member",
+                "wholeExpressionBounded": false,
+                "boundary": null,
+                "unredactedByDesign": false,
+                "carriesSensitive": false,
+                "childProvenRedacting": null
+              }
+            ]
+          }
+        },
+        {
           "id": "sec:publication:scripts/csa-loom/ensure-estate-power-role.mjs#module",
           "kind": "publication",
           "provenance": "declared",
@@ -54925,7 +55117,7 @@
             "declaredSinkCount": 2,
             "sinks": [
               {
-                "id": "stdout:member:97",
+                "id": "stdout:member:99",
                 "surface": "stdout",
                 "accessPath": "member",
                 "wholeExpressionBounded": false,
@@ -59850,6 +60042,20 @@
           "provenance": "declared"
         },
         {
+          "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/admin/workspaces/[id]/spark/environment/route.ts#POST->sec:verdict-call:apps/fiab-console/app/api/admin/workspaces/[id]/spark/environment/route.ts#POST:authorizeWorkspace:5",
+          "from": "sec:authorizer:apps/fiab-console/app/api/admin/workspaces/[id]/spark/environment/route.ts#POST",
+          "to": "sec:verdict-call:apps/fiab-console/app/api/admin/workspaces/[id]/spark/environment/route.ts#POST:authorizeWorkspace:5",
+          "kind": "calls",
+          "provenance": "declared"
+        },
+        {
+          "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/admin/workspaces/[id]/spark/environment/route.ts#POST->sec:verdict-call:apps/fiab-console/app/api/admin/workspaces/[id]/spark/environment/route.ts#POST:requireTenantAdmin:32",
+          "from": "sec:authorizer:apps/fiab-console/app/api/admin/workspaces/[id]/spark/environment/route.ts#POST",
+          "to": "sec:verdict-call:apps/fiab-console/app/api/admin/workspaces/[id]/spark/environment/route.ts#POST:requireTenantAdmin:32",
+          "kind": "calls",
+          "provenance": "declared"
+        },
+        {
           "id": "sec-edge:calls:sec:authorizer:apps/fiab-console/app/api/admin/workspaces/route.ts#POST->sec:verdict-call:apps/fiab-console/app/api/admin/workspaces/route.ts#POST:pdpCheck:8",
           "from": "sec:authorizer:apps/fiab-console/app/api/admin/workspaces/route.ts#POST",
           "to": "sec:verdict-call:apps/fiab-console/app/api/admin/workspaces/route.ts#POST:pdpCheck:8",
@@ -62997,7 +63203,17 @@
           "deployedAs": "loom-console"
         },
         {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/admin/workspaces/[id]/spark/environment/route.ts#POST",
+          "codeModuleId": "code:apps/fiab-console/app/api/admin/workspaces/[id]/spark/environment/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
           "nodeId": "sec:verdict-call:apps/fiab-console/app/api/admin/workspaces/[id]/spark/environment/route.ts#POST:authorizeWorkspace:5",
+          "codeModuleId": "code:apps/fiab-console/app/api/admin/workspaces/[id]/spark/environment/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:verdict-call:apps/fiab-console/app/api/admin/workspaces/[id]/spark/environment/route.ts#POST:requireTenantAdmin:32",
           "codeModuleId": "code:apps/fiab-console/app/api/admin/workspaces/[id]/spark/environment/route.ts",
           "deployedAs": "loom-console"
         },
@@ -67134,8 +67350,18 @@
           "reason": "CI guard script — executes on a GitHub Actions runner, not in any deployed Azure resource. Painting it onto a Container App would assert an edge that does not exist."
         },
         {
+          "nodeId": "sec:publication:scripts/ci/check-user-code-identity.mjs#module",
+          "codeModuleId": "code:scripts/ci/check-user-code-identity.mjs",
+          "reason": "CI guard script — executes on a GitHub Actions runner, not in any deployed Azure resource. Painting it onto a Container App would assert an edge that does not exist."
+        },
+        {
           "nodeId": "sec:publication:scripts/ci/check-workflow-actionlint.mjs#module",
           "codeModuleId": "code:scripts/ci/check-workflow-actionlint.mjs",
+          "reason": "CI guard script — executes on a GitHub Actions runner, not in any deployed Azure resource. Painting it onto a Container App would assert an edge that does not exist."
+        },
+        {
+          "nodeId": "sec:publication:scripts/ci/check-workflow-azure-login.mjs#module",
+          "codeModuleId": "code:scripts/ci/check-workflow-azure-login.mjs",
           "reason": "CI guard script — executes on a GitHub Actions runner, not in any deployed Azure resource. Painting it onto a Container App would assert an edge that does not exist."
         },
         {
@@ -67511,6 +67737,11 @@
         {
           "nodeId": "sec:publication:scripts/csa-loom/e2e-receipt.mjs#module",
           "codeModuleId": "code:scripts/csa-loom/e2e-receipt.mjs",
+          "reason": "repository tooling — run by a developer or by CI, never by a deployed Loom service."
+        },
+        {
+          "nodeId": "sec:publication:scripts/csa-loom/ensure-caller-keys.mjs#module",
+          "codeModuleId": "code:scripts/csa-loom/ensure-caller-keys.mjs",
           "reason": "repository tooling — run by a developer or by CI, never by a deployed Loom service."
         },
         {
@@ -68665,8 +68896,16 @@
           "reason": "module declares no PUBLICATION-SINKS marker, so C4's declared-count drift check is INERT for it (declaredSinkCount is set to the observed 7). Recorded so the inertness is countable rather than invisible — a check that cannot fail must not be mistaken for a check that passed."
         },
         {
+          "subject": "scripts/ci/check-user-code-identity.mjs",
+          "reason": "module declares no PUBLICATION-SINKS marker, so C4's declared-count drift check is INERT for it (declaredSinkCount is set to the observed 3). Recorded so the inertness is countable rather than invisible — a check that cannot fail must not be mistaken for a check that passed."
+        },
+        {
           "subject": "scripts/ci/check-workflow-actionlint.mjs",
           "reason": "module declares no PUBLICATION-SINKS marker, so C4's declared-count drift check is INERT for it (declaredSinkCount is set to the observed 32). Recorded so the inertness is countable rather than invisible — a check that cannot fail must not be mistaken for a check that passed."
+        },
+        {
+          "subject": "scripts/ci/check-workflow-azure-login.mjs",
+          "reason": "module declares no PUBLICATION-SINKS marker, so C4's declared-count drift check is INERT for it (declaredSinkCount is set to the observed 5). Recorded so the inertness is countable rather than invisible — a check that cannot fail must not be mistaken for a check that passed."
         },
         {
           "subject": "scripts/ci/check-workflow-env-substitution.mjs",
@@ -68959,6 +69198,10 @@
         {
           "subject": "scripts/csa-loom/e2e-receipt.mjs",
           "reason": "module declares no PUBLICATION-SINKS marker, so C4's declared-count drift check is INERT for it (declaredSinkCount is set to the observed 27). Recorded so the inertness is countable rather than invisible — a check that cannot fail must not be mistaken for a check that passed."
+        },
+        {
+          "subject": "scripts/csa-loom/ensure-caller-keys.mjs",
+          "reason": "module declares no PUBLICATION-SINKS marker, so C4's declared-count drift check is INERT for it (declaredSinkCount is set to the observed 2). Recorded so the inertness is countable rather than invisible — a check that cannot fail must not be mistaken for a check that passed."
         },
         {
           "subject": "scripts/csa-loom/ensure-estate-power-role.mjs",

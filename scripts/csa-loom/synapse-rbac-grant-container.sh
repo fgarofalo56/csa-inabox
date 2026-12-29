@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
 # The grant that grant-synapse-rbac-invnet-job.sh runs INSIDE a Container App Job
 # (in the console's VNet, so the PE-only Synapse dev endpoint is reachable). Kept
-# as its own file so it can be run against a stub `az` and read as ordinary shell;
+# as its own file so it can be run against a stub `curl` and read as ordinary shell;
 # the caller base64-encodes it into the job's GRANT_B64 env value.
 #
-# It logs in as the deploy SP (the workspace Synapse admin) and makes sure each of
+# It holds no credential of the deploy SP. The caller mints a short-lived access
+# token for the Synapse dev endpoint, and nothing else, and passes it in. That is
+# why this script calls the role-assignment REST API with curl: `az` cannot sign in
+# with a bare token.
+#
+# As the deploy SP (the workspace Synapse admin) it makes sure each of
 # exactly three roles is assigned to the Console UAMI by BOTH object id AND app
 # (client) id. Both are needed: Synapse cannot fetch the app id from Microsoft
 # Graph when one service principal grants a role to another, so an assignment by
@@ -17,92 +22,121 @@
 #   GRANTED  assigned by this run
 #   FAILED   the create call failed (its own error text is printed)
 # and the script then LISTS the assignments and exits non-zero unless all six pairs
-# are present in that listing. A create that returned 0 but left nothing behind is
+# are present in that listing. A create that returned 2xx but left nothing behind is
 # therefore caught, and an unreadable listing is a failure, not a pass.
 #
-# env: SP_CLIENT_ID SP_SECRET SP_TENANT DLZ_SUB SYNAPSE_WS UAMI UAMI_APPID
-#      AZ_CLOUD (AzureCloud | AzureUSGovernment) [CONSOLE_SQL_UAMI]
+# env: SYNAPSE_TOKEN SYNAPSE_WS UAMI UAMI_APPID AZ_CLOUD (AzureCloud | AzureUSGovernment)
+#      [SPARK_UAMI SPARK_UAMI_APPID]
 set -uo pipefail
 
 ROLES=("Synapse Administrator" "Synapse SQL Administrator" "Synapse Artifact Publisher")
-ERRF="$(mktemp)"
+# role|kind|id. The Spark identity starts sessions and reads their output, no more: users
+# write the code that runs as it.
+PAIRS=()
+for ROLE in "${ROLES[@]}"; do PAIRS+=("$ROLE|object|$UAMI" "$ROLE|appid|$UAMI_APPID"); done
+if [ -n "${SPARK_UAMI:-}" ]; then
+  for ROLE in "Synapse Compute Operator" "Synapse Artifact User"; do PAIRS+=("$ROLE|object|$SPARK_UAMI" "$ROLE|appid|${SPARK_UAMI_APPID:-}"); done
+fi
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
 FAILED=0
 PRESENT_N=0
 GRANTED_N=0
 
+result_fail() { echo "LOOM_SYNAPSE_RBAC_RESULT failed: $1"; exit 1; }
+
 CLOUD="${AZ_CLOUD:-AzureCloud}"
 case "$CLOUD" in
-  AzureUSGovernment) SQL_SUFFIX="sql.azuresynapse.usgovcloudapi.net"; SQL_RESOURCE="https://database.usgovcloudapi.net/" ;;
-  AzureCloud)        SQL_SUFFIX="sql.azuresynapse.net";               SQL_RESOURCE="https://database.windows.net/" ;;
-  *) echo "LOOM_SYNAPSE_RBAC_RESULT failed: AZ_CLOUD '$CLOUD' is not AzureCloud or AzureUSGovernment."; exit 1 ;;
+  AzureUSGovernment) DEV_SUFFIX="dev.azuresynapse.usgovcloudapi.net" ;;
+  AzureCloud)        DEV_SUFFIX="dev.azuresynapse.net" ;;
+  *) result_fail "AZ_CLOUD '$CLOUD' is not AzureCloud or AzureUSGovernment." ;;
 esac
+[ -n "${SYNAPSE_TOKEN:-}" ] || result_fail "SYNAPSE_TOKEN is empty; nothing was sent to the workspace."
+BASE="https://$SYNAPSE_WS.$DEV_SUFFIX"
+# The version the az CLI uses for `az synapse role assignment`.
+API="api-version=2020-08-01-preview"
 
-az cloud set --name "$CLOUD" -o none 2>"$ERRF" \
-  || { echo "LOOM_SYNAPSE_RBAC_RESULT failed: could not select cloud $CLOUD: $(head -c 300 "$ERRF")"; exit 1; }
-az login --service-principal -u "$SP_CLIENT_ID" -p "$SP_SECRET" --tenant "$SP_TENANT" -o none 2>"$ERRF" \
-  || { echo "LOOM_SYNAPSE_RBAC_RESULT failed: deploy service principal login failed: $(head -c 300 "$ERRF")"; exit 1; }
-az account set --subscription "$DLZ_SUB" 2>"$ERRF" \
-  || { echo "LOOM_SYNAPSE_RBAC_RESULT failed: could not select the Synapse subscription: $(head -c 300 "$ERRF")"; exit 1; }
+PY=""
+for cand in python3 python; do
+  if "$cand" -c 'import sys' >/dev/null 2>&1; then PY="$cand"; break; fi
+done
+[ -n "$PY" ] || result_fail "no python3/python in the job image to read the Synapse responses."
 
-# 0 = assigned, 1 = not assigned, 2 = the listing could not be read.
-has_role() {
-  local n
-  n="$(az synapse role assignment list --workspace-name "$SYNAPSE_WS" --role "$1" \
-        --query "[?principalId=='$2'] | length(@)" -o tsv 2>"$ERRF")" || return 2
-  n="${n//$'\r'/}"
-  case "$n" in ''|*[!0-9]*) return 2 ;; esac
-  [ "$n" -gt 0 ] && return 0
+# call METHOD URL [BODY] [CONTINUATION]: 0 on 2xx. The body is left in $WORK/body and
+# the reason in ERR. The token goes to curl on stdin, never on its command line.
+ERR=""
+call() {
+  local args=(-sS --max-time 60 --retry 3 --retry-delay 2 --config - -X "$1" -o "$WORK/body" -D "$WORK/head" -w '%{http_code}') status
+  [ -n "${3:-}" ] && args+=(-H "Content-Type: application/json" -d "$3")
+  [ -n "${4:-}" ] && args+=(-H "x-ms-continuation: $4")
+  : >"$WORK/body"; : >"$WORK/head"
+  status="$(printf 'header = "Authorization: Bearer %s"\n' "$SYNAPSE_TOKEN" | curl "${args[@]}" "$2" 2>"$WORK/err")"
+  case "$status" in 2??) return 0 ;; esac
+  ERR="HTTP ${status:-000} $(head -c 400 "$WORK/body" | tr '\r\n' '  ')$(head -c 200 "$WORK/err")"
   return 1
 }
 
-for ROLE in "${ROLES[@]}"; do
-  for SID in "object:$UAMI" "appid:$UAMI_APPID"; do
-    KIND="${SID%%:*}"; ID="${SID#*:}"
+call GET "$BASE/roleDefinitions?$API" || result_fail "could not list the Synapse role definitions on $SYNAPSE_WS: $ERR"
+cp "$WORK/body" "$WORK/definitions"
+role_id() {
+  "$PY" -c '
+import json, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+d = d if isinstance(d, list) else d.get("value", [])
+print(next((r["id"] for r in d if r.get("name") == sys.argv[2]), ""))' "$WORK/definitions" "$1" 2>"$WORK/err" | tr -d '\r'
+}
+
+# 0 = assigned, 1 = not assigned, 2 = the listing could not be read.
+has_role() {
+  local rid next="" n
+  rid="$(role_id "$1")"
+  [ -n "$rid" ] || { ERR="the workspace has no role definition named '$1'"; return 2; }
+  while :; do
+    call GET "$BASE/roleAssignments?$API&roleId=$rid" "" "$next" || return 2
+    n="$("$PY" -c '
+import json, sys
+print(sum(1 for a in json.load(open(sys.argv[1], encoding="utf-8"))["value"] if a.get("principalId", "").lower() == sys.argv[2].lower()))' "$WORK/body" "$2" 2>"$WORK/err" | tr -d '\r')"
+    case "$n" in '' | *[!0-9]*) ERR="the listing was not readable: $(head -c 200 "$WORK/err")"; return 2 ;; esac
+    [ "$n" -gt 0 ] && return 0
+    next="$(sed -n 's/^[Xx]-[Mm][Ss]-[Cc]ontinuation:[[:space:]]*//p' "$WORK/head" | tr -d '\r' | tail -n 1)"
+    [ -n "$next" ] || return 1
+  done
+}
+
+create_role() {
+  local rid guid
+  rid="$(role_id "$1")"
+  [ -n "$rid" ] || { ERR="the workspace has no role definition named '$1'"; return 1; }
+  guid="$("$PY" -c 'import uuid; print(uuid.uuid4())' | tr -d '\r')"
+  call PUT "$BASE/roleAssignments/$guid?$API" \
+    "{\"roleId\":\"$rid\",\"principalId\":\"$2\",\"scope\":\"workspaces/$SYNAPSE_WS\",\"principalType\":\"ServicePrincipal\"}"
+}
+
+for PAIR in "${PAIRS[@]}"; do
+    IFS="|" read -r ROLE KIND ID <<<"$PAIR"
     if [ -z "$ID" ]; then echo "  FAILED ($KIND): $ROLE (empty id)"; FAILED=$((FAILED + 1)); continue; fi
     has_role "$ROLE" "$ID"; RC=$?
     if [ "$RC" = 0 ]; then echo "  PRESENT ($KIND): $ROLE"; PRESENT_N=$((PRESENT_N + 1)); continue; fi
-    if [ "$RC" = 2 ]; then echo "  UNREADABLE ($KIND): $ROLE (listing failed: $(head -c 300 "$ERRF")); attempting the grant anyway"; fi
-    if az synapse role assignment create --workspace-name "$SYNAPSE_WS" --role "$ROLE" \
-         --assignee-object-id "$ID" --assignee-principal-type ServicePrincipal -o none 2>"$ERRF"; then
+    if [ "$RC" = 2 ]; then echo "  UNREADABLE ($KIND): $ROLE (listing failed: $ERR); attempting the grant anyway"; fi
+    if create_role "$ROLE" "$ID"; then
       echo "  GRANTED ($KIND): $ROLE"; GRANTED_N=$((GRANTED_N + 1))
     else
-      echo "  FAILED ($KIND): $ROLE: $(head -c 400 "$ERRF")"; FAILED=$((FAILED + 1))
+      echo "  FAILED ($KIND): $ROLE: $ERR"; FAILED=$((FAILED + 1))
     fi
-  done
 done
 
 # Read back. This is the verdict, not the create calls above.
 MISSING=0
-for ROLE in "${ROLES[@]}"; do
-  for SID in "object:$UAMI" "appid:$UAMI_APPID"; do
-    KIND="${SID%%:*}"; ID="${SID#*:}"
+for PAIR in "${PAIRS[@]}"; do
+    IFS="|" read -r ROLE KIND ID <<<"$PAIR"
     if [ -z "$ID" ]; then MISSING=$((MISSING + 1)); continue; fi
     has_role "$ROLE" "$ID"; RC=$?
     if [ "$RC" != 0 ]; then
       MISSING=$((MISSING + 1))
-      if [ "$RC" = 2 ]; then echo "  NOT VERIFIED ($KIND): $ROLE (listing failed: $(head -c 300 "$ERRF"))"
+      if [ "$RC" = 2 ]; then echo "  NOT VERIFIED ($KIND): $ROLE (listing failed: $ERR)"
       else echo "  NOT PRESENT ($KIND): $ROLE"; fi
     fi
-  done
 done
-
-# OPTIONAL belt-and-suspenders: an explicit serverless login on the on-demand
-# endpoint, only when sqlcmd already exists in the image. Never fatal, and the
-# endpoint suffix follows the cloud (Gov is not sql.azuresynapse.net).
-if command -v sqlcmd >/dev/null 2>&1 && [ -n "${CONSOLE_SQL_UAMI:-}" ]; then
-  ONDEMAND="$SYNAPSE_WS-ondemand.$SQL_SUFFIX"
-  TOKEN="$(az account get-access-token --resource "$SQL_RESOURCE" --query accessToken -o tsv 2>"$ERRF")" || TOKEN=""
-  if [ -n "$TOKEN" ]; then
-    sqlcmd -S "$ONDEMAND" -d master -G -P "$TOKEN" -b -Q \
-      "IF NOT EXISTS (SELECT 1 FROM sys.server_principals WHERE name = N'$CONSOLE_SQL_UAMI') CREATE LOGIN [$CONSOLE_SQL_UAMI] FROM EXTERNAL PROVIDER;" \
-      && echo "  OK: explicit serverless login on $ONDEMAND" \
-      || echo "  (explicit serverless login failed; optional, the role assignments above are the grant)"
-  else
-    echo "  (no SQL token: skipping the optional explicit serverless login)"
-  fi
-else
-  echo "  (optional explicit serverless login skipped: no sqlcmd in the image or no CONSOLE_SQL_UAMI)"
-fi
 
 if [ "$MISSING" = 0 ]; then
   echo "LOOM_SYNAPSE_RBAC_RESULT ok present=$PRESENT_N granted=$GRANTED_N"

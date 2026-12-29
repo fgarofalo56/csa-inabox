@@ -22,6 +22,10 @@ const h = vi.hoisted(() => {
 
 vi.mock('@/lib/auth/session', () => ({ getSession: vi.fn() }));
 vi.mock('@/lib/azure/access-policy-client', () => ({ enforceAccessGrant: vi.fn() }));
+const authority = vi.hoisted(() => ({ allowed: true }));
+vi.mock('@/lib/access/approval-authority', async (orig) => ({
+  ...(await orig<Record<string, unknown>>()), resolveApprovalAuthority: async () => ({ allowed: authority.allowed, reason: 'no authority' }),
+}));
 vi.mock('@/lib/marketplace/listing-analytics', () => ({ recordListingSubscribe: vi.fn() }));
 vi.mock('@/lib/events/webhook-emitter', () => ({ emitLoomEvent: vi.fn() }));
 vi.mock('@/lib/azure/cosmos-client', () => {
@@ -58,6 +62,23 @@ describe('PATCH /access-requests (approve + fulfill)', () => {
     (getSession as any).mockReturnValue({ claims: { oid: 'not-owner' } });
     const res = await PATCH(req({ requestId: 'req-1', decision: 'approved' }), ctx('dp-1'));
     expect(res.status).toBe(403);
+  });
+
+  it('the owner of a product cannot open a shared container without approval authority', async () => {
+    (getSession as any).mockReturnValue({ claims: { oid: 'owner', upn: 'o@x' } });
+    authority.allowed = false;
+    const res = await PATCH(req({ requestId: 'req-1', decision: 'approved' }), ctx('dp-1'));
+    authority.allowed = true;
+    expect(res.status).toBe(403);
+    expect(enforceAccessGrant).not.toHaveBeenCalled();
+  });
+
+  it('nobody approves their own request', async () => {
+    (getSession as any).mockReturnValue({ claims: { oid: 'owner', upn: 'C@X' } }); // the requester's name
+    const res = await PATCH(req({ requestId: 'req-1', decision: 'approved' }), ctx('dp-1'));
+    expect(res.status).toBe(403);
+    expect((await res.json()).reason).toMatch(/your own request/);
+    expect(enforceAccessGrant).not.toHaveBeenCalled();
   });
 
   it('approves + auto-provisions the real grant on the resolved output port', async () => {

@@ -114,38 +114,39 @@ jobs:
   provision:
     name: Provision loom-trino (+ loom-uat image) into the Gov estate
     runs-on: ubuntu-latest
+    environment: gcc-high-deploy
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
       - name: Azure Gov Login
-        uses: Azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_GOV_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_GOV_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_GOV_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}",
-              "activeDirectoryEndpointUrl": "https://login.microsoftonline.us",
-              "resourceManagerEndpointUrl": "https://management.usgovcloudapi.net/",
-              "sqlManagementEndpointUrl": "https://management.core.usgovcloudapi.net:8443/",
-              "galleryEndpointUrl": "https://gallery.usgovcloudapi.net/",
-              "managementEndpointUrl": "https://management.core.usgovcloudapi.net/"
-            }
+          client-id: ${{ secrets.AZURE_GOV_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_GOV_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}
           environment: AzureUSGovernment
+
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
+
       - name: Set Azure cloud to Gov
         run: az cloud set --name AzureUSGovernment
 
       - name: Resolve RG + ACR for the selected boundary
+        env:
+          IN_LOCATION: ${{ inputs.location }}
+          IN_RESOURCE_GROUP: ${{ inputs.resource_group }}
+          IN_BOUNDARY: ${{ inputs.boundary }}
+          IN_ACR: ${{ inputs.acr }}
         run: |
           set -euo pipefail
-          LOC="${{ inputs.location }}"
+          LOC="${IN_LOCATION}"
           [ -n "$LOC" ] || LOC=usgovvirginia
-          RG="${{ inputs.resource_group }}"
+          RG="${IN_RESOURCE_GROUP}"
           # main.bicep: var adminPlaneRgName = 'rg-csa-loom-admin-${location}'
           [ -n "$RG" ] || RG="rg-csa-loom-admin-${LOC}"
           az group show -n "$RG" -o none 2>/dev/null \
-            || { echo "::error::admin resource group '$RG' not found (boundary=${{ inputs.boundary }}). Pass resource_group."; exit 1; }
-          ACR="${{ inputs.acr }}"
+            || { echo "::error::admin resource group '$RG' not found (boundary=${IN_BOUNDARY}). Pass resource_group."; exit 1; }
+          ACR="${IN_ACR}"
           if [ -z "$ACR" ]; then
             COUNT=$(az acr list -g "$RG" --query 'length(@)' -o tsv | tr -d '\r')
             [ "${COUNT:-0}" = "1" ] || { echo "::error::expected exactly ONE registry in $RG, found ${COUNT:-0}. Pass acr."; exit 1; }
@@ -153,7 +154,7 @@ jobs:
           fi
           ACR_LOGIN=$(az acr show -n "$ACR" -g "$RG" --query loginServer -o tsv | tr -d '\r')
           { echo "RG=$RG"; echo "ACR=$ACR"; echo "ACR_LOGIN=$ACR_LOGIN"; } >> "$GITHUB_ENV"
-          echo "::notice::boundary=${{ inputs.boundary }} rg=$RG acr=$ACR login=$ACR_LOGIN"
+          echo "::notice::boundary=${IN_BOUNDARY} rg=$RG acr=$ACR login=$ACR_LOGIN"
 
       - name: Discover CAE + UAMI + lake account
         run: |
@@ -229,6 +230,9 @@ jobs:
 
       - name: Build loom-trino (+ loom-uat) images on the Gov ACR
         if: ${{ inputs.apply == 'true' }}
+        env:
+          IN_TAG: ${{ inputs.tag }}
+          IN_BUILD_UAT: ${{ inputs.build_uat }}
         run: |
           set -euo pipefail
           SHA=$(git rev-parse --short=8 HEAD)
@@ -237,7 +241,7 @@ jobs:
           # admin-plane/main.bicep falls back to appImageTags.?trino ?? 'v0.1',
           # so pushing only :$SHA would leave the next orchestrator deploy
           # pointing at a tag that does not exist. Push BOTH (+ :latest).
-          DEPLOY_TAG="${{ inputs.tag }}"
+          DEPLOY_TAG="${IN_TAG}"
           [ -n "$DEPLOY_TAG" ] || DEPLOY_TAG=v0.1
           { echo "SHA=$SHA"; echo "DEPLOY_TAG=$DEPLOY_TAG"; } >> "$GITHUB_ENV"
           # #2603: lease the ACR firewall instead of a bare toggle, so this
@@ -264,7 +268,7 @@ jobs:
           az acr build --registry "$ACR" --no-logs \
             --image "loom-trino:$DEPLOY_TAG" --image "loom-trino:$SHA" --image "loom-trino:latest" \
             apps/loom-trino
-          if [ "${{ inputs.build_uat }}" = "true" ]; then
+          if [ "${IN_BUILD_UAT}" = "true" ]; then
             # The console .dockerignore excludes e2e/ + tests/ to keep the CONSOLE
             # image lean, and ACR Tasks does not honour a per-Dockerfile
             # <Dockerfile>.dockerignore — so un-ignore them for this build or the
@@ -306,6 +310,8 @@ jobs:
 
       - name: Prove the pushed tags and the live console image resolve
         if: ${{ inputs.apply == 'true' && !inputs.skip_supply_chain }}
+        env:
+          IN_BUILD_UAT: ${{ inputs.build_uat }}
         run: |
           set -euo pipefail
           # #3012 (deploy-integrity R7): the hand-rolled probe here used
@@ -320,7 +326,7 @@ jobs:
           # never a pass). Adopting it instead of re-implementing it also closes the
           # guard-adoption gap this repo keeps re-opening.
           REFS=("loom-trino:$DEPLOY_TAG")
-          if [ "${{ inputs.build_uat }}" = "true" ]; then REFS+=("loom-uat:$DEPLOY_TAG"); fi
+          if [ "${IN_BUILD_UAT}" = "true" ]; then REFS+=("loom-uat:$DEPLOY_TAG"); fi
           # The live console's CURRENT image, exactly as ARM will re-pull it.
           CONSOLE_REPO=$(printf '%s' "$CONSOLE_IMAGE" | sed 's|^[^/]*/||' | cut -d: -f1)
           CONSOLE_TAG=$(printf '%s' "$CONSOLE_IMAGE" | awk -F: '{print $NF}')
@@ -333,11 +339,14 @@ jobs:
           bash scripts/ci/assert-acr-image-tags.sh --acr "$ACR" --rg "$RG" --lease "${REFS[@]}"
 
       - name: What-if loom-trino deployment
+        env:
+          IN_TAG: ${{ inputs.tag }}
+          IN_BOUNDARY: ${{ inputs.boundary }}
         run: |
           set -euo pipefail
           # what-if runs even when apply=false, where no build has happened; use
           # the deploy-referenced tag so the plan matches what apply would do.
-          TAG="${DEPLOY_TAG:-${{ inputs.tag }}}"
+          TAG="${DEPLOY_TAG:-${IN_TAG}}"
           [ -n "$TAG" ] || TAG=v0.1
           az deployment group what-if -g "$RG" \
             -f platform/fiab/bicep/modules/data-plane/loom-trino-aca.bicep \
@@ -345,11 +354,13 @@ jobs:
                uamiId="$UAMI_ID" uamiClientId="$UAMI_CLIENT" \
                lakeStorageAccountName="$LAKE" \
                authMode=entra entraClientId="${MSAL_CLIENT_ID:-}" \
-               complianceTags='{"env":"gov","boundary":"${{ inputs.boundary }}","app":"trino"}' \
+               complianceTags='{"env":"gov","boundary":"'"${IN_BOUNDARY}"'","app":"trino"}' \
             --mode Incremental 2>&1 | tail -30 || true
 
       - name: Deploy loom-trino + the lake grant + wire LOOM_TRINO_URL
         if: ${{ inputs.apply == 'true' }}
+        env:
+          IN_BOUNDARY: ${{ inputs.boundary }}
         run: |
           set -euo pipefail
           # imageTag = the DEPLOY-REFERENCED tag (v0.1 by default), not the SHA:
@@ -363,7 +374,7 @@ jobs:
                uamiId="$UAMI_ID" uamiClientId="$UAMI_CLIENT" \
                lakeStorageAccountName="$LAKE" \
                authMode=entra entraClientId="${MSAL_CLIENT_ID:-}" \
-               complianceTags='{"env":"gov","boundary":"${{ inputs.boundary }}","app":"trino"}' \
+               complianceTags='{"env":"gov","boundary":"'"${IN_BOUNDARY}"'","app":"trino"}' \
             --mode Incremental -o none
           # The lake READ grant is a SEPARATE deployment into the LAKE's OWN RG.
           # Deploying it into $RG (which is what the round-1 in-module grant did)

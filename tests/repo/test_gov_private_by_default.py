@@ -1,0 +1,102 @@
+"""A GCC-High deployment is private unless LOOM_PUBLIC_EDGE_ENABLED=true.
+
+Reads the compiled parameters and the module conditions. It does not evaluate the template; the
+deployed result is checked with an Azure what-if (docs/fiab/deployment/gcc-high.md).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+BICEP = ROOT / "platform" / "fiab" / "bicep"
+AZ = shutil.which("az")
+
+needs_az = pytest.mark.skipif(AZ is None, reason="the az CLI is not installed")
+
+
+def _params(rel: str, **env: str) -> dict[str, object]:
+    clean = {k: v for k, v in os.environ.items() if not k.startswith("LOOM_")}
+    # A file, not --stdout: on Windows the az CLI cannot print the non-ASCII characters in the template.
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "params.json"
+        done = subprocess.run(
+            [str(AZ), "bicep", "build-params", "--file", str(BICEP / rel), "--outfile", str(out)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env={**clean, **env},
+            check=False,
+        )
+        assert done.returncode == 0, done.stderr[-2000:]
+        parsed = json.loads(out.read_text(encoding="utf-8"))
+    return {k: v.get("value") for k, v in parsed["parameters"].items()}
+
+
+@needs_az
+def test_gcc_high_is_private_by_default() -> None:
+    # Breaks if any default goes back to true.
+    p = _params("params/gcc-high.bicepparam")
+    for name in ("frontDoorEnabled", "appGatewayEnabled", "managedGrafanaEnabled", "reportSubscriptionsEnabled"):
+        assert p[name] is False, name
+    assert p["vpnGatewayEnabled"] is True
+    assert p["hubFirewallEnabled"] is True
+    overrides = p["observabilityConfig"]["backendOverrides"]  # type: ignore[index]
+    assert overrides["publicEndpoints"] == "disabled"
+    assert _params("single-sub-params/gcc-high-single-sub.bicepparam")["privateEstate"] is True
+
+
+@needs_az
+def test_the_public_edge_is_an_explicit_choice() -> None:
+    # Breaks if the switch stops being wired, which would make the test above pass for the wrong reason.
+    p = _params("params/gcc-high.bicepparam", LOOM_PUBLIC_EDGE_ENABLED="true")
+    assert p["frontDoorEnabled"] is True
+    assert p["observabilityConfig"]["backendOverrides"]["publicEndpoints"] == "enabled"  # type: ignore[index]
+
+
+def _src(rel: str) -> str:
+    return (BICEP / rel).read_text(encoding="utf-8")
+
+
+def test_public_only_parts_are_left_out_of_a_private_estate() -> None:
+    # Each entry names a module that has a public address and no private endpoint. Removing
+    # `!privateEstate` from its condition turns this red.
+    dlz = _src("modules/landing-zone/main.bicep")
+    for module in ("mirrorStaging", "approvalLogicApp", "aas"):
+        found = re.search(rf"^module {module} '[^']+' = if \((.*)\) \{{$", dlz, re.M)
+        assert found, module
+        assert "!privateEstate" in found.group(1), module
+    planner = _src("single-sub.bicep")
+    for module in ("dpEventGrid", "dpBatch", "dpContentSafety"):
+        found = re.search(rf"^module {module} '[^']+' = if \((.*)\) \{{$", planner, re.M)
+        assert found, module
+        assert "!privateEstate" in found.group(1), module
+    assert "var provisionAml = mlWorkspaceEnabled && !privateEstate" in planner
+    admin = _src("modules/admin-plane/main.bicep")
+    assert "var loomBuiltinMcpEnabled = !privateEstate" in admin
+    assert "var labelPropagationEnabled = !privateEstate &&" in admin
+    assert "publicEdgeEnabled: !privateEstate" in admin
+
+
+def test_internet_rules_exist_only_for_a_published_gateway() -> None:
+    # Breaks if an Internet-sourced allow rule is added outside the gated list.
+    network = _src("modules/admin-plane/network.bicep")
+    gated = network[network.index("var appGatewayInternetRules = [") :]
+    gated = gated[: gated.index("\n]\n")]
+    inbound = [
+        block
+        for block in re.split(r"\n  \{\n", network.replace(gated, ""))
+        if "direction: 'Inbound'" in block and "access: 'Allow'" in block and "sourceAddressPrefix: 'Internet'" in block
+    ]
+    assert gated.count("sourceAddressPrefix: 'Internet'") == 2
+    assert [b.split("\n")[0] for b in inbound if "bastion" not in b.lower()] == []
+    assert "publicEdgeEnabled ? appGatewayInternetRules : []" in network

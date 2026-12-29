@@ -1,7 +1,7 @@
 # ─── Stage 1: Build ──────────────────────────────────────────────────────────
 # node:20-alpine (pinned 2026-04-17)
 # node:20-alpine multi-arch index (refreshed 2026-04-25)
-FROM node:20-alpine@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293 AS builder
+FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS builder
 
 WORKDIR /app
 

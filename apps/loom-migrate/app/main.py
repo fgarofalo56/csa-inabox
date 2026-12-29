@@ -29,6 +29,7 @@ Endpoints
   GET  /capabilities  which source connectors this build ships
   POST /enumerate     { sourceType, connection } → inventory | honest gate
 """
+
 from __future__ import annotations
 
 import logging
@@ -38,6 +39,7 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+from .caller import ConsoleOnly, take_key
 from .connectors import CONNECTORS, ConnectorError, ConnectorGateError
 from .redact import redact  # dependency-free; see redact.py
 
@@ -45,6 +47,7 @@ logging.basicConfig(level=os.environ.get("LOOM_MIGRATE_LOG_LEVEL", "INFO"))
 log = logging.getLogger("loom-migrate")
 
 app = FastAPI(title="loom-migrate", version="1.0.0")
+app.add_middleware(ConsoleOnly, key=take_key())
 
 SOURCE_TYPES = sorted(CONNECTORS.keys())
 
@@ -66,10 +69,7 @@ def capabilities() -> dict[str, object]:
     gates rather than returning fabricated inventory."""
     return {
         "ok": True,
-        "sources": [
-            {"sourceType": s, "wired": True, "requiresConnection": True}
-            for s in SOURCE_TYPES
-        ],
+        "sources": [{"sourceType": s, "wired": True, "requiresConnection": True} for s in SOURCE_TYPES],
     }
 
 
@@ -78,7 +78,10 @@ def enumerate_estate(body: EnumerateRequest) -> JSONResponse:
     fn = CONNECTORS.get(body.sourceType)
     if fn is None:
         return JSONResponse(
-            {"ok": False, "error": f"Unknown sourceType '{body.sourceType}'. Expected one of: {', '.join(SOURCE_TYPES)}."},
+            {
+                "ok": False,
+                "error": f"Unknown sourceType '{body.sourceType}'. Expected one of: {', '.join(SOURCE_TYPES)}.",
+            },
             status_code=400,
         )
     try:
@@ -92,9 +95,7 @@ def enumerate_estate(body: EnumerateRequest) -> JSONResponse:
     except ConnectorError as err:
         # The source's own error body is forwarded here; redact the connection
         # values (bearer token) in case the source echoed the auth header back.
-        return JSONResponse(
-            {"ok": False, "error": redact(str(err), body.connection or {})}, status_code=err.status
-        )
+        return JSONResponse({"ok": False, "error": redact(str(err), body.connection or {})}, status_code=err.status)
     except Exception as exc:  # pragma: no cover - defensive
         log.exception("enumerate failed")
         return JSONResponse(

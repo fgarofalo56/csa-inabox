@@ -192,7 +192,7 @@ export async function duckdbQueryArrow(
 
 /** Engine capabilities (version, loaded extensions, Flight posture). */
 export async function duckdbCapabilities(): Promise<Record<string, unknown>> {
-  const res = await fetchWithTimeout(duckdbUrl('capabilities'), { headers: { accept: 'application/json' } });
+  const res = await fetchWithTimeout(duckdbUrl('capabilities'), { headers: { accept: 'application/json', ...engineCallerHeader('') } });
   const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   if (!res.ok) throw new DuckDbError(`Capabilities read failed (HTTP ${res.status})`, res.status, 'capabilities_failed');
   return body;

@@ -13,6 +13,9 @@
  *   - For Databricks: runId = "databricks:<runId>", just polls Jobs API.
  */
 import { replaceItem } from '@/lib/azure/item-state-update';
+import { NOT_YOUR_SPARK_SESSION } from '@/lib/api/synapse-access';
+import { mayUseNotebookSession, NOT_THIS_NOTEBOOKS_RUN, openRunId, savedSparkSession } from '@/lib/notebook/run-ownership';
+import { denyOthersSession } from '@/lib/notebook/deny-others-session';
 import { NextRequest, NextResponse } from 'next/server';
 import { apiError } from '@/lib/api/respond';
 import { getSession } from '@/lib/auth/session';
@@ -60,6 +63,8 @@ export async function DELETE(req: NextRequest, ctx: { params: Promise<{ id: stri
     if (!pool || !Number.isFinite(sessionId)) return apiError('malformed runId', 400);
     if (!statementIdStr) return NextResponse.json({ ok: true, cancelled: false, note: 'no statement submitted yet' });
     try {
+      const denied = await denyOthersSession(s, (await ctx.params).id, workspaceId, pool, sessionId);
+      if (denied) return denied;
       const { cancelLivyStatement } = await import('@/lib/azure/synapse-livy-client');
       await cancelLivyStatement(pool, sessionId, Number(statementIdStr));
       return NextResponse.json({ ok: true, cancelled: true });
@@ -189,13 +194,16 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string;
     if (denied) return denied;
   }
 
-  const runId = decodeURIComponent((await ctx.params).runId);
+  const requested = decodeURIComponent((await ctx.params).runId);
   try {
     // Load notebook for code/lang context
     const items = await itemsContainer();
     const { resource: nb } = await items.item((await ctx.params).id, workspaceId).read<WorkspaceItem>();
     if (!nb || nb.itemType !== 'notebook') return apiError('notebook not found', 404);
     const state = (nb.state as any) || {};
+    // Session numbers are checked below. Every other run id must be one Loom signed.
+    const runId = requested.startsWith('spark:') ? requested : openRunId(nb.id, requested);
+    if (!runId) return NextResponse.json(NOT_THIS_NOTEBOOKS_RUN, { status: 403 });
     // Per-cell run uses pendingRuns[runId] cached at dispatch; fall back to whole-notebook code.
     // pendingRuns is keyed by the BASE runId (spark:<pool>:<sessionId>) — a phase-2
     // poll arrives with the statement id appended, so also look up the base key
@@ -224,7 +232,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string;
       const jobName = runId.slice('aml-ci:'.length);
       const { getCiJob, amlJobIsTerminal, getCiJobLog } = await import('@/lib/azure/aml-client');
       const job = await getCiJob(jobName);
-      if (!job) return NextResponse.json({ ok: true, status: 'NotStarted', runId, phase: 'job-pending' });
+      if (!job) return NextResponse.json({ ok: true, status: 'NotStarted', runId: requested, phase: 'job-pending' });
       const terminal = amlJobIsTerminal(job.status);
       const ok = job.status === 'Completed';
       if (terminal) await recordRun(items, nb, workspaceId, runId, {
@@ -238,7 +246,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string;
       return NextResponse.json({
         ok: true,
         status: job.status || 'NotStarted',
-        runId,
+        runId: requested,
         phase: terminal ? 'job-complete' : 'job-running',
         output: terminal ? (ok ? {
           status: 'ok',
@@ -260,7 +268,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string;
 
       // Phase 1: session not yet idle — return state
       if (stmtId === undefined) {
-        let sess: { id: number; state: string; appInfo?: any };
+        let sess: { id: number; name?: string; state: string; appInfo?: any };
         try {
           sess = await getLivySession(pool, sessionId);
         } catch (e: any) {
@@ -282,6 +290,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string;
           }
           throw e;
         }
+        if (!mayUseNotebookSession(s, state, pool, sessionId, sess)) return NextResponse.json(NOT_YOUR_SPARK_SESSION, { status: 403 });
         if (sess.state === 'idle') {
           // Promote: submit the first statement, embed stmtId in next runId.
           // Queued (whole-notebook) runs submit cell 0 with ITS kind and keep
@@ -294,7 +303,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string;
           // displayLoaded=false. Inject here at first-idle, BEFORE the first
           // cell; Livy FIFO ordering makes them defined by the time the cell
           // runs. Both are idempotent in-kernel; non-fatal on failure.
-          const sparkSess = (state as any).sparkSession;
+          const sparkSess = savedSparkSession(s, state);
           if ((sparkSess?.kind ?? 'pyspark') === 'pyspark' && sparkSess?.displayLoaded !== true) {
             if ((process.env.LOOM_RICH_DISPLAY || '').trim() !== '0') {
               try {
@@ -354,6 +363,9 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string;
       }
 
       // Phase 2: statement in flight
+      if (!mayUseNotebookSession(s, state, pool, sessionId, await getLivySession(pool, sessionId))) {
+        return NextResponse.json(NOT_YOUR_SPARK_SESSION, { status: 403 });
+      }
       const stmt = await getLivyStatement(pool, sessionId, stmtId);
       const out = (stmt as any).output || {};
       // For Spark SQL statements, Livy returns rows under
@@ -541,7 +553,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string;
         status: lifeState || 'PENDING',
         resultState,
         runUrl: (run as any).run_page_url,
-        runId,
+        runId: requested,
         output,
       });
     }

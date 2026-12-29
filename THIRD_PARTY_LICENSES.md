@@ -32,8 +32,8 @@ Phase-4 openness:
 
 | Package | Version | License | SPDX |
 |---|---|---|---|
-| fastapi | 0.115.5 | MIT | MIT |
-| uvicorn[standard] | 0.32.1 | BSD-3-Clause | BSD-3-Clause |
+| fastapi | 0.165.0 | MIT | MIT |
+| uvicorn[standard] | 0.55.0 | BSD-3-Clause | BSD-3-Clause |
 | pydantic | 2.10.3 | MIT | MIT |
 | duckdb | 1.1.3 | MIT | MIT |
 | pyarrow | 18.1.0 | Apache-2.0 | Apache-2.0 |
@@ -46,8 +46,8 @@ HTTP client — so every embed here is license-reviewed and permissive.
 
 | Package | Version | License | SPDX |
 |---|---|---|---|
-| fastapi | 0.115.5 | MIT | MIT |
-| uvicorn[standard] | 0.32.1 | BSD-3-Clause | BSD-3-Clause |
+| fastapi | 0.165.0 | MIT | MIT |
+| uvicorn[standard] | 0.55.0 | BSD-3-Clause | BSD-3-Clause |
 | pydantic | 2.10.3 | MIT | MIT |
 | azure-identity | 1.19.0 | MIT | MIT |
 
@@ -55,8 +55,8 @@ HTTP client — so every embed here is license-reviewed and permissive.
 
 | Package | Version | License | SPDX |
 |---|---|---|---|
-| fastapi | 0.115.5 | MIT | MIT |
-| uvicorn[standard] | 0.32.1 | BSD-3-Clause | BSD-3-Clause |
+| fastapi | 0.165.0 | MIT | MIT |
+| uvicorn[standard] | 0.55.0 | BSD-3-Clause | BSD-3-Clause |
 | pydantic | 2.10.3 | MIT | MIT |
 | dbt-core | 1.8.9 | Apache-2.0 | Apache-2.0 |
 | dbt-synapse | 1.8.2 | Apache-2.0 | Apache-2.0 |
@@ -70,8 +70,8 @@ HTTP client — so every embed here is license-reviewed and permissive.
 
 | Package | Version | License |
 |---|---|---|
-| fastapi | 0.115.5 | MIT |
-| uvicorn[standard] | 0.32.1 | BSD-3-Clause |
+| fastapi | 0.165.0 | MIT |
+| uvicorn[standard] | 0.55.0 | BSD-3-Clause |
 | pydantic | 2.10.3 | MIT |
 | dbt-core | 1.8.9 | Apache-2.0 |
 | dbt-synapse | 1.8.2 | Apache-2.0 |
@@ -82,8 +82,8 @@ HTTP client — so every embed here is license-reviewed and permissive.
 
 | Package | Version | License |
 |---|---|---|
-| fastapi | 0.115.5 | MIT |
-| uvicorn[standard] | 0.32.1 | BSD-3-Clause |
+| fastapi | 0.165.0 | MIT |
+| uvicorn[standard] | 0.55.0 | BSD-3-Clause |
 | pydantic | 2.10.3 | MIT |
 | pandas | 2.2.3 | BSD-3-Clause |
 | numpy | 2.1.3 | BSD-3-Clause |

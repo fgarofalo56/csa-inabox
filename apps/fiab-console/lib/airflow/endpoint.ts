@@ -19,6 +19,8 @@
  *   - BYO → Bearer (LOOM_AIRFLOW_BEARER) when set, else Basic when creds exist.
  */
 
+import { assertEgressAllowed, EgressError } from '@/lib/azure/egress-ssrf';
+
 export interface AirflowConn {
   /** Effective Airflow webserver base URL (managed host or BYO). */
   webserverUrl: string;
@@ -52,21 +54,35 @@ export function resolveAirflowConn(
   return null;
 }
 
-/** Build the auth + accept headers for a resolved Airflow connection. */
+/**
+ * Build the auth + accept headers for a resolved Airflow connection.
+ *
+ * The deployment's credentials go to the deployment's own host only. A webserver URL in
+ * an item is chosen by whoever edits the item, and would receive them.
+ */
 export function airflowAuthHeaders(
   conn: AirflowConn,
   base: Record<string, string> = {},
 ): Record<string, string> {
   const headers: Record<string, string> = { accept: 'application/json', ...base };
+  if (!conn.managed) return headers;
   const user = (process.env.LOOM_AIRFLOW_USERNAME || '').trim();
   const pass = process.env.LOOM_AIRFLOW_PASSWORD || '';
   const bearer = (process.env.LOOM_AIRFLOW_BEARER || '').trim();
-  if (conn.managed && user && pass) {
+  if (user && pass) {
     headers.authorization = `Basic ${Buffer.from(`${user}:${pass}`).toString('base64')}`;
   } else if (bearer) {
     headers.authorization = `Bearer ${bearer}`;
-  } else if (user && pass) {
-    headers.authorization = `Basic ${Buffer.from(`${user}:${pass}`).toString('base64')}`;
   }
   return headers;
+}
+
+/** Refuse an item's own webserver URL that leads into the private network. */
+export async function assertAirflowTarget(conn: AirflowConn): Promise<void> {
+  if (conn.managed) return;
+  await assertEgressAllowed(conn.webserverUrl, {
+    allowSuffixes: [],
+    allowListName: 'LOOM_AIRFLOW_ENDPOINT',
+    makeError: (m) => new EgressError(m),
+  });
 }

@@ -124,6 +124,10 @@ param cronExpression string = '*/15 * * * *'
 @description('Base URL of the paginated-report-renderer (loomPaginatedRenderUrl) — the Azure-native export path (NOT Power BI ExportTo). Empty → every render honest-errors per subscription and the failure is recorded on the delivery-log row.')
 param reportRendererUrl string = ''
 
+@description('The key loom-prpt-renderer accepts (its callerKey). Without it the renderer refuses this job.')
+@secure()
+param reportRendererCallerKey string = ''
+
 @description('Loom lake storage account used for the report archive.')
 param adlsAccount string = ''
 
@@ -179,6 +183,9 @@ resource reportSubscriptionsJob 'Microsoft.App/jobs@2025-02-02-preview' = {
     environmentId: environmentId
     configuration: {
       triggerType: 'Schedule'
+      secrets: empty(reportRendererCallerKey) ? [] : [
+        { name: 'renderer-caller-key', value: reportRendererCallerKey }
+      ]
       replicaTimeout: replicaTimeout
       // No retry: a failed pass is re-attempted by the NEXT tick, and every
       // per-subscription failure is already durable on the delivery-log row.
@@ -207,7 +214,7 @@ resource reportSubscriptionsJob 'Microsoft.App/jobs@2025-02-02-preview' = {
             cpu: json('0.5')
             memory: '1.0Gi'
           }
-          env: [
+          env: concat([
             { name: 'AZURE_CLIENT_ID', value: consoleUamiClientId }
             { name: 'LOOM_UAMI_CLIENT_ID', value: consoleUamiClientId }
             { name: 'LOOM_COSMOS_ENDPOINT', value: loomCosmosEndpoint }
@@ -228,7 +235,9 @@ resource reportSubscriptionsJob 'Microsoft.App/jobs@2025-02-02-preview' = {
             { name: 'LOOM_AOAI_DEPLOYMENT', value: aoaiDeployment }
             { name: 'LOOM_AOAI_API_VERSION', value: aoaiApiVersion }
             { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: appInsightsConnectionString }
-          ]
+          ], empty(reportRendererCallerKey) ? [] : [
+            { name: 'LOOM_REPORT_RENDERER_CALLER_KEY', secretRef: 'renderer-caller-key' }
+          ])
         }
       ]
     }

@@ -31,7 +31,7 @@ Foundry agent tool registration, Microsoft Agent 365 connectors.
 | Semantic layer (tables, measures/DAX, relationships) | ✅ built | Normalizes `state` / `state.content`. |
 | Live signals (ADX KQL, read-only) | ✅ built | `executeQuery` with a control-command guard + auto-`take`. |
 | Live signals when ADX unprovisioned | ⚠️ honest-gate | Structured `{ gate: { missing, detail } }` naming `LOOM_ADX_CLUSTER_URI`. |
-| Token auth for external agents | ✅ built | Bearer `LOOM_IQ_MCP_TOKEN` / `LOOM_INTERNAL_TOKEN` + `x-user-oid`. |
+| Token auth for external agents | ✅ built | Bearer `LOOM_IQ_MCP_TOKEN` / `LOOM_INTERNAL_TOKEN` + `x-user-oid`, which must be listed in `LOOM_IQ_MCP_ALLOWED_OIDS`. No list: external agents are refused. |
 | Session auth for Console users / self-test | ✅ built | MSAL cookie → tenant `oid`. |
 | External path off by default | ✅ built | `LOOM_IQ_MCP_ENABLED` gates the token path; session path always on. |
 | GET discovery document | ✅ built | Unauthenticated; no tenant data. |

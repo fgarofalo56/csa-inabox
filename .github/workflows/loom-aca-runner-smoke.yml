@@ -72,6 +72,10 @@ permissions:
 jobs:
   smoke:
     runs-on: [self-hosted, loom-aca]
+    environment: commercial-deploy
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
@@ -96,20 +100,17 @@ jobs:
 
       # The deploy SP, not the console UAMI, for the data-plane probe: it is the
       # identity the deploy lanes themselves use, so "can it read these tags"
-      # answers the question that actually matters. It is also a CLIENT-SECRET
-      # login rather than OIDC, which keeps this workflow dispatchable from a
-      # BRANCH — the OIDC federated credential is pinned to refs/heads/main and
-      # a branch dispatch dies at AADSTS700213.
+      # answers the question that actually matters. It signs in with
+      # OIDC through `commercial-deploy`, which admits protected branches only.
       - name: Azure login (deploy SP — for the ACR data-plane probe)
-        uses: azure/login@v2.3.0
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_SUBSCRIPTION_ID }}"
-            }
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
 
       - name: ACR data-plane probe + image preflight (read-only)
         env:

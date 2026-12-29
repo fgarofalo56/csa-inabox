@@ -26,7 +26,9 @@ import {
   type JobSpec,
 } from '@/lib/azure/databricks-client';
 import { DefaultAzureCredential, ManagedIdentityCredential, ChainedTokenCredential } from '@azure/identity';
+import { serviceCallerHeader } from '@/lib/auth/service-caller';
 import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
+import { ensureRunnerSqlAccess } from '@/lib/azure/runner-sql-access';
 import { recordThreadEdge } from '@/lib/thread/thread-edges';
 import { getSession, type SessionPayload } from '@/lib/auth/session';
 import {
@@ -249,7 +251,10 @@ export async function runDbtOnRunner(opts: {
   const headers: Record<string, string> = {
     'content-type': 'application/json',
     ...(await runnerAuthHeader()),
+    ...serviceCallerHeader('loom-dbt-runner'),
   };
+  const accessProblem = opts.adapter === 'synapse' ? await ensureRunnerSqlAccess() : null;
+  const withAccess = (log: string) => (accessProblem ? `${accessProblem}\n${log}` : log);
   const res = await fetch(`${base.replace(/\/$/, '')}/run`, {
     method: 'POST',
     headers,
@@ -264,7 +269,7 @@ export async function runDbtOnRunner(opts: {
   let body: any = {};
   try { body = text ? JSON.parse(text) : {}; } catch { body = { log: text }; }
   if (!res.ok) {
-    return { ok: false, log: body.log || text || `runner HTTP ${res.status}`, exitCode: body.exitCode ?? res.status };
+    return { ok: false, log: withAccess(body.log || text || `runner HTTP ${res.status}`), exitCode: body.exitCode ?? res.status };
   }
   const ok = body.exitCode === 0 || body.ok === true;
   // L6 lineage emit — the runner returns the dbt artifacts inline (the ODBC
@@ -282,7 +287,7 @@ export async function runDbtOnRunner(opts: {
   }
   return {
     ok,
-    log: body.log || '',
+    log: ok ? body.log || '' : withAccess(body.log || ''),
     results: body.results,
     exitCode: body.exitCode,
   };

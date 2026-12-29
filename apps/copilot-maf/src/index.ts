@@ -15,6 +15,7 @@ import { randomUUID } from 'node:crypto';
 import { orchestrateMaf } from './agent-loop.js';
 import { runAgentInspectMaf } from './agent-run.js';
 import { publicErrorMessage } from './safe-error.js';
+import { refuseCaller } from './caller.js';
 import { isGovCloud } from './cloud-scope.js';
 
 const PORT = parseInt(process.env.PORT || '3100', 10);
@@ -92,7 +93,7 @@ async function handleOrchestrate(req: IncomingMessage, res: ServerResponse): Pro
  *
  *   body { instructions, model?, question, enableTools?, maxIterations? }
  *   → 200 { ok, data: AgentRunInspection }
- * Auth: trusted x-user-oid header (VNet-internal; forwarded for tool OBO).
+ * Auth: the shared internal token (caller.ts). x-user-oid names the user the Console signed in.
  */
 async function handleAgentRun(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const userOid = (req.headers['x-user-oid'] as string | undefined)?.trim();
@@ -129,6 +130,12 @@ const server = createServer((req, res) => {
       cloud: process.env.AZURE_CLOUD || 'AzureUSGovernment',
       gov: isGovCloud(),
     });
+    return;
+  }
+
+  const refused = refuseCaller(req.headers['x-loom-internal-token']);
+  if (refused) {
+    sendJson(res, refused.status, { ok: false, error: refused.error });
     return;
   }
 

@@ -36,7 +36,6 @@ param skipRoleGrants bool = false
 
 // Built-in role definition GUIDs (global across every tenant/cloud).
 var rbacAdminRoleId = 'f58310d9-a9f6-439a-9e8d-f62e7b41a168' // Role Based Access Control Administrator
-var contributorRoleId = 'b24988ac-6180-42a0-ab88-20f7382dd24c'
 var readerRoleId = 'acdd72a7-3385-48ef-bd42-f606fba81ae7'
 // SQL DB Contributor — included so this single RBAC-Admin grant ALSO covers the
 // per-Azure-SQL-database Share dialog when its RG is the SAME RG as this one
@@ -61,7 +60,6 @@ var sqlDbContribRoleId = '9b7fa17d-e63e-47b0-bb0a-15c516ac86ec'
 // apps/fiab-console/lib/apps/app-resources.ts.
 var storageBlobDataContribRoleId = 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'
 var eventHubsDataOwnerRoleId = 'f526a384-b230-433a-b45c-95f59c4a2dec'
-var keyVaultSecretsUserRoleId = '4633458b-17de-408a-b874-0445c86b69e6'
 var searchIndexDataReaderRoleId = '1407120a-92aa-4202-b7e9-c0e197c71c8f'
 var cognitiveServicesOpenAiUserRoleId = '5e0bd9bd-7b93-4f28-af87-19fc36ad61bd'
 
@@ -69,7 +67,9 @@ var cognitiveServicesOpenAiUserRoleId = '5e0bd9bd-7b93-4f28-af87-19fc36ad61bd'
 // CONSOLIDATION, not a privilege increase: every role here was already intended
 // to be assignable by the Console UAMI at this scope — the set was just split
 // across modules that ARM would not let coexist.
-var allowedRoleIds = '{${contributorRoleId}, ${readerRoleId}, ${sqlDbContribRoleId}, ${storageBlobDataContribRoleId}, ${eventHubsDataOwnerRoleId}, ${keyVaultSecretsUserRoleId}, ${searchIndexDataReaderRoleId}, ${cognitiveServicesOpenAiUserRoleId}}'
+// Contributor and Key Vault Secrets User are left out on purpose. Nothing here limits WHO gets
+// a role, so with them the Console could give itself, or anyone, the keys of every resource.
+var allowedRoleIds = '{${readerRoleId}, ${sqlDbContribRoleId}, ${storageBlobDataContribRoleId}, ${eventHubsDataOwnerRoleId}, ${searchIndexDataReaderRoleId}, ${cognitiveServicesOpenAiUserRoleId}}'
 
 // ABAC condition (v2.0): permit roleAssignments write AND delete ONLY when the
 // targeted RoleDefinitionId is one of `allowedRoleIds`. All other roles (Owner,

@@ -22,28 +22,29 @@ jobs:
   provision:
     name: Provision Databricks SQL warehouse (Gov)
     runs-on: ${{ fromJSON(startsWith(vars.CI_RUNNER, '[') && vars.CI_RUNNER || '["ubuntu-latest"]') }}
+    environment: gcc-high-deploy
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
       - name: Azure Gov Login
-        uses: Azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_GOV_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_GOV_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_GOV_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}",
-              "activeDirectoryEndpointUrl": "https://login.microsoftonline.us",
-              "resourceManagerEndpointUrl": "https://management.usgovcloudapi.net/",
-              "sqlManagementEndpointUrl": "https://management.core.usgovcloudapi.net:8443/",
-              "galleryEndpointUrl": "https://gallery.usgovcloudapi.net/",
-              "managementEndpointUrl": "https://management.core.usgovcloudapi.net/"
-            }
+          client-id: ${{ secrets.AZURE_GOV_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_GOV_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}
           environment: AzureUSGovernment
+
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
+
       - name: Set Azure cloud to Gov
         run: az cloud set --name AzureUSGovernment
 
       - name: Discover Databricks host + create/reuse SQL warehouse + wire
+        env:
+          IN_APPLY: ${{ inputs.apply }}
         run: |
           set -euo pipefail
           HOST=$(az containerapp show -n "$APP" -g "$RG" --query "properties.template.containers[0].env[?name=='LOOM_DATABRICKS_HOSTNAME'].value | [0]" -o tsv | tr -d '\r')
@@ -70,7 +71,7 @@ jobs:
           LIST=$(curl -sS -H "$AUTH" "https://$HOST/api/2.0/sql/warehouses" || echo '{}')
           WID=$(printf '%s' "$LIST" | python3 -c "import json,sys; d=json.load(sys.stdin) if sys.stdin.isatty()==False else {}; ws=(d or {}).get('warehouses',[]); m=[w for w in ws if str(w.get('name','')).lower().startswith('loom')]; print((m[0] if m else (ws[0] if ws else {})).get('id',''))" 2>/dev/null || echo "")
           echo "existing warehouse id: ${WID:-<none>}"
-          if [ "${{ inputs.apply }}" != "true" ]; then
+          if [ "${IN_APPLY}" != "true" ]; then
             echo "::notice::plan only — warehouses listed above (HTTP reachable=$( [ -n "$LIST" ] && echo yes || echo no ))"; exit 0
           fi
           if [ -z "$WID" ]; then

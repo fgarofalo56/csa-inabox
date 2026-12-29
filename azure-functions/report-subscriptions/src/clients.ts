@@ -153,7 +153,7 @@ export async function renderReport(sub: ReportSubscription): Promise<{ base64: s
   const bearer = await tokenFor(armLike).catch(() => '');
   const res = await fetch(url.replace(/\/$/, '') + '/api/render', {
     method: 'POST',
-    headers: { 'content-type': 'application/json', ...(bearer ? { authorization: `Bearer ${bearer}` } : {}) },
+    headers: { 'content-type': 'application/json', ...(bearer ? { authorization: `Bearer ${bearer}` } : {}), ...(process.env.LOOM_REPORT_RENDERER_CALLER_KEY ? { 'x-loom-caller': process.env.LOOM_REPORT_RENDERER_CALLER_KEY } : {}) },
     body: JSON.stringify({ reportId: sub.reportId, workspaceId: sub.workspaceId, format: sub.format }),
   });
   if (!res.ok) throw new Error(`renderer ${res.status}: ${(await res.text()).slice(0, 200)}`);

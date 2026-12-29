@@ -89,13 +89,11 @@ on:
         default: ''
         required: false
 
-# NOTE: no id-token permission — every login step uses secret-based
-# azure/login `creds:` (no OIDC). Declaring an unused `id-token: write` here
-# broke every CALLER whose own permissions block doesn't grant it: GitHub
-# refuses the workflow_call at STARTUP ("requesting 'id-token: write', but is
-# only allowed 'id-token: none'") — seen live when the in-product Update
-# button dispatched full-app-deploy-commercial at csa-inabox-v0.71.0
-# (run 29466697351).
+# NOTE: the jobs that sign in to Azure ask for `id-token: write` themselves. Every
+# CALLER of this workflow has to grant it on the calling job: otherwise GitHub
+# refuses the workflow_call at STARTUP ("requesting 'id-token: write', but is only
+# allowed 'id-token: none'"), as seen in run 29466697351.
+# scripts/ci/check-workflow-azure-login.mjs checks the callers.
 permissions:
   contents: read
 
@@ -142,7 +140,7 @@ env:
   # `rg-csa-loom-dlz-single-<loc>`. Discovery reads both from the estate.
   SYNAPSE_WS: syn-loom-default-${{ inputs.region }}
   DBX_WS: adb-loom-default-${{ inputs.region }}
-  APIM_NAME: apim-csa-loom-${{ inputs.region }}
+  APIM_NAME: ${{ vars.LOOM_APIM_NAME || format('apim-csa-loom-{0}', inputs.region) }}
   # DBX_HOST is deploy-specific (per-workspace adb-<id>.<n>.azuredatabricks.net) and
   # CANNOT be derived from region — the "Resolve deploy coordinates" step resolves it
   # at runtime from the workspace's workspaceUrl. EMPTY by default (no estate host
@@ -195,6 +193,10 @@ env:
 jobs:
   bootstrap:
     runs-on: ${{ fromJSON(startsWith(vars.CI_RUNNER, '[') && vars.CI_RUNNER || '["ubuntu-latest"]') }}
+    environment: ${{ inputs.boundary == 'IL5' && 'il5-deploy' || inputs.boundary == 'GCC-High' && 'gcc-high-deploy' || 'commercial-deploy' }}
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@v7.0.1
 
@@ -218,17 +220,23 @@ jobs:
         # the rel-T34 promise ("no estate default ships in a public repo": the
         # fallback is an operator-supplied secret, not a literal) while removing
         # a failure mode neither caller nor callee could see.
+        env:
+          IN_REGION: ${{ inputs.region }}
+          IN_BOUNDARY: ${{ inputs.boundary }}
+          IN_ADMIN_SUBSCRIPTION: ${{ inputs.admin_subscription }}
+          EXPR_DLZ_SUBSCRIPTION: ${{ inputs.dlz_subscription && 'yes' || 'no' }}
+          IN_DLZ_DOMAIN: ${{ inputs.dlz_domain }}
         run: |
           set -e
           FAIL=0
-          if [ -z "${{ inputs.region }}" ]; then echo "::error::'region' is REQUIRED (no estate default)."; FAIL=1; fi
+          if [ -z "${IN_REGION}" ]; then echo "::error::'region' is REQUIRED (no estate default)."; FAIL=1; fi
           if [ -z "${ADMIN_SUB}" ]; then
-            echo "::error::No admin subscription is available: the 'admin_subscription' input is empty AND no subscription secret is configured for boundary '${{ inputs.boundary }}' (Commercial → AZURE_SUBSCRIPTION_ID, Gov → AZURE_GOV_SUBSCRIPTION_ID). Supply the input or configure the secret."
+            echo "::error::No admin subscription is available: the 'admin_subscription' input is empty AND no subscription secret is configured for boundary '${IN_BOUNDARY}' (Commercial → AZURE_SUBSCRIPTION_ID, Gov → AZURE_GOV_SUBSCRIPTION_ID). Supply the input or configure the secret."
             FAIL=1
           fi
-          case "${{ inputs.boundary }}" in
+          case "${IN_BOUNDARY}" in
             Commercial|GCC|GCC-High|IL5) : ;;
-            *) echo "::error::'boundary' must be one of Commercial | GCC | GCC-High | IL5 (got '${{ inputs.boundary }}')."; FAIL=1 ;;
+            *) echo "::error::'boundary' must be one of Commercial | GCC | GCC-High | IL5 (got '${IN_BOUNDARY}')."; FAIL=1 ;;
           esac
           GUID_RE='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
           if [ "${CONSOLE_APP_SUPPLIED}" = "true" ] && ! [[ "${LOOM_MSAL_CLIENT_ID}" =~ $GUID_RE ]]; then
@@ -240,61 +248,49 @@ jobs:
             FAIL=1
           fi
           [ "$FAIL" = "0" ] || exit 1
-          if [ -z "${{ inputs.admin_subscription }}" ]; then
+          if [ -z "${IN_ADMIN_SUBSCRIPTION}" ]; then
             echo "::notice::admin_subscription input was empty (GitHub scrubs a job output that matches a registered secret) — using the boundary's subscription secret instead."
           fi
-          echo "boundary=${{ inputs.boundary }} region=${{ inputs.region }} admin_sub set; dlz coordinates are DISCOVERED (overrides supplied: dlz_subscription=${{ inputs.dlz_subscription && 'yes' || 'no' }} dlz_domain='${{ inputs.dlz_domain }}')"
+          echo "boundary=${IN_BOUNDARY} region=${IN_REGION} admin_sub set; dlz coordinates are DISCOVERED (overrides supplied: dlz_subscription=${EXPR_DLZ_SUBSCRIPTION} dlz_domain='${IN_DLZ_DOMAIN}')"
 
       - name: Azure login (Commercial — limitlessdata_deploy SP)
         if: inputs.boundary == 'Commercial'
-        uses: azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_CLIENT_SECRET }}",
-              "subscriptionId": "${{ env.SUB }}",
-              "tenantId": "${{ secrets.AZURE_TENANT_ID }}"
-            }
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ env.SUB }}
 
       - name: Azure login (GCC — Azure public cloud, GCC identity)
         if: inputs.boundary == 'GCC'
-        uses: azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_GCC_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_GCC_CLIENT_SECRET }}",
-              "subscriptionId": "${{ env.SUB }}",
-              "tenantId": "${{ secrets.AZURE_GCC_TENANT_ID }}"
-            }
+          client-id: ${{ secrets.AZURE_GCC_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_GCC_TENANT_ID }}
+          subscription-id: ${{ env.SUB }}
 
       - name: Azure login (Gov — GCC-High / IL5, AzureUSGovernment)
         if: inputs.boundary == 'GCC-High' || inputs.boundary == 'IL5'
-        uses: azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
           environment: AzureUSGovernment
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_GOV_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_GOV_CLIENT_SECRET }}",
-              "subscriptionId": "${{ env.SUB }}",
-              "tenantId": "${{ secrets.AZURE_GOV_TENANT_ID }}",
-              "activeDirectoryEndpointUrl": "https://login.microsoftonline.us",
-              "resourceManagerEndpointUrl": "https://management.usgovcloudapi.net/",
-              "sqlManagementEndpointUrl": "https://management.core.usgovcloudapi.net:8443/",
-              "galleryEndpointUrl": "https://gallery.usgovcloudapi.net/",
-              "managementEndpointUrl": "https://management.core.usgovcloudapi.net/"
-            }
+          client-id: ${{ secrets.AZURE_GOV_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_GOV_TENANT_ID }}
+          subscription-id: ${{ env.SUB }}
+
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
 
       - name: Set Azure cloud to Gov (GCC-High / IL5)
         if: inputs.boundary == 'GCC-High' || inputs.boundary == 'IL5'
         run: az cloud set --name AzureUSGovernment
 
       - name: Verify SP identity
+        env:
+          IN_BOUNDARY: ${{ inputs.boundary }}
         run: |
           set -e
-          echo "Boundary: ${{ inputs.boundary }}  cloud: $(az cloud show --query name -o tsv 2>/dev/null || echo AzureCloud)"
+          echo "Boundary: ${IN_BOUNDARY}  cloud: $(az cloud show --query name -o tsv 2>/dev/null || echo AzureCloud)"
           az account show --query "{user:user.name, sub:id}" -o table
           echo "Acting as Synapse initial admin"
 
@@ -359,6 +355,10 @@ jobs:
         # Repo vars LOOM_CONSOLE_UAMI_PRINCIPAL / _CLIENT / _NAME still WIN (explicit
         # BYO override); otherwise these overwrite the eastus2 defaults in $GITHUB_ENV
         # so every downstream grant targets the identity this deploy actually created.
+        env:
+          EXPR_BOUNDARY_LOOM_CONSOLE_UAMI_PRINCIPAL: ${{ inputs.boundary == 'Commercial' && vars.LOOM_CONSOLE_UAMI_PRINCIPAL || '' }}
+          EXPR_BOUNDARY_LOOM_CONSOLE_UAMI_CLIENT: ${{ inputs.boundary == 'Commercial' && vars.LOOM_CONSOLE_UAMI_CLIENT || '' }}
+          EXPR_BOUNDARY_LOOM_CONSOLE_UAMI_NAME: ${{ inputs.boundary == 'Commercial' && vars.LOOM_CONSOLE_UAMI_NAME || '' }}
         run: |
           set -uo pipefail
           echo "region=$REGION  admin_rg=$ADMIN_RG  dlz_rg=$DLZ_RG  dlz_domain=$DLZ_DOMAIN  synapse=$SYNAPSE_WS  databricks=$DBX_WS"
@@ -376,7 +376,7 @@ jobs:
           fi
           # Repo-var override wins (Commercial only, see the env block); else
           # runtime-resolved; else keep the env default.
-          if [ -n "${{ inputs.boundary == 'Commercial' && vars.LOOM_CONSOLE_UAMI_PRINCIPAL || '' }}" ]; then
+          if [ -n "${EXPR_BOUNDARY_LOOM_CONSOLE_UAMI_PRINCIPAL}" ]; then
             echo "Using repo var LOOM_CONSOLE_UAMI_PRINCIPAL (override)"
           elif [ -n "${RES_PRINCIPAL:-}" ]; then
             echo "CONSOLE_UAMI_PRINCIPAL=$RES_PRINCIPAL" >> "$GITHUB_ENV"
@@ -384,14 +384,14 @@ jobs:
           else
             echo "::warning::Could not resolve Console UAMI in $ADMIN_RG — keeping default CONSOLE_UAMI_PRINCIPAL. Set LOOM_CONSOLE_UAMI_PRINCIPAL or check region/admin_subscription."
           fi
-          if [ -n "${{ inputs.boundary == 'Commercial' && vars.LOOM_CONSOLE_UAMI_CLIENT || '' }}" ]; then
+          if [ -n "${EXPR_BOUNDARY_LOOM_CONSOLE_UAMI_CLIENT}" ]; then
             echo "Using repo var LOOM_CONSOLE_UAMI_CLIENT (override)"
           elif [ -n "${RES_CLIENT:-}" ]; then
             echo "CONSOLE_UAMI_CLIENT=$RES_CLIENT" >> "$GITHUB_ENV"
             echo "Resolved Console UAMI clientId: $RES_CLIENT"
           fi
           # Display NAME for the SQL CREATE LOGIN steps (repo var still wins).
-          if [ -z "${{ inputs.boundary == 'Commercial' && vars.LOOM_CONSOLE_UAMI_NAME || '' }}" ]; then
+          if [ -z "${EXPR_BOUNDARY_LOOM_CONSOLE_UAMI_NAME}" ]; then
             echo "CONSOLE_SQL_UAMI=$UAMI_NAME" >> "$GITHUB_ENV"
             echo "Resolved Console UAMI SQL name: $UAMI_NAME"
           fi
@@ -1224,14 +1224,10 @@ jobs:
         id: synapse_rbac_grant
         continue-on-error: true
         env:
-          # The deploy SP is chosen by BOUNDARY, like the azure/login steps above:
-          # GCC-High and IL5 are a different tenant and cloud (AZURE_GOV_*), so the
-          # Commercial AZURE_* SP cannot be a Synapse admin there. Commercial and GCC
-          # keep AZURE_*. The script verifies by reading the assignments back, and
-          # the gate step fails the job when the grant is not confirmed.
-          DEPLOY_SP_CLIENT_ID: ${{ ((inputs.boundary == 'GCC-High' || inputs.boundary == 'IL5') && secrets.AZURE_GOV_CLIENT_ID) || secrets.AZURE_CLIENT_ID }}
-          DEPLOY_SP_SECRET: ${{ ((inputs.boundary == 'GCC-High' || inputs.boundary == 'IL5') && secrets.AZURE_GOV_CLIENT_SECRET) || secrets.AZURE_CLIENT_SECRET }}
-          DEPLOY_SP_TENANT: ${{ ((inputs.boundary == 'GCC-High' || inputs.boundary == 'IL5') && secrets.AZURE_GOV_TENANT_ID) || secrets.AZURE_TENANT_ID }}
+          # The job runs with a short-lived token for one service, minted from this
+          # job's own sign-in (chosen by boundary in the azure/login steps above).
+          # The script verifies by reading the assignments back, and the gate step
+          # fails the job when the grant is not confirmed.
           AZ_CLOUD: ${{ ((inputs.boundary == 'GCC-High' || inputs.boundary == 'IL5') && 'AzureUSGovernment') || 'AzureCloud' }}
         # NO-PUBLIC day-one fix. The Synapse workspace is publicNetworkAccess=Disabled
         # behind a managed VNet, so `az synapse role assignment create` (which targets
@@ -1273,15 +1269,10 @@ jobs:
         # endpoint is private). Run the create+approve IN-VNET as the deploy SP,
         # where the dev endpoint is reachable — same pattern as the RBAC grant.
         #
-        # The deploy SP and the cloud are chosen by BOUNDARY (#5759). This step
-        # used to pass the Commercial AZURE_* secrets in every boundary and no
-        # AZ_CLOUD, so in GCC-High / IL5 the in-VNET job would have logged in to
-        # AzureCloud with the Commercial SP. run-spark-storage-fix-invnet-job.sh
-        # reads AZ_CLOUD (default AzureCloud).
+        # The job runs with a short-lived token for the Synapse dev endpoint, minted
+        # from this job's own sign-in. The cloud follows the BOUNDARY (#5759):
+        # run-spark-storage-fix-invnet-job.sh reads AZ_CLOUD (default AzureCloud).
         env:
-          DEPLOY_SP_CLIENT_ID: ${{ (inputs.boundary == 'Commercial' && secrets.AZURE_CLIENT_ID) || (inputs.boundary == 'GCC' && secrets.AZURE_GCC_CLIENT_ID) || secrets.AZURE_GOV_CLIENT_ID }}
-          DEPLOY_SP_SECRET: ${{ (inputs.boundary == 'Commercial' && secrets.AZURE_CLIENT_SECRET) || (inputs.boundary == 'GCC' && secrets.AZURE_GCC_CLIENT_SECRET) || secrets.AZURE_GOV_CLIENT_SECRET }}
-          DEPLOY_SP_TENANT: ${{ (inputs.boundary == 'Commercial' && secrets.AZURE_TENANT_ID) || (inputs.boundary == 'GCC' && secrets.AZURE_GCC_TENANT_ID) || secrets.AZURE_GOV_TENANT_ID }}
           AZ_CLOUD: ${{ ((inputs.boundary == 'GCC-High' || inputs.boundary == 'IL5') && 'AzureUSGovernment') || 'AzureCloud' }}
         run: |
           set -uo pipefail
@@ -1289,10 +1280,6 @@ jobs:
             --query "[?contains(name,'cae') || contains(name,'loom')].name | [0]" -o tsv 2>/dev/null || true)
           if [ -z "${CAE_NAME:-}" ]; then
             echo "::warning::No Container App Environment in $ADMIN_RG — skipping the in-VNET Synapse Spark storage fix."
-            exit 0
-          fi
-          if [ -z "${DEPLOY_SP_CLIENT_ID:-}" ] || [ -z "${DEPLOY_SP_TENANT:-}" ]; then
-            echo "::warning::No deploy SP credentials for boundary $BOUNDARY — skipping the in-VNET Synapse Spark storage fix rather than using another boundary's."
             exit 0
           fi
           echo "Console CAE for in-VNET Spark storage fix: $CAE_NAME ($AZ_CLOUD)"
@@ -1549,12 +1536,9 @@ jobs:
 
       - name: Bootstrap Databricks SCIM (Console UAMI as SP, in-VNet) — #5748
         env:
-          # Deploy SP by BOUNDARY, as for the in-VNet Synapse grant above: GCC-High
-          # and IL5 are a different tenant + cloud (AZURE_GOV_*). It must be a
-          # Databricks workspace admin to call SCIM ServicePrincipals.
-          DEPLOY_SP_CLIENT_ID: ${{ ((inputs.boundary == 'GCC-High' || inputs.boundary == 'IL5') && secrets.AZURE_GOV_CLIENT_ID) || secrets.AZURE_CLIENT_ID }}
-          DEPLOY_SP_SECRET: ${{ ((inputs.boundary == 'GCC-High' || inputs.boundary == 'IL5') && secrets.AZURE_GOV_CLIENT_SECRET) || secrets.AZURE_CLIENT_SECRET }}
-          DEPLOY_SP_TENANT: ${{ ((inputs.boundary == 'GCC-High' || inputs.boundary == 'IL5') && secrets.AZURE_GOV_TENANT_ID) || secrets.AZURE_TENANT_ID }}
+          # The job runs with a short-lived token for one service, minted from this
+          # job's own sign-in (chosen by boundary in the azure/login steps above).
+          # The deploy SP must be a Databricks workspace admin to call SCIM.
           AZ_CLOUD: ${{ ((inputs.boundary == 'GCC-High' || inputs.boundary == 'IL5') && 'AzureUSGovernment') || 'AzureCloud' }}
         # #5748. The workspace is PRIVATE (Commercial, measured 2026-12-16 via ARM:
         # publicNetworkAccess=Disabled, requiredNsgRules=NoAzureDatabricksRules, 3
@@ -2877,6 +2861,8 @@ jobs:
       - name: Deploy + wire Iceberg REST Catalog (external-engine federation, day-one)
         if: always()
         continue-on-error: true
+        env:
+          IN_REGION: ${{ inputs.region }}
         run: |
           # Day-one gap closure (#2757): the Iceberg REST Catalog container
           # (Unity Catalog OSS serving the Apache Iceberg REST spec) lets external
@@ -2931,7 +2917,7 @@ jobs:
               az deployment group create --subscription "$ADMIN_SUB" -g "$ADMIN_RG" \
                 --name iceberg-catalog-$(date +%s) \
                 -f platform/fiab/bicep/modules/data-plane/iceberg-catalog-aca.bicep \
-                -p location="${{ inputs.region }}" catalogConfig="$CFG" \
+                -p location="${IN_REGION}" catalogConfig="$CFG" \
                 -o none \
                 && echo "  Iceberg REST Catalog deployed." \
                 || echo "::warning::Iceberg catalog bicep deploy failed (deploy SP rights on $ADMIN_RG? image tag $IMG_TAG present in ACR?) — re-run; /admin/catalog stays on the dual-metadata fallback."
@@ -3054,6 +3040,8 @@ jobs:
       - name: Bootstrap Weave ontology PostgreSQL + Apache AGE (graph + extension + UAMI principal)
         if: always()
         continue-on-error: true
+        env:
+          IN_REGION: ${{ inputs.region }}
         run: |
           # Weave (Semantic Ontology) Phase 1 — data-plane setup for the PG + AGE
           # graph store that backs object/link/action instance write-back. Bicep
@@ -3123,7 +3111,7 @@ jobs:
           az account set --subscription "$DLZ_SUB"
           SUB="$DLZ_SUB" DLZ_RG="$DLZ_RG" WEAVE_PG_SERVER="$WEAVE_PG_SERVER" \
             CONSOLE_UAMI_NAME="$CONSOLE_UAMI_NAME" \
-            EXTRA_PG_PRINCIPALS="uami-loom-mcp-${{ inputs.region }}" \
+            EXTRA_PG_PRINCIPALS="uami-loom-apps-${IN_REGION}" \
             bash scripts/csa-loom/bootstrap-weave-pg.sh \
             || echo "::warning::Weave PG bootstrap incomplete — ensure the deploy SP is a PG Entra admin on $WEAVE_PG_SERVER, then re-run."
 
@@ -3212,6 +3200,7 @@ jobs:
         # from controlPlaneConfig.allowedCallerAppIds, so re-run this bootstrap after it.
         if: ${{ !cancelled() }}
         env:
+          IN_BOUNDARY: ${{ inputs.boundary }}
           AZURE_CLOUD: ${{ ((inputs.boundary == 'GCC-High' || inputs.boundary == 'IL5') && 'AzureUSGovernment') || 'AzureCloud' }}
           # BOUNDARY-SCOPED (#5123): Commercial and GCC-High are different Entra tenants. GCC-High reads
           # LOOM_HEALTH_CP_APP_CLIENT_ID_GCCH and NEVER the Commercial variable (wrong-tenant audience);
@@ -3226,7 +3215,7 @@ jobs:
           set -uo pipefail
           mkdir -p temp
           fail() { echo "::error::LHDS Entra wiring FAILED [$1]: $2"; exit 1; }
-          [ -n "${CI_SP_CLIENT_ID:-}" ] || fail "configuration" "the azure/login client id secret for boundary '${{ inputs.boundary }}' (AZURE_CLIENT_ID for Commercial, AZURE_GCC_CLIENT_ID for GCC, AZURE_GOV_CLIENT_ID for GCC-High/IL5) is empty, so the CI service principal cannot be granted HealthCP.Admin and its control-plane calls would 403. Set that secret."
+          [ -n "${CI_SP_CLIENT_ID:-}" ] || fail "configuration" "the azure/login client id secret for boundary '${IN_BOUNDARY}' (AZURE_CLIENT_ID for Commercial, AZURE_GCC_CLIENT_ID for GCC, AZURE_GOV_CLIENT_ID for GCC-High/IL5) is empty, so the CI service principal cannot be granted HealthCP.Admin and its control-plane calls would 403. Set that secret."
           az containerapp list --subscription "$ADMIN_SUB" --query "[?name=='loom-health-cp']" -o json > temp/lhds-cp.json 2> temp/lhds-cp.err \
             || fail "azure-read" "could not LIST Container Apps in subscription $ADMIN_SUB, so whether the LHDS control plane exists is UNKNOWN (not a claim that it is absent). az said: $(head -c 400 temp/lhds-cp.err). The deploy identity needs Reader on the subscription."
           N=$(jq 'length' temp/lhds-cp.json)
@@ -3248,8 +3237,8 @@ jobs:
           if [ -z "$CP_APP" ]; then
             CP_APP=$(printf '%s' "$AUDIENCES" | tr ',' '\n' | sed -E 's#^api://##' | grep -E '^[0-9a-fA-F-]{36}$' | head -n 1 || true)
           fi
-          if [ -n "${LHDS_CP_APP_VAR_NAME:-}" ]; then CP_HINT="Set the repo variable $LHDS_CP_APP_VAR_NAME (boundary ${{ inputs.boundary }}) to the app registration that carries the HealthCP roles."
-          else CP_HINT="No repo variable serves boundary ${{ inputs.boundary }}; re-run deploy-health with control_plane_audiences naming the app registration that carries the HealthCP roles."; fi
+          if [ -n "${LHDS_CP_APP_VAR_NAME:-}" ]; then CP_HINT="Set the repo variable $LHDS_CP_APP_VAR_NAME (boundary ${IN_BOUNDARY}) to the app registration that carries the HealthCP roles."
+          else CP_HINT="No repo variable serves boundary ${IN_BOUNDARY}; re-run deploy-health with control_plane_audiences naming the app registration that carries the HealthCP roles."; fi
           [ -n "$CP_APP" ] || fail "configuration" "no control-plane app client id: LOOM_HEALTH_CP_AUDIENCE='$AUDIENCES' holds no GUID or api://<GUID>. $CP_HINT"
           CP_IDENTITY=$(jq -r '[.[0].identity.userAssignedIdentities // {} | to_entries[].value.principalId] | if length==1 then .[0] else "" end' temp/lhds-cp.json)
           [ -n "$CP_IDENTITY" ] || fail "configuration" "loom-health-cp does not have exactly one user-assigned identity, so the federated credential subject is ambiguous."
@@ -3489,6 +3478,10 @@ jobs:
     # !cancelled(): the step it replaces ran even after an earlier step failed.
     if: ${{ !cancelled() && needs.bootstrap.result != 'skipped' }}
     runs-on: ${{ inputs.boundary == 'Commercial' && fromJSON('["self-hosted","loom-aca"]') || fromJSON(startsWith(vars.CI_RUNNER, '[') && vars.CI_RUNNER || '["ubuntu-latest"]') }}
+    environment: ${{ inputs.boundary == 'IL5' && 'il5-deploy' || inputs.boundary == 'GCC-High' && 'gcc-high-deploy' || 'commercial-deploy' }}
+    permissions:
+      contents: read
+      id-token: write
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7.0.1
@@ -3499,45 +3492,31 @@ jobs:
 
       - name: Azure login (Commercial - limitlessdata_deploy SP)
         if: inputs.boundary == 'Commercial'
-        uses: azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_CLIENT_SECRET }}",
-              "subscriptionId": "${{ env.SUB }}",
-              "tenantId": "${{ secrets.AZURE_TENANT_ID }}"
-            }
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ env.SUB }}
 
       - name: Azure login (GCC - Azure public cloud, GCC identity)
         if: inputs.boundary == 'GCC'
-        uses: azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_GCC_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_GCC_CLIENT_SECRET }}",
-              "subscriptionId": "${{ env.SUB }}",
-              "tenantId": "${{ secrets.AZURE_GCC_TENANT_ID }}"
-            }
+          client-id: ${{ secrets.AZURE_GCC_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_GCC_TENANT_ID }}
+          subscription-id: ${{ env.SUB }}
 
       - name: Azure login (Gov - GCC-High / IL5, AzureUSGovernment)
         if: inputs.boundary == 'GCC-High' || inputs.boundary == 'IL5'
-        uses: azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
           environment: AzureUSGovernment
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_GOV_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_GOV_CLIENT_SECRET }}",
-              "subscriptionId": "${{ env.SUB }}",
-              "tenantId": "${{ secrets.AZURE_GOV_TENANT_ID }}",
-              "activeDirectoryEndpointUrl": "https://login.microsoftonline.us",
-              "resourceManagerEndpointUrl": "https://management.usgovcloudapi.net/",
-              "sqlManagementEndpointUrl": "https://management.core.usgovcloudapi.net:8443/",
-              "galleryEndpointUrl": "https://gallery.usgovcloudapi.net/",
-              "managementEndpointUrl": "https://management.core.usgovcloudapi.net/"
-            }
+          client-id: ${{ secrets.AZURE_GOV_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_GOV_TENANT_ID }}
+          subscription-id: ${{ env.SUB }}
+
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
 
       - name: Set Azure cloud to Gov (GCC-High / IL5)
         if: inputs.boundary == 'GCC-High' || inputs.boundary == 'IL5'

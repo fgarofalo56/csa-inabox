@@ -365,7 +365,7 @@ during container creation.
 The GitHub Actions OIDC federation to Azure failed:
 
 - [ ] Verify the federated credential exists on the service principal
-- [ ] Check the `subject` claim matches: `repo:<org>/<repo>:ref:refs/heads/main`
+- [ ] Check the `subject` claim matches: `repo:<org>/<repo>:environment:<the job's environment>` ([setup](fiab/runbooks/ci-oidc-setup.md))
 - [ ] Verify the `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` secrets
 
 ### Coverage gate failing

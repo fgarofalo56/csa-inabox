@@ -14,7 +14,7 @@ import {
   workspacesContainer,
 } from '@/lib/azure/cosmos-client';
 import { getSession, type SessionPayload } from '@/lib/auth/session';
-import { isValidInternalToken, INTERNAL_USER_OID_HEADER } from '@/lib/auth/internal-token';
+import { validateExternalOid, isValidInternalToken, INTERNAL_USER_OID_HEADER } from '@/lib/auth/internal-token';
 import type {
   LoomPipeline, LoomDeployRule, LoomPipelineStageRulesDoc,
   LoomApprovalPolicyDoc, LoomApprovalRequest, LoomApprover,
@@ -44,7 +44,8 @@ export function jerr(error: string, status = 500, code?: string) {
 // FAILS CLOSED. When enabled, the presented Bearer must match `LOOM_CI_TOKEN`
 // (preferred — lets operators isolate CI from the broader internal-trust
 // secret) or, when that is unset, the shared `LOOM_INTERNAL_TOKEN` Bicep wires.
-// The acting tenant comes from the `x-user-oid` header. No Fabric / Power BI
+// The acting account comes from the `x-user-oid` header and must be listed in
+// `LOOM_CI_ALLOWED_OIDS`. No Fabric / Power BI
 // dependency is introduced — the token reaches only the tenant's own Console.
 // ---------------------------------------------------------------------------
 
@@ -101,7 +102,8 @@ export function resolveCaller(req: NextRequest): ResolvedCaller | null {
   const authz = req.headers.get('authorization') || '';
   const bearer = authz.toLowerCase().startsWith('bearer ') ? authz.slice(7).trim() : null;
   if (!isValidCiToken(bearer)) return null;
-  const oid = (req.headers.get(INTERNAL_USER_OID_HEADER) || '').trim();
+  // Only an account the operator listed for CI, never any person the header names.
+  const oid = validateExternalOid(req.headers.get(INTERNAL_USER_OID_HEADER), 'LOOM_CI_ALLOWED_OIDS');
   if (!oid) return null;
 
   // Synthesize a minimal session for item-crud / provisioners. Provisioners are

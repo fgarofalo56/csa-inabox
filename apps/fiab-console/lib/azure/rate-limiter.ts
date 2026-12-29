@@ -78,6 +78,8 @@ const DEFAULTS: Record<string, RateLimits> = {
   // Device-code sign-in STARTS, per IP (#4805, operator decision 2026-09-30):
   // 5 starts, refilling one per 2 minutes — i.e. 5 per 10 minutes sustained.
   'cli-session': { ratePerSec: 1 / 120, burst: 5 },
+  // Service-principal sign-ins, per IP. Looser: CI jobs behind one address share it.
+  'cli-session-sp': { ratePerSec: 1 / 20, burst: 10 },
 };
 
 /** Tier-2 durable fixed-window budgets (Cosmos). windowSec + max requests per
@@ -98,6 +100,7 @@ const DURABLE_DEFAULTS: Record<string, DurableLimit> = {
   'feedback-anon': { windowSec: 3600, max: 5 },   // anonymous: 5 auto-errors / hr / IP
   'access-request': { windowSec: 3600, max: 8 },  // anonymous: 8 onboarding requests / hr / IP (and / email)
   'cli-session': { windowSec: 600, max: 5 },      // device-code sign-in starts: 5 / 10 min / IP, across replicas
+  'cli-session-sp': { windowSec: 600, max: 30 },  // service-principal sign-ins: 30 / 10 min / IP, across replicas
 };
 
 const MAX_BUCKETS = 5000;

@@ -1387,12 +1387,12 @@ Microsoft Fabric dependency (Container Apps + Key Vault + Cosmos only).
 Wiring (auto on deploy):
 - Console env (`admin-plane/main.bicep`): `LOOM_ACA_ENV_ID` (= CAE resource id),
   `LOOM_ACA_ENV_DOMAIN` (= CAE default domain), `LOOM_MCP_CATALOG_UAMI_ID`
-  (= `uami-loom-mcp` resource id).
+  (= `uami-loom-secret-reader` resource id).
 - RBAC: the **MCP UAMI** is granted **Key Vault Secrets User** (`keyvault.bicep`,
   `mcpPrincipalId`) so the deployed container resolves its secrets at runtime;
   the **Console UAMI** is granted **Managed Identity Operator**
   (`mcp-catalog-rbac.bicep`) so it can assign that identity to the new app. The
-  Console UAMI already holds **Contributor** (`scaling-rbac.bicep`) and **Key
+  Console UAMI already holds **Loom Console Operator** (`console-operator-role.bicep`) and **Key
   Vault Secrets Officer** (`keyvault.bicep`).
 - Permission: `admin.deploy-mcp` (Admin; delegable at `/admin/permissions`).
 - Deploy-from-scratch IaC mirror: `mcp-catalog-app.bicep`.
@@ -2827,6 +2827,10 @@ Set the bicep param `loomIqMcpEnabled=true` (default `false`). This injects
 secret on the Console app. To use a dedicated rotating secret instead, set
 `LOOM_IQ_MCP_TOKEN` on the Console app and hand the same value to the agent.
 
+Also set `LOOM_IQ_MCP_ALLOWED_OIDS` on the Console app: the object ids, separated by
+commas, that external agents may act as. The endpoint refuses every token caller until
+this list is set, and every id that is not on it. Use a service account, not a person.
+
 ### Register with an external agent
 
 Point the agent's MCP-server configuration at
@@ -3135,7 +3139,7 @@ udfRuntime.outputs.hostUrl }` into the console `apps[]` env; surface
 `udfRuntimeEnabled` + host params from the root `main.bicep`. A BYO Functions host
 (`loomUdfFunctionBase`) still overrides the derived value.
 
-**Data-source bindings.** UDF code runs **as the Console UAMI**, so grant that
+**Data-source bindings.** UDF code runs **as `uami-loom-functions`** (it has no role by default, and every user who can write a function gets what you grant it), so grant that
 identity any data-plane role a function needs (SQL, ADLS, Cosmos). If a function
 uses an unwired Fabric binding placeholder the host returns HTTP 409 naming the
 remediation — never a faked result.

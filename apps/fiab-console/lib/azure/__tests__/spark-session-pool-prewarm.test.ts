@@ -51,7 +51,7 @@ const h = vi.hoisted(() => {
     publishSlot: vi.fn(async () => {}),
     removeSlot: vi.fn(async () => {}),
     claimSlot: vi.fn(async () => null),
-    releaseInStore: vi.fn(async () => {}),
+    releaseInStore: vi.fn(async (..._a: unknown[]) => false),
   };
 });
 
@@ -98,6 +98,7 @@ vi.mock('@/lib/azure/spark-lease-store', () => ({
 
 const { createLivySessionAsync, getLivySession, synapseConfigGate, killLivySession, listAllDocs, publishSlot } = h;
 
+import { groupKey } from '@/lib/spark/spark-environment-pool-key';
 import {
   setSparkPoolConfig,
   getPoolStatus,
@@ -105,6 +106,8 @@ import {
   adoptFromStore,
   reconcileWarmingSlots,
   reapStaleSessions,
+  acquireWarmSession,
+  releaseSession,
   markSessionInUse,
   defaultSynapseSizing,
 } from '../spark-session-pool';
@@ -440,5 +443,41 @@ describe('#1796 — stale-session reaper unjams the pool (kills leaked, spares l
       expect(poolStore()!.firstSeenUntracked.has('loompool#601')).toBe(false);
       expect(poolStore()!.inUse.has('loompool#601')).toBe(false);
     });
+  });
+});
+
+describe('a session one user ran code in is never offered to another', () => {
+  const want = { backend: 'synapse' as const, poolName: 'loompool', kind: 'pyspark' as const, sizingKey: 'k' };
+  const seed = () => {
+    setSparkPoolConfig({ min: 0, max: 2 });
+    poolStore()!.slots.push({
+      leaseId: 'slot1', backend: 'synapse', poolName: 'loompool', kind: 'pyspark', sizingKey: 'k', sessionId: 77, state: 'warm',
+      createdAt: Date.now(), warmedAt: Date.now(), lastActivityAt: Date.now(), leases: [], groupKey: groupKey('synapse', 'loompool', 'pyspark', 'k'),
+    });
+  };
+  beforeEach(() => { killLivySession.mockClear(); seed(); });
+
+  // BREAKS IF a returned session goes back to 'warm': ben would be handed session 77.
+  it('ends it when it is returned', async () => {
+    const lease = await acquireWarmSession({ ...want, userOid: 'ana' });
+    expect(lease?.sessionId).toBe(77);
+    releaseSession(lease!.leaseId);
+    await vi.waitFor(() => expect(killLivySession).toHaveBeenCalledWith('loompool', 77));
+    expect(await acquireWarmSession({ ...want, userOid: 'ben' })).toBeNull();
+  });
+  it('puts it back when no code ran in it', async () => {
+    const probe = await acquireWarmSession({ ...want, userOid: 'admin' });
+    releaseSession(probe!.leaseId, { unused: true });
+    expect(killLivySession).not.toHaveBeenCalled();
+    expect((await acquireWarmSession({ ...want, userOid: 'ben' }))?.sessionId).toBe(77);
+  });
+  it('shares it between read-only runs of the same user only', async () => {
+    const first = await acquireWarmSession({ ...want, userOid: 'ana', readOnly: true });
+    expect((await acquireWarmSession({ ...want, userOid: 'ana', readOnly: true }))?.sessionId).toBe(77);
+    expect(await acquireWarmSession({ ...want, userOid: 'ben', readOnly: true })).toBeNull();
+    // One of ana's two runs ends: the other still needs the session.
+    releaseSession(first!.leaseId);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(killLivySession).not.toHaveBeenCalled();
   });
 });

@@ -83,7 +83,7 @@ export function buildItemA2aContext(opts: {
       return { parts: [{ kind: 'text', text: answer }], state: 'completed' };
     },
     saveTask: (task: A2aTask) => saveA2aTask(task, opts.tenantId, opts.actorOid),
-    loadTask: (id: string) => loadA2aTask(id, opts.tenantId),
+    loadTask: (id: string) => loadA2aTask(id, opts.tenantId, opts.actorOid),
     onAudit: (ev) => auditA2aDelegation({
       actorOid: opts.actorOid, actorUpn: opts.actorUpn, tenantId: opts.tenantId,
       direction: 'inbound', method: ev.method, skillId: ev.skillId,

@@ -44,6 +44,7 @@ import {
   type CachedQueryResult,
 } from '@/lib/azure/query-result-cache';
 import { buildFrameUrl } from '@/lib/directlake/scan-request';
+import { serviceCallerHeader } from '@/lib/auth/service-caller';
 
 /** The execution-surface + backend label folded into every columnar-cache key. */
 export const COLUMNAR_STORAGE_MODE = 'direct-lake';
@@ -126,7 +127,7 @@ export async function fetchServiceFrameVersion(
   try {
     const res = await doFetch(buildFrameUrl(base), {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', ...serviceCallerHeader('loom-directlake') },
       body: JSON.stringify({ path: source }),
       cache: 'no-store',
       signal: controller.signal,

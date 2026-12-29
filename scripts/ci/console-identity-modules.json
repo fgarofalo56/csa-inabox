@@ -1,0 +1,27 @@
+{
+  "_comment": "Modules of admin-plane/main.bicep that may receive the Console identity. Each one runs only code from this repo, or an engine whose users send SQL or config and no code. Do not add a service that runs code a user wrote: give it its own identity in identity.bicep. Checked by check-user-code-identity.mjs.",
+  "modules": [
+    "aiSearch",
+    "dabRuntime",
+    "copyJobControl",
+    "appDeployments",
+    "mapsTiles",
+    "icebergCatalog",
+    "s3Gateway",
+    "trinoEngine",
+    "syntheticMonitor",
+    "lineageExtractor",
+    "costAnomalyMonitor",
+    "lineageGc",
+    "assetReconciler",
+    "accessExpirySweep",
+    "accessReviewSweep",
+    "accessGroupSync",
+    "sparkKeepWarm",
+    "setupOrchestrator",
+    "secretExpiry",
+    "reportSubscriptions",
+    "copilotEvaluator",
+    "frontDoor"
+  ]
+}

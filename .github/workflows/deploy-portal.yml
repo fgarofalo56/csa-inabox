@@ -125,24 +125,31 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
 
       - name: Azure Login
-        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
+
       - name: Deploy Backend
+        env:
+          IN_ENVIRONMENT: ${{ github.event.inputs.environment }}
         run: |
           az containerapp update \
             --name csa-portal-backend \
-            --resource-group rg-csa-portal-${{ github.event.inputs.environment }} \
+            --resource-group rg-csa-portal-"${IN_ENVIRONMENT}" \
             --image ${{ needs.build-backend.outputs.image }}
 
       - name: Deploy Frontend
+        env:
+          IN_ENVIRONMENT: ${{ github.event.inputs.environment }}
         run: |
           az containerapp update \
             --name csa-portal-frontend \
-            --resource-group rg-csa-portal-${{ github.event.inputs.environment }} \
+            --resource-group rg-csa-portal-"${IN_ENVIRONMENT}" \
             --image ${{ needs.build-frontend.outputs.image }}
 
   # deploy-static-web-app job removed — SvelteKit/SWA frontend archived on 2026-04-15
@@ -158,17 +165,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
 
       - name: Azure Login
-        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
+
       - name: Get AKS credentials
+        env:
+          IN_ENVIRONMENT: ${{ github.event.inputs.environment }}
         run: |
           az aks get-credentials \
-            --resource-group rg-csa-aks-${{ github.event.inputs.environment }} \
-            --name csa-aks-${{ github.event.inputs.environment }}
+            --resource-group rg-csa-aks-"${IN_ENVIRONMENT}" \
+            --name csa-aks-"${IN_ENVIRONMENT}"
 
       - name: Deploy with Helm
         # CSA-0044: Helm chart hard-fails without global.domain and

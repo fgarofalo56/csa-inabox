@@ -71,20 +71,26 @@ jobs:
   validate:
     name: Validate Templates
     runs-on: ${{ fromJSON(startsWith(vars.CI_RUNNER, '[') && vars.CI_RUNNER || '["ubuntu-latest"]') }}
+    environment: commercial-deploy
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
 
       - name: Azure Login (OIDC)
-        uses: azure/login@d19a4f1b3c068b799dff7574ac265b0144f415fe # v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_MGMT_SUBSCRIPTION_ID }}
 
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
+
       - name: Validate Bicep Templates
+        env:
+          IN_ENVIRONMENT: ${{ inputs.environment }}
         run: |
-          echo "Validating Bicep templates for ${{ inputs.environment }}..."
+          echo "Validating Bicep templates for ${IN_ENVIRONMENT}..."
           bicep build "deploy/bicep/landing-zone-alz/main.bicep"
           bicep build deploy/bicep/DMLZ/main.bicep
           bicep build deploy/bicep/DLZ/main.bicep
@@ -103,20 +109,26 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
 
       - name: Azure Login
-        uses: azure/login@d19a4f1b3c068b799dff7574ac265b0144f415fe # v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_MGMT_SUBSCRIPTION_ID }}
 
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
+
       - name: What-If / Deploy ALZ
+        env:
+          IN_DRY_RUN: ${{ inputs.dry_run }}
+          IN_ENVIRONMENT: ${{ inputs.environment }}
         run: |
           MODE=""
-          if [ "${{ inputs.dry_run }}" = "true" ]; then MODE="--what-if"; fi
+          if [ "${IN_DRY_RUN}" = "true" ]; then MODE="--what-if"; fi
           az deployment sub create \
             --location ${{ env.AZURE_REGION }} \
             --template-file "deploy/bicep/landing-zone-alz/main.bicep" \
-            --parameters "deploy/bicep/landing-zone-alz/params.${{ inputs.environment }}.json" \
+            --parameters "deploy/bicep/landing-zone-alz/params.${IN_ENVIRONMENT}.json" \
             $MODE
 
   # -------------------------------------------------------------------------
@@ -133,20 +145,26 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
 
       - name: Azure Login
-        uses: azure/login@d19a4f1b3c068b799dff7574ac265b0144f415fe # v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_DMLZ_SUBSCRIPTION_ID }}
 
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
+
       - name: What-If / Deploy DMLZ
+        env:
+          IN_DRY_RUN: ${{ inputs.dry_run }}
+          IN_ENVIRONMENT: ${{ inputs.environment }}
         run: |
           MODE=""
-          if [ "${{ inputs.dry_run }}" = "true" ]; then MODE="--what-if"; fi
+          if [ "${IN_DRY_RUN}" = "true" ]; then MODE="--what-if"; fi
           az deployment sub create \
             --location ${{ env.AZURE_REGION }} \
             --template-file deploy/bicep/DMLZ/main.bicep \
-            --parameters deploy/bicep/DMLZ/params.${{ inputs.environment }}.json \
+            --parameters deploy/bicep/DMLZ/params."${IN_ENVIRONMENT}".json \
             $MODE
 
   # -------------------------------------------------------------------------
@@ -163,20 +181,26 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
 
       - name: Azure Login
-        uses: azure/login@d19a4f1b3c068b799dff7574ac265b0144f415fe # v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_DLZ_SUBSCRIPTION_ID }}
 
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
+
       - name: What-If / Deploy DLZ
+        env:
+          IN_DRY_RUN: ${{ inputs.dry_run }}
+          IN_ENVIRONMENT: ${{ inputs.environment }}
         run: |
           MODE=""
-          if [ "${{ inputs.dry_run }}" = "true" ]; then MODE="--what-if"; fi
+          if [ "${IN_DRY_RUN}" = "true" ]; then MODE="--what-if"; fi
           az deployment sub create \
             --location ${{ env.AZURE_REGION }} \
             --template-file deploy/bicep/DLZ/main.bicep \
-            --parameters deploy/bicep/DLZ/params.${{ inputs.environment }}.json \
+            --parameters deploy/bicep/DLZ/params."${IN_ENVIRONMENT}".json \
             $MODE
 
   # -------------------------------------------------------------------------
@@ -187,16 +211,20 @@ jobs:
     needs: [deploy-alz, deploy-dmlz, deploy-dlz]
     if: ${{ always() && !inputs.dry_run }}
     runs-on: ${{ fromJSON(startsWith(vars.CI_RUNNER, '[') && vars.CI_RUNNER || '["ubuntu-latest"]') }}
+    environment: commercial-deploy
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
 
       - name: Azure Login
-        uses: azure/login@d19a4f1b3c068b799dff7574ac265b0144f415fe # v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_MGMT_SUBSCRIPTION_ID }}
+
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
 
       - name: Verify Resource Groups
         run: |
@@ -307,12 +335,14 @@ jobs:
           fetch-depth: 0
 
       - name: Create deployment tag
+        env:
+          IN_ENVIRONMENT: ${{ inputs.environment }}
         run: |
           SHORT_SHA=$(git rev-parse --short HEAD)
-          TAG="deploy/${{ inputs.environment }}-${SHORT_SHA}-${{ github.run_number }}"
+          TAG="deploy/${IN_ENVIRONMENT}-${SHORT_SHA}-${{ github.run_number }}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -a "$TAG" -m "Deployed ${{ inputs.environment }} by ${{ github.actor }} (run ${{ github.run_id }})"
+          git tag -a "$TAG" -m "Deployed ${IN_ENVIRONMENT} by ${{ github.actor }} (run ${{ github.run_id }})"
           git push origin "$TAG"
           echo "Created and pushed tag: $TAG"
           {

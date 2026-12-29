@@ -36,7 +36,7 @@ RUN apt-get update && apt-get dist-upgrade -y \
 # (src/stdio-client.mjs), so npm cannot simply be deleted the way it is in the
 # console image — it is upgraded in place instead. npm 11 requires node
 # ^20.17.0 || >=22.9.0, satisfied by the node 22 base above.
-ARG NPM_VERSION=11.18.0
+ARG NPM_VERSION=11.21.3
 RUN npm install -g "npm@${NPM_VERSION}" \
     && npm --version \
     && npm cache clean --force

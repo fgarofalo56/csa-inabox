@@ -256,6 +256,7 @@ jobs:
   resolve:
     name: Resolve Gov RG + ACR (no running app required)
     runs-on: ubuntu-latest
+    environment: gcc-high-deploy
     outputs:
       rg: ${{ steps.r.outputs.rg }}
       acr: ${{ steps.r.outputs.acr }}
@@ -266,30 +267,29 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
       - name: Azure login (Gov sub) — deploy SP
-        uses: Azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_GOV_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_GOV_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_GOV_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}",
-              "activeDirectoryEndpointUrl": "https://login.microsoftonline.us",
-              "resourceManagerEndpointUrl": "https://management.usgovcloudapi.net/",
-              "sqlManagementEndpointUrl": "https://management.core.usgovcloudapi.net:8443/",
-              "galleryEndpointUrl": "https://gallery.usgovcloudapi.net/",
-              "managementEndpointUrl": "https://management.core.usgovcloudapi.net/"
-            }
+          client-id: ${{ secrets.AZURE_GOV_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_GOV_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}
           environment: AzureUSGovernment
+
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
+
       - name: Set Azure cloud to Gov
         run: az cloud set --name AzureUSGovernment
       - id: r
         name: Resolve coordinates
+        env:
+          IN_LOCATION: ${{ inputs.location }}
+          IN_RESOURCE_GROUP: ${{ inputs.resource_group }}
+          IN_ACR: ${{ inputs.acr }}
         run: |
           set -euo pipefail
-          LOC="${{ inputs.location }}"
+          LOC="${IN_LOCATION}"
           [ -n "$LOC" ] || LOC=usgovvirginia
-          RG="${{ inputs.resource_group }}"
+          RG="${IN_RESOURCE_GROUP}"
           # Same deterministic name main.bicep computes:
           #   var adminPlaneRgName = 'rg-csa-loom-admin-${location}'
           [ -n "$RG" ] || RG="rg-csa-loom-admin-${LOC}"
@@ -297,7 +297,7 @@ jobs:
             echo "::error::admin resource group '$RG' not found in this Gov subscription. Run phase 1 (az deployment sub create … deployAppsEnabled=false) first, or pass resource_group."
             exit 1
           fi
-          ACR="${{ inputs.acr }}"
+          ACR="${IN_ACR}"
           if [ -z "$ACR" ]; then
             COUNT=$(az acr list -g "$RG" --query 'length(@)' -o tsv | tr -d '\r')
             if [ "${COUNT:-0}" != "1" ]; then
@@ -313,7 +313,7 @@ jobs:
           # 'LOOM_<X>_TAG','v0.1')) and what admin-plane/main.bicep falls back to
           # (appImageTags.?<app> ?? 'v0.1'). If this and the template disagree,
           # ARM points at an image that does not exist.
-          # `$TAG_IN` and not `${{ inputs.tag }}`: the dispatch default does not
+          # `$TAG_IN` and not `inputs.tag`: the dispatch default does not
           # reach a scheduled run (see the `env:` block at the top of this file).
           TAG="$TAG_IN"
           [ -n "$TAG" ] || TAG=v0.1
@@ -353,6 +353,7 @@ jobs:
     name: Build ${{ matrix.app }} on the Gov ACR
     needs: resolve
     runs-on: ubuntu-latest
+    environment: gcc-high-deploy
     # Serialized: each build takes the ACR firewall lease, and the lease is
     # per-registry. max-parallel 1 keeps the open/close window minimal.
     strategy:
@@ -369,21 +370,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
       - name: Azure login (Gov sub) — deploy SP
-        uses: Azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_GOV_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_GOV_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_GOV_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}",
-              "activeDirectoryEndpointUrl": "https://login.microsoftonline.us",
-              "resourceManagerEndpointUrl": "https://management.usgovcloudapi.net/",
-              "sqlManagementEndpointUrl": "https://management.core.usgovcloudapi.net:8443/",
-              "galleryEndpointUrl": "https://gallery.usgovcloudapi.net/",
-              "managementEndpointUrl": "https://management.core.usgovcloudapi.net/"
-            }
+          client-id: ${{ secrets.AZURE_GOV_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_GOV_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}
           environment: AzureUSGovernment
+
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
+
       - name: Set Azure cloud to Gov
         run: az cloud set --name AzureUSGovernment
 

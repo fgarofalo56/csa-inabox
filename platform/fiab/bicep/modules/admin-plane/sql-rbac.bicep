@@ -28,7 +28,7 @@
 // Split into its own module (vs. inlined in main.bicep) so the consolePrincipalId
 // — a module OUTPUT in main.bicep — is a plain start-time-known param here,
 // satisfying the role-assignment name/if requirement (avoids BCP177). Same
-// pattern as scaling-rbac.bicep / workspace-rbac.bicep.
+// pattern as console-operator-role.bicep / workspace-rbac.bicep.
 
 targetScope = 'resourceGroup'
 

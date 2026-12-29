@@ -1914,6 +1914,10 @@ const PRE_DISPOSITIONS = new Map([
     'azure/login. Mints a token for the runner. It grants this job nothing it did not already have and writes no resource.',
   ],
   [
+    'Keep the Azure sign-in fresh',
+    'scripts/ci/azure-signin-refresh.sh. Replaces the expiring GitHub token in the `az` store on the runner; it calls GitHub, not Azure.',
+  ],
+  [
     'Set Azure cloud to Gov',
     '`az cloud set` selects which ENDPOINT LIST the CLI on this runner uses. Runner-local configuration; it cannot reach a resource (see RUNNER_LOCAL_AZ).',
   ],

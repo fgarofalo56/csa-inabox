@@ -1085,6 +1085,14 @@ jobs:
         run: |
           node scripts/ci/check-workflow-environments-exist.mjs --self-test
           node scripts/ci/check-workflow-environments-exist.mjs
+      # Azure sign-ins use GitHub OIDC bound to a protected environment, never a
+      # stored client secret, which a workflow on any branch could read. The rules
+      # and the one reasoned exception are in the script's header; each rule's red
+      # fixture is in scripts/ci/__tests__/check-workflow-azure-login.test.mjs.
+      # The setup outside the repo is docs/fiab/runbooks/ci-oidc-setup.md.
+      - name: 'workflow-azure-login (Azure sign-ins use OIDC and a protected environment, never a stored client secret)'
+        if: ${{ !cancelled() }}
+        run: node scripts/ci/check-workflow-azure-login.mjs
       # #3423 was `trivy.yml` cancelling its own main-branch scans; #3424 fixed
       # that ONE lane and shipped no ratchet. Within hours the identical defect
       # was measured on the lanes that publish 12 of the 14 REQUIRED contexts —
@@ -1394,6 +1402,14 @@ jobs:
       - name: 'bootstrap-rg-subscription-scope (every $ADMIN_RG / $DLZ_RG az call names its subscription)'
         if: ${{ !cancelled() }}
         run: node scripts/ci/check-bootstrap-rg-subscription-scope.mjs
+      # Code in a container can use every identity attached to it. A service that runs
+      # code a user wrote therefore never gets the Console identity, and no job keeps the
+      # deploy secret after it has run.
+      - name: 'user-code-identity (user code never runs as a platform identity)'
+        if: ${{ !cancelled() }}
+        run: |
+          node scripts/ci/check-user-code-identity.mjs
+          node --test scripts/ci/__tests__/check-user-code-identity.test.mjs
       # curl PRINTS its -w value on BOTH failure paths AND exits non-zero, so an
       # `|| echo 000` CONCATENATES: a connection failure becomes "000000" and an
       # HTTP 401 under -f becomes "401000". Neither is a status code. Two live

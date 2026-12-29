@@ -17,6 +17,7 @@
  */
 
 import { fetchWithTimeout } from '@/lib/azure/fetch-with-timeout';
+import { serviceCallerHeader } from '@/lib/auth/service-caller';
 import crypto from 'node:crypto';
 import { paginatedReportDefinitionsContainer } from './cosmos-client';
 import type { SessionPayload } from '@/lib/auth/session';
@@ -224,7 +225,7 @@ export async function renderReport(
 
   const res = await fetchWithTimeout(url.toString(), {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', ...serviceCallerHeader('loom-prpt-renderer') },
     body: JSON.stringify({ definition: def, format, parameterValues }),
   });
 

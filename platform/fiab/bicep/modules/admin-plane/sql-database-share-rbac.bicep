@@ -33,14 +33,13 @@ param skipRoleGrants bool = false
 // Built-in role definition GUIDs (global across every tenant/cloud).
 var rbacAdminRoleId = 'f58310d9-a9f6-439a-9e8d-f62e7b41a168' // Role Based Access Control Administrator
 var readerRoleId = 'acdd72a7-3385-48ef-bd42-f606fba81ae7'
-var contributorRoleId = 'b24988ac-6180-42a0-ab88-20f7382dd24c'
 var sqlDbContribRoleId = '9b7fa17d-e63e-47b0-bb0a-15c516ac86ec' // SQL DB Contributor
 
 // ABAC condition (v2.0): permit roleAssignments write AND delete ONLY when the
 // targeted RoleDefinitionId is Reader, Contributor, or SQL DB Contributor. All
 // other roles are blocked even though the UAMI holds RBAC-Admin. Guards both
 // the create (Request) and remove (Resource) actions.
-var rbacCondition = '((!(ActionMatches{\'Microsoft.Authorization/roleAssignments/write\'})) OR (@Request[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals {${readerRoleId}, ${contributorRoleId}, ${sqlDbContribRoleId}})) AND ((!(ActionMatches{\'Microsoft.Authorization/roleAssignments/delete\'})) OR (@Resource[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals {${readerRoleId}, ${contributorRoleId}, ${sqlDbContribRoleId}}))'
+var rbacCondition = '((!(ActionMatches{\'Microsoft.Authorization/roleAssignments/write\'})) OR (@Request[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals {${readerRoleId}, ${sqlDbContribRoleId}})) AND ((!(ActionMatches{\'Microsoft.Authorization/roleAssignments/delete\'})) OR (@Resource[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals {${readerRoleId}, ${sqlDbContribRoleId}}))'
 
 resource sqlShareRbacAdmin 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (!empty(consolePrincipalId) && !skipRoleGrants) {
   // guid() is deterministic — re-running after the grant exists is a no-op.

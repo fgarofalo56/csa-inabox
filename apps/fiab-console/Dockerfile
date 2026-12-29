@@ -98,6 +98,8 @@ RUN npx --yes license-checker@0.6.3 --production --json \
 # Stage 3 — runner (production)
 # ============================================================
 FROM node:22-alpine AS runner
+# Alpine packages in the base image lag behind their security fixes.
+RUN apk upgrade --no-cache
 
 WORKDIR /app
 

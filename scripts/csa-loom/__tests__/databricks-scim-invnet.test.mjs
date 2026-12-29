@@ -30,7 +30,8 @@ const WORKFLOW = path.join(REPO, '.github/workflows/csa-loom-post-deploy-bootstr
 const CA_STUB = path.join(HERE, 'fixtures', 'az-synapse-rbac-stub.sh');
 
 const APP = 'aaaaaaaa-0000-4000-8000-00000000000b';
-const SECRET = 'S3cr3t-value-not-real';
+// The stub `az` answers get-access-token with this.
+const TOKEN = 'dev-token-not-real';
 const ALL4 = ['workspace-access', 'databricks-sql-access', 'allow-cluster-create', 'allow-instance-pool-create'];
 const NET403 = 'Unauthorized network access to workspace: 7405606457049619';
 const LIST = JSON.stringify({ totalResults: 1, Resources: [{ id: 'sp-42' }] });
@@ -61,21 +62,17 @@ i=$n; [ -f "$D/r$i.status" ] || i=${responses.length}
 [ -n "$out" ] && cp "$D/r$i.body" "$out"
 cat "$D/r$i.status"
 `, { mode: 0o755 });
+  // The container is handed a token and must not sign in: any az call is recorded and fails.
   fs.writeFileSync(path.join(bin, 'az'), `#!/usr/bin/env bash
-echo "az $*" >> "${D}/azcalls"
-case "$1 $2" in
-  "cloud set"|"login "*) exit 0 ;;
-  "account get-access-token") [ -n "\${STUB_NO_TOKEN:-}" ] && { echo "ERROR: AADSTS7000215" >&2; exit 1; }; echo "tok-not-real"; exit 0 ;;
-esac
-echo "unexpected az $*" >&2; exit 99
+echo "az $*" >> "${D}/azcalls"; exit 99
 `, { mode: 0o755 });
   const wrapper = 'PATH="$(cygpath -u "$BIN_W" 2>/dev/null || printf %s "$BIN_W"):$PATH"; export PATH; bash "$(cygpath -u "$S_W" 2>/dev/null || printf %s "$S_W")"';
   const r = spawnSync('bash', ['-c', wrapper], {
     encoding: 'utf8',
     env: {
       ...process.env, BIN_W: bin, S_W: CONTAINER,
-      SP_CLIENT_ID: 'sp', SP_SECRET: SECRET, SP_TENANT: 't', DBX_HOST: 'adb-1.19.azuredatabricks.net',
-      CONSOLE_UAMI_CLIENT: APP, CONSOLE_SQL_UAMI: 'uami-loom-console', AZ_CLOUD: 'AzureCloud',
+      DBX_TOKEN: TOKEN, DBX_HOST: 'adb-1.19.azuredatabricks.net',
+      CONSOLE_UAMI_CLIENT: APP, CONSOLE_SQL_UAMI: 'uami-loom-console',
       PATCH_B64: fs.readFileSync(PATCH).toString('base64'),
       SCIM_BACKOFF_SECONDS: '0', ...extraEnv,
     },
@@ -102,8 +99,7 @@ test('container: POST 201 then read-back with all four entitlements -> exit 0', 
   assert.match(r.out, /LOOM_DBX_SCIM_RESULT ok sp=sp-42 entitlements=workspace-access,databricks-sql-access,allow-cluster-create,allow-instance-pool-create/);
   assert.deepEqual(method(r.calls, 'GET').map((c) => c.split('?')[0].split('/').pop()), ['ServicePrincipals', 'sp-42'],
     'breaks if the read-back (list by applicationId, then GET by id) is removed');
-  assert.ok(r.az.includes('az account get-access-token --resource 2ff814a6-3304-4ab8-85cb-cd0e6f879c1d --query accessToken -o tsv'),
-    'breaks if the token audience is not the AzureDatabricks app id');
+  assert.deepEqual(r.az, [], 'breaks if the container signs in by itself again, which needs a stored credential');
 });
 
 test('container: POST 201 but read-back lacks allow-instance-pool-create -> exit 1 naming it', () => {
@@ -145,16 +141,16 @@ test('container: POST 503 every time -> fails closed after 3 attempts', () => {
 });
 
 test('container: no Databricks token -> exit 1 and no HTTP call', () => {
-  const r = runContainer([[201, '{}']], { STUB_NO_TOKEN: '1' });
+  const r = runContainer([[201, '{}']], { DBX_TOKEN: '' });
   assert.equal(r.status, 1);
   assert.deepEqual(r.calls, [], 'breaks if the script curls the workspace with an empty bearer token');
-  assert.match(r.out, /could not mint a Databricks token/);
+  assert.match(r.out, /DBX_TOKEN is empty; nothing was sent/);
 });
 
-test('container: the secret is never printed', () => {
+test('container: the token is never printed', () => {
   const r = runContainer([[403, NET403]]);
-  assert.ok(!r.out.includes(SECRET), 'breaks if SP_SECRET is echoed');
-  assert.ok(r.az.some((c) => c.startsWith('az login --service-principal')), 'positive control: the login did run');
+  assert.ok(!r.out.includes(TOKEN), 'breaks if DBX_TOKEN is echoed');
+  assert.equal(method(r.calls, 'POST').length, 1, 'positive control: the call that carries the token did run');
 });
 
 // ---------------------------------------------------------------- caller
@@ -173,7 +169,7 @@ function runCaller(env) {
     env: {
       ...process.env, AZ_DIR: azDir, STUB_DIR_W: stubDir, SCRIPT_W: CALLER,
       ADMIN_RG: 'rg-admin', ADMIN_SUB: 'adm', CAE: 'cae', DBX_HOST: 'adb-1.19.azuredatabricks.net',
-      CONSOLE_UAMI_CLIENT: APP, DEPLOY_SP_CLIENT_ID: 'sp', DEPLOY_SP_SECRET: SECRET, DEPLOY_SP_TENANT: 't',
+      CONSOLE_UAMI_CLIENT: APP, GITHUB_ACTIONS: 'true', STUB_TOKEN: TOKEN,
       AZ_CLOUD: 'AzureCloud', POLLS: '3', POLL_SECONDS: '0', ...env,
     },
   });
@@ -182,13 +178,24 @@ function runCaller(env) {
 }
 const writes = (calls) => calls.filter((c) => /job (create|update|delete|start|secret)/.test(c));
 
-test('caller: Succeeded -> exit 0, job + secret deleted, secret never printed', () => {
+test('caller: Succeeded -> exit 0, job + token deleted, token minted for Databricks only and printed only as a mask', () => {
   const r = runCaller({ STUB_STATUS: 'Succeeded' });
   assert.equal(r.status, 0, r.out);
   assert.match(r.out, /Databricks SCIM CONFIRMED/);
   assert.ok(r.calls.some((c) => c.includes('job secret set')), 'positive control: the secret WAS set');
   assert.equal(r.secretLeft, false, 'breaks if the delete-on-exit trap is removed');
-  assert.ok(!r.out.includes(SECRET));
+  assert.deepEqual(r.calls.filter((c) => c.includes('get-access-token')), ['account get-access-token --resource 2ff814a6-3304-4ab8-85cb-cd0e6f879c1d --query accessToken -o tsv'],
+    'breaks if the audience is not the AzureDatabricks app id, or a second token is minted');
+  assert.ok(r.calls.some((c) => c.includes(`--secrets access-token=${TOKEN} `)), 'breaks if anything else is handed to the job');
+  assert.ok(r.out.includes(`::add-mask::${TOKEN}`), 'Actions does not know this value, so it has to be masked');
+  assert.ok(!r.out.replace(`::add-mask::${TOKEN}`, '').includes(TOKEN));
+});
+
+test('caller: no token -> exit 1 with the reason, nothing created', () => {
+  const r = runCaller({ STUB_TOKEN_FAIL: '1' });
+  assert.equal(r.status, 1);
+  assert.match(r.out, /could not get an access token.*AADSTS700213/);
+  assert.deepEqual(writes(r.calls), [], 'breaks if the job is created before the token is known to exist');
 });
 
 test('caller (#5872): one transient connection reset on secret set -> retried, exit 0', () => {
@@ -226,14 +233,15 @@ test('caller: environment unresolvable -> exit 1, nothing created', () => {
 
 test('caller: job cannot be deleted -> exit 1 even though the SCIM job Succeeded', () => {
   const r = runCaller({ STUB_DELETE_FAIL: '1' });
-  assert.equal(r.status, 1, 'breaks if a leftover deploy secret is a green run');
-  assert.match(r.out, /still holds the deploy service principal secret/);
+  assert.equal(r.status, 1, 'breaks if a leftover token is a green run');
+  assert.match(r.out, /still holds a deploy access token/);
 });
 
 test('caller: dry run writes nothing; unknown cloud refused', () => {
   const d = runCaller({ DRY_RUN: '1' });
   assert.equal(d.status, 0, d.out);
   assert.deepEqual(writes(d.calls), []);
+  assert.ok(!d.calls.some((c) => c.includes('get-access-token')), 'a dry run needs no token');
   // Exact host compare (not a regex over the output). BREAKS ON: the dry run
   // naming a different workspace, or not naming one at all.
   const wsLine = d.out.split(/\r?\n/).map((l) => l.trim()).find((l) => l.startsWith('workspace:'));

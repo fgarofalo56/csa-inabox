@@ -31,24 +31,20 @@ env:
 jobs:
   provision:
     runs-on: ${{ fromJSON(startsWith(vars.CI_RUNNER, '[') && vars.CI_RUNNER || '["ubuntu-latest"]') }}
+    environment: gcc-high-deploy
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
       - name: Azure Gov Login
-        uses: Azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_GOV_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_GOV_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_GOV_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}",
-              "activeDirectoryEndpointUrl": "https://login.microsoftonline.us",
-              "resourceManagerEndpointUrl": "https://management.usgovcloudapi.net/",
-              "sqlManagementEndpointUrl": "https://management.core.usgovcloudapi.net:8443/",
-              "galleryEndpointUrl": "https://gallery.usgovcloudapi.net/",
-              "managementEndpointUrl": "https://management.core.usgovcloudapi.net/"
-            }
+          client-id: ${{ secrets.AZURE_GOV_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_GOV_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}
           environment: AzureUSGovernment
+
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
+
       - name: Set Azure cloud to Gov
         run: az cloud set --name AzureUSGovernment
 
@@ -118,6 +114,16 @@ jobs:
           # --command/--args into the job template that would override the new
           # image's /init.sh ENTRYPOINT. Recreate clean each run.
           az containerapp job delete -n "$JOB" -g "$RG" --yes -o none 2>/dev/null || true
+          # The job holds the deploy secret, so it never outlives this step.
+          cleanup() {
+            local rc=$?
+            if ! az containerapp job delete -n "$JOB" -g "$RG" --yes -o none; then
+              echo "::error::Could not confirm that job '$JOB' in $RG was removed. If it exists, it still holds the deploy service principal secret: delete it."
+              [ "$rc" = 0 ] && rc=1
+            fi
+            exit "$rc"
+          }
+          trap cleanup EXIT
           az containerapp job create -n "$JOB" -g "$RG" --environment "$CAE_ID" \
             --trigger-type Manual --replica-timeout 900 --replica-retry-limit 1 --parallelism 1 \
             --image "$IMG" \

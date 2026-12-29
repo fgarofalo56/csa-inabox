@@ -1929,6 +1929,7 @@ nav:
               - Synapse Audit Query Pack: fiab/runbooks/synapse-audit-query-pack.md
               - Loom LAW Monitoring + Alert Pack: fiab/runbooks/loom-law-monitoring.md
               - Secrets Bootstrap (per boundary): fiab/runbooks/secrets-bootstrap.md
+              - Azure Sign-in for GitHub Actions (OIDC): fiab/runbooks/ci-oidc-setup.md
               - Secret Rotation (MSAL + tracked credentials): fiab/runbooks/secret-rotation.md
               - MSAL Credential Strategy (S2 FIC migration): fiab/runbooks/msal-credential-strategy.md
               - Sign-in Loop (circuit breaker + cause codes): fiab/runbooks/sign-in-loop.md

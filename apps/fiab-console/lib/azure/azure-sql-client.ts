@@ -1391,7 +1391,6 @@ export async function getRestoreOperationStatus(opts: {
 /** Built-in role definition GUIDs (identical across every Azure cloud). */
 export const SQL_DATABASE_ROLES: Record<string, string> = {
   'Reader':             'acdd72a7-3385-48ef-bd42-f606fba81ae7',
-  'Contributor':        'b24988ac-6180-42a0-ab88-20f7382dd24c',
   'SQL DB Contributor': '9b7fa17d-e63e-47b0-bb0a-15c516ac86ec',
 };
 

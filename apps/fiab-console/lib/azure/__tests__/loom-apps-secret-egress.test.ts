@@ -113,6 +113,7 @@ describe('ATTACK: an app env binding names a platform Key Vault secret', () => {
     location: 'eastus',
     uamiId: '/subscriptions/s/userAssignedIdentities/uami',
     keyVaultUri: 'https://loomkv.vault.azure.net',
+    secretReaderUamiId: '/subscriptions/s/userAssignedIdentities/reader',
   };
 
   it.each([
@@ -145,11 +146,11 @@ describe('ATTACK: an app env binding names a platform Key Vault secret', () => {
   });
 
   it('still mounts a legitimate app secret', () => {
-    const body: any = buildAcaAppBody({ ...base, env: [{ name: 'APP_API_KEY', secretRef: 'contoso-app-api-key' }] });
+    const body: any = buildAcaAppBody({ ...base, env: [{ name: 'APP_API_KEY', secretRef: 'loom-shared-app-api-key' }] });
     const secrets = body.properties.configuration.secrets;
     expect(secrets).toHaveLength(1);
-    expect(secrets[0].keyVaultUrl).toBe('https://loomkv.vault.azure.net/secrets/contoso-app-api-key');
+    expect(secrets[0].keyVaultUrl).toBe('https://loomkv.vault.azure.net/secrets/loom-shared-app-api-key');
     const env = body.properties.template.containers[0].env;
-    expect(env.find((e: any) => e.name === 'APP_API_KEY').secretRef).toBe('kv-contoso-app-api-key');
+    expect(env.find((e: any) => e.name === 'APP_API_KEY').secretRef).toBe('kv-loom-shared-app-api-key');
   });
 });

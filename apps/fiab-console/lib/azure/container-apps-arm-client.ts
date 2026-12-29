@@ -37,6 +37,10 @@ import { armBase, armScope } from './cloud-endpoints';
 
 const ARM_SCOPE = armScope();
 const ACA_API = '2024-03-01';
+// For the apps themselves: the version of the bicep. Older than 2024-02-02-preview drops
+// identitySettings, and a read-then-PUT would then hand a secret-reading identity to the
+// container's code.
+const ACA_APP_API = '2025-02-02-preview';
 
 /**
  * SYNTACTIC allowlist of workload-profile names — the shape check that stops a
@@ -286,7 +290,7 @@ export async function listEnvWorkloadProfiles(envRef: string): Promise<AcaWorklo
 /** List the Loom container apps (Console + MCP + Copilot + Activator + Mirroring + Direct-Lake-Shim). */
 export async function listContainerApps(): Promise<ContainerAppInfo[]> {
   const cfg = readAcaConfig();
-  const r = await callArm(`${rgUrl(cfg)}?api-version=${ACA_API}`);
+  const r = await callArm(`${rgUrl(cfg)}?api-version=${ACA_APP_API}`);
   if (!r.ok) throw new AcaArmError(r.status, await r.text(), `listContainerApps failed ${r.status}`);
   const j: any = await r.json();
   return (j.value || []).map(shape);
@@ -343,7 +347,7 @@ export async function listContainerAppsWithProfiles(): Promise<ContainerAppWithP
 
 export async function getContainerApp(name: string): Promise<ContainerAppInfo> {
   const cfg = readAcaConfig();
-  const r = await callArm(`${appUrl(cfg, name)}?api-version=${ACA_API}`);
+  const r = await callArm(`${appUrl(cfg, name)}?api-version=${ACA_APP_API}`);
   if (!r.ok) throw new AcaArmError(r.status, await r.text(), `getContainerApp(${name}) failed ${r.status}`);
   return shape(await r.json());
 }
@@ -353,7 +357,7 @@ export async function getContainerApp(name: string): Promise<ContainerAppInfo> {
  * accessor does not expose). */
 async function getContainerAppRaw(name: string): Promise<any> {
   const cfg = readAcaConfig();
-  const r = await callArm(`${appUrl(cfg, name)}?api-version=${ACA_API}`);
+  const r = await callArm(`${appUrl(cfg, name)}?api-version=${ACA_APP_API}`);
   if (!r.ok) throw new AcaArmError(r.status, await r.text(), `getContainerApp(${name}) failed ${r.status}`);
   return r.json();
 }
@@ -432,13 +436,13 @@ export async function updateContainerAppEnv(
     const cfgObj = props.configuration || (props.configuration = {});
     // Read the full current secret set WITH values so we don't wipe them.
     let current: Array<{ name: string; value?: string }> = [];
-    try {
-      const lr = await callArm(`${appUrl(cfg, name)}/listSecrets?api-version=${ACA_API}`, { method: 'POST' });
-      if (lr.ok) {
-        const lj: any = await lr.json();
-        current = Array.isArray(lj?.value) ? lj.value : [];
-      }
-    } catch { /* no secrets yet */ }
+    {
+      const lr = await callArm(`${appUrl(cfg, name)}/listSecrets?api-version=${ACA_APP_API}`, { method: 'POST' });
+      // The PATCH below replaces the whole set, so an unread set would delete every secret.
+      if (!lr.ok) throw new AcaArmError(lr.status, await lr.text(), `The current secrets of ${name} could not be read (${lr.status}), so none were changed. Set secret values with the deployment.`);
+      const lj: any = await lr.json();
+      current = Array.isArray(lj?.value) ? lj.value : [];
+    }
     const byName = new Map(current.map((s) => [s.name, { name: s.name, value: s.value }]));
     for (const k of secretKeys) {
       const sn = envKeyToSecretName(k);
@@ -453,7 +457,7 @@ export async function updateContainerAppEnv(
   if (secretKeys.length > 0) body.properties.configuration = props.configuration;
 
   const r = await callArm(
-    `${appUrl(cfg, name)}?api-version=${ACA_API}`,
+    `${appUrl(cfg, name)}?api-version=${ACA_APP_API}`,
     { method: 'PATCH', body: JSON.stringify(body) },
   );
   if (!r.ok && r.status !== 202) {
@@ -520,7 +524,7 @@ export async function updateContainerAppScale(
     };
   }
   const r = await callArm(
-    `${appUrl(cfg, name)}?api-version=${ACA_API}`,
+    `${appUrl(cfg, name)}?api-version=${ACA_APP_API}`,
     { method: 'PATCH', body: JSON.stringify(body) },
   );
   if (!r.ok && r.status !== 202) {
@@ -581,7 +585,7 @@ export async function updateContainerAppImage(name: string, image: string): Prom
 
   const body: any = { properties: { template: tmpl } };
   const r = await callArm(
-    `${appUrl(cfg, name)}?api-version=${ACA_API}`,
+    `${appUrl(cfg, name)}?api-version=${ACA_APP_API}`,
     { method: 'PATCH', body: JSON.stringify(body) },
   );
   if (!r.ok && r.status !== 202) {
@@ -915,7 +919,7 @@ export async function deployMcpContainerApp(opts: McpDeployOptions): Promise<Con
   }
 
   // GET the existing app so we preserve every bicep-declared property.
-  const getR = await callArm(`${appUrl(cfg, name)}?api-version=${ACA_API}`);
+  const getR = await callArm(`${appUrl(cfg, name)}?api-version=${ACA_APP_API}`);
   if (!getR.ok) throw new AcaArmError(getR.status, await getR.text(), `deployMcpContainerApp: GET ${name} failed ${getR.status}`);
   const app: any = await getR.json();
   const props = app.properties = app.properties || {};
@@ -976,7 +980,7 @@ export async function deployMcpContainerApp(opts: McpDeployOptions): Promise<Con
 
   // PUT the merged resource back (full replace — new revision).
   const r = await callArm(
-    `${appUrl(cfg, name)}?api-version=${ACA_API}`,
+    `${appUrl(cfg, name)}?api-version=${ACA_APP_API}`,
     { method: 'PUT', body: JSON.stringify(app) },
   );
   if (!r.ok && r.status !== 201 && r.status !== 202) {
@@ -1012,7 +1016,7 @@ export interface CreateMcpContainerAppOpts {
   environmentId: string;
   /** Deployment region (ARM `location`). */
   location: string;
-  /** UAMI resource id assigned to the app (resolves KV secrets + pulls image). */
+  /** UAMI resource id that Container Apps uses for KV secrets + image pull. The server code cannot use it. */
   uamiId: string;
   /** Container image reference. */
   image: string;
@@ -1060,6 +1064,8 @@ export async function createMcpContainerApp(opts: CreateMcpContainerAppOpts): Pr
       environmentId: opts.environmentId,
       configuration: {
         activeRevisionsMode: 'Single',
+        // A catalog server is third-party code: it never gets the identity itself.
+        identitySettings: [{ identity: opts.uamiId, lifecycle: 'None' }],
         ingress: {
           external: false,
           targetPort: opts.targetPort,
@@ -1082,7 +1088,7 @@ export async function createMcpContainerApp(opts: CreateMcpContainerAppOpts): Pr
   };
 
   const r = await callArm(
-    `${appUrl(cfg, opts.name)}?api-version=${ACA_API}`,
+    `${appUrl(cfg, opts.name)}?api-version=${ACA_APP_API}`,
     { method: 'PUT', body: JSON.stringify(body) },
   );
   if (!r.ok && r.status !== 201 && r.status !== 202) {
@@ -1118,7 +1124,7 @@ const MCP_APP_NAME_RE = /^[a-z][a-z0-9-]{0,31}$/;
 export async function getMcpContainerAppStatus(name: string): Promise<McpContainerAppStatus> {
   if (!MCP_APP_NAME_RE.test(name)) throw new AcaArmError(400, undefined, `Invalid container-app name '${name}'.`);
   const cfg = readAcaConfig();
-  const r = await callArm(`${appUrl(cfg, name)}?api-version=${ACA_API}`);
+  const r = await callArm(`${appUrl(cfg, name)}?api-version=${ACA_APP_API}`);
   if (!r.ok) throw new AcaArmError(r.status, await r.text(), `getMcpContainerAppStatus(${name}) failed ${r.status}`);
   const raw: any = await r.json();
   const props = raw?.properties || {};
@@ -1137,7 +1143,7 @@ export async function getMcpContainerAppStatus(name: string): Promise<McpContain
 export async function deleteMcpContainerApp(name: string): Promise<void> {
   if (!MCP_APP_NAME_RE.test(name)) throw new AcaArmError(400, undefined, `Invalid container-app name '${name}'.`);
   const cfg = readAcaConfig();
-  const r = await callArm(`${appUrl(cfg, name)}?api-version=${ACA_API}`, { method: 'DELETE' });
+  const r = await callArm(`${appUrl(cfg, name)}?api-version=${ACA_APP_API}`, { method: 'DELETE' });
   if (r.status === 404) return;
   if (!r.ok && r.status !== 200 && r.status !== 202 && r.status !== 204) {
     throw new AcaArmError(r.status, await r.text(), `deleteMcpContainerApp(${name}) failed ${r.status}`);
@@ -1202,7 +1208,7 @@ export function readMcpFilesConfig(): McpFilesConfig {
  * primary account key, for the key-mount path (acaStorageIdentityMounts()
  * false: the Gov boundaries until #5792). The Console UAMI needs
  * Microsoft.Storage/storageAccounts/listkeys/action (covered by Contributor on
- * the admin RG — scaling-rbac.bicep).
+ * the admin RG — console-operator-role.bicep).
  */
 export async function getStorageAccountKey(account: string, resourceGroup?: string): Promise<string> {
   assertAcaPlatform();

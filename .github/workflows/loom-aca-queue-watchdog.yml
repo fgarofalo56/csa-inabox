@@ -19,10 +19,9 @@ name: loom-aca queue watchdog
 # leave the watchdog itself queued behind the job it exists to rescue.
 #
 # AUTH. OIDC `azure/login` with the deploy SP (AZURE_CLIENT_ID), the same
-# pattern csa-loom-exercise-services.yml uses against rg-csa-loom-admin-*. Its
-# federated credential is pinned to refs/heads/main, so scheduled runs (always
-# main) and dispatches from main log in; a dispatch from a BRANCH dies at
-# AADSTS700213. That identity's rights are an out-of-band prerequisite
+# pattern csa-loom-exercise-services.yml uses against rg-csa-loom-admin-*. The
+# job runs in the `commercial-deploy` environment, which admits protected
+# branches only: scheduled runs (always main) and dispatches from main log in. That identity's rights are an out-of-band prerequisite
 # (docs/fiab/deployment/prerequisites.md P2: Contributor at the subscription),
 # NOT a bicep role assignment; Contributor includes
 # Microsoft.App/jobs/start/action and .../executions read.
@@ -55,6 +54,7 @@ jobs:
   watchdog:
     name: loom-aca queue watchdog
     runs-on: ubuntu-latest
+    environment: commercial-deploy
     timeout-minutes: 10
     permissions:
       contents: read
@@ -72,11 +72,14 @@ jobs:
           node-version: '22'
 
       - name: Azure login (OIDC, deploy SP)
-        uses: azure/login@v2.3.0
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
 
       - name: Detect stale loom-aca jobs, kick, signal
         id: watch

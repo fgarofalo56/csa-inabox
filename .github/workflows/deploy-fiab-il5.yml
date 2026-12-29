@@ -124,11 +124,10 @@ jobs:
       - id: check
         env:
           C: ${{ secrets.AZURE_GOV_CLIENT_ID }}
-          S: ${{ secrets.AZURE_GOV_CLIENT_SECRET }}
           T: ${{ secrets.AZURE_GOV_TENANT_ID }}
           U: ${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}
         run: |
-          if [[ -z "$C" || -z "$S" || -z "$T" || -z "$U" ]]; then
+          if [[ -z "$C" || -z "$T" || -z "$U" ]]; then
             echo "configured=false" >> $GITHUB_OUTPUT
             echo "::warning::AZURE_GOV_* secrets not configured — skipping."
             echo "::warning::Bootstrap per docs/fiab/runbooks/secrets-bootstrap.md"
@@ -172,6 +171,9 @@ jobs:
     name: Estate pause gate
     needs: precheck
     if: needs.precheck.outputs.configured == 'true'
+    permissions:
+      contents: read
+      id-token: write   # the called job signs in to Azure with OIDC
     uses: ./.github/workflows/estate-pause-gate.yml
     secrets: inherit
     with:
@@ -186,6 +188,10 @@ jobs:
     # whatif-only applies nothing so it still runs.
     if: always() && needs.precheck.outputs.configured == 'true' && ((github.event_name == 'schedule' && needs.estate-gate.result == 'success' && needs.estate-gate.outputs.standdown == 'false' || github.event_name != 'schedule' && needs.estate-gate.outputs.standdown != 'true') || inputs.run_mode != 'full')
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+      id-token: write
     timeout-minutes: 150
     environment: il5-deploy   # requires manual approval
     # Coordinates exported for the chained Gov post-deploy bootstrap (rel-T32).
@@ -250,21 +256,15 @@ jobs:
       - uses: actions/checkout@v7.0.1
 
       - name: Azure login (Gov sub) — limitlessdata_deploy SP
-        uses: Azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_GOV_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_GOV_CLIENT_SECRET }}",
-              "tenantId": "${{ secrets.AZURE_GOV_TENANT_ID }}",
-              "subscriptionId": "${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}",
-              "activeDirectoryEndpointUrl": "https://login.microsoftonline.us",
-              "resourceManagerEndpointUrl": "https://management.usgovcloudapi.net/",
-              "sqlManagementEndpointUrl": "https://management.core.usgovcloudapi.net:8443/",
-              "galleryEndpointUrl": "https://gallery.usgovcloudapi.net/",
-              "managementEndpointUrl": "https://management.core.usgovcloudapi.net/"
-            }
+          client-id: ${{ secrets.AZURE_GOV_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_GOV_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_GOV_SUBSCRIPTION_ID }}
           environment: AzureUSGovernment
+
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
 
       - name: Set Azure cloud to Gov
         run: az cloud set --name AzureUSGovernment
@@ -1167,6 +1167,9 @@ jobs:
     # bootstrap still calls Commercial Graph / Power Platform / AI Search hosts
     # in several steps (listed in #5781). Remove `false &&` once they are fixed.
     if: ${{ false && inputs.run_mode == 'full' && inputs.topology != 'dlz-attach' && needs.deploy-validate.result == 'success' }}
+    permissions:
+      contents: read
+      id-token: write   # the called job signs in to Azure with OIDC
     uses: ./.github/workflows/csa-loom-post-deploy-bootstrap.yml
     secrets: inherit
     with:

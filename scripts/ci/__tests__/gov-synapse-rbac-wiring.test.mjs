@@ -34,25 +34,36 @@ function evalEnv(step, name, boundary) {
   return new Function('B', `return (${js});`)(boundary); // eslint-disable-line no-new-func
 }
 
+/** The client-id secret of every azure/login step that runs for a boundary, before the grant step. */
+function loginIds(boundary) {
+  const before = BOOTSTRAP.slice(0, BOOTSTRAP.indexOf(GRANT_STEP));
+  return before.split(/\n(?= {6}- )/).filter((s) => /uses: azure\/login@/.test(s)).filter((s) => {
+    const cond = /^ {8}if: (.+)$/m.exec(s)?.[1];
+    assert.ok(cond, 'a sign-in without a boundary condition would run for every cloud');
+    return new Function('B', `return (${cond.replace(/inputs\.boundary/g, 'B')});`)(boundary); // eslint-disable-line no-new-func
+  }).map((s) => /client-id: \$\{\{ secrets\.(\w+) \}\}/.exec(s)?.[1]);
+}
+
 const GOV = ['GCC-High', 'IL5'];
 const OTHER = ['Commercial', 'GCC'];
 
 for (const b of GOV) {
-  test(`bootstrap grant step, ${b}: uses the AZURE_GOV_* deploy SP and AzureUSGovernment`, () => {
-    assert.equal(evalEnv(GRANT_STEP, 'DEPLOY_SP_CLIENT_ID', b), 'secret:AZURE_GOV_CLIENT_ID');
-    assert.equal(evalEnv(GRANT_STEP, 'DEPLOY_SP_SECRET', b), 'secret:AZURE_GOV_CLIENT_SECRET');
-    assert.equal(evalEnv(GRANT_STEP, 'DEPLOY_SP_TENANT', b), 'secret:AZURE_GOV_TENANT_ID');
+  test(`bootstrap grant step, ${b}: runs in AzureUSGovernment, after the AZURE_GOV_* sign-in`, () => {
+    assert.deepEqual(loginIds(b), ['AZURE_GOV_CLIENT_ID'], 'the grant acts as whoever this job signed in as');
     assert.equal(evalEnv(GRANT_STEP, 'AZ_CLOUD', b), 'AzureUSGovernment');
   });
 }
 for (const b of OTHER) {
-  test(`bootstrap grant step, ${b}: keeps the AZURE_* deploy SP and AzureCloud`, () => {
-    assert.equal(evalEnv(GRANT_STEP, 'DEPLOY_SP_CLIENT_ID', b), 'secret:AZURE_CLIENT_ID');
-    assert.equal(evalEnv(GRANT_STEP, 'DEPLOY_SP_SECRET', b), 'secret:AZURE_CLIENT_SECRET');
-    assert.equal(evalEnv(GRANT_STEP, 'DEPLOY_SP_TENANT', b), 'secret:AZURE_TENANT_ID');
+  test(`bootstrap grant step, ${b}: runs in AzureCloud, after its own sign-in`, () => {
+    assert.deepEqual(loginIds(b), [b === 'GCC' ? 'AZURE_GCC_CLIENT_ID' : 'AZURE_CLIENT_ID']);
     assert.equal(evalEnv(GRANT_STEP, 'AZ_CLOUD', b), 'AzureCloud');
   });
 }
+
+test('bootstrap grant step: takes no deploy credential from the workflow', () => {
+  assert.doesNotMatch(GRANT_STEP, /secrets\./, 'the script mints its own short-lived token; a secret here would put the stored credential back in the job');
+  assert.match(GRANT_STEP, /bash scripts\/csa-loom\/grant-synapse-rbac-invnet-job\.sh/, 'positive control: the step still runs the grant');
+});
 
 test('bootstrap grant step: no inline ${{ secrets }} in the run script, and its failure is not swallowed', () => {
   const run = GRANT_STEP.slice(GRANT_STEP.indexOf('        run: |'));
@@ -77,7 +88,7 @@ test('dispatch workflow: Gov login + cloud, Gov secrets only, no Commercial secr
   assert.match(DISPATCH, /environment: AzureUSGovernment/);
   assert.match(DISPATCH, /AZ_CLOUD: AzureUSGovernment/);
   const secretNames = [...DISPATCH.matchAll(/secrets\.([A-Z0-9_]+)/g)].map((m) => m[1]);
-  assert.ok(secretNames.length >= 4, 'positive control: the login reads secrets');
+  assert.ok(secretNames.length >= 3, 'positive control: the login reads secrets');
   for (const s of secretNames) assert.match(s, /^AZURE_GOV_/, `${s} is not a Gov secret`);
   const code = DISPATCH.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n');
   assert.doesNotMatch(code, /LOOM_CONSOLE_UAMI/, 'the LOOM_CONSOLE_UAMI_* repo variables hold Commercial values');

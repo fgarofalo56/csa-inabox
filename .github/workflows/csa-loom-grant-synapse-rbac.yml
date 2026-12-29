@@ -53,19 +53,22 @@ permissions:
 jobs:
   grant:
     runs-on: ${{ fromJSON(startsWith(vars.CI_RUNNER, '[') && vars.CI_RUNNER || '["ubuntu-latest"]') }}
+    environment: commercial-deploy
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@v7.0.1
 
       - name: Azure login (limitlessdata_deploy SP)
-        uses: azure/login@v2
+        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
         with:
-          creds: |
-            {
-              "clientId": "${{ secrets.AZURE_CLIENT_ID }}",
-              "clientSecret": "${{ secrets.AZURE_CLIENT_SECRET }}",
-              "subscriptionId": "${{ secrets.AZURE_SUBSCRIPTION_ID }}",
-              "tenantId": "${{ secrets.AZURE_TENANT_ID }}"
-            }
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Keep the Azure sign-in fresh
+        run: bash scripts/ci/azure-signin-refresh.sh
 
       - name: Grant Console UAMI Synapse RBAC (in-VNET, dual object+app id) — Refs #1549
         env:
@@ -76,9 +79,6 @@ jobs:
           SYNAPSE_WS: ${{ inputs.synapse_ws }}
           CONSOLE_UAMI_PRINCIPAL: ${{ inputs.console_uami_principal }}
           CONSOLE_UAMI_APPID: ${{ inputs.console_uami_appid }}
-          DEPLOY_SP_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-          DEPLOY_SP_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
-          DEPLOY_SP_TENANT: ${{ secrets.AZURE_TENANT_ID }}
         run: |
           set -uo pipefail
           chmod +x scripts/csa-loom/grant-synapse-rbac-invnet-job.sh

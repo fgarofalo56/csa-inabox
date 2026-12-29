@@ -185,3 +185,9 @@ overrides:
   # keeps the floor from silently widening into a major. Remove once
   # monaco-editor pins >=3.4.17 itself.
   dompurify: '>=3.5.1 <4'
+  # Denial of service in 7.x-11.0.7 (two moderate advisories). Only the 10.x line is moved; 3.x is not affected.
+  'minimatch@10': '>=11.0.8 <12'
+  # HIGH: denial of service through incorrect low-surrogate pairing, 7.0.0-8.1.0.
+  parse5: '>=8.1.1 <9'
+  # Moderate, 0.204.0-0.221.x.
+  '@opentelemetry/instrumentation-http': '^0.222.0'

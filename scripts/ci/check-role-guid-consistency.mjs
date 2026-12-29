@@ -1307,10 +1307,9 @@ export const REPO_SHAPES = [
     file: 'apps/fiab-console/lib/azure/azure-sql-client.ts',
     excerpt: [
       "  'Reader':             'acdd72a7-3385-48ef-bd42-f606fba81ae7',",
-      "  'Contributor':        'b24988ac-6180-42a0-ab88-20f7382dd24c',",
       "  'SQL DB Contributor': '9b7fa17d-e63e-47b0-bb0a-15c516ac86ec',",
     ],
-    expect: { pairs: 3, resolved: 3 },
+    expect: { pairs: 2, resolved: 2 },
   },
   {
     id: 'S6 name-keyed map — adls-client.ts BLOB_DATA_ROLES (grant value AND allow-list)',

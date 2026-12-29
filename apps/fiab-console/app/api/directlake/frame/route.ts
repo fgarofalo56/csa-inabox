@@ -34,6 +34,7 @@
  * 503 → service not deployed (names LOOM_DIRECTLAKE_URL + the bicep module)
  */
 import { withTenantAdmin } from '@/lib/api/route-toolkit';
+import { serviceCallerHeader } from '@/lib/auth/service-caller';
 import { apiOk, apiError } from '@/lib/api/respond';
 import { normalizeFrameBody, buildFrameUrl, type RawFrameBody } from '@/lib/directlake/scan-request';
 
@@ -83,7 +84,7 @@ export const POST = withTenantAdmin(async (req) => {
   try {
     res = await fetch(url, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', ...serviceCallerHeader('loom-directlake') },
       body: JSON.stringify({ path }),
       cache: 'no-store',
       signal: controller.signal,

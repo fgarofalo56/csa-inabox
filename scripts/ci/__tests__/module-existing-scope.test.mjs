@@ -1990,7 +1990,7 @@ const CROSS_SUB_CALLSITE_REGISTER = {
     'Access-policy role assignments in each DLZ subscription. Pre-dates this guard; registered as inventory, not as a new grant.',
   [`${ORCHESTRATOR_REPO_REL} dlzAppResourcesRbac -> ${PLATFORM_PREFIX}modules/admin-plane/app-resources-rbac.bicep`]:
     'The app-resources leaf whose collision gating main.bicep documents ("failed RoleAssignmentExists on EVERY deploy in BOTH topologies") — the precedent the pass header cites.',
-  [`${ORCHESTRATOR_REPO_REL} dlzItemCreateRbac -> ${PLATFORM_PREFIX}modules/admin-plane/dlz-attach-itemcreate-rbac.bicep`]:
+  [`${ORCHESTRATOR_REPO_REL} dlzItemCreateRbac -> ${PLATFORM_PREFIX}modules/admin-plane/console-operator-role.bicep`]:
     'Item-create role assignments on a dlz-attach estate.',
   [`${ORCHESTRATOR_REPO_REL} dlzLakeGrantPass -> ${GRANT_PASS_REPO_REL}`]:
     'THE cross-sub lake grant pass — the one call site GUARD 4 registers argument by argument. Its scope is PASS_CALLSITE_SCOPE, so it is also the site whose reachable grants are checked below.',
@@ -2004,6 +2004,8 @@ const CROSS_SUB_CALLSITE_REGISTER = {
     'Key Vault grants for ADF in the hub subscription on a dlz-attach estate. Key Vault, not the lake.',
   [`${ORCHESTRATOR_REPO_REL} setupOrchestratorSpokeRbac -> ${PLATFORM_PREFIX}modules/admin-plane/setup-orchestrator-rbac.bicep`]:
     'Subscription-scoped RBAC for the setup orchestrator in each spoke subscription.',
+  [`${ORCHESTRATOR_REPO_REL} activityLogExport -> ${PLATFORM_PREFIX}modules/admin-plane/activity-log-export.bicep`]:
+    'Sends the Activity Log of each subscription to the Loom workspace. Writes one Microsoft.Insights diagnosticSettings resource per subscription; the module contains no roleAssignments and nothing that reaches storage or the lake.',
   [`${PLATFORM_PREFIX}modules/landing-zone/adx.bicep inner -> ${PLATFORM_PREFIX}modules/landing-zone/adx-db-inner.bicep`]:
     'ADX database creation against a cluster an estate may host in another subscription. Kusto, not storage.',
   [`${PLATFORM_PREFIX}health.bicep healthApimFragment -> ${PLATFORM_PREFIX}modules/health/apim-fragment.bicep`]:
@@ -2235,8 +2237,8 @@ const CROSS_SUB_STORAGE_GRANT_REGISTER = {
     'Grants the console UAMI the RBAC-admin role needed to make ACCESS-POLICY grants on a DLZ storage account. Pre-dates this guard; registered as inventory.',
   [`${PLATFORM_PREFIX}modules/admin-plane/app-resources-rbac.bicep consoleAppResourcesRbacAdmin`]:
     'Resource-group-scoped (no scope:), in the DLZ RG. The collision-gated leaf main.bicep documents as having "failed RoleAssignmentExists on EVERY deploy in BOTH topologies" — the precedent the pass header cites.',
-  [`${PLATFORM_PREFIX}modules/admin-plane/dlz-attach-itemcreate-rbac.bicep itemCreateContributor`]:
-    'Resource-group-scoped item-create Contributor on a dlz-attach estate.',
+  [`${PLATFORM_PREFIX}modules/admin-plane/console-operator-role.bicep grant`]:
+    'Resource-group-scoped item-create role (Loom Console Operator) on a dlz-attach estate.',
   [`${PLATFORM_PREFIX}modules/admin-plane/setup-orchestrator-rbac.bicep orchestratorContributor`]:
     'Subscription-scoped Contributor for the setup orchestrator in each spoke.',
   [`${PLATFORM_PREFIX}modules/landing-zone/adf.bicep adfStorageBlobContributor`]:

@@ -287,42 +287,6 @@ async function fabricRemoveRole(fabricWorkspace: string, principalId: string): P
 // ARM RBAC side-effects
 // ---------------------------------------------------------------------------
 
-async function armGrant(
-  workspaceId: string,
-  principalId: string,
-  principalType: PrincipalType,
-  role: WorkspaceRoleName,
-): Promise<{ result: SideEffectResult; assignmentId?: string }> {
-  let scope: string;
-  try {
-    scope = rgScope();
-  } catch (e: any) {
-    return { result: { status: 'pending', detail: e?.message || 'LOOM_SUBSCRIPTION_ID / LOOM_DLZ_RG not configured.' } };
-  }
-  const { roleDefGuid, roleName } = ROLE_TO_RBAC[role];
-  const guid = deterministicGuid(workspaceId, principalId, roleDefGuid);
-  const assignmentPath = `${scope}/providers/Microsoft.Authorization/roleAssignments/${guid}`;
-  const url = `${armBase()}${assignmentPath}?api-version=2022-04-01`;
-  const roleDefinitionId = `/subscriptions/${subId()}/providers/Microsoft.Authorization/roleDefinitions/${roleDefGuid}`;
-  const resp = await armFetch<any>(url, {
-    method: 'PUT',
-    body: JSON.stringify({ properties: { roleDefinitionId, principalId, principalType } }),
-  });
-  if (resp.ok) {
-    return { result: { status: 'active', detail: `Granted ${roleName} on ${dlzRg()}.` }, assignmentId: resp.json?.id || assignmentPath };
-  }
-  // Idempotent: the deterministic-named assignment already exists.
-  const code = resp.json?.error?.code || '';
-  if (resp.status === 409 || code === 'RoleAssignmentExists') {
-    return { result: { status: 'active', detail: `${roleName} already assigned on ${dlzRg()} (idempotent).` }, assignmentId: assignmentPath };
-  }
-  if (resp.status === 401 || resp.status === 403) {
-    return { result: { status: 'pending', detail: rbacAdminRemediation() } };
-  }
-  const msg = resp.json?.error?.message || resp.text || `ARM ${resp.status}`;
-  return { result: { status: 'error', detail: String(msg).slice(0, 400) } };
-}
-
 async function armRevoke(assignmentArmId: string): Promise<SideEffectResult> {
   const url = `${armBase()}${assignmentArmId}?api-version=2022-04-01`;
   const resp = await armFetch<any>(url, { method: 'DELETE' });
@@ -358,14 +322,16 @@ export async function listWorkspaceRoles(workspaceId: string): Promise<Workspace
 /**
  * Add (or update) a workspace role assignment.
  *
- * The Cosmos row is ALWAYS written (membership is recorded), then the Azure
- * RBAC mirror is attempted — a missing RBAC-admin grant yields status 'pending'
- * (never a silent drop). Fabric mirror runs only when opted-in + bound.
+ * The Cosmos row is the grant: every Loom check reads it. Fabric mirror runs only when
+ * opted-in + bound.
  */
 export async function addWorkspaceRole(input: AddRoleInput, boundFabricWorkspaceId?: string | null): Promise<AddRoleResult> {
   const { workspaceId, principalId, principalType, displayName, role, addedBy } = input;
 
-  const grant = await armGrant(workspaceId, principalId, principalType, role);
+  // No Azure role goes with it. The landing-zone resource group is shared by every
+  // workspace, and any user can create a workspace and own it: a role there would give
+  // an owner every other workspace's resources, outside Loom. Loom enforces its roles.
+  const rbac: SideEffectResult = { status: 'active', detail: 'Loom enforces this role. No Azure role is assigned.' };
 
   let fabric: SideEffectResult | undefined;
   const fabricWs = fabricWorkspaceFor(boundFabricWorkspaceId);
@@ -380,9 +346,8 @@ export async function addWorkspaceRole(input: AddRoleInput, boundFabricWorkspace
     principalType,
     displayName,
     role,
-    azureRoleAssignmentId: grant.assignmentId,
-    azureRoleStatus: grant.result.status,
-    azureRoleDetail: grant.result.detail,
+    azureRoleStatus: rbac.status,
+    azureRoleDetail: rbac.detail,
     fabricSynced: fabric ? fabric.status === 'active' : undefined,
     fabricDetail: fabric?.detail,
     addedBy,
@@ -390,7 +355,7 @@ export async function addWorkspaceRole(input: AddRoleInput, boundFabricWorkspace
   };
   const c = await workspaceRolesContainer();
   const { resource } = await c.items.upsert<WorkspaceRoleAssignment>(doc);
-  return { roleAssignment: resource as WorkspaceRoleAssignment, rbac: grant.result, fabric };
+  return { roleAssignment: resource as WorkspaceRoleAssignment, rbac, fabric };
 }
 
 /** Remove a workspace role assignment + its Azure RBAC (and Fabric, if opted-in) mirror. */
