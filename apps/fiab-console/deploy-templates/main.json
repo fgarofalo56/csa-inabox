@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.47.16.16243",
-      "templateHash": "397623020799402260"
+      "templateHash": "2660586032227359311"
     }
   },
   "definitions": {
@@ -33660,7 +33660,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.47.16.16243",
-              "templateHash": "420753544458917536"
+              "templateHash": "11706967932993481159"
             }
           },
           "parameters": {
@@ -33711,21 +33711,82 @@
             "effAdfRg": "[if(not(empty(parameters('dataFactoryRg'))), parameters('dataFactoryRg'), resourceGroup().name)]",
             "effAdfSub": "[if(not(empty(parameters('dataFactorySub'))), parameters('dataFactorySub'), subscription().subscriptionId)]",
             "resolveFromFactory": "[and(empty(parameters('dataFactoryPrincipalId')), not(empty(parameters('dataFactoryName'))))]",
-            "grantActive": "[and(and(not(empty(parameters('keyVaultName'))), or(not(empty(parameters('dataFactoryPrincipalId'))), variables('resolveFromFactory'))), not(parameters('skipRoleGrants')))]",
-            "assignmentSeed": "[if(not(empty(parameters('dataFactoryPrincipalId'))), parameters('dataFactoryPrincipalId'), format('{0}/{1}/{2}', variables('effAdfSub'), variables('effAdfRg'), parameters('dataFactoryName')))]"
+            "grantActive": "[and(and(not(empty(parameters('keyVaultName'))), or(not(empty(parameters('dataFactoryPrincipalId'))), variables('resolveFromFactory'))), not(parameters('skipRoleGrants')))]"
           },
           "resources": [
             {
-              "condition": "[variables('grantActive')]",
+              "condition": "[and(variables('grantActive'), not(variables('resolveFromFactory')))]",
               "type": "Microsoft.Authorization/roleAssignments",
               "apiVersion": "2022-04-01",
               "scope": "[resourceId('Microsoft.KeyVault/vaults', parameters('keyVaultName'))]",
-              "name": "[guid(resourceGroup().id, parameters('keyVaultName'), variables('assignmentSeed'), variables('keyVaultSecretsUser'))]",
+              "name": "[guid(resourceGroup().id, parameters('keyVaultName'), parameters('dataFactoryPrincipalId'), variables('keyVaultSecretsUser'))]",
               "properties": {
                 "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('keyVaultSecretsUser'))]",
-                "principalId": "[if(not(empty(parameters('dataFactoryPrincipalId'))), parameters('dataFactoryPrincipalId'), if(variables('resolveFromFactory'), reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', variables('effAdfSub'), variables('effAdfRg')), 'Microsoft.DataFactory/factories', parameters('dataFactoryName')), '2018-06-01', 'full').identity.principalId, ''))]",
+                "principalId": "[parameters('dataFactoryPrincipalId')]",
                 "principalType": "ServicePrincipal",
                 "description": "Data Factory MI: read Loom Connection secrets BY REFERENCE for auto-bound mirroring linked services (Snowflake password / private key)."
+              }
+            },
+            {
+              "condition": "[and(variables('grantActive'), variables('resolveFromFactory'))]",
+              "type": "Microsoft.Resources/deployments",
+              "apiVersion": "2025-04-01",
+              "name": "[take(format('adf-kv-secrets-user-{0}', uniqueString(variables('effAdfSub'), variables('effAdfRg'), parameters('dataFactoryName'))), 64)]",
+              "properties": {
+                "expressionEvaluationOptions": {
+                  "scope": "inner"
+                },
+                "mode": "Incremental",
+                "parameters": {
+                  "keyVaultName": {
+                    "value": "[parameters('keyVaultName')]"
+                  },
+                  "dataFactoryPrincipalId": {
+                    "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', variables('effAdfSub'), variables('effAdfRg')), 'Microsoft.DataFactory/factories', parameters('dataFactoryName')), '2018-06-01', 'full').identity.principalId]"
+                  }
+                },
+                "template": {
+                  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+                  "contentVersion": "1.0.0.0",
+                  "metadata": {
+                    "_generator": {
+                      "name": "bicep",
+                      "version": "0.47.16.16243",
+                      "templateHash": "14112511762440507230"
+                    }
+                  },
+                  "parameters": {
+                    "keyVaultName": {
+                      "type": "string",
+                      "metadata": {
+                        "description": "Loom Key Vault, in this module's resource group."
+                      }
+                    },
+                    "dataFactoryPrincipalId": {
+                      "type": "string",
+                      "metadata": {
+                        "description": "Principal id of the Data Factory's system-assigned identity."
+                      }
+                    }
+                  },
+                  "variables": {
+                    "keyVaultSecretsUser": "4633458b-17de-408a-b874-0445c86b69e6"
+                  },
+                  "resources": [
+                    {
+                      "type": "Microsoft.Authorization/roleAssignments",
+                      "apiVersion": "2022-04-01",
+                      "scope": "[resourceId('Microsoft.KeyVault/vaults', parameters('keyVaultName'))]",
+                      "name": "[guid(resourceGroup().id, parameters('keyVaultName'), parameters('dataFactoryPrincipalId'), variables('keyVaultSecretsUser'))]",
+                      "properties": {
+                        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('keyVaultSecretsUser'))]",
+                        "principalId": "[parameters('dataFactoryPrincipalId')]",
+                        "principalType": "ServicePrincipal",
+                        "description": "Data Factory MI: read Loom Connection secrets BY REFERENCE for auto-bound mirroring linked services (Snowflake password / private key)."
+                      }
+                    }
+                  ]
+                }
               }
             }
           ],
@@ -43674,7 +43735,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.47.16.16243",
-              "templateHash": "420753544458917536"
+              "templateHash": "11706967932993481159"
             }
           },
           "parameters": {
@@ -43725,21 +43786,82 @@
             "effAdfRg": "[if(not(empty(parameters('dataFactoryRg'))), parameters('dataFactoryRg'), resourceGroup().name)]",
             "effAdfSub": "[if(not(empty(parameters('dataFactorySub'))), parameters('dataFactorySub'), subscription().subscriptionId)]",
             "resolveFromFactory": "[and(empty(parameters('dataFactoryPrincipalId')), not(empty(parameters('dataFactoryName'))))]",
-            "grantActive": "[and(and(not(empty(parameters('keyVaultName'))), or(not(empty(parameters('dataFactoryPrincipalId'))), variables('resolveFromFactory'))), not(parameters('skipRoleGrants')))]",
-            "assignmentSeed": "[if(not(empty(parameters('dataFactoryPrincipalId'))), parameters('dataFactoryPrincipalId'), format('{0}/{1}/{2}', variables('effAdfSub'), variables('effAdfRg'), parameters('dataFactoryName')))]"
+            "grantActive": "[and(and(not(empty(parameters('keyVaultName'))), or(not(empty(parameters('dataFactoryPrincipalId'))), variables('resolveFromFactory'))), not(parameters('skipRoleGrants')))]"
           },
           "resources": [
             {
-              "condition": "[variables('grantActive')]",
+              "condition": "[and(variables('grantActive'), not(variables('resolveFromFactory')))]",
               "type": "Microsoft.Authorization/roleAssignments",
               "apiVersion": "2022-04-01",
               "scope": "[resourceId('Microsoft.KeyVault/vaults', parameters('keyVaultName'))]",
-              "name": "[guid(resourceGroup().id, parameters('keyVaultName'), variables('assignmentSeed'), variables('keyVaultSecretsUser'))]",
+              "name": "[guid(resourceGroup().id, parameters('keyVaultName'), parameters('dataFactoryPrincipalId'), variables('keyVaultSecretsUser'))]",
               "properties": {
                 "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('keyVaultSecretsUser'))]",
-                "principalId": "[if(not(empty(parameters('dataFactoryPrincipalId'))), parameters('dataFactoryPrincipalId'), if(variables('resolveFromFactory'), reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', variables('effAdfSub'), variables('effAdfRg')), 'Microsoft.DataFactory/factories', parameters('dataFactoryName')), '2018-06-01', 'full').identity.principalId, ''))]",
+                "principalId": "[parameters('dataFactoryPrincipalId')]",
                 "principalType": "ServicePrincipal",
                 "description": "Data Factory MI: read Loom Connection secrets BY REFERENCE for auto-bound mirroring linked services (Snowflake password / private key)."
+              }
+            },
+            {
+              "condition": "[and(variables('grantActive'), variables('resolveFromFactory'))]",
+              "type": "Microsoft.Resources/deployments",
+              "apiVersion": "2025-04-01",
+              "name": "[take(format('adf-kv-secrets-user-{0}', uniqueString(variables('effAdfSub'), variables('effAdfRg'), parameters('dataFactoryName'))), 64)]",
+              "properties": {
+                "expressionEvaluationOptions": {
+                  "scope": "inner"
+                },
+                "mode": "Incremental",
+                "parameters": {
+                  "keyVaultName": {
+                    "value": "[parameters('keyVaultName')]"
+                  },
+                  "dataFactoryPrincipalId": {
+                    "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', variables('effAdfSub'), variables('effAdfRg')), 'Microsoft.DataFactory/factories', parameters('dataFactoryName')), '2018-06-01', 'full').identity.principalId]"
+                  }
+                },
+                "template": {
+                  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+                  "contentVersion": "1.0.0.0",
+                  "metadata": {
+                    "_generator": {
+                      "name": "bicep",
+                      "version": "0.47.16.16243",
+                      "templateHash": "14112511762440507230"
+                    }
+                  },
+                  "parameters": {
+                    "keyVaultName": {
+                      "type": "string",
+                      "metadata": {
+                        "description": "Loom Key Vault, in this module's resource group."
+                      }
+                    },
+                    "dataFactoryPrincipalId": {
+                      "type": "string",
+                      "metadata": {
+                        "description": "Principal id of the Data Factory's system-assigned identity."
+                      }
+                    }
+                  },
+                  "variables": {
+                    "keyVaultSecretsUser": "4633458b-17de-408a-b874-0445c86b69e6"
+                  },
+                  "resources": [
+                    {
+                      "type": "Microsoft.Authorization/roleAssignments",
+                      "apiVersion": "2022-04-01",
+                      "scope": "[resourceId('Microsoft.KeyVault/vaults', parameters('keyVaultName'))]",
+                      "name": "[guid(resourceGroup().id, parameters('keyVaultName'), parameters('dataFactoryPrincipalId'), variables('keyVaultSecretsUser'))]",
+                      "properties": {
+                        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('keyVaultSecretsUser'))]",
+                        "principalId": "[parameters('dataFactoryPrincipalId')]",
+                        "principalType": "ServicePrincipal",
+                        "description": "Data Factory MI: read Loom Connection secrets BY REFERENCE for auto-bound mirroring linked services (Snowflake password / private key)."
+                      }
+                    }
+                  ]
+                }
               }
             }
           ],
@@ -55035,7 +55157,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.47.16.16243",
-              "templateHash": "420753544458917536"
+              "templateHash": "11706967932993481159"
             }
           },
           "parameters": {
@@ -55086,21 +55208,82 @@
             "effAdfRg": "[if(not(empty(parameters('dataFactoryRg'))), parameters('dataFactoryRg'), resourceGroup().name)]",
             "effAdfSub": "[if(not(empty(parameters('dataFactorySub'))), parameters('dataFactorySub'), subscription().subscriptionId)]",
             "resolveFromFactory": "[and(empty(parameters('dataFactoryPrincipalId')), not(empty(parameters('dataFactoryName'))))]",
-            "grantActive": "[and(and(not(empty(parameters('keyVaultName'))), or(not(empty(parameters('dataFactoryPrincipalId'))), variables('resolveFromFactory'))), not(parameters('skipRoleGrants')))]",
-            "assignmentSeed": "[if(not(empty(parameters('dataFactoryPrincipalId'))), parameters('dataFactoryPrincipalId'), format('{0}/{1}/{2}', variables('effAdfSub'), variables('effAdfRg'), parameters('dataFactoryName')))]"
+            "grantActive": "[and(and(not(empty(parameters('keyVaultName'))), or(not(empty(parameters('dataFactoryPrincipalId'))), variables('resolveFromFactory'))), not(parameters('skipRoleGrants')))]"
           },
           "resources": [
             {
-              "condition": "[variables('grantActive')]",
+              "condition": "[and(variables('grantActive'), not(variables('resolveFromFactory')))]",
               "type": "Microsoft.Authorization/roleAssignments",
               "apiVersion": "2022-04-01",
               "scope": "[resourceId('Microsoft.KeyVault/vaults', parameters('keyVaultName'))]",
-              "name": "[guid(resourceGroup().id, parameters('keyVaultName'), variables('assignmentSeed'), variables('keyVaultSecretsUser'))]",
+              "name": "[guid(resourceGroup().id, parameters('keyVaultName'), parameters('dataFactoryPrincipalId'), variables('keyVaultSecretsUser'))]",
               "properties": {
                 "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('keyVaultSecretsUser'))]",
-                "principalId": "[if(not(empty(parameters('dataFactoryPrincipalId'))), parameters('dataFactoryPrincipalId'), if(variables('resolveFromFactory'), reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', variables('effAdfSub'), variables('effAdfRg')), 'Microsoft.DataFactory/factories', parameters('dataFactoryName')), '2018-06-01', 'full').identity.principalId, ''))]",
+                "principalId": "[parameters('dataFactoryPrincipalId')]",
                 "principalType": "ServicePrincipal",
                 "description": "Data Factory MI: read Loom Connection secrets BY REFERENCE for auto-bound mirroring linked services (Snowflake password / private key)."
+              }
+            },
+            {
+              "condition": "[and(variables('grantActive'), variables('resolveFromFactory'))]",
+              "type": "Microsoft.Resources/deployments",
+              "apiVersion": "2025-04-01",
+              "name": "[take(format('adf-kv-secrets-user-{0}', uniqueString(variables('effAdfSub'), variables('effAdfRg'), parameters('dataFactoryName'))), 64)]",
+              "properties": {
+                "expressionEvaluationOptions": {
+                  "scope": "inner"
+                },
+                "mode": "Incremental",
+                "parameters": {
+                  "keyVaultName": {
+                    "value": "[parameters('keyVaultName')]"
+                  },
+                  "dataFactoryPrincipalId": {
+                    "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', variables('effAdfSub'), variables('effAdfRg')), 'Microsoft.DataFactory/factories', parameters('dataFactoryName')), '2018-06-01', 'full').identity.principalId]"
+                  }
+                },
+                "template": {
+                  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+                  "contentVersion": "1.0.0.0",
+                  "metadata": {
+                    "_generator": {
+                      "name": "bicep",
+                      "version": "0.47.16.16243",
+                      "templateHash": "14112511762440507230"
+                    }
+                  },
+                  "parameters": {
+                    "keyVaultName": {
+                      "type": "string",
+                      "metadata": {
+                        "description": "Loom Key Vault, in this module's resource group."
+                      }
+                    },
+                    "dataFactoryPrincipalId": {
+                      "type": "string",
+                      "metadata": {
+                        "description": "Principal id of the Data Factory's system-assigned identity."
+                      }
+                    }
+                  },
+                  "variables": {
+                    "keyVaultSecretsUser": "4633458b-17de-408a-b874-0445c86b69e6"
+                  },
+                  "resources": [
+                    {
+                      "type": "Microsoft.Authorization/roleAssignments",
+                      "apiVersion": "2022-04-01",
+                      "scope": "[resourceId('Microsoft.KeyVault/vaults', parameters('keyVaultName'))]",
+                      "name": "[guid(resourceGroup().id, parameters('keyVaultName'), parameters('dataFactoryPrincipalId'), variables('keyVaultSecretsUser'))]",
+                      "properties": {
+                        "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('keyVaultSecretsUser'))]",
+                        "principalId": "[parameters('dataFactoryPrincipalId')]",
+                        "principalType": "ServicePrincipal",
+                        "description": "Data Factory MI: read Loom Connection secrets BY REFERENCE for auto-bound mirroring linked services (Snowflake password / private key)."
+                      }
+                    }
+                  ]
+                }
               }
             }
           ],

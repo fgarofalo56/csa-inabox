@@ -215,7 +215,8 @@ point-to-site VPN ([VPN access](../vpn-access.md)).
 | `LOOM_S3_GATEWAY` | `disabled` | `enabled` deploys the S3-compatible door to the lake. Mirror and scan its image first. |
 
 The GitHub workflows read these from the repository variables `LOOM_GOV_PUBLIC_EDGE_ENABLED`,
-`LOOM_GOV_KEY_VAULT_NAME_SALT`, `LOOM_GOV_APIM_SKU` and `LOOM_GOV_PBI_GATEWAY`.
+`LOOM_GOV_KEY_VAULT_NAME_SALT`, `LOOM_GOV_APIM_SKU`,
+`LOOM_GOV_PBI_GATEWAY` and `LOOM_GOV_S3_GATEWAY`.
 
 These parts have a public address and no private endpoint in our templates, so a private
 deployment leaves them out:
@@ -234,6 +235,13 @@ Azure Monitor Private Link Scope. Reading from them requires an Entra role.
 
 A GitHub-hosted runner cannot reach a private Console, so the workflow skips its external smoke
 test and prints a warning. Check the Console over the VPN after each deployment.
+
+### Resume the SQL pool before you redeploy the data part
+
+`single-sub.bicep` cannot run while the dedicated SQL pool (`loompool`) is paused, and Loom pauses it when it is
+idle. Azure refuses the pool update (`UpdateNotAllowedOnPausedDatabase`) and the audit setting waits without an
+error; ours was still waiting after 40 minutes on 2026-12-29. Resume the pool, deploy, then pause it again. The
+first deployment is not affected.
 
 ### If the first run stops on the Sentinel rules
 
