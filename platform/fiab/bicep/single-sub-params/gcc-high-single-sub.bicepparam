@@ -19,3 +19,5 @@ param powerBiSku = 'F64'
 param databricksUnityCatalogEnabled = false
 param databricksSqlWarehouseEnabled = false
 param adxEnabled = false
+// Same switch as params/gcc-high.bicepparam: PostgreSQL Flexible Server is not offered to every Gov subscription.
+param postgresQuotaAvailable = bool(readEnvironmentVariable('LOOM_POSTGRES_QUOTA_AVAILABLE', 'false'))

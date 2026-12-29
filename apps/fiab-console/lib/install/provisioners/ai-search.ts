@@ -14,7 +14,7 @@
  * the data-plane base URL, `searchAadScope()` for the token audience. The
  * data-plane suffix differs per cloud, so a wired-in Commercial literal never
  * reaches the sovereign service at all — see #4063.
- *   Commercial / GCC: search.windows.net   GCC-High / IL5: search.usgovcloudapi.net   cloud-endpoint-literal-ok: per-cloud truth table, not a wired-in host
+ *   Commercial / GCC: search.windows.net   GCC-High / IL5: search.azure.us   cloud-endpoint-literal-ok: per-cloud truth table, not a wired-in host
  *
  * Remediation gates:
  *   - LOOM_AI_SEARCH_SERVICE missing → set it.

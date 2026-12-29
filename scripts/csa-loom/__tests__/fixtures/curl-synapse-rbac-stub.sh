@@ -4,6 +4,7 @@
 # http.log ("METHOD URL BODY"), auth.log (what curl read on stdin), assign.txt ("ROLE|ID").
 # Knobs (env): STUB_SEED (newline-separated "ROLE|ID" present at the start)
 #   STUB_ASSIGN_CREATE_FAIL_ID (create for this id answers 403)
+#   STUB_INVALID_ID (create for this id answers 400 InvalidPrincipalId)
 #   STUB_NOPERSIST (create answers 200, stores nothing)  STUB_LIST_FAIL (list answers 500)
 method=GET; out=/dev/null; head=/dev/null; url=""; data=""; page=1
 while [ $# -gt 0 ]; do
@@ -42,6 +43,7 @@ case "$method $url" in
   "PUT "*/roleAssignments/*)
     role="$(sed -E 's/.*"roleId":"([^"]*)".*/\1/' <<<"$data")"; id="$(sed -E 's/.*"principalId":"([^"]*)".*/\1/' <<<"$data")"
     [ -n "${STUB_ASSIGN_CREATE_FAIL_ID:-}" ] && [ "$id" = "$STUB_ASSIGN_CREATE_FAIL_ID" ] && answer 403 '{"error":"Forbidden: caller is not a Synapse admin"}'
+    [ -n "${STUB_INVALID_ID:-}" ] && [ "$id" = "$STUB_INVALID_ID" ] && answer 400 "{\"error\":{\"code\":\"InvalidPrincipalId\",\"message\":\"Invalid Principal Id '$id'.\"}}"
     [ -n "${STUB_NOPERSIST:-}" ] || echo "${role//-/ }|$id" >> "$STUB_DIR/assign.txt"
     answer 200 '{}' ;;
 esac

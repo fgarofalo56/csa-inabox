@@ -2660,7 +2660,7 @@ jobs:
           # BYO existing search service wins; else discover the deployed one.
           EXISTING_AI_SEARCH_SERVICE: ${{ vars.LOOM_AI_SEARCH_SERVICE || '' }}
           EXISTING_AI_SEARCH_RG: ${{ vars.LOOM_AI_SEARCH_RG || '' }}
-          # Sovereign data-plane host suffix (US Gov uses search.usgovcloudapi.net).
+          # Sovereign data-plane host suffix (US Gov uses search.azure.us).
           SEARCH_SUFFIX: ${{ vars.LOOM_SEARCH_SUFFIX || 'search.windows.net' }}
         run: |
           set -uo pipefail

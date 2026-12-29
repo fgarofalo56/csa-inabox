@@ -352,6 +352,11 @@ resource risingwaveKvSecretsUserRole 'Microsoft.Authorization/roleAssignments@20
 // entrypoint refuses to bind its port without one (fail closed). The secret is
 // written here, and BOTH the cache and the Console bind it as a Key-Vault-backed
 // Container Apps secretRef — the value never becomes an env literal on either.
+//
+// CREATE ONLY, for the same reason as the RisingWave secret above: a new value on
+// every deploy left the cache and the Console holding different passwords until
+// both had restarted (Gov, 2026-12-29: WRONGPASS).
+@onlyIfNotExists()
 resource redisOssPasswordSecret 'Microsoft.KeyVault/vaults/secrets@2024-11-01' = if (!empty(redisOssPasswordSecretName)) {
   parent: keyVault
   name: empty(redisOssPasswordSecretName) ? 'placeholder-redis-oss' : redisOssPasswordSecretName

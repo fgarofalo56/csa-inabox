@@ -549,6 +549,8 @@ describe('#2642 — AUTO-BIND: the deploy produces the value, the operator does 
   it('mints the credential into Key Vault and grants ONLY the two identities that need it', () => {
     const kv = read(KEYVAULT);
     expect(kv).toMatch(/resource redisOssPasswordSecret 'Microsoft\.KeyVault\/vaults\/secrets@/);
+    // Without the decorator each deploy replaces the password under running clients.
+    expect(kv).toMatch(/@onlyIfNotExists\(\)\r?\nresource redisOssPasswordSecret /);
     expect(kv).toMatch(/resource redisOssKvSecretsUserRole 'Microsoft\.Authorization\/roleAssignments@/);
     // 4633458b-… = Key Vault Secrets User (read values), a global built-in GUID.
     expect(kv).toMatch(/4633458b-17de-408a-b874-0445c86b69e6/);
@@ -582,7 +584,7 @@ describe('#2642 — AUTO-BIND: the deploy produces the value, the operator does 
     const bundled = read(BUNDLED_ARM);
     expect(bundled).toContain('loom-redis-oss');
     expect(bundled).toContain('LOOM_RESULT_CACHE_REDIS');
-    expect(bundled).toContain('valkey/valkey:8.1.10-alpine');
+    expect(bundled).toContain('valkey/valkey:8.1.13-alpine');
     // Compiled, not asserted from a comment: the boundary exclusion and the
     // KV-backed secret must exist in the artifact that actually deploys. The
     // variable lives in the NESTED admin-plane template (main.bicep invokes it as

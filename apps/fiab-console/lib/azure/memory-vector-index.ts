@@ -20,6 +20,7 @@ import {
   ManagedIdentityCredential,
 } from '@azure/identity';
 import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
+import { searchAadScope, searchEndpointBase } from './cloud-endpoints';
 import { embedText } from '@/lib/azure/embeddings-client';
 import { escapeSqlLiteral } from '@/lib/sql/quoting';
 import { embeddingModelDimensions } from '@/lib/azure/vectorizer-consistency';
@@ -54,14 +55,15 @@ function embedDim(): number {
 }
 
 async function searchToken(): Promise<string> {
-  const t = await credential.getToken('https://search.azure.com/.default');
+  const t = await credential.getToken(searchAadScope());
   if (!t?.token) throw new Error('Failed to acquire token for AI Search');
   return t.token;
 }
 
 function indexUrl(path: string): string {
   const svc = searchServiceName();
-  return `https://${svc}.search.windows.net/indexes/${indexName()}${path}?api-version=${SEARCH_API}`;
+  if (!svc) throw new Error('LOOM_AI_SEARCH_SERVICE not set');
+  return `${searchEndpointBase(svc)}/indexes/${indexName()}${path}?api-version=${SEARCH_API}`;
 }
 
 /** Idempotently create the vector index. Best-effort — returns a structured

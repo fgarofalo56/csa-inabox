@@ -43,7 +43,7 @@ import {
   ManagedIdentityCredential,
 } from '@azure/identity';
 import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
-import { armBase, armScope } from './cloud-endpoints';
+import { armBase, armScope, eventGridSuffixes } from './cloud-endpoints';
 import { PagingBudget, PAGE_DEADLINE, isContinuationAllowed } from './paging-budget';
 import { resolveSameOriginUrl } from '@/lib/util/same-origin-url';
 
@@ -567,7 +567,7 @@ function dataPlaneEndpoint(t: EventGridTopic, topic: string, cfg: EventGridTopic
   // Derive the data-plane endpoint when ARM didn't echo it. Event Grid topic
   // endpoints are `https://<topic>.<region>.eventgrid.azure.net/api/events`.
   const region = (t.location || process.env.LOOM_LOCATION || 'eastus2').replace(/\s+/g, '').toLowerCase();
-  const suffix = process.env.LOOM_EVENTGRID_DATA_SUFFIX || 'eventgrid.azure.net';
+  const suffix = process.env.LOOM_EVENTGRID_DATA_SUFFIX || eventGridSuffixes()[0];
   void cfg;
   return `https://${topic.toLowerCase()}.${region}.${suffix}/api/events`;
 }

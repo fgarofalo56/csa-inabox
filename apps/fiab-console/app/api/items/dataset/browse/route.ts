@@ -21,6 +21,7 @@ import {
   hasConfiguredContainers,
   type KnownContainer,
 } from '@/lib/azure/adls-client';
+import { getDfsSuffix } from '@/lib/azure/cloud-endpoints';
 import { withSession } from '@/lib/api/route-toolkit';
 
 export const runtime = 'nodejs';
@@ -28,7 +29,7 @@ export const dynamic = 'force-dynamic';
 
 /** abfss host for a container, derived from its configured https URL. */
 function dfsHostFor(url: string, account: string): string {
-  return (url.match(/^https:\/\/([^/]+)/i) || [])[1] || `${account}.dfs.core.windows.net`;
+  return (url.match(/^https:\/\/([^/]+)/i) || [])[1] || `${account}.${getDfsSuffix()}`;
 }
 
 export const GET = withSession(async (req: NextRequest) => {

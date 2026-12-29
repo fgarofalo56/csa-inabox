@@ -241,6 +241,7 @@ module databricks 'databricks.bicep' = if (loomDatabricksEnabled) {
     // instead of "403 Unauthorized network access to workspace".
     privateEndpointSubnetId: network.outputs.privateEndpointSubnetId
     databricksPrivateDnsZoneId: string(adminPlanePrivateDnsZoneIds.?databricks ?? '')
+    databricksUsgovPrivateDnsZoneId: string(adminPlanePrivateDnsZoneIds.?databricksUsgov ?? '')
     complianceTags: complianceTags
   }
 }
@@ -979,7 +980,8 @@ param postgresQuotaAvailable bool = true
 // there also un-gates the Airflow and DuckLake/Unity hosts. That residual
 // asymmetry is named here rather than left for the next reader to discover;
 // closing it means plumbing loomBackends into this module, a separate change.
-var weavePgActive = weaveOntologyEnabled && postgresQuotaAvailable
+// Not in a private estate: this copy has a public address. The admin plane deploys the private one.
+var weavePgActive = weaveOntologyEnabled && postgresQuotaAvailable && !privateEstate
 
 module postgresWeave 'postgres-weave.bicep' = if (weavePgActive) {
   name: 'dlz-postgres-weave'

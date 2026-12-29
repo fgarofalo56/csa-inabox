@@ -93,7 +93,7 @@ const VALUE_PATTERNS: Array<{ re: RegExp; replace: string }> = [
   { re: /([?&]sig)=([^&"'`\s]+)/gi, replace: '$1=[REDACTED]' },
   // Key Vault reference / URL.
   { re: /@Microsoft\.KeyVault\([^)]*\)/gi, replace: '[REDACTED_KEYVAULT]' },
-  { re: /https?:\/\/[^\s"'`]*\.vault\.azure\.net[^\s"'`]*/gi, replace: '[REDACTED_KEYVAULT]' },
+  { re: /https?:\/\/[^\s"'`]*\.vault\.(?:azure|usgovcloudapi)\.net[^\s"'`]*/gi, replace: '[REDACTED_KEYVAULT]' },
 ];
 
 /** Scrub embedded secrets from a single string value. Safe on any input. */

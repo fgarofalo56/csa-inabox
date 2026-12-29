@@ -53,7 +53,7 @@ const MUTATIONS = [
   ['platform/fiab/bicep/main.bicep', "adminPlane!.outputs.setupOrchestratorPrincipalId", 'dpConsolePrincipalId', /subscription Contributor is for the setup service only/],
   ['platform/fiab/bicep/modules/admin-plane/console-operator-role.bicep', "'*/listKeys/action'", '', /no longer excludes \*\/listKeys\/action/],
   ['platform/fiab/bicep/modules/admin-plane/workspace-rbac.bicep', "var readerRoleId", "var c = 'b24988ac-6180-42a0-ab88-20f7382dd24c'\nvar readerRoleId", /may not hand out Contributor/],
-  ['platform/fiab/bicep/modules/admin-plane/access-policy-rbac.bicep', 'condition: ', 'note: ', /must carry a condition/],
+  ['platform/fiab/bicep/modules/admin-plane/../landing-zone/storage-rbac-admin.bicep', 'condition: ', 'note: ', /must carry a condition/],
   ['apps/fiab-console/lib/azure/synapse-livy-client.ts', 'const credential = sparkCredential;', 'const credential = consoleCredential;', /submitted with sparkCredential/],
   ['apps/fiab-console/lib/azure/synapse-dev-client.ts', "path.startsWith('/livyApi/') ? sparkCredential : credential", 'credential', /Livy calls must use sparkCredential/],
 ];

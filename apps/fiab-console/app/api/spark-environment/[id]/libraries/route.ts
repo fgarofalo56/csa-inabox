@@ -23,6 +23,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { withSession } from '@/lib/api/route-toolkit';
 import { uploadFile, deletePath } from '@/lib/azure/adls-client';
+import { getDfsSuffix } from '@/lib/azure/cloud-endpoints';
 import { loadOwnedItem, updateOwnedItem, jerr } from '@/app/api/items/_lib/item-crud';
 import { blobRelPathError } from '@/lib/util/blob-rel-path';
 
@@ -140,7 +141,7 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
 
     const account = (process.env.LOOM_LANDING_URL || '').replace(/^https?:\/\//, '').split('.')[0] || '';
     const abfssPath = account
-      ? `abfss://${CONTAINER}@${account}.dfs.core.windows.net/${path}`
+      ? `abfss://${CONTAINER}@${account}.${getDfsSuffix()}/${path}`
       : `${CONTAINER}/${path}`;
     return NextResponse.json({ ok: true, library: entry, abfssPath, customLibraries: libs }, { status: 201 });
   } catch (e: any) {

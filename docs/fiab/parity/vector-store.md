@@ -55,8 +55,8 @@ managed vector index and reranks on query).
 |---|---|---|---|
 | Commercial | on | `<name>.search.windows.net` | `searchEndpointBase(svc)` resolves this |
 | GCC | on (Commercial Azure) | `<name>.search.windows.net` | `isGovCloud()` false |
-| GCC-High (L4) | off by default | `<name>.search.usgovcloudapi.net` | `searchEndpointBase()` now resolves the Gov suffix; BYO via `existingAiSearchService` |
-| IL5 | off by default | `<name>.search.usgovcloudapi.net` | same as GCC-High |
+| GCC-High (L4) | off by default | `<name>.search.azure.us` | `searchEndpointBase()` now resolves the Gov suffix; BYO via `existingAiSearchService` |
+| IL5 | off by default | `<name>.search.azure.us` | same as GCC-High |
 
 `SEARCH_AAD_SCOPE` (`https://search.azure.com/.default`) is cloud-invariant; only
 the data-plane hostname differs and is resolved by `searchEndpointBase()`.

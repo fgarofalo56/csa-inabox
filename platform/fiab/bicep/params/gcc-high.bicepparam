@@ -364,6 +364,8 @@ param postgresQuotaAvailable = bool(readEnvironmentVariable('LOOM_POSTGRES_QUOTA
 
 // MSAL — Gov tenant client id+secret via env (don't commit)
 param loomMsalClientId = readEnvironmentVariable('LOOM_MSAL_CLIENT_ID', '')
+// The running estate owns this value: resolve it first (scripts/csa-loom/resolve-internal-token.sh). Empty = a new one.
+param loomInternalTokenValue = readEnvironmentVariable('LOOM_INTERNAL_TOKEN', '')
 param loomMsalClientSecret = readEnvironmentVariable('LOOM_MSAL_CLIENT_SECRET', '')
 
 // Multi-sub (one sub per DLZ for production federal)
@@ -435,6 +437,7 @@ param setupTemplateUri = readEnvironmentVariable('LOOM_SETUP_TEMPLATE_URI', '')
 // is selected automatically from boundary='GCC-High'.
 param cosmosGraphVectorEnabled = true
 param vpnGatewayEnabled = true
+param vpnAadAudience = readEnvironmentVariable('LOOM_VPN_AAD_AUDIENCE', '')
 param appGatewayEnabled = publicEdge
 param frontDoorEnabled = publicEdge
 // Managed Grafana and the report e-mail Logic App have public addresses and no private endpoint wiring.
@@ -504,15 +507,26 @@ param loomIqMcpEnabled = true
 // still alerting. Without this line that export is INERT.
 param observabilityConfig = {
   backendOverrides: {
+    // Set LOOM_SIGN_IN_AZURE_ACCESS=disabled where the tenant stops sign-in with "Approval required".
+    signInAzureAccess: readEnvironmentVariable('LOOM_SIGN_IN_AZURE_ACCESS', 'enabled')
+    // The app that fronts the data catalog (scripts/csa-loom/bootstrap-catalog-app-reg.sh). Empty = the sign-in app.
+    unityAudienceClientId: readEnvironmentVariable('LOOM_CATALOG_CLIENT_ID', '')
     publicEndpoints: publicEdge ? 'enabled' : 'disabled'
     // A Windows VM that only a Power BI tenant can use. Set LOOM_PBI_GATEWAY=enabled to deploy it.
     powerBiGateway: readEnvironmentVariable('LOOM_PBI_GATEWAY', 'disabled')
+    // The S3-compatible door to the lake. Its pinned image is not in this registry until a newer one is mirrored
+    // and scanned. Set LOOM_S3_GATEWAY=enabled after that.
+    s3Gateway: readEnvironmentVariable('LOOM_S3_GATEWAY', 'disabled')
     // Set when a soft-deleted vault, API Management service or AI workspace still holds the default name.
     keyVaultNameSalt: readEnvironmentVariable('LOOM_KEY_VAULT_NAME_SALT', '')
   }
   // API Gateway Plane W1-2 - GatewayLlmLogs. W0-9: GCC-High lacks the category; IL5 / GCC / DoD are unmeasured, so false.
   apiplaneLlmLogs: false
   programBudgetStartDate: readEnvironmentVariable('LOOM_PROGRAM_BUDGET_START_DATE', '')
+  // Extra mail address for the Loom alerts, besides the subscription owners.
+  alertEmail: readEnvironmentVariable('LOOM_ALERT_EMAIL', '')
+  // true = the SQL pool stays paused until someone needs it, and the monitor does not call that a failure.
+  sqlPoolPausesWhenIdle: readEnvironmentVariable('LOOM_SQL_POOL_PAUSES_WHEN_IDLE', 'false') == 'true'
   // Health console bind (#5346): resolved from the deployed estate by
   // scripts/csa-loom/resolve-health-console-binding.sh so a bicep re-render of loom-console does not blank them.
   // Unset = empty = the vars render empty (deploy-health.yml binds them after the fact).

@@ -169,9 +169,8 @@ resource spillAdxEhDataReceiverRole 'Microsoft.Authorization/roleAssignments@202
 }]
 
 // ADF factory MI -> Azure Event Hubs Data Sender on every spill namespace (mirror of
-// landing-zone/eventhubs.bicep spillAdfDataSenderRole; same role GUID). The assignment
-// NAME is seeded from the factory's ADDRESS because the principalId is only known at
-// deploy time (BCP120) - the same device as adf-keyvault-rbac.bicep.
+// landing-zone/eventhubs.bicep spillAdfDataSenderRole; same role GUID AND the same
+// assignment name, see eventhubs-spill-adf-sender.bicep).
 var adfGrantActive = !empty(adfFactoryName) && !skipRoleGrants
 var effAdfRg = !empty(adfFactoryRg) ? adfFactoryRg : resourceGroup().name
 var effAdfSub = !empty(adfFactorySub) ? adfFactorySub : subscription().subscriptionId
@@ -181,14 +180,11 @@ resource adfFactory 'Microsoft.DataFactory/factories@2018-06-01' existing = if (
   scope: resourceGroup(effAdfSub, effAdfRg)
 }
 
-resource spillAdfDataSenderRole 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for i in range(0, spillNamespaceCount): if (adfGrantActive) {
-  scope: spillNs[i]
-  name: guid(spillNs[i].id, '${effAdfSub}/${effAdfRg}/${adfFactoryName}', '2b629674-e913-4c01-ae53-ef4638d8f975')
-  properties: {
-    // Azure Event Hubs Data Sender
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '2b629674-e913-4c01-ae53-ef4638d8f975')
-    principalId: adfGrantActive ? adfFactory!.identity.principalId : ''
-    principalType: 'ServicePrincipal'
+module spillAdfDataSender 'eventhubs-spill-adf-sender.bicep' = [for i in range(0, spillNamespaceCount): if (adfGrantActive) {
+  name: take('eh-spill-adf-sender-${i}-${uniqueString(spillNs[i].id)}', 64)
+  params: {
+    namespaceName: spillNs[i].name
+    adfPrincipalId: adfFactory!.identity.principalId
   }
 }]
 

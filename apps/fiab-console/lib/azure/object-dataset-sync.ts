@@ -44,6 +44,7 @@ import {
   DefaultAzureCredential, ManagedIdentityCredential, ChainedTokenCredential,
 } from '@azure/identity';
 import { AcaManagedIdentityCredential } from './aca-managed-identity';
+import { searchAadScope, getSearchSuffix } from './cloud-endpoints';
 import { objectSyncJobsContainer } from './cosmos-client';
 import { safeRecord } from '@/lib/security/safe-object';
 import type { OntoDatasource } from '@/lib/editors/ontology-model';
@@ -109,11 +110,10 @@ const _searchCred: ChainedTokenCredential | DefaultAzureCredential = _uamiClient
     )
   : new DefaultAzureCredential();
 
-const SEARCH_SCOPE = 'https://search.azure.com/.default';
 const SEARCH_DATA_API = '2024-07-01';
 
 async function searchToken(): Promise<string> {
-  const t = await _searchCred.getToken(SEARCH_SCOPE);
+  const t = await _searchCred.getToken(searchAadScope());
   if (!t?.token) throw new Error('Failed to acquire AAD token for AI Search (object-dataset-sync)');
   return t.token;
 }
@@ -130,7 +130,7 @@ export const OBJECT_INSTANCES_INDEX = LOOM_OBJECT_INSTANCES_INDEX;
 
 function searchBase(service: string): string {
   // Accept either bare name or fully-qualified host.
-  const suffix = process.env.LOOM_SEARCH_SUFFIX || 'search.windows.net';
+  const suffix = process.env.LOOM_SEARCH_SUFFIX || getSearchSuffix();
   if (service.includes('.')) return `https://${service.replace(/^https?:\/\//, '').replace(/\/$/, '')}`;
   return `https://${service}.${suffix}`;
 }

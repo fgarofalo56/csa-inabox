@@ -369,6 +369,12 @@ type eventsConfigT = {
 param eventsConfig eventsConfigT = {}
 
 type observabilityConfigT = {
+  @description('Deploy the security guard (modules/security), the job that stops Loom when one of its own identities acts like an intruder. Default true. securityGuardMode and securityGuardSecretLimit are read by the root template.')
+  securityGuardEnabled: bool?
+
+  @description('Extra mail address on the default action group, besides the subscription owners. LOOM_ALERT_EMAIL.')
+  alertEmail: string?
+
   @description('Deploy the V1 scheduled synthetic-journey monitor (loom-synthetic-monitor Container App Job — six real journeys incl. the TRUE MSAL login probe, every 15 min, in-VNet). Default ON (opt-out) per loom_default_on_opt_out; only honored on containerApps + deployAppsEnabled (the loom-uat image carries the specs).')
   syntheticMonitorEnabled: bool?
 
@@ -380,6 +386,9 @@ type observabilityConfigT = {
 
   @description('Cron for the synthetic-journey runs. Default every 15 minutes.')
   syntheticMonitorCron: string?
+
+  @description('This estate keeps its dedicated SQL pool paused when nobody uses it. The synthetic monitor then reports a paused pool as a known limit, not a failure. Default false.')
+  sqlPoolPausesWhenIdle: bool?
 
   @description('Blob container the UAT/synthetic runners upload run artifacts to (LOOM_UAT_RESULTS_CONTAINER). Default uat-results, on the DLZ ADLS account.')
   uatResultsContainer: string?
@@ -1615,7 +1624,7 @@ var ducklakeCatalogUrlSecretName = 'loom-ducklake-catalog-url'
 // patches LOOM_S3_GATEWAY_URL onto the already-running Console). Container Apps
 // only (an AKS boundary deploys this workload via the cluster GitOps path) and
 // only once the apps tier is on.
-var s3GatewayEnabled = true
+var s3GatewayEnabled = (loomBackends.?s3Gateway ?? 'enabled') != 'disabled'
 // BINDING vs GRANTING — the two were conflated here, and the conflation is what
 // left this capability with NO deploy path at all on the live estate (#3337).
 //
@@ -3143,8 +3152,8 @@ module defaultAlerts 'monitoring-default-alerts.bicep' = {
     complianceTags: complianceTags
     lawId: monitoring.outputs.lawId
     consoleAppName: 'loom-console'
-    // No admin email param day-one (keeps the admin-plane module under the
-    // 256 ARM/Bicep parameter limit). The default rules notify subscription
+    alertEmail: observabilityConfig.?alertEmail ?? ''
+    // The default rules notify subscription
     // Owners (the admin group) via the ARM-role receiver; an operator adds an
     // email/SMS/webhook receiver to the loom-default-alerts action group from
     // the /monitor Alerts editor. Opt-out via the the module skipDefaultAlerts.
@@ -3164,6 +3173,8 @@ module defaultAlerts 'monitoring-default-alerts.bicep' = {
 module securityAlerts 'monitoring-security-alerts.bicep' = {
   name: 'monitoring-security-alerts'
   params: {
+    // Same condition as the guard itself in the root template.
+    guardDeployed: deployAppsEnabled && containerPlatform == 'containerApps' && bool(observabilityConfig.?securityGuardEnabled ?? true)
     location: location
     complianceTags: complianceTags
     lawId: monitoring.outputs.lawId
@@ -3495,6 +3506,7 @@ module containerPlatformModule 'container-platform.bicep' = {
     // created by network.bicep; the records must point at the CAE static IP.
     acaPrivatelinkZoneName: 'privatelink.${location}.azurecontainerapps.${(boundary == 'GCC-High' || boundary == 'IL5') ? 'us' : 'io'}'
     acaStorageIdentityMounts: acaStorageIdentityMounts
+    defaultDomainVnetId: (boundary == 'GCC-High' || boundary == 'IL5') ? network.outputs.hubVnetId : ''
   }
 }
 
@@ -4354,8 +4366,8 @@ module adxExportRbac 'adx-export-rbac.bicep' = if (adxEnabled && empty(existingA
 }
 
 // F21 — Protected-label → RBAC enforcement needs no grant of its own: the constrained
-// "Role Based Access Control Administrator" on the lake (landing-zone/storage-rbac-admin.bicep
-// and access-policy-rbac.bicep) covers the Storage Blob Data roles that enforceLabelRbac()
+// "Role Based Access Control Administrator" on the lake (landing-zone/storage-rbac-admin.bicep)
+// covers the Storage Blob Data roles that enforceLabelRbac()
 // assigns. An unconstrained one here let the Console give anyone Owner on the lake.
 
 // Governance autopilot W3 (DESIGN s5.6) — Purview account MSI scan grants as
@@ -4662,7 +4674,8 @@ module appDeployments 'app-deployments.bicep' = if (containerPlatform == 'contai
   // The loom-mcp app references the mcp-data managedEnvironments/storages
   // registration by name — make the storages resource a hard predecessor so
   // the mount exists before the container app is created.
-  dependsOn: mcpFilesActive ? [ mcpEnvStorage, mcpEnvStorageKeyAuth, mcpShare ] : []
+  // The apps cannot pull their images before govAppAcrPull.
+  dependsOn: mcpFilesActive ? [ mcpEnvStorage, mcpEnvStorageKeyAuth, mcpShare, govAppAcrPull ] : [ govAppAcrPull ]
   params: {
     location: location
     containerPlatform: containerPlatform
@@ -6665,6 +6678,8 @@ module appDeployments 'app-deployments.bicep' = if (containerPlatform == 'contai
           ],
           !empty(effectiveMsalClientId) ? [
             { name: 'LOOM_MSAL_CLIENT_ID', value: effectiveMsalClientId }
+            // 'disabled' = sign-in asks only for the basic profile. Use it where users cannot consent to Azure access.
+            { name: 'LOOM_SIGN_IN_AZURE_ACCESS', value: string(loomBackends.?signInAzureAccess ?? 'enabled') }
             { name: 'LOOM_MSAL_CLIENT_SECRET', secretRef: 'loom-msal-client-secret' }
             // NOTE: do NOT map this secret to AZURE_CLIENT_SECRET — the Console
             // authenticates to Azure with its MANAGED IDENTITY (AZURE_CLIENT_ID /
@@ -7456,6 +7471,9 @@ module presidio 'presidio-sidecar.bicep' = if (presidioImagesImported && contain
 // =====================================================================
 module copilotMaf '../copilot/maf.bicep' = if (copilotMafActive) {
   name: 'copilot-maf'
+  dependsOn: [
+    govAppAcrPull
+  ]
   params: {
     location: location
     caeId: containerPlatformModule.outputs.caeId
@@ -8247,6 +8265,29 @@ resource userCodeAcrPull 'Microsoft.Authorization/roleAssignments@2022-04-01' = 
   ]
 }]
 
+// AcrPull for the remaining app identities, Gov only. In Commercial full-app-deploy-commercial.yml
+// grants it, and a second assignment for the same identity, role and scope fails the deploy (#3439).
+var govAppPullNames = ['uami-loom-mcp-bridge', 'uami-loom-activator', 'uami-loom-mirroring', 'uami-loom-direct-lake', 'uami-loom-copilot', 'uami-loom-maf']
+resource govAppAcrPull 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for i in range(0, 6): if (containerPlatform == 'containerApps' && deployAppsEnabled && !skipRoleGrants && (boundary == 'GCC-High' || boundary == 'IL5')) {
+  scope: acrForScriptRunner
+  name: guid(acrForScriptRunner.id, govAppPullNames[i], 'acrpull')
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '7f951dda-4ed3-4680-a7ca-43fe172d538d')
+    principalId: [
+      identity.outputs.uamiMcpBridgePrincipalId
+      identity.outputs.uamiActivatorPrincipalId
+      identity.outputs.uamiMirroringPrincipalId
+      identity.outputs.uamiDirectLakePrincipalId
+      identity.outputs.uamiCopilotPrincipalId
+      identity.outputs.uamiMafPrincipalId
+    ][i]
+    principalType: 'ServicePrincipal'
+  }
+  dependsOn: [
+    registry
+  ]
+}]
+
 module scriptRunner 'script-runner-app.bicep' = if (scriptRunnerActive) {
   name: 'script-runner'
   params: {
@@ -9010,6 +9051,7 @@ module syntheticMonitor 'synthetic-monitor-job.bicep' = if (syntheticMonitorActi
     acrLoginServer: registry.outputs.acrLoginServer
     loomUrl: fdOn ? frontDoor.outputs.frontDoorPublicUrl : 'http://loom-console'
     cronExpression: syntheticMonitorCron
+    sqlPoolPausesWhenIdle: observabilityConfig.?sqlPoolPausesWhenIdle ?? false
     // SESSION_SECRET — the SAME source precedence as the console app's own
     // session-secret (KV-backed when the entra-app-registration bootstrap wrote
     // it; else the stable per-RG literal), so minted sessions always validate.
@@ -9570,6 +9612,7 @@ module vpnGateway 'vpn-gateway.bicep' = if (vpnGatewayEnabled) {
     // has one (discovered by the workflow preflight) it is ADOPTED by name
     // instead of colliding with MultipleGatewaysOfTypeVpnUseSameVnet.
     existingGatewayName: existingVpnGatewayName
+    aadAudience: string(byoExisting.?vpnAadAudience ?? '')
   }
 }
 
@@ -9912,6 +9955,18 @@ output caeId string = containerPlatformModule.outputs.caeId
 
 @description('Resource id of the privatelink.postgres.<sovereign-suffix> private DNS zone the DuckLake catalog store created (empty when the Postgres quota gate skipped it). ZONE-COLLISION CONTRACT: any other module standing up a Postgres Flexible Server behind a private endpoint on the hub VNet — notably LU-1\'s data-plane/loom-unity-postgres.bicep — must pass THIS id as its `privateDnsZoneId` instead of creating a second same-named zone, which Azure rejects when both link the same VNet.')
 output ducklakePrivateDnsZoneId string = ducklakeCatalogActive ? ducklakeCatalog!.outputs.privateDnsZoneId : ''
+@description('Every identity a Loom app runs as, comma separated. The security guard watches these.')
+output loomPrincipalIds string = join(filter([
+  identity.outputs.allPrincipalIds
+  scriptRunnerActive ? scriptRunnerUami!.properties.principalId : ''
+  wranglerActive ? wranglerUami!.properties.principalId : ''
+  loomMigrateActive ? loomMigrateUami!.properties.principalId : ''
+  prptRendererActive ? prptRendererUami!.properties.principalId : ''
+  loomUnityActive ? loomUnityUami!.properties.principalId : ''
+  risingwaveActive ? risingwaveUami!.properties.principalId : ''
+  redisOssActive ? redisOssUami!.properties.principalId : ''
+  directLakeSvcActive ? directLakeUami!.properties.principalId : ''
+], id => !empty(id)), ',')
 output uamiConsoleId string = identity.outputs.uamiConsoleId
 output uamiConsolePrincipalId string = identity.outputs.uamiConsolePrincipalId
 output uamiConsoleName string = identity.outputs.uamiConsoleName

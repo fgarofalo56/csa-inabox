@@ -25,7 +25,7 @@
  *
  * The DLZ resource-group name is the shared contract string
  * `rg-csa-loom-dlz-{domain}-{location}` — IDENTICAL to the one
- * `platform/fiab/bicep/main.bicep` (the `dlz` / `dlzAccessPolicyRbac` /
+ * `platform/fiab/bicep/main.bicep` (the `dlz` / `dlzAppResourcesRbac` /
  * `dlzItemCreateRbac` loops) and `scripts/csa-loom/bootstrap-dlz-rgs.sh` use, so
  * the registry, the IaC, and the bootstrap all agree on the same RG.
  *
@@ -171,7 +171,7 @@ function deployLocation(): string {
 
 /**
  * The DLZ resource-group name for a domain — the SHARED CONTRACT string used by
- * `main.bicep` (the `dlz`/`dlzAccessPolicyRbac`/`dlzItemCreateRbac` loops) and
+ * `main.bicep` (the `dlz`/`dlzAppResourcesRbac`/`dlzItemCreateRbac` loops) and
  * `scripts/csa-loom/bootstrap-dlz-rgs.sh`. Domain names are slugged the same way
  * bicep receives them (lower-case, no spaces). Pure — unit-testable.
  */

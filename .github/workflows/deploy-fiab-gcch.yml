@@ -185,6 +185,7 @@ env:
   LOOM_KEY_VAULT_NAME_SALT: ${{ vars.LOOM_GOV_KEY_VAULT_NAME_SALT || '' }}
   LOOM_APIM_SKU: ${{ vars.LOOM_GOV_APIM_SKU || 'Premium' }}
   LOOM_PBI_GATEWAY: ${{ vars.LOOM_GOV_PBI_GATEWAY || 'disabled' }}
+  LOOM_S3_GATEWAY: ${{ vars.LOOM_GOV_S3_GATEWAY || 'disabled' }}
 
 jobs:
   precheck:

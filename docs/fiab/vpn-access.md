@@ -22,6 +22,24 @@ Loom VNets are routed to you over the tunnel. This is day-one config.
   profile + setup steps) and the live **private-endpoint inventory + hosts-file
   block** (every service FQDN → its private IP).
 
+## Limit who can connect
+
+Without this step every account of the tenant can connect to the VPN. Do it before you give anyone the profile.
+
+1. Sign in with `az login` as a Cloud Application Administrator and run the script. It creates an app registration without a secret and allows one group:
+
+    ```bash
+    VPN_GROUP_ID=<object id of the group> bash scripts/csa-loom/bootstrap-vpn-app-reg.sh
+    ```
+
+2. Set `LOOM_VPN_AAD_AUDIENCE` to the client id it prints, for every later deployment. A deployment without it opens the VPN to the whole tenant again.
+3. Deploy, then download a new client profile. Profiles from before the change no longer connect.
+4. In `azurevpnconfig.xml`, add this line before `</aad>`. It is the public id of the Azure VPN Client. Without it the client can ask you to sign in again and again.
+
+    ```xml
+    <applicationid>c632b3df-fb67-4d84-bdcf-b95ad541b5c8</applicationid>
+    ```
+
 ## One-time setup (per admin)
 
 1. Install the **Azure VPN Client** (Windows: Microsoft Store · macOS: App Store).

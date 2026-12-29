@@ -117,13 +117,17 @@ fi
 
 # Every lookup is best-effort and independent: one service being absent must not
 # suppress the others.
+# `az databricks` is an extension. Without this, an az that is not set up yet prints an install
+# prompt on stdout, and that text ended up in the plan as the workspace name.
+export AZURE_EXTENSION_USE_DYNAMIC_INSTALL=yes_without_prompt
 q() { az "$@" 2>/dev/null | tr -d '\r' || true; }
 
 SA="$(q storage account list --subscription "$DLZ_SUB" -g "$DLZ_RG" --query "[?isHnsEnabled]|[0].name" -o tsv)"
-EH="$(q eventhubs namespace list --subscription "$DLZ_SUB" -g "$DLZ_RG" --query "[0].name" -o tsv)"
+# eventhubs.bicep also creates "<name>-spill<n>" overflow namespaces. The main one is wanted here.
+EH="$(q eventhubs namespace list --subscription "$DLZ_SUB" -g "$DLZ_RG" --query "[?!contains(name, '-spill')] | [0].name" -o tsv)"
 # Region of the adopted namespace (#5614 5c): spill namespaces deploy "beside" it, i.e. in
 # its region. Empty when unreadable; the deploy then uses the hub region (and says so).
-EH_LOC="$(q eventhubs namespace list --subscription "$DLZ_SUB" -g "$DLZ_RG" --query "[0].location" -o tsv)"
+EH_LOC="$(q eventhubs namespace list --subscription "$DLZ_SUB" -g "$DLZ_RG" --query "[?!contains(name, '-spill')] | [0].location" -o tsv)"
 SYN="$(q synapse workspace list --subscription "$DLZ_SUB" -g "$DLZ_RG" --query "[0].name" -o tsv)"
 DBX_N="$(q databricks workspace list --subscription "$DLZ_SUB" -g "$DLZ_RG" --query "[0].name" -o tsv)"
 DBX_H="$(q databricks workspace list --subscription "$DLZ_SUB" -g "$DLZ_RG" --query "[0].workspaceUrl" -o tsv)"
@@ -174,6 +178,13 @@ ADF="$(q resource list --subscription "$DLZ_SUB" -g "$DLZ_RG" --resource-type Mi
 # exactly why these are DISCOVERED, like the lake in #3327.
 SB="$(q resource list --subscription "$DLZ_SUB" -g "$DLZ_RG" --resource-type Microsoft.ServiceBus/namespaces --query "[0].name" -o tsv)"
 BATCH="$(q resource list --subscription "$DLZ_SUB" -g "$DLZ_RG" --resource-type Microsoft.Batch/batchAccounts --query "[0].name" -o tsv)"
+# The landing zone also creates these four. The Console got no name for them, so
+# stream jobs, business events, graph and vector features stayed off. The Cosmos
+# accounts are picked by the name prefix cosmos-graph-vector.bicep gives them.
+ASA="$(q resource list --subscription "$DLZ_SUB" -g "$DLZ_RG" --resource-type Microsoft.StreamAnalytics/streamingjobs --query "[?starts_with(name, 'asa-loom-')] | [0].name" -o tsv)"
+EGT="$(q resource list --subscription "$DLZ_SUB" -g "$DLZ_RG" --resource-type Microsoft.EventGrid/topics --query "[?name=='loom-business-events'] | [0].name" -o tsv)"
+COSMOS_GREMLIN="$(q resource list --subscription "$DLZ_SUB" -g "$DLZ_RG" --resource-type Microsoft.DocumentDB/databaseAccounts --query "[?starts_with(name, 'cosmos-loom-gremlin-')] | [0].name" -o tsv)"
+COSMOS_VECTOR="$(q resource list --subscription "$DLZ_SUB" -g "$DLZ_RG" --resource-type Microsoft.DocumentDB/databaseAccounts --query "[?starts_with(name, 'cosmos-loom-vec-')] | [0].name" -o tsv)"
 
 # Where each adopted service was FOUND. Defaults to the DLZ for every lookup
 # above; the #4665 fallback below overrides only the two it actually resolves.
@@ -625,6 +636,10 @@ add "databricks"   "$DBX_N" "$DLZ_RG"    "$DLZ_SUB" "$DBX_EXTRA"
 add "adf"          "$ADF"   "$DLZ_RG"    "$DLZ_SUB"
 add "servicebus"   "$SB"    "$SB_RG"     "$SB_SUB"
 add "batch"        "$BATCH" "$BATCH_RG"  "$BATCH_SUB"
+add "streamanalytics" "$ASA" "$DLZ_RG" "$DLZ_SUB"
+add "eventgrid"       "$EGT" "$DLZ_RG" "$DLZ_SUB"
+add "cosmos-gremlin"  "$COSMOS_GREMLIN" "$DLZ_RG" "$DLZ_SUB"
+add "cosmos-vector"   "$COSMOS_VECTOR"  "$DLZ_RG" "$DLZ_SUB"
 
 if [ -z "$entries" ]; then
   echo "[discover-dlz-adopt] DLZ RG exists but held none of the adoptable services — empty plan" >&2

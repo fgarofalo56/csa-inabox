@@ -61,8 +61,15 @@ export interface WarehouseVerdict {
   note: string;
 }
 
-/** Verdict for `POST /api/warehouse/query`. Every 409 is decided here, never by the text gates. */
-export function classifyWarehouseQuery(status: number, body: unknown, estate: EstatePauseReading): WarehouseVerdict {
+/**
+ * Verdict for `POST /api/warehouse/query`. Every 409 is decided here, never by the text gates.
+ *
+ * `poolPausesWhenIdle` is the deployment's own statement that it keeps the pool
+ * paused to save cost. Without it, a paused pool in a running estate is a failure.
+ */
+export function classifyWarehouseQuery(
+  status: number, body: unknown, estate: EstatePauseReading, poolPausesWhenIdle = false,
+): WarehouseVerdict {
   const shown = JSON.stringify(body ?? '').slice(0, 200);
   if (status >= 200 && status < 300) return { outcome: 'pass', note: `query ${status}: ${shown}` };
   if (status !== 409) return { outcome: 'other', note: shown };
@@ -74,6 +81,9 @@ export function classifyWarehouseQuery(status: number, body: unknown, estate: Es
   if (typeof pool === 'string' && PAUSED_POOL_STATES.has(pool)) {
     if (estate.kind === 'paused') {
       return { outcome: 'gate', note: `${ESTATE_PAUSED_NOTE}: SQL pool is ${pool} and ${estate.note}` };
+    }
+    if (poolPausesWhenIdle) {
+      return { outcome: 'gate', note: `SQL pool is ${pool}: this deployment keeps it paused when idle` };
     }
     return { outcome: 'fail', note: `SQL pool is ${pool} but ${estate.note}; query 409: ${shown}` };
   }

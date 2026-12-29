@@ -1,7 +1,7 @@
 /**
  * Azure Data Explorer (Kusto) client — raw REST against the Loom shared
- * cluster (default `adx-csa-loom-shared` in region `eastus2`; the hostname
- * suffix is sovereign-cloud-correct via cloud-endpoints.kustoClusterUri()).
+ * cluster (`LOOM_KUSTO_CLUSTER_URI`; when unset there is no cluster, see
+ * endpoint-host-policy.loomKustoClusterUri()).
  *
  * Auth: Console UAMI via ManagedIdentityCredential, chained with
  * DefaultAzureCredential for local dev. The UAMI holds AllDatabasesAdmin

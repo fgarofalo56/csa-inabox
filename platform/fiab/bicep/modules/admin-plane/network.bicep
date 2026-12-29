@@ -559,7 +559,7 @@ resource firewall 'Microsoft.Network/azureFirewalls@2024-05-01' = if (firewallEn
 // PE-locked KV / ACR / AppConfig / Search / Event Grid / ACA / AML resolves on
 // Gov. GCC (moderate) runs in commercial Azure regions, so only GCC-High / IL5
 // switch to the sovereign suffixes.
-var dnsZones = [
+var baseDnsZones = [
   'privatelink.vaultcore.${boundary == 'GCC-High' || boundary == 'IL5' ? 'usgovcloudapi.net' : 'azure.net'}'
   'privatelink.azurecr.${boundary == 'GCC-High' || boundary == 'IL5' ? 'us' : 'io'}'
   'privatelink.blob.${environment().suffixes.storage}'
@@ -672,6 +672,13 @@ var dnsZones = [
   // broke it there and does not here.
   'privatelink.file.${environment().suffixes.storage}'
 ]
+
+// Azure Government has two Databricks environments. A workspace in the newer one answers at
+// adb-<id>.<n>.usgov.databricks.azure.us, whose CNAME is in this zone and not in the one above
+// (measured). Appended, so the indexes above stay the same. Index 27.
+// https://learn.microsoft.com/azure/databricks/security/privacy/gov-cloud
+var isGovCloud = boundary == 'GCC-High' || boundary == 'IL5'
+var dnsZones = concat(baseDnsZones, isGovCloud ? [ 'privatelink.usgov.databricks.azure.us' ] : [])
 
 resource privateDnsZones 'Microsoft.Network/privateDnsZones@2024-06-01' = [for zone in dnsZones: {
   name: zone
@@ -923,6 +930,7 @@ output privateDnsZoneIds object = {
   // (publicNetworkAccess Disabled) resolves to a private IP from the hub VNet.
   // Without it the Console hits "403 Unauthorized network access to workspace".
   databricks: privateDnsZones[23].id
+  databricksUsgov: isGovCloud ? privateDnsZones[27].id : ''
   // #53 — Azure Cache for Redis zone (index 24). hband-shared.bicep consumes
   // this for the shared cache's PE DNS group so the PE-locked cache resolves
   // privately from the hub VNet (the console cache tier depends on it).

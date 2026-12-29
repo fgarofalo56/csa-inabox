@@ -232,7 +232,7 @@ for i in $(seq 1 "$POLLS"); do
   echo "  [$i/$POLLS] status=$STATUS"
   case "$STATUS" in
     Succeeded)
-      echo "Synapse RBAC grant CONFIRMED: all three roles are assigned to the Console identity by object id and app id (read back inside the job)."
+      echo "Synapse RBAC grant CONFIRMED: all three roles are assigned to the Console identity (read back inside the job)."
       exit 0 ;;
     Failed|Degraded|Stopped|Cancelled)
       echo "::error::Synapse RBAC grant job ended $STATUS. The Console identity is NOT confirmed to hold all three Synapse roles. The container logged PRESENT/GRANTED/FAILED per role in ContainerAppConsoleLogs_CL (ContainerName_s=='grant') of the environment's Log Analytics workspace."

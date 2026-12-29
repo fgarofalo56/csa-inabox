@@ -114,28 +114,26 @@ resource adfFactory 'Microsoft.DataFactory/factories@2018-06-01' existing = if (
   scope: resourceGroup(effAdfSub, effAdfRg)
 }
 
-// The assignment name must be computable BEFORE the deployment runs, so the
-// resolve-from-coordinates branch keys the guid off the factory's identity as an
-// ADDRESS rather than its principalId. When the caller supplied a principalId
-// the seed IS that principalId, so the name is byte-identical to the one this
-// module has always produced for the single-sub / multi-sub call sites — a
-// changed name would be a SECOND assignment for the same triple, i.e. a
-// guaranteed RoleAssignmentExists on every estate that already has one.
-var assignmentSeed = !empty(dataFactoryPrincipalId) ? dataFactoryPrincipalId : '${effAdfSub}/${effAdfRg}/${dataFactoryName}'
-
-resource adfKvSecretsUser 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (grantActive) {
+// Two paths, ONE assignment name. A principal id that was handed in is known at the start, so the grant is
+// made here. A looked-up one is not (BCP120), so a nested module makes it with the same name. Until
+// 2026-12-29 the looked-up path was named after the factory's address, and a deployment that adopted the
+// factory of its own landing zone failed with RoleAssignmentExists.
+resource adfKvSecretsUser 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (grantActive && !resolveFromFactory) {
   scope: keyVault
-  name: guid(resourceGroup().id, keyVaultName, assignmentSeed, keyVaultSecretsUser)
+  name: guid(resourceGroup().id, keyVaultName, dataFactoryPrincipalId, keyVaultSecretsUser)
   properties: {
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', keyVaultSecretsUser)
-    // `!` is a deliberate assertion, not a silencer: `adfFactory` is declared
-    // `= if (resolveFromFactory)` and this branch is only taken when that same
-    // flag is true — and the whole resource is `= if (grantActive)`, which
-    // requires it too. ARM's `if()` returns only the branch it selects, so the
-    // reference() below is never evaluated on the principalId-supplied path.
-    principalId: !empty(dataFactoryPrincipalId) ? dataFactoryPrincipalId : (resolveFromFactory ? adfFactory!.identity.principalId : '')
+    principalId: dataFactoryPrincipalId
     principalType: 'ServicePrincipal'
     description: 'Data Factory MI: read Loom Connection secrets BY REFERENCE for auto-bound mirroring linked services (Snowflake password / private key).'
+  }
+}
+
+module resolvedFactoryGrant 'adf-keyvault-secrets-user.bicep' = if (grantActive && resolveFromFactory) {
+  name: take('adf-kv-secrets-user-${uniqueString(effAdfSub, effAdfRg, dataFactoryName)}', 64)
+  params: {
+    keyVaultName: keyVaultName
+    dataFactoryPrincipalId: adfFactory!.identity.principalId
   }
 }
 

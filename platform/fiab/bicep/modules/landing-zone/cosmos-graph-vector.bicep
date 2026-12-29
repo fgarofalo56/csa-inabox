@@ -129,14 +129,14 @@ resource defaultGraph 'Microsoft.DocumentDB/databaseAccounts/gremlinDatabases/gr
   }
 }
 
-// Console UAMI → Cosmos DB Built-in Data Contributor on Gremlin account
-// (00000000-0000-0000-0000-000000000002) so the gremlin npm client can
-// fetch AAD tokens (the BFF does this — see app/api/items/cosmos-gremlin-graph).
-resource gremlinDataRole 'Microsoft.DocumentDB/databaseAccounts/sqlRoleAssignments@2024-12-01-preview' = if (!empty(consolePrincipalId) && !skipRoleGrants) {
+// Console UAMI → Cosmos DB Gremlin Built-in Data Contributor. The graph API has its
+// own role family: the SQL-API role (sqlRoleAssignments …0002) grants no
+// `gremlin/*` data action, and with disableLocalAuth there is no key to fall back on.
+resource gremlinDataRole 'Microsoft.DocumentDB/databaseAccounts/gremlinRoleAssignments@2026-03-15' = if (!empty(consolePrincipalId) && !skipRoleGrants) {
   parent: gremlinAccount
-  name: guid(gremlinAccount.id, consolePrincipalId, '00000000-0000-0000-0000-000000000002')
+  name: guid(gremlinAccount.id, consolePrincipalId, '00000000-0000-0000-0000-000000000004')
   properties: {
-    roleDefinitionId: '${gremlinAccount.id}/sqlRoleDefinitions/00000000-0000-0000-0000-000000000002'
+    roleDefinitionId: '${gremlinAccount.id}/gremlinRoleDefinitions/00000000-0000-0000-0000-000000000004'
     principalId: consolePrincipalId
     scope: gremlinAccount.id
   }

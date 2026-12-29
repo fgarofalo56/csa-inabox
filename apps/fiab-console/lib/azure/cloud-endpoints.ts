@@ -319,12 +319,25 @@ export function httpsToAbfss(httpsUrl: string): string {
  * AI Search data-plane hostname suffix (no leading dot).
  *
  * Commercial / GCC (GCC runs on Commercial Azure) → `search.windows.net`.
- * GCC-High / IL5 (`AzureUSGovernment`) → `search.usgovcloudapi.net`. Hard-coding
+ * GCC-High / IL5 (`AzureUSGovernment`) → `search.azure.us`, the name the
+ * service reports (`search.usgovcloudapi.net` does not resolve). Hard-coding
  * the Commercial suffix silently fails AI Search auth + data-plane in Gov, so
  * every search client builds its base URL from this helper.
  */
 export function searchSuffix(): string {
-  return isGovCloud() ? 'search.usgovcloudapi.net' : 'search.windows.net';
+  return isGovCloud() ? 'search.azure.us' : 'search.windows.net';
+}
+
+/** Azure Database for PostgreSQL host suffix (no leading dot). */
+export function postgresSuffix(): string {
+  return isGovCloud() ? 'postgres.database.usgovcloudapi.net' : 'postgres.database.azure.com';
+}
+
+/** Entra scope for Azure Database for PostgreSQL. */
+export function postgresAadScope(): string {
+  return isGovCloud()
+    ? 'https://ossrdbms-aad.database.usgovcloudapi.net/.default'
+    : 'https://ossrdbms-aad.database.windows.net/.default';
 }
 
 /** Build the AI Search data-plane base URL from a bare service name (FQDNs pass through). */
@@ -352,11 +365,16 @@ export function searchAadScope(): string {
 }
 
 /**
- * @deprecated Cloud-INVARIANT literal — wrong in Azure Government. Use
- * `searchAadScope()` instead. Retained only so any straggler import resolves;
- * it returns the Commercial audience and MUST NOT be used on a Gov data path.
+ * AAD scope for the Azure AI Foundry Agent Service data plane. Not
+ * cloud-invariant: an Azure Government tenant has no `https://ai.azure.com`
+ * resource principal (AADSTS500011) and does have `https://ai.azure.us`
+ * (both measured against a GCC-High tenant, 2026-12-29).
  */
-export const SEARCH_AAD_SCOPE = 'https://search.azure.com/.default';
+export function foundryAgentAadScope(): string {
+  return isGovCloud()
+    ? 'https://ai.azure.us/.default'
+    : 'https://ai.azure.com/.default';
+}
 
 // ---------------------------------------------------------------------------
 // Azure Batch (data plane — jobs / tasks over the account endpoint)

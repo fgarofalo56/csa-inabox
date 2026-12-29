@@ -3,7 +3,7 @@
  *
  * This is the backend behind the Loom `ai-search-index` editor. It targets the
  * AI Search data-plane REST API (https://<service>.search.windows.net) with AAD
- * bearer tokens (scope https://search.azure.com/.default) via the same
+ * bearer tokens (scope from `searchAadScope()`, per cloud) via the same
  * ChainedTokenCredential(UAMI → DefaultAzureCredential) the rest of Loom uses.
  *
  * The UAMI must hold "Search Index Data Contributor" + "Search Service
@@ -33,7 +33,7 @@ import {
   ChainedTokenCredential,
 } from '@azure/identity';
 import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
-import { getSearchSuffix } from './cloud-endpoints';
+import { searchAadScope, getSearchSuffix } from './cloud-endpoints';
 
 export const SEARCH_DATA_API = '2024-07-01';
 /**
@@ -51,7 +51,6 @@ export const SEARCH_PREVIEW_API = '2024-11-01-preview';
  *   https://learn.microsoft.com/azure/search/search-howto-run-reset-indexers#how-to-resync-indexers-preview
  */
 export const SEARCH_RESYNC_API = '2026-05-01-preview';
-const SEARCH_SCOPE = 'https://search.azure.com/.default';
 
 const uamiClientId = process.env.LOOM_UAMI_CLIENT_ID || process.env.AZURE_CLIENT_ID;
 const credential: ChainedTokenCredential | DefaultAzureCredential = uamiClientId
@@ -133,7 +132,7 @@ export function searchServiceEndpoint(override?: string): string {
 }
 
 async function searchToken(): Promise<string> {
-  const t = await credential.getToken(SEARCH_SCOPE);
+  const t = await credential.getToken(searchAadScope());
   if (!t?.token) throw new SearchDataError(401, undefined, 'Failed to acquire AAD token for AI Search');
   return t.token;
 }

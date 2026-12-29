@@ -336,8 +336,16 @@ if ! KV_ARM_ID="$(az keyvault show --name "${KEYVAULT_NAME}" --query id -o tsv 2
   exit 1
 fi
 KV_ARM_ID="$(trim "${KV_ARM_ID}")"
+# `az rest` does not turn a full url into the active cloud's address, so read it. No default:
+# a wrong guess would address another cloud.
+KV_ARM_HOST="$(az cloud show --query endpoints.resourceManager -o tsv 2>&1)" || KV_ARM_HOST=''
+KV_ARM_HOST="$(trim "${KV_ARM_HOST}")"
+case "${KV_ARM_HOST}" in
+  https://*) KV_ARM_HOST="${KV_ARM_HOST%/}" ;;
+  *) echo "    ERROR: could not read the ARM address of the active cloud, so ${CATALOG_CLIENT_ID_SECRET_NAME} was not written." >&2; exit 1 ;;
+esac
 if ! KV_PUT="$(az rest --method PUT \
-      --url "https://management.azure.com${KV_ARM_ID}/secrets/${CATALOG_CLIENT_ID_SECRET_NAME}?api-version=2023-07-01" \
+      --url "${KV_ARM_HOST}${KV_ARM_ID}/secrets/${CATALOG_CLIENT_ID_SECRET_NAME}?api-version=2023-07-01" \
       --body "{\"properties\":{\"value\":\"${CATALOG_APP_ID}\"}}" -o none 2>&1)"; then
   echo "    ERROR: could not write ${CATALOG_CLIENT_ID_SECRET_NAME} to ${KEYVAULT_NAME} via ARM. The app registration IS provisioned (${CATALOG_APP_ID}); what is missing is the durable record a later deploy reads back. Requires Microsoft.KeyVault/vaults/secrets/write." >&2
   printf '%s\n' "${KV_PUT}" | head -3 >&2

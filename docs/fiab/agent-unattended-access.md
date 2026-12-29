@@ -268,7 +268,7 @@ catalog, admin pages, copilot, app installs, and nav pages.
 
 | Path | Purpose |
 |------|---------|
-| `apps/fiab-console/Dockerfile.uat` | Playwright runner image (`mcr.microsoft.com/playwright:v1.48.0-jammy` base, full app deps, Chromium pre-installed) |
+| `apps/fiab-console/Dockerfile.uat` | Playwright runner image (`mcr.microsoft.com/playwright:v1.65.1-noble` base, full app deps, Chromium pre-installed) |
 | `apps/fiab-console/e2e/run-uat-unattended.mjs` | Headless entrypoint: mint → storageState → `playwright test` → `UAT_RESULT` summary |
 | `scripts/csa-loom/deploy-loom-uat-job.sh` | Build image via ACR Tasks + create/update the `loom-uat` CA Job |
 
@@ -396,7 +396,7 @@ blob and opening it locally.
 ### Image maintenance
 
 - **Playwright version pin**: `Dockerfile.uat` uses
-  `mcr.microsoft.com/playwright:v1.48.0-jammy`.  Update the base tag whenever
+  `mcr.microsoft.com/playwright:v1.65.1-noble`.  Update the base tag whenever
   `@playwright/test` is bumped in `package.json` (they must match).
 - **SESSION_SECRET rotation**: after a console secret rotation, re-run
   `deploy-loom-uat-job.sh` (step 5 re-reads the console's new literal and

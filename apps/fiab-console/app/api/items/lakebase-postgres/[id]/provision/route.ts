@@ -19,8 +19,7 @@ import { apiOk, apiError, apiServerError, apiHonestError } from '@/lib/api/respo
 import {
   createServer, listServers, getServer,
   PG_SKU_CATALOG, PG_STORAGE_OPTIONS, PG_VERSION_OPTIONS, PG_HA_OPTIONS, findSku,
-  PostgresError, type CreatePostgresSpec,
-} from '@/lib/azure/postgres-flex-client';
+  PostgresError, type CreatePostgresSpec, pgHostSuffix } from '@/lib/azure/postgres-flex-client';
 import { saveLakebase } from '@/lib/lakebase/lakebase-store';
 import { PROVISION_TAG } from '@/lib/azure/postgres-connection-record';
 import { assertNewPostgresServer, withCreatedServer } from '@/lib/azure/postgres-server-binding';
@@ -86,7 +85,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
     const { createdServers, server: srv } = await withCreatedServer(state.createdServers, result.id, provisionId);
     const bound = srv
       ? { name: srv.name, id: srv.id, fqdn: srv.fqdn, resourceGroup: srv.resourceGroup, location: srv.location }
-      : { name: spec.name, id: createdServers[0].id, fqdn: `${spec.name}.${process.env.LOOM_POSTGRES_HOST_SUFFIX || 'postgres.database.azure.com'}`, resourceGroup: spec.resourceGroup, location: spec.location };
+      : { name: spec.name, id: createdServers[0].id, fqdn: `${spec.name}.${pgHostSuffix()}`, resourceGroup: spec.resourceGroup, location: spec.location };
     const updated = await saveLakebase(item, { server: bound, backend: 'postgres', createdServers });
     return apiOk({ provisioned: result, config: (updated.state as any).lakebase }, { status: 202 });
   } catch (e) {

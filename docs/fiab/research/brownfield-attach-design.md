@@ -76,7 +76,7 @@ not automated PE).
   `'dlz-attach'` value (audit-t156/t157). When `topology=='dlz-attach'` it
   provisions ONE new Data Landing Zone RG (`dlzAttachRg`), wires it into the
   **existing** hub (VNet peering `dlzAttachHubPeering`, private DNS, access-policy
-  RBAC `dlzAttachAccessPolicyRbac`, org-visuals RBAC, hub-console env
+  RBAC `storageRbacAdmin`, org-visuals RBAC, hub-console env
   `dlzAttachHubConsoleEnv`), and does **not** stamp a second Console/admin plane.
   Hub coordinates arrive as the `hubCoordinates` object (sourced from the Cosmos
   `tenant-topology` doc the first-run deploy wrote). `params/dlz-attach.bicepparam`

@@ -1169,6 +1169,9 @@ param loomUdfFunctionBase string = ''
 @description('BROWNFIELD RECONCILE (deploy-integrity.md R5; run 31100384405): name of the EXISTING Vpn-type virtual network gateway on the hub VNet. Azure permits exactly ONE VPN gateway per VNet, so a create-new PUT against an estate that already has one (e.g. the live vpngw-loom-centralus, created under an earlier naming scheme) always fails with MultipleGatewaysOfTypeVpnUseSameVnet. The deploy workflow discovers this name via scripts/csa-loom/preflight-brownfield-adopt.mjs and the gateway is ADOPTED (referenced, left unchanged). Empty → vpn-gateway.bicep creates vgw-loom-<location> (greenfield, byte-identical to prior behavior). Folded into byoExisting.vpnGatewayName (admin-plane 256-param ceiling).')
 param existingVpnGatewayName string = ''
 
+@description('Client id of the app registration that limits the point-to-site VPN to one group (scripts/csa-loom/bootstrap-vpn-app-reg.sh prints it). Empty lets every account of the tenant connect.')
+param vpnAadAudience string = ''
+
 @description('BROWNFIELD RECONCILE (deploy-integrity.md R5; run 31100384405): name of the EXISTING azure-api.net private-DNS zone virtual-network link for the hub VNet. Azure permits ONE link per (zone, VNet) pair and 409s a second link under a new name (the live estate carries link-apim-console, which blocked the module\'s link-<vnetName>). Discovered by scripts/csa-loom/preflight-brownfield-adopt.mjs so the PUT targets the SAME link. Empty → apim.bicep uses link-<vnetName> (greenfield, byte-identical). Folded into byoExisting.apimDnsLinkName (256-param ceiling).')
 param apimGatewayDnsLinkName string = ''
 
@@ -1442,6 +1445,11 @@ module adminPlane 'modules/admin-plane/main.bicep' = if (deployAdminPlane) {
     //            Otherwise '' — naming a group nobody created would point the
     //            console at a 404.
     eventsConfig: {
+      // The business-events topic is a landing-zone resource; without its real
+      // group the Console looked for it in the admin group.
+      loomEventGridRg: adoptRg(adopt, 'eventgrid')
+      loomEventGridSub: adoptSub(adopt, 'eventgrid')
+      loomEventGridBusinessTopic: !empty(adoptName(adopt, 'eventgrid')) ? adoptName(adopt, 'eventgrid') : 'loom-business-events'
       // #4774 — dlz-attach's landing-zone module creates the group exactly
       // like single-sub's does (both deploy modules/landing-zone/main.bicep
       // with loomEventHubEnabled: provisionEventHubs), and dlz-attach is the
@@ -1653,6 +1661,7 @@ module adminPlane 'modules/admin-plane/main.bicep' = if (deployAdminPlane) {
       // workflow preflight (scripts/csa-loom/preflight-brownfield-adopt.mjs);
       // empty keeps create-new. Carried on the BYO object (256-param ceiling).
       vpnGatewayName: existingVpnGatewayName
+      vpnAadAudience: vpnAadAudience
       apimDnsLinkName: apimGatewayDnsLinkName
     }
     // Azure ML workspace for the notebook AML path. Name is the deterministic
@@ -1755,12 +1764,14 @@ module adminPlane 'modules/admin-plane/main.bicep' = if (deployAdminPlane) {
     // creates, so a bare endpoint would target a non-existent db/graph.
     // Multi-sub mode can't be wired from a single admin-plane (one Console env,
     // N DLZs) — operators run scripts/csa-loom/patch-navigator-env.sh there.
-    loomCosmosVectorEndpoint: ''
-    loomCosmosVectorDatabase: ''
-    loomCosmosVectorContainer: ''
-    loomCosmosGremlinEndpoint: ''
-    loomCosmosGremlinDatabase: ''
-    loomCosmosGremlinGraph: ''
+    // The names come from the adopt plan (discover-dlz-adopt-plan.sh), so they
+    // are empty until the landing zone exists.
+    loomCosmosVectorEndpoint: !empty(adoptName(adopt, 'cosmos-vector')) ? 'https://${adoptName(adopt, 'cosmos-vector')}.documents.${cosmosDocSuffix}:443/' : ''
+    loomCosmosVectorDatabase: !empty(adoptName(adopt, 'cosmos-vector')) ? 'loom-vectors' : ''
+    loomCosmosVectorContainer: !empty(adoptName(adopt, 'cosmos-vector')) ? 'docs-vec' : ''
+    loomCosmosGremlinEndpoint: !empty(adoptName(adopt, 'cosmos-gremlin')) ? 'wss://${adoptName(adopt, 'cosmos-gremlin')}.${gremlinHostSuffix}:443/' : ''
+    loomCosmosGremlinDatabase: !empty(adoptName(adopt, 'cosmos-gremlin')) ? 'loom-graph' : ''
+    loomCosmosGremlinGraph: !empty(adoptName(adopt, 'cosmos-gremlin')) ? 'default' : ''
     // Weave (Semantic Ontology) graph store — the DLZ postgres-weave module
     // (weaveOntologyEnabled, default on) provisions a PG flexible server named
     // deterministically as psql-loom-weave-default-<uniq> (max 63) over the DLZ
@@ -2216,18 +2227,6 @@ module dlz 'modules/landing-zone/main.bicep' = [for (subId, i) in dlzSubscriptio
   }
 }]
 
-// Multi-sub: per-DLZ access-policy RBAC-Admin grant (F8 / T14), one per DLZ.
-@batchSize(1)
-module dlzAccessPolicyRbac 'modules/admin-plane/access-policy-rbac.bicep' = [for (subId, i) in dlzSubscriptionIds: if (useMultiDlz) {
-  name: 'dlz-${i}-access-policy-rbac'
-  scope: resourceGroup(subId, 'rg-csa-loom-dlz-${dlzDomainNames[i]}-${location}')
-  params: {
-    consolePrincipalId: hub.consolePrincipalId
-    storageAccountName: dlz[i]!.outputs.storageAccountName
-    skipRoleGrants: skipRoleGrants
-  }
-}]
-
 // Mirrored-database auto-bind (Snowflake), multi-sub: each DLZ has its own
 // factory, and every one of them needs to read Loom Connection secrets from the
 // SHARED admin-plane vault. Scoped to the admin-plane RG (where the vault is),
@@ -2262,7 +2261,7 @@ module dlzAppResourcesRbac 'modules/admin-plane/app-resources-rbac.bicep' = [for
 // Contributor on each domain DLZ resource group (in the DLZ's own subscription)
 // so domain-scoped item-create ARM PUTs — lakehouse/warehouse/eventhouse/
 // notebook/mirroring — succeed instead of 403'ing cross-sub. Mirrors the RG-name
-// contract `rg-csa-loom-dlz-{domain}-{location}` used by the dlz / dlzAccessPolicyRbac
+// contract `rg-csa-loom-dlz-{domain}-{location}` used by the dlz / dlzAppResourcesRbac
 // loops above + scripts/csa-loom/bootstrap-dlz-rgs.sh; resolved at runtime by
 // apps/fiab-console/lib/azure/topology.ts → resolveDeployTarget.
 @batchSize(1)
@@ -2442,20 +2441,6 @@ module dlzAttach 'modules/landing-zone/main.bicep' = if (topology == 'dlz-attach
     // names flow back via dlzAttach outputs into the hub-console env patch above.
     deployServiceBus: deployServiceBus
     deployEventGrid: deployEventGrid
-  }
-}
-
-// dlz-attach: grant the existing hub Console UAMI the constrained
-// RBAC-Administrator (data-plane role assignments only) on the attached DLZ's
-// storage account, so access-request approvals can grant container-scoped
-// Storage Blob Data roles — same as the single-sub / multi-sub paths.
-module dlzAttachAccessPolicyRbac 'modules/admin-plane/access-policy-rbac.bicep' = if (topology == 'dlz-attach') {
-  name: 'dlz-attach-access-policy-rbac'
-  scope: resourceGroup('rg-csa-loom-dlz-${attachDomainName}-${location}')
-  params: {
-    consolePrincipalId: effHubConsolePrincipalId
-    storageAccountName: dlzAttach!.outputs.storageAccountName
-    skipRoleGrants: skipRoleGrants
   }
 }
 
@@ -2740,6 +2725,65 @@ module consoleCostReaderRbac 'modules/admin-plane/cost-management-reader-rbac.bi
 // observabilityConfig bag (R0 — never a new top-level param). Opt out
 // (programBudgetEnabled=false) on offer types without budgets API support.
 // =====================================================================
+// =====================================================================
+// Security guard: stops Loom when one of Loom's own identities acts like an intruder.
+// Its own resource group, because the Console may change everything in the admin-plane one.
+// observabilityConfig.securityGuardEnabled=false opts out; securityGuardMode='alert' only
+// reports. docs/fiab/runbooks/security-alerts.md
+// =====================================================================
+var securityGuardActive = deployAdminPlane && deployAppsEnabled && containerPlatform == 'containerApps' && bool(observabilityConfig.?securityGuardEnabled ?? true)
+
+resource guardRg 'Microsoft.Resources/resourceGroups@2024-03-01' = if (securityGuardActive) {
+  name: 'rg-csa-loom-guard-${location}'
+  location: location
+  tags: loomTags
+}
+
+module guardIdentity 'modules/security/security-guard-identity.bicep' = if (securityGuardActive) {
+  name: 'security-guard-identity'
+  scope: guardRg
+  params: {
+    location: location
+    complianceTags: loomTags
+  }
+}
+
+module guardAppRbac 'modules/security/security-guard-app-rbac.bicep' = if (securityGuardActive) {
+  name: 'security-guard-app-rbac'
+  scope: adminPlaneRg
+  params: {
+    guardPrincipalId: guardIdentity!.outputs.principalId
+    acrName: split(adminPlane!.outputs.acrLoginServer, '.')[0]
+    workspaceName: last(split(adminPlane!.outputs.lawId, '/'))
+    skipRoleGrants: skipRoleGrants
+  }
+}
+
+module guardRoleRbac 'modules/security/security-guard-role-rbac.bicep' = if (securityGuardActive) {
+  name: 'security-guard-role-rbac'
+  params: {
+    guardPrincipalId: guardIdentity!.outputs.principalId
+    watchedPrincipalIds: adminPlane!.outputs.loomPrincipalIds
+    skipRoleGrants: skipRoleGrants
+  }
+}
+
+module guardJob 'modules/security/security-guard-job.bicep' = if (securityGuardActive) {
+  name: 'security-guard-job'
+  scope: guardRg
+  params: {
+    location: location
+    complianceTags: loomTags
+    environmentId: adminPlane!.outputs.caeId
+    acrLoginServer: adminPlane!.outputs.acrLoginServer
+    workspaceCustomerId: guardAppRbac!.outputs.workspaceCustomerId
+    appGroupId: adminPlaneRg.id
+    watchedPrincipalIds: adminPlane!.outputs.loomPrincipalIds
+    mode: string(observabilityConfig.?securityGuardMode ?? 'block') == 'alert' ? 'alert' : 'block'
+    secretReadLimit: int(observabilityConfig.?securityGuardSecretLimit ?? 15)
+  }
+}
+
 var programBudgetEnabled = bool(observabilityConfig.?programBudgetEnabled ?? true)
 // #4253 — the budget's start date is DISCOVERED FROM THE ESTATE, never minted
 // here. `timePeriod.startDate` is IMMUTABLE on Microsoft.Consumption/budgets,

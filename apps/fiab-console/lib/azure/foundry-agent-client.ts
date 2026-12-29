@@ -37,8 +37,8 @@ import {
   ChainedTokenCredential,
 } from '@azure/identity';
 import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
+import { foundryAgentAadScope } from './cloud-endpoints';
 
-const AGENT_SCOPE = 'https://ai.azure.com/.default';
 const DEFAULT_API_VERSION = 'v1';
 
 const uamiClientId = process.env.LOOM_UAMI_CLIENT_ID || process.env.AZURE_CLIENT_ID;
@@ -130,7 +130,7 @@ async function agentFetch(
       throw new FoundryAgentError(e instanceof EndpointRefusedError ? e.status : 502, { code: 'endpoint_refused' }, (e as Error).message);
     }
   }
-  const token = await credential.getToken(AGENT_SCOPE);
+  const token = await credential.getToken(foundryAgentAadScope());
   if (!token?.token) throw new Error('Failed to acquire token for Foundry Agent Service');
   const sep = path.includes('?') ? '&' : '?';
   const url = `${endpoint}${path}${sep}api-version=${apiVersion}`;

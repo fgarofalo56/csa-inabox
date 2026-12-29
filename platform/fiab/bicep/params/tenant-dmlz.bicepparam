@@ -306,6 +306,7 @@ param loomConsoleCosmosEnabled = true
 // Delegator grant are wired post-attach by csa-loom-post-deploy-bootstrap.yml.
 param loomOrgVisualsEnabled = true
 param vpnGatewayEnabled = true
+param vpnAadAudience = readEnvironmentVariable('LOOM_VPN_AAD_AUDIENCE', '')
 param appGatewayEnabled = true
 param mlWorkspaceEnabled = true
 
@@ -344,6 +345,8 @@ param observabilityConfig = {
   // aoaiGateway '' (no gateway). See docs/fiab/apim-ai-gateway.md "Opt out".
   // Tenant DMLZ (Commercial cloud): exercised estate; receipts are WB1-3.
   backendOverrides: {
+    // The app that fronts the data catalog (scripts/csa-loom/bootstrap-catalog-app-reg.sh). Empty = the sign-in app.
+    unityAudienceClientId: readEnvironmentVariable('LOOM_CATALOG_CLIENT_ID', '')
     aoaiGateway: 'apim'
     aoaiViaApim: 'true'
   }

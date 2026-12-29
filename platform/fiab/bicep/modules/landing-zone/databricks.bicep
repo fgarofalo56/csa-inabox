@@ -41,6 +41,9 @@ param privateEndpointSubnetId string = ''
 @description('Admin Plane / hub private DNS zone id for privatelink.azuredatabricks.net (Commercial) or privatelink.databricks.azure.us (Gov). Linked to the hub VNet so the Console resolves the workspace host to the PE private IP. Empty skips the PE DNS group (the A record must then be wired manually).')
 param databricksPrivateDnsZoneId string = ''
 
+@description('Azure Government only: zone id for privatelink.usgov.databricks.azure.us, used by workspaces in the newer Government environment. Empty = not registered there.')
+param databricksUsgovPrivateDnsZoneId string = ''
+
 var workspaceName = 'adb-loom-${domainName}-${location}'
 
 // The MRG (managed resource group) name must be globally unique and
@@ -49,6 +52,11 @@ var workspaceName = 'adb-loom-${domainName}-${location}'
 var managedRgName = 'rg-mng-${workspaceName}-${uniqueString(resourceGroup().id)}'
 
 var ucSupported = boundary == 'Commercial' || boundary == 'GCC'
+
+// Azure Government refuses a workspace without the compliance security profile (measured:
+// ComplianceSecurityProfileIsRequired, and it refuses 'NONE'). The profile and the standard are permanent.
+// https://learn.microsoft.com/azure/databricks/security/privacy/gov-cloud#compliance-security-profile
+var isGov = boundary == 'GCC-High' || boundary == 'IL5'
 
 resource workspace 'Microsoft.Databricks/workspaces@2024-09-01-preview' = {
   name: workspaceName
@@ -69,6 +77,11 @@ resource workspace 'Microsoft.Databricks/workspaces@2024-09-01-preview' = {
     }
     publicNetworkAccess: 'Disabled'
     requiredNsgRules: 'NoAzureDatabricksRules'
+    enhancedSecurityCompliance: isGov ? {
+      complianceSecurityProfile: { value: 'Enabled', complianceStandards: [ boundary == 'IL5' ? 'FEDRAMP_IL5' : 'FEDRAMP_HIGH' ] }
+      enhancedSecurityMonitoring: { value: 'Enabled' }
+      automaticClusterUpdate: { value: 'Enabled' }
+    } : null
   }
 }
 
@@ -130,12 +143,17 @@ resource peUiApiDnsGroup 'Microsoft.Network/privateEndpoints/privateDnsZoneGroup
   parent: peUiApi
   name: 'default'
   properties: {
-    privateDnsZoneConfigs: [
+    privateDnsZoneConfigs: concat([
       {
         name: 'privatelink-azuredatabricks-net'
         properties: { privateDnsZoneId: databricksPrivateDnsZoneId }
       }
-    ]
+    ], empty(databricksUsgovPrivateDnsZoneId) ? [] : [
+      {
+        name: 'privatelink-usgov-databricks'
+        properties: { privateDnsZoneId: databricksUsgovPrivateDnsZoneId }
+      }
+    ])
   }
 }
 

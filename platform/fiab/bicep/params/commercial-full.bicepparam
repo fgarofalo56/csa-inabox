@@ -345,6 +345,7 @@ param cosmosGraphVectorEnabled = true
 // medallion lake is unaffected. Azure Blob only — no Fabric/Power BI dependency.
 param loomOrgVisualsEnabled = true
 param vpnGatewayEnabled = true
+param vpnAadAudience = readEnvironmentVariable('LOOM_VPN_AAD_AUDIENCE', '')
 param appGatewayEnabled = true
 // Azure ML workspace — backs the notebook "Azure ML" compute path (Compute
 // Instances + datastores + Command-job cell runs). The deploy-planner
@@ -519,12 +520,20 @@ param observabilityConfig = {
   // aoaiGateway '' (no gateway). See docs/fiab/apim-ai-gateway.md "Opt out".
   // Commercial (full): exercised estate; receipts are WB1-3.
   backendOverrides: {
+    // Set LOOM_SIGN_IN_AZURE_ACCESS=disabled where the tenant stops sign-in with "Approval required".
+    signInAzureAccess: readEnvironmentVariable('LOOM_SIGN_IN_AZURE_ACCESS', 'enabled')
+    // The app that fronts the data catalog (scripts/csa-loom/bootstrap-catalog-app-reg.sh). Empty = the sign-in app.
+    unityAudienceClientId: readEnvironmentVariable('LOOM_CATALOG_CLIENT_ID', '')
     aoaiGateway: 'apim'
     aoaiViaApim: 'true'
   }
   // API Gateway Plane W1-2 - GatewayLlmLogs APIM diagnostic category. W0-9: offered on Commercial.
   apiplaneLlmLogs: true
   programBudgetStartDate: readEnvironmentVariable('LOOM_PROGRAM_BUDGET_START_DATE', '')
+  // Extra mail address for the Loom alerts, besides the subscription owners.
+  alertEmail: readEnvironmentVariable('LOOM_ALERT_EMAIL', '')
+  // true = the SQL pool stays paused until someone needs it, and the monitor does not call that a failure.
+  sqlPoolPausesWhenIdle: readEnvironmentVariable('LOOM_SQL_POOL_PAUSES_WHEN_IDLE', 'false') == 'true'
   // Health console bind (#5346): resolved from the deployed estate by
   // scripts/csa-loom/resolve-health-console-binding.sh so a bicep re-render of loom-console does not blank them.
   // Unset = empty = the vars render empty (deploy-health.yml binds them after the fact).

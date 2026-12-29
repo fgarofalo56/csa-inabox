@@ -125,7 +125,7 @@ describe('SQL operator save on a shared-hub item (#5614 B1)', () => {
   });
 
   it('apply-sinks ignores a body asaJobName as well', async () => {
-    await sqlPOST(req({ action: 'apply-sinks', asaJobName: 'asa-loom-victim0', sinks: [{ alias: 'k', kind: 'kusto', table: 'T' }] }), ctx);
+    await sqlPOST(req({ action: 'apply-sinks', asaJobName: 'asa-loom-victim0', sinks: [{ alias: 'k', kind: 'kusto', table: 'T', kustoClusterUrl: 'https://own.eastus2.kusto.windows.net' }] }), ctx);
     expect((createOrUpdateOutput as any).mock.calls.map((c: any[]) => c[0])).toEqual([JOB]);
   });
 

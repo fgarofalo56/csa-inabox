@@ -52,7 +52,7 @@ Zero ❌, zero stub banners.
 | Load / save policy | `GET`/`PUT /api/data-products/[id]/access-policy` → Cosmos `items` container, `state.accessPolicy` (tenant-scoped via `loadOwnedItem`/`updateOwnedItem`) |
 | Approver / provider search | `GET /api/data-products/[id]/principal-search?q=&kind=` → Microsoft Graph `users`/`groups` `$filter=startswith(...)` via Console UAMI app-only token (`lib/azure/graph-principals.ts`, cloud-aware Commercial / GCC-High / IL5) |
 | Published guard | `state.apimPublished` (set by `publishApimMirror` POST `/api/items/apim-product`) |
-| Grant enforcement (on approval, T14) | `enforceAccessGrant` dispatches by scope (`lib/azure/access-policy-client.ts`): **adls-container** → `grantContainerRole` (ARM `PUT roleAssignments`, Storage Blob Data role); **warehouse** → Synapse **Dedicated SQL** `CREATE USER … FROM EXTERNAL PROVIDER` + `EXEC sp_addrolemember` (db_datareader/writer/owner) over real TDS; **kql-database** → ADX `.add database <db> viewers\|users\|admins ('<fqn>')` via the typed `addDatabasePrincipal` helper. Revoke replays the inverse (`sp_droprolemember` / `.drop database`). ADLS needs the constrained **RBAC Administrator** grant in `platform/fiab/bicep/modules/admin-plane/access-policy-rbac.bicep`; warehouse needs the Console UAMI as Synapse AD admin (`landing-zone/synapse.bicep`); KQL needs `AllDatabasesAdmin` (`admin-plane/adx-cluster.bicep`) |
+| Grant enforcement (on approval, T14) | `enforceAccessGrant` dispatches by scope (`lib/azure/access-policy-client.ts`): **adls-container** → `grantContainerRole` (ARM `PUT roleAssignments`, Storage Blob Data role); **warehouse** → Synapse **Dedicated SQL** `CREATE USER … FROM EXTERNAL PROVIDER` + `EXEC sp_addrolemember` (db_datareader/writer/owner) over real TDS; **kql-database** → ADX `.add database <db> viewers\|users\|admins ('<fqn>')` via the typed `addDatabasePrincipal` helper. Revoke replays the inverse (`sp_droprolemember` / `.drop database`). ADLS needs the constrained **RBAC Administrator** grant in `platform/fiab/bicep/modules/landing-zone/storage-rbac-admin.bicep`; warehouse needs the Console UAMI as Synapse AD admin (`landing-zone/synapse.bicep`); KQL needs `AllDatabasesAdmin` (`admin-plane/adx-cluster.bicep`) |
 
 ## Honest infra gates
 
@@ -60,7 +60,7 @@ Zero ❌, zero stub banners.
   `Group.Read.All`, the picker shows a MessageBar with the exact
   `az ad sp permission add` command (no silent empty list).
 - **RBAC-Administrator**: granting container-scoped Storage Blob Data roles at
-  approval time needs the `access-policy-rbac.bicep` module (constrained to the
+  approval time needs the `storage-rbac-admin.bicep` module (constrained to the
   three Storage Blob Data role GUIDs via an ABAC condition — no escalation).
 - **Warehouse env / paused pool**: warehouse grants need
   `LOOM_SYNAPSE_WORKSPACE` + `LOOM_SYNAPSE_DEDICATED_POOL` (bound from the DLZ

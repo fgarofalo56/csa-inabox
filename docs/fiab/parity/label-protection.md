@@ -28,7 +28,7 @@ and cannot be created by an application.
 | Persist the applied grant for later adjustment | ✅ `state.labelRbacGrant` in Cosmos item | Cosmos `items` container |
 | Rights eval unavailable in Gov clouds | ⚠️ honest gate (null → "contact your Purview admin"; CSV still blocked by format) | Graph host via `LOOM_MIP_GRAPH_BASE` (graph.microsoft.us / dod-graph.microsoft.us) |
 | MIP not wired in the deployment | ⚠️ honest gate — 503 `mip_not_configured` (PATCH) / `warning` (export-check) | `LOOM_MIP_ENABLED` |
-| Console UAMI lacks RBAC-Admin on the lake account | ⚠️ honest gate — ARM 403 surfaced as `{status:'error',detail}` | `access-policy-rbac.bicep` grants Role Based Access Control Administrator |
+| Console UAMI lacks RBAC-Admin on the lake account | ⚠️ honest gate — ARM 403 surfaced as `{status:'error',detail}` | `storage-rbac-admin.bicep` grants Role Based Access Control Administrator |
 | Item type with no Azure backing scope | ⚠️ honest gate — `{status:'pending',detail}` | `resolveItemBackingScope` |
 
 Zero ❌ — every row is built or an honest infra gate.
@@ -44,7 +44,7 @@ Zero ❌ — every row is built or an honest infra gate.
 
 ## Bicep sync
 
-- `platform/fiab/bicep/modules/admin-plane/access-policy-rbac.bicep` — Console
+- `platform/fiab/bicep/modules/landing-zone/storage-rbac-admin.bicep` — Console
   UAMI → **Role Based Access Control Administrator**
   (`f58310d9-a9f6-439a-9e8d-f62e7b41a168`) on the DLZ ADLS account, scoped to
   `resourceGroup(loomDlzRg)`. Wired in `admin-plane/main.bicep` next to

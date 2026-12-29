@@ -38,6 +38,9 @@ param acaStorageIdentityMounts bool = false
 @description('Private DNS zone for the internal CAE default domain (privatelink.<location>.azurecontainerapps.<suffix>, created by network.bicep). When set, A records for the env label + wildcard are created pointing at the CAE static IP so IN-VNET clients resolve every hosted app. Without them the zone ships EMPTY and authoritatively shadows public DNS — every *.azurecontainerapps FQDN is ENOTFOUND in-VNet (live incident 2026-07-19: hosted Loom-app probes failed until the records were added by hand). Empty = skip.')
 param acaPrivatelinkZoneName string = ''
 
+@description('Hub VNet id for a private zone on the default domain itself. See cae-dns-records.bicep. Empty = none.')
+param defaultDomainVnetId string = ''
+
 // =====================================================================
 // Container Apps Environment (Commercial / GCC)
 // =====================================================================
@@ -236,6 +239,8 @@ module caeDnsRecords 'cae-dns-records.bicep' = if (containerPlatform == 'contain
     zoneName: acaPrivatelinkZoneName
     defaultDomain: cae!.properties.defaultDomain
     staticIp: cae!.properties.staticIp
+    defaultDomainVnetId: defaultDomainVnetId
+    complianceTags: complianceTags
   }
 }
 

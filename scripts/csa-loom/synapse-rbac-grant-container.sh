@@ -21,6 +21,9 @@
 #   PRESENT  already assigned before this run touched it
 #   GRANTED  assigned by this run
 #   FAILED   the create call failed (its own error text is printed)
+#   NOT USED app id only: Synapse answered InvalidPrincipalId. It looked the id up in the directory and
+#            wants the object id. That happens when a person, not a service principal, runs this (Gov,
+#            2026-12-29). The object-id assignment is then the working one and must still be present.
 # and the script then LISTS the assignments and exits non-zero unless all six pairs
 # are present in that listing. A create that returned 2xx but left nothing behind is
 # therefore caught, and an unreadable listing is a failure, not a pass.
@@ -42,6 +45,7 @@ trap 'rm -rf "$WORK"' EXIT
 FAILED=0
 PRESENT_N=0
 GRANTED_N=0
+NOT_USED="|"
 
 result_fail() { echo "LOOM_SYNAPSE_RBAC_RESULT failed: $1"; exit 1; }
 
@@ -120,6 +124,8 @@ for PAIR in "${PAIRS[@]}"; do
     if [ "$RC" = 2 ]; then echo "  UNREADABLE ($KIND): $ROLE (listing failed: $ERR); attempting the grant anyway"; fi
     if create_role "$ROLE" "$ID"; then
       echo "  GRANTED ($KIND): $ROLE"; GRANTED_N=$((GRANTED_N + 1))
+    elif [ "$KIND" = appid ] && [[ "$ERR" == "HTTP 400 "*'"InvalidPrincipalId"'* ]]; then
+      echo "  NOT USED ($KIND): $ROLE (Synapse takes the object id here)"; NOT_USED="$NOT_USED$ID|"
     else
       echo "  FAILED ($KIND): $ROLE: $ERR"; FAILED=$((FAILED + 1))
     fi
@@ -130,6 +136,7 @@ MISSING=0
 for PAIR in "${PAIRS[@]}"; do
     IFS="|" read -r ROLE KIND ID <<<"$PAIR"
     if [ -z "$ID" ]; then MISSING=$((MISSING + 1)); continue; fi
+    [ "$KIND" = appid ] && [[ "$NOT_USED" == *"|$ID|"* ]] && continue
     has_role "$ROLE" "$ID"; RC=$?
     if [ "$RC" != 0 ]; then
       MISSING=$((MISSING + 1))

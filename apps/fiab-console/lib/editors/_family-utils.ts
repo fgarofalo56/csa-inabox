@@ -40,7 +40,7 @@ export function splitAdlsPath(p: string): { container: string; suffix: string } 
 export function joinAdlsPath(container: string, suffix: string, accountUrl?: string): string {
   if (!container) return suffix;
   const host = accountUrl
-    ? accountUrl.replace(/^https:\/\/([^.]+)\.dfs\.core\.windows\.net.*$/i, '$1.dfs.core.windows.net')
+    ? accountUrl.replace(/^https:\/\/([^./]+\.dfs\.core\.(?:windows|usgovcloudapi)\.net).*$/i, '$1')
     : '<account>.dfs.core.windows.net';
   return `abfss://${container}@${host}/${suffix.replace(/^\//, '')}`;
 }

@@ -22,7 +22,35 @@ param actionGroupId string
 @description('How many different secrets one caller may read in an hour before the rule fires.')
 param secretReadLimit int = 25
 
-var rules = [
+@description('The security guard runs here (modules/security). Adds the two alerts about it.')
+param guardDeployed bool = false
+
+// The texts are written by azure-functions/secret-expiry-monitor/src/guard-main.ts.
+var guardRules = [
+  {
+    name: 'loom-security-blocked'
+    band: 'P1'
+    every: 'PT5M'
+    description: 'The security guard saw a Loom identity act like an intruder. Unless it runs in alert mode, it removed the roles of that identity and stopped Loom.'
+    query: '''
+union isfuzzy=true (datatable(Log_s: string)[]), ContainerAppConsoleLogs_CL
+| where Log_s has "[guard] ATTACK SIGN" or Log_s has "[guard] BLOCK INCOMPLETE"
+'''
+  }
+  {
+    name: 'loom-security-guard-silent'
+    band: 'P1'
+    every: 'PT15M'
+    description: 'The security guard has not finished a check for an hour, so nothing blocks an attack automatically.'
+    query: '''
+union isfuzzy=true (datatable(Log_s: string)[]), ContainerAppConsoleLogs_CL
+| summarize Passes = countif(Log_s has "[guard] pass complete" or Log_s has "[guard] BLOCKED")
+| where Passes == 0
+'''
+  }
+]
+
+var baseRules = [
   {
     name: 'loom-security-foreign-sign-in'
     band: 'P1'
@@ -93,6 +121,8 @@ AzureActivity
   }
 ]
 
+var rules = concat(baseRules, guardDeployed ? guardRules : [])
+
 resource alerts 'Microsoft.Insights/scheduledQueryRules@2023-12-01' = [for rule in rules: {
   name: rule.name
   location: location
@@ -106,7 +136,7 @@ resource alerts 'Microsoft.Insights/scheduledQueryRules@2023-12-01' = [for rule 
     // A new workspace has no ContainerAppConsoleLogs_CL table yet (monitoring-default-alerts.bicep).
     skipQueryValidation: true
     scopes: [ lawId ]
-    evaluationFrequency: 'PT15M'
+    evaluationFrequency: rule.?every ?? 'PT15M'
     windowSize: 'PT1H'
     criteria: {
       allOf: [

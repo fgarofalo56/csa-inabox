@@ -31,6 +31,7 @@ import {
   DefaultAzureCredential,
 } from '@azure/identity';
 import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
+import { searchAadScope, searchEndpointBase } from './cloud-endpoints';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 import { escapeSqlLiteral } from '@/lib/sql/quoting';
 import { resolveLifecycleState, toPublishStatus } from '@/lib/dataproducts/lifecycle';
@@ -46,7 +47,6 @@ const credential = uamiClientId
   : new DefaultAzureCredential();
 
 const SEARCH_API = '2024-07-01';
-const SEARCH_SCOPE = 'https://search.azure.com/.default';
 export const DATA_PRODUCTS_INDEX = LOOM_DATA_PRODUCTS_INDEX;
 
 /** The publish states a data product can be in. Only `Published` is consumer-visible. */
@@ -100,11 +100,11 @@ function serviceBase(service: string): string {
   if (service.includes('.')) {
     return `https://${service.replace(/^https?:\/\//, '').replace(/\/$/, '')}`;
   }
-  return `https://${service}.search.windows.net`;
+  return searchEndpointBase(service);
 }
 
 async function searchToken(): Promise<string> {
-  const t = await credential.getToken(SEARCH_SCOPE);
+  const t = await credential.getToken(searchAadScope());
   if (!t?.token) throw new Error('Failed to acquire AAD token for AI Search');
   return t.token;
 }

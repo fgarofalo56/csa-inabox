@@ -85,14 +85,15 @@ export const POST = withSession<{ id: string }>(async (req: NextRequest, { sessi
   const requestedPool = (body?.poolName || '').toString().trim();
 
   try {
+    // The item comes first: a caller who may not open it reads nothing in Azure.
+    const item = await loadOwnedItem(id, ITEM_TYPE, session.claims.oid);
+    if (!item) return jerr('not found', 404);
     // #5614 — a session-level environment has no pool of its own, so with no
     // poolName the validation session runs on the platform's default pool
     // (verified against the workspace's ARM pool list). Validation only starts
     // a Livy session; it never reconfigures a pool.
     const { resolveSparkPoolOrThrow } = await import('@/lib/azure/spark-pool-resolver');
     const poolName = (await resolveSparkPoolOrThrow(requestedPool || null)).pool;
-    const item = await loadOwnedItem(id, ITEM_TYPE, session.claims.oid);
-    if (!item) return jerr('not found', 404);
     const s: any = item.state || {};
     if (!(s.requirementsContent || '').trim() && !(Array.isArray(s.importChecks) && s.importChecks.length)) {
       return jerr('Add at least one public library (or an import check) before validating.', 400);

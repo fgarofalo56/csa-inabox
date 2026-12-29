@@ -1,9 +1,9 @@
 # Global parity gap: Sign-in flow
 
-**Validated**: 2026-05-26  
-**Surface**: `/auth/sign-in` → MSAL redirect → `/auth/callback` → home  
-**Component**: `apps/fiab-console/app/auth/sign-in/route.ts` + `app/auth/callback/route.ts` + `lib/auth/msal.ts`  
-**Fabric reference**: Fabric uses MSAL → app.fabric.microsoft.com after token mint  
+**Validated**: 2026-05-26
+**Surface**: `/auth/sign-in` → MSAL redirect → `/auth/callback` → home
+**Component**: `apps/fiab-console/app/auth/sign-in/route.ts` + `app/auth/callback/route.ts` + `lib/auth/msal.ts`
+**Fabric reference**: Fabric uses MSAL → app.fabric.microsoft.com after token mint
 **Backend probed**: Live navigation to `/auth/sign-in`
 
 ## What renders
@@ -11,7 +11,7 @@
 - Navigate to `/auth/sign-in?returnTo=/` → 302 to `login.microsoftonline.com/{tenant}/oauth2/v2.0/authorize`
 - Tenant ID: `<tenant-id>`
 - Client ID: `<app-client-id>`
-- Scopes: `openid profile email offline_access User.Read`
+- Scopes: `openid profile email offline_access`
 - redirect_uri: `https://<your-console-hostname>/auth/callback`
 - response_mode: `query`
 - response_type: `code`

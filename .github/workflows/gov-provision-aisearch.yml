@@ -21,7 +21,7 @@ permissions:
 env:
   RG: rg-csa-loom-admin-usgovvirginia
   APP: loom-console
-  SEARCH_DNS_ZONE: privatelink.search.usgovcloudapi.net
+  SEARCH_DNS_ZONE: privatelink.search.azure.us
 jobs:
   provision:
     name: Provision Azure AI Search into the Gov admin RG

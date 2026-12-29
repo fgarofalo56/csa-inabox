@@ -1179,7 +1179,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/[type]/[id]/onelake-security/[role]/rls/route.ts` | GET POST | session-only |  | ADLS, ADX, ARM, Azure AI Services, Azure SQL, Azure Storage, Cosmos, Databricks, Event Grid, Event Hubs, Event Hubs / Service Bus, Managed Identity, Microsoft Graph, Service Bus, Synapse, Synapse SQL |
 | `items/[type]/[id]/onelake-security/schema/route.ts` | GET | session-only |  | ADLS, ADX, ARM, Azure AI Services, Azure SQL, Azure Storage, Cosmos, Databricks, Event Grid, Event Hubs, Event Hubs / Service Bus, Managed Identity, Microsoft Graph, Service Bus, Synapse, Synapse SQL |
 | `items/[type]/[id]/optimize/route.ts` | POST | owner-scoped | ● | ADLS, ADX, ARM, Azure AI Services, Azure Monitor, Azure Storage, Cosmos, Databricks, Event Grid, Event Hubs, Event Hubs / Service Bus, Managed Identity, Microsoft Graph, Service Bus |
-| `items/[type]/[id]/pbi-source/route.ts` | GET | owner-scoped |  | ADLS, ADX, ARM, Azure SQL, Azure Storage, Cosmos, Managed Identity, Microsoft Graph, Synapse, Synapse SQL |
+| `items/[type]/[id]/pbi-source/route.ts` | GET | owner-scoped |  | ADLS, ARM, Azure SQL, Azure Storage, Cosmos, Managed Identity, Microsoft Graph, Synapse, Synapse SQL |
 | `items/[type]/[id]/pbids/route.ts` | GET | owner-scoped |  | ADX, ARM, Azure Monitor, Azure SQL, Cosmos, Fabric, Microsoft Graph, Synapse SQL |
 | `items/[type]/[id]/permissions/route.ts` | GET POST DELETE | owner-scoped |  | ADLS, ARM, Azure Storage, Cosmos, Fabric, Managed Identity, Microsoft Graph, Purview |
 | `items/[type]/[id]/route.ts` | GET PATCH DELETE | owner-scoped |  | ADF, ADLS, ADX, AI Search, AML, ARM, Azure AI Services, Azure Monitor, Azure SQL, Azure Storage, Cosmos, Databricks, Event Grid, Event Hubs, Event Hubs / Service Bus, IoT Hub, Loom service, Managed Identity, Microsoft Graph, PostgreSQL, Resource Graph, Service Bus, Stream Analytics, Synapse, Synapse SQL |
@@ -1585,9 +1585,9 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/logic-app/[id]/run/route.ts` | POST | owner-scoped |  | AI Search, ARM, Cosmos, Logic Apps, Microsoft Graph |
 | `items/logic-app/[id]/runs/route.ts` | GET | owner-scoped |  | ARM, Cosmos, Logic Apps, Microsoft Graph |
 | `items/loom-app-runtime/[id]/assist/route.ts` | — | public |  | — |
-| `items/loom-app-runtime/[id]/build/route.ts` | GET POST | owner-scoped |  | ACR, AI Search, ARM, Azure AI Services, Cosmos, Key Vault, Microsoft Graph |
-| `items/loom-app-runtime/[id]/context/route.ts` | GET | owner-scoped |  | AI Search, ARM, Azure AI Services, Cosmos, Microsoft Graph |
-| `items/loom-app-runtime/[id]/deploy/route.ts` | POST | owner-scoped |  | AI Search, ARM, Azure AI Services, Container Apps, Cosmos, Microsoft Graph |
+| `items/loom-app-runtime/[id]/build/route.ts` | GET POST | owner-scoped |  | ACR, AI Search, ARM, Cosmos, Key Vault, Microsoft Graph |
+| `items/loom-app-runtime/[id]/context/route.ts` | GET | owner-scoped |  | AI Search, ARM, Cosmos, Microsoft Graph |
+| `items/loom-app-runtime/[id]/deploy/route.ts` | POST | owner-scoped |  | AI Search, ARM, Container Apps, Cosmos, Microsoft Graph |
 | `items/loom-app-runtime/[id]/export/route.ts` | GET | owner-scoped |  | ARM, Cosmos, Microsoft Graph |
 | `items/loom-app-runtime/[id]/git-credential/route.ts` | GET POST DELETE | owner-scoped | ● | ARM, Azure DevOps, Cosmos, Key Vault, Microsoft Graph |
 | `items/loom-app-runtime/[id]/lifecycle/route.ts` | POST | owner-scoped |  | ARM, Container Apps, Cosmos, Microsoft Graph |
@@ -1596,11 +1596,11 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `items/loom-app-runtime/[id]/monitoring/route.ts` | GET | owner-scoped | ● | ARM, Azure Cache for Redis, Container Apps, Cosmos, Cost Management, Microsoft Graph |
 | `items/loom-app-runtime/[id]/publish-api/route.ts` | POST | owner-scoped | ● | APIM, ARM, Container Apps, Cosmos, Microsoft Graph, Purview |
 | `items/loom-app-runtime/[id]/publish-mcp/route.ts` | POST DELETE | owner-scoped |  | ARM, Container Apps, Cosmos, Microsoft Graph |
-| `items/loom-app-runtime/[id]/reconcile/route.ts` | GET POST | owner-scoped |  | ACR, AI Search, ARM, Azure AI Services, Cosmos, Key Vault, Microsoft Graph |
+| `items/loom-app-runtime/[id]/reconcile/route.ts` | GET POST | owner-scoped |  | ACR, AI Search, ARM, Cosmos, Key Vault, Microsoft Graph |
 | `items/loom-app-runtime/[id]/resources/route.ts` | GET POST DELETE | owner-scoped | ● | ADLS, ADX, AI Search, ARM, Azure AI Services, Azure RBAC, Azure Storage, Cosmos, Event Hubs, Key Vault, Managed Identity, Microsoft Graph, PostgreSQL, Resource Graph |
 | `items/loom-app-runtime/[id]/route.ts` | GET DELETE | owner-scoped |  | ARM, Container Apps, Cosmos, Microsoft Graph |
 | `items/loom-app-runtime/config/route.ts` | GET | session-only |  | — |
-| `items/loom-app-runtime/import/route.ts` | POST | owner-scoped |  | ADF, ADLS, ADX, AI Search, ARM, Azure AI Services, Azure SQL, Azure Storage, Compute, Cosmos, Loom service, Microsoft Graph, PostgreSQL, Purview, Resource Graph, Synapse |
+| `items/loom-app-runtime/import/route.ts` | POST | owner-scoped |  | ADF, ADLS, ADX, AI Search, ARM, Azure SQL, Azure Storage, Compute, Cosmos, Loom service, Microsoft Graph, PostgreSQL, Purview, Resource Graph, Synapse |
 | `items/loom-app/[id]/candidates/route.ts` | GET | owner-scoped |  | ARM, Cosmos, Microsoft Graph |
 | `items/loom-app/[id]/publish/route.ts` | POST | owner-scoped |  | AI Search, ARM, Cosmos, Microsoft Graph |
 | `items/loom-app/[id]/render/route.ts` | GET | owner-scoped |  | ARM, Cosmos, Microsoft Graph |
@@ -2667,7 +2667,7 @@ silently downgrading the route.
 
 ## Backend signals (derived)
 
-495 module(s) ORIGINATE a backend label — the derivation read an
+482 module(s) ORIGINATE a backend label — the derivation read an
 Azure identifier out of them. Every other route/module below inherits through the
 call graph. Nothing in this section is a Loom module name someone typed: the
 modules are derived, and only the Microsoft-owned identifier vocabulary is seeded.
@@ -2784,6 +2784,7 @@ modules are derived, and only the Microsoft-owned identifier vocabulary is seede
 | `*.monitor.azure.us` (host) | Azure Monitor |
 | `*.openai.azure.com` (host) | Azure OpenAI |
 | `*.openai.azure.us` (host) | Azure OpenAI |
+| `*.ossrdbms-aad.database.usgovcloudapi.net` (host) | PostgreSQL |
 | `*.ossrdbms-aad.database.windows.net` (host) | PostgreSQL |
 | `*.postgres.database.azure.com` (host) | PostgreSQL |
 | `*.postgres.database.usgovcloudapi.net` (host) | PostgreSQL |
@@ -2797,7 +2798,6 @@ modules are derived, and only the Microsoft-owned identifier vocabulary is seede
 | `*.redis.azure.com` (host) | Azure Cache for Redis |
 | `*.search.azure.com` (host) | AI Search |
 | `*.search.azure.us` (host) | AI Search |
-| `*.search.usgovcloudapi.net` (host) | AI Search |
 | `*.search.windows.net` (host) | AI Search |
 | `*.sentinel.microsoft.com` (host) | Microsoft Sentinel |
 | `*.servicebus.azure.net` (host) | Service Bus |
@@ -2964,7 +2964,6 @@ caps the NUMBER of cuts at three; it does not bound what one cut can hide.
 | `apps/fiab-console/app/api/items/dashboard/[id]/tile-query/route.ts` | AAS |
 | `apps/fiab-console/app/api/items/data-pipeline/[id]/approval-logicapp/route.ts` | Logic Apps |
 | `apps/fiab-console/app/api/items/data-pipeline/practice-seed/route.ts` | ADLS |
-| `apps/fiab-console/app/api/items/dataset/browse/route.ts` | ADLS |
 | `apps/fiab-console/app/api/items/eventhouse/[id]/capacity/route.ts` | ADX, ARM |
 | `apps/fiab-console/app/api/items/eventhouse/[id]/continuous-export/route.ts` | ADLS |
 | `apps/fiab-console/app/api/items/eventhouse/[id]/ingest/preview/route.ts` | Azure Storage |
@@ -2976,7 +2975,6 @@ caps the NUMBER of cuts at three; it does not bound what one cut can hide.
 | `apps/fiab-console/app/api/items/eventstream/spark-binding/route.ts` | Synapse |
 | `apps/fiab-console/app/api/items/kql-database/[id]/data-connections/route.ts` | ADX, Event Hubs, IoT Hub |
 | `apps/fiab-console/app/api/items/kql-database/[id]/follower/route.ts` | ADX |
-| `apps/fiab-console/app/api/items/lakebase-postgres/[id]/provision/route.ts` | PostgreSQL |
 | `apps/fiab-console/app/api/items/loom-app-runtime/[id]/git-credential/route.ts` | Azure DevOps |
 | `apps/fiab-console/app/api/items/map/[id]/geocode/route.ts` | Azure Maps |
 | `apps/fiab-console/app/api/items/mirrored-databricks/[id]/catalog/route.ts` | Databricks |
@@ -3008,7 +3006,6 @@ caps the NUMBER of cuts at three; it does not bound what one cut can hide.
 | `apps/fiab-console/app/api/setup/scan-cosmos/route.ts` | Cosmos |
 | `apps/fiab-console/app/api/setup/scan-purview/route.ts` | Purview, Resource Graph |
 | `apps/fiab-console/app/api/setup/scan/route.ts` | Resource Graph |
-| `apps/fiab-console/app/api/spark-environment/[id]/libraries/route.ts` | ADLS |
 | `apps/fiab-console/app/api/storage/accounts/route.ts` | Azure Storage |
 | `apps/fiab-console/app/api/synapse/kqlscripts/[name]/run/route.ts` | Synapse |
 | `apps/fiab-console/app/api/thread/build-powerbi-model/route.ts` | Power BI |
@@ -3068,7 +3065,6 @@ caps the NUMBER of cuts at three; it does not bound what one cut can hide.
 | `apps/fiab-console/lib/azure/agent-memory-client.ts` | Cosmos |
 | `apps/fiab-console/lib/azure/aisearch-admin.ts` | AI Search |
 | `apps/fiab-console/lib/azure/aisearch-client.ts` | AI Search |
-| `apps/fiab-console/lib/azure/aisearch-knowledge.ts` | AI Search |
 | `apps/fiab-console/lib/azure/aks-arm-client.ts` | AKS |
 | `apps/fiab-console/lib/azure/alert-dispatch.ts` | Azure Monitor |
 | `apps/fiab-console/lib/azure/aml-automl-client.ts` | AML |
@@ -3089,7 +3085,7 @@ caps the NUMBER of cuts at three; it does not bound what one cut can hide.
 | `apps/fiab-console/lib/azure/business-events-store.ts` | Cosmos |
 | `apps/fiab-console/lib/azure/capacity-broker-client.ts` | Loom service |
 | `apps/fiab-console/lib/azure/cloud-endpoints-graph.ts` | Microsoft Graph |
-| `apps/fiab-console/lib/azure/cloud-endpoints.ts` | AAS, ADF, ADLS, ADX, AI Foundry, AI Search, AML, ARM, App Configuration, Azure AI Services, Azure DevOps, Azure Monitor, Azure OpenAI, Azure SQL, Azure Storage, Batch, Cosmos, Databricks, Dataverse, Event Grid, Event Hubs / Service Bus, Key Vault, Log Analytics, Logic Apps, Power Automate, Power BI, Power Platform, Synapse SQL |
+| `apps/fiab-console/lib/azure/cloud-endpoints.ts` | AAS, ADF, ADLS, ADX, AI Foundry, AI Search, AML, ARM, App Configuration, Azure AI Services, Azure DevOps, Azure Monitor, Azure OpenAI, Azure SQL, Azure Storage, Batch, Cosmos, Databricks, Dataverse, Event Grid, Event Hubs / Service Bus, Key Vault, Log Analytics, Logic Apps, PostgreSQL, Power Automate, Power BI, Power Platform, Synapse SQL |
 | `apps/fiab-console/lib/azure/connection-probe.ts` | ADX |
 | `apps/fiab-console/lib/azure/container-apps-arm-client.ts` | Azure Storage, Container Apps |
 | `apps/fiab-console/lib/azure/copilot-orchestrator.ts` | Azure Monitor, Azure OpenAI |
@@ -3123,7 +3119,6 @@ caps the NUMBER of cuts at three; it does not bound what one cut can hide.
 | `apps/fiab-console/lib/azure/fabric-client.ts` | Fabric |
 | `apps/fiab-console/lib/azure/fine-tuning-client.ts` | Azure OpenAI |
 | `apps/fiab-console/lib/azure/foundry-account-selection.ts` | Azure AI Services |
-| `apps/fiab-console/lib/azure/foundry-agent-client.ts` | AI Foundry |
 | `apps/fiab-console/lib/azure/foundry-client.ts` | AML |
 | `apps/fiab-console/lib/azure/foundry-compute-gate.ts` | AML |
 | `apps/fiab-console/lib/azure/foundry-connections-client.ts` | AML |
@@ -3141,20 +3136,16 @@ caps the NUMBER of cuts at three; it does not bound what one cut can hide.
 | `apps/fiab-console/lib/azure/lakebase-databricks-client.ts` | Databricks |
 | `apps/fiab-console/lib/azure/logic-app-trigger.ts` | Logic Apps |
 | `apps/fiab-console/lib/azure/loom-apps-client.ts` | ACR, Container Apps |
-| `apps/fiab-console/lib/azure/loom-apps-runtime-templates.ts` | AI Search, AML, Azure AI Services, PostgreSQL |
-| `apps/fiab-console/lib/azure/loom-data-products-search.ts` | AI Search |
-| `apps/fiab-console/lib/azure/loom-docs-index.ts` | AI Search, Cosmos |
+| `apps/fiab-console/lib/azure/loom-apps-runtime-templates.ts` | AI Search, AML |
+| `apps/fiab-console/lib/azure/loom-docs-index.ts` | Cosmos |
 | `apps/fiab-console/lib/azure/loom-onelake-client.ts` | Loom service |
-| `apps/fiab-console/lib/azure/loom-search.ts` | AI Search |
 | `apps/fiab-console/lib/azure/maps-client.ts` | Azure Maps |
 | `apps/fiab-console/lib/azure/mcp-catalog.ts` | Azure DevOps |
 | `apps/fiab-console/lib/azure/mcp-obo-token-store.ts` | AI Foundry, ARM, Azure SQL, Microsoft Graph, Power BI |
-| `apps/fiab-console/lib/azure/memory-vector-index.ts` | AI Search |
 | `apps/fiab-console/lib/azure/mlflow-client.ts` | AML |
 | `apps/fiab-console/lib/azure/monitor-client.ts` | Azure Monitor, Resource Graph, Resource Health |
 | `apps/fiab-console/lib/azure/network-discovery.ts` | Azure Networking, Compute, Power Platform, Resource Graph |
 | `apps/fiab-console/lib/azure/network-topology-graph.ts` | Resource Graph |
-| `apps/fiab-console/lib/azure/object-dataset-sync.ts` | AI Search |
 | `apps/fiab-console/lib/azure/onelake-catalog-client.ts` | Fabric |
 | `apps/fiab-console/lib/azure/onelake-security-client.ts` | ADLS |
 | `apps/fiab-console/lib/azure/pe-subresource-groups.ts` | Cosmos, Databricks, Key Vault, PostgreSQL, Synapse |
@@ -3166,7 +3157,6 @@ caps the NUMBER of cuts at three; it does not bound what one cut can hide.
 | `apps/fiab-console/lib/azure/protection-policy-client.ts` | Cosmos |
 | `apps/fiab-console/lib/azure/purview-client.ts` | Purview |
 | `apps/fiab-console/lib/azure/purview-endpoints.ts` | Purview, Resource Graph |
-| `apps/fiab-console/lib/azure/purview-mip-client.ts` | ADLS |
 | `apps/fiab-console/lib/azure/purview-source-mapping.ts` | ADLS, ADX, Azure SQL, Azure Storage, Cosmos, PostgreSQL, Synapse, Synapse SQL |
 | `apps/fiab-console/lib/azure/purview-unified-client.ts` | Purview |
 | `apps/fiab-console/lib/azure/redis-cache-client.ts` | Azure Cache for Redis |
@@ -3181,8 +3171,6 @@ caps the NUMBER of cuts at three; it does not bound what one cut can hide.
 | `apps/fiab-console/lib/azure/servicebus-client.ts` | Service Bus |
 | `apps/fiab-console/lib/azure/servicebus-data-client.ts` | Service Bus |
 | `apps/fiab-console/lib/azure/shared-hub-teardown.ts` | Event Hubs |
-| `apps/fiab-console/lib/azure/shortcut-credentials.ts` | Key Vault |
-| `apps/fiab-console/lib/azure/shortcut-engines.ts` | ADLS |
 | `apps/fiab-console/lib/azure/skill-usage.ts` | Cosmos |
 | `apps/fiab-console/lib/azure/skillset-chain.ts` | AI Search |
 | `apps/fiab-console/lib/azure/spark-monitor.ts` | Synapse |
@@ -3290,7 +3278,6 @@ caps the NUMBER of cuts at three; it does not bound what one cut can hide.
 | `apps/fiab-console/lib/deploy/discovery-scanner.ts` | Resource Graph |
 | `apps/fiab-console/lib/deploy/fitness-probe.ts` | Azure RBAC |
 | `apps/fiab-console/lib/deploy/fitness.ts` | Azure RBAC, Azure Storage |
-| `apps/fiab-console/lib/editors/_family-utils.ts` | ADLS |
 | `apps/fiab-console/lib/editors/airflow-job-editor.tsx` | Azure DevOps |
 | `apps/fiab-console/lib/editors/azure-services-editors.tsx` | Azure Storage, Synapse |
 | `apps/fiab-console/lib/editors/azure-sql-editors.tsx` | Azure SQL |

@@ -227,6 +227,7 @@ export const HOST_SUFFIX_BACKEND = new Map([
   ['storage.azure.com', 'Azure Storage'],
   // SQL family
   ['ossrdbms-aad.database.windows.net', 'PostgreSQL'],
+  ['ossrdbms-aad.database.usgovcloudapi.net', 'PostgreSQL'],
   ['database.windows.net', 'Azure SQL'],
   ['database.usgovcloudapi.net', 'Azure SQL'],
   ['postgres.database.azure.com', 'PostgreSQL'],
@@ -239,9 +240,8 @@ export const HOST_SUFFIX_BACKEND = new Map([
   ['web.azuresynapse.net', 'Synapse'],
   // AI Search
   ['search.windows.net', 'AI Search'],
-  ['search.usgovcloudapi.net', 'AI Search'],
-  ['search.azure.com', 'AI Search'],
   ['search.azure.us', 'AI Search'],
+  ['search.azure.com', 'AI Search'],
   // Messaging
   ['servicebus.windows.net', 'Event Hubs / Service Bus'],
   ['servicebus.usgovcloudapi.net', 'Event Hubs / Service Bus'],

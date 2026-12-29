@@ -20,7 +20,7 @@
 //
 // `platform/fiab/bicep/main.bicep` is `targetScope = 'subscription'` and ALREADY
 // deploys modules into other subscriptions (`scope: resourceGroup(subId, rg)` —
-// the dlz / dlzAccessPolicyRbac / dlzAppResourcesRbac / dlzItemCreateRbac loops).
+// the dlz / dlzAppResourcesRbac / dlzItemCreateRbac loops).
 // The mechanism existed; it was simply never used for lake grants. This module is
 // the named owner it was missing, and the orchestrator invokes it with
 //

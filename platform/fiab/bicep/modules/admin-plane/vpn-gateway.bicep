@@ -48,6 +48,9 @@ the name by scope query and passes it here. Empty (default) => create
 `vgw-loom-<location>`, byte-identical to the prior greenfield behavior.''')
 param existingGatewayName string = ''
 
+@description('Client id of an app registration that limits who may connect (scripts/csa-loom/bootstrap-vpn-app-reg.sh). Empty uses the Microsoft audience, which every account of the tenant can use.')
+param aadAudience string = ''
+
 var adoptExistingGateway = !empty(existingGatewayName)
 
 // The adopted gateway. Left EXACTLY as found — adoption is reuse, not
@@ -136,7 +139,7 @@ resource vpnGateway 'Microsoft.Network/virtualNetworkGateways@2024-05-01' = if (
       vpnClientProtocols: ['OpenVPN']
       vpnAuthenticationTypes: ['AAD']
       aadTenant: aadTenantUrl
-      aadAudience: azureVpnClientAppId
+      aadAudience: empty(aadAudience) ? azureVpnClientAppId : aadAudience
       aadIssuer: 'https://sts.windows.net/${tenantId}/'
     }
   }

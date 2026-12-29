@@ -317,6 +317,12 @@ test('every call site actually PUTs a Key Vault Secrets User assignment', () => 
     // same assignment rather than minting a second one.
     assert.match(ra.name, /^\[guid\(/, `${n}: the assignment name must be a deterministic guid()`);
     assert.ok(ra.condition, `${n}: the assignment must stay conditional (grantActive)`);
+    // Both paths must name the assignment from the principal id. Naming the looked-up one after the factory's
+    // address makes Azure refuse it once the landing zone has made the same grant (Gov, 2026-12-29).
+    const byLookup = Object.values(nested.resources).find((r) => String(r.name).includes('adf-kv-secrets-user'));
+    assert.ok(byLookup, `${n}: no grant for a looked-up factory`);
+    const lookedUp = Object.values(byLookup.properties.template.resources).find((r) => r.type === 'Microsoft.Authorization/roleAssignments');
+    assert.equal(lookedUp.name, ra.name);
   }
 });
 

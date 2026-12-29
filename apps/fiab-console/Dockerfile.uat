@@ -5,22 +5,22 @@
 # with no human sign-in — auth is handled by the session-mint mechanism in
 # e2e/auth/mint-session.ts.
 #
-# Base: mcr.microsoft.com/playwright:v1.48.0-jammy ships Chromium + all its
+# Base: mcr.microsoft.com/playwright:v1.65.1-noble ships Chromium + all its
 # system deps so we never need to download a browser binary at run time.  The
-# version is pinned to match @playwright/test ^1.48.0 in package.json.
+# version is pinned to match @playwright/test ^1.65.1 in package.json.
 #
 # Build context: apps/fiab-console/  (from repo root: --file apps/fiab-console/Dockerfile.uat apps/fiab-console/)
 # Build via ACR Tasks (private ACR, public access toggled during build):
 #   az acr build --registry <acr> --image loom-uat:latest \
 #     --file apps/fiab-console/Dockerfile.uat apps/fiab-console/
 
-FROM mcr.microsoft.com/playwright:v1.48.0-jammy
+FROM mcr.microsoft.com/playwright:v1.65.1-noble
 
 # ------------------------------------------------------------------ #
 # System: install pnpm, then remove the CVE-bearing vendored node-tar  #
 # ------------------------------------------------------------------ #
-# The Playwright base is Debian (jammy) — corepack ships with Node 20, but the
-# pinned corepack in this base fails pnpm signature verification ("Cannot find
+# The Playwright base is Ubuntu (noble). It is not set up with corepack: the
+# corepack of an earlier base failed pnpm signature verification ("Cannot find
 # matching keyid"), so install pnpm directly via npm instead of corepack.
 #
 # B-SC1' (CVE-2026-59873, node-tar gzip-bomb DoS, fixed in tar >= 7.5.19). The
@@ -51,6 +51,9 @@ FROM mcr.microsoft.com/playwright:v1.48.0-jammy
 # Every step below is ASSERTED. A layout change upstream must fail the build
 # loudly — "I could not find the vulnerable file" is not the same as "it is
 # gone", and silently shipping the CVE is how this gate stops measuring.
+# The base tag is a snapshot, so the Ubuntu packages are brought up to date here.
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
+
 ARG PNPM_VERSION=10.34.10
 COPY scripts/assert-uat-supply-chain.mjs /tmp/assert-uat-supply-chain.mjs
 RUN set -eu; \
@@ -84,6 +87,8 @@ RUN pnpm install --no-frozen-lockfile --dangerously-allow-all-builds
 # Application source (excluding build artefacts — see .dockerignore) #
 # ------------------------------------------------------------------ #
 COPY . .
+# .dockerignore leaves e2e/ out by default, so a build without the changed file stops here.
+RUN test -f e2e/run-uat-unattended.mjs && test -f e2e/run-access-sweep.mjs
 
 # Safety no-op: the Playwright base already ships Chromium, but running
 # `playwright install chromium` in this image ensures the channel listed
@@ -95,7 +100,7 @@ RUN pnpm exec playwright install chromium --with-deps || true
 # ------------------------------------------------------------------ #
 # Headed display is unnecessary — Chromium always runs headless inside
 # the Container App Job, but DISPLAY must be set for the Playwright
-# launcher not to complain.  The jammy base ships Xvfb; we don't need
+# launcher not to complain.  The base ships Xvfb; we don't need
 # it because we pass --headless to Chromium directly.
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 ENV CI=true

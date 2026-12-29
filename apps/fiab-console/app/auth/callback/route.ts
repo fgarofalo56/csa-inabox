@@ -42,7 +42,7 @@ import { htmlAttrEscape, jsStringLiteral } from '@/lib/util/html-escape';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const SCOPES = ['openid', 'profile', 'email', 'offline_access', 'User.Read'];
+const SCOPES = ['openid', 'profile', 'email', 'offline_access'];
 // Delegated Azure Resource Manager scope — used to obtain an ARM-audience token
 // for the user so the cross-subscription resource picker can query with the
 // user's own RBAC. Captured best-effort after the session token exchange. The
