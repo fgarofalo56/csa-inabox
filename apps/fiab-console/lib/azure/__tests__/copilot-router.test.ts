@@ -101,8 +101,15 @@ describe('classifyIntent', () => {
     expect(d.agent).toBe('build');
   });
   it('degrades to build on a non-ok response', async () => {
-    fetchWithTimeoutMock.mockResolvedValue({ ok: false, json: async () => ({}) });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    fetchWithTimeoutMock.mockResolvedValue(new Response('no such deployment', { status: 404 }));
     expect((await classifyIntent('x', null)).agent).toBe('build');
+    // The log names the status and the model's own reason; without it the cause is invisible.
+    expect(warn).toHaveBeenCalledWith('[copilot-router] model answered', 404, 'no such deployment');
+    fetchWithTimeoutMock.mockResolvedValue(new Response('content filtered', { status: 400 }));
+    expect((await classifyIntent('x', null)).agent).toBe('build');
+    expect(warn).toHaveBeenCalledWith('[copilot-router] model answered 400', 'content filtered');
+    warn.mockRestore();
   });
   it('uses the tenant admin routerDeployment when one is selected', async () => {
     fetchWithTimeoutMock.mockResolvedValue({

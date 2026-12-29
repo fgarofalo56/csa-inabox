@@ -956,7 +956,7 @@ export function EventstreamEditor({ item, id }: { item: FabricItemType; id: stri
             <Input
               value={asaJobName}
               onChange={(_: unknown, d: any) => setAsaJobName(d.value)}
-              placeholder="asa-loom-default-eastus2"
+              placeholder="Stream Analytics job name"
             />
           </Field>
           <Button
@@ -1574,7 +1574,7 @@ function EventstreamSqlOperatorTab({
 
       <div style={{ display: 'flex', gap: tokens.spacingVerticalM, alignItems: 'flex-end', flexWrap: 'wrap' }}>
         <Field label="ASA job" style={{ minWidth: 240 }}>
-          <Input value={asaJobName} onChange={(_: unknown, d: any) => onAsaJobName(d.value)} placeholder="asa-loom-default-eastus2" />
+          <Input value={asaJobName} onChange={(_: unknown, d: any) => onAsaJobName(d.value)} placeholder="Stream Analytics job name" />
         </Field>
         <Button appearance="primary" icon={<Save20Regular />} onClick={doSave} disabled={saving || loading}>
           {saving ? 'Saving…' : 'Save'}
@@ -1962,7 +1962,7 @@ function EventstreamOperatorsTab({
           <Subtitle2>Compiled Stream Analytics query</Subtitle2>
           <Badge appearance="outline" color="brand">read-only · generated</Badge>
           <Field label="ASA job" style={{ minWidth: 220, marginLeft: 'auto' }}>
-            <Input value={asaJobName} onChange={(_: unknown, d: any) => onAsaJobName(d.value)} placeholder="asa-loom-default-eastus2" />
+            <Input value={asaJobName} onChange={(_: unknown, d: any) => onAsaJobName(d.value)} placeholder="Stream Analytics job name" />
           </Field>
         </div>
         <MonacoTextarea value={compiledSaql} onChange={() => { /* read-only */ }} language="sql" height={220} minHeight={160} readOnly ariaLabel="Compiled Stream Analytics query (read-only)" />

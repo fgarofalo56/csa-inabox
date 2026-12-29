@@ -488,7 +488,7 @@ export function PredictWizard({ apiBase, modelName, workspaceName, versions, def
               <div style={{ display: 'flex', gap: tokens.spacingHorizontalS, alignItems: 'center', flexWrap: 'wrap' }}>
                 <Badge appearance="tint" color="brand">{run.backend === 'aml' ? 'AML Serverless Spark' : 'Synapse Spark'}</Badge>
                 <Badge appearance="tint" color={run.done ? (run.ok ? 'success' : 'danger') : 'warning'}>{run.done ? (run.ok ? 'Completed' : 'Failed') : (run.status || 'Running')}</Badge>
-                {!run.done && <Spinner size="tiny" label={run.phase === 'session-starting' ? 'Spark session cold-starting (60-90s)…' : 'Scoring…'} labelPosition="after" />}
+                {!run.done && <Spinner size="tiny" label={run.phase === 'session-starting' ? 'Spark session cold-starting (1 to 5 min)…' : 'Scoring…'} labelPosition="after" />}
               </div>
               {run.done && run.ok && (
                 <MessageBar intent="success">

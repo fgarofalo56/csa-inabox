@@ -4,6 +4,11 @@ import { classifyTransientSynapseError } from '../synapse-transient';
 describe('classifyTransientSynapseError', () => {
   it('classifies serverless cold-start signatures', () => {
     expect(classifyTransientSynapseError('Login timeout expired')?.code).toBe('synapse_cold_start');
+    // The tedious driver's own wordings. It puts the code on the error, not in the message.
+    expect(classifyTransientSynapseError('Failed to connect to pool.example:1433 in 30000ms')?.code).toBe('synapse_cold_start');
+    expect(classifyTransientSynapseError('Connection lost - socket hang up')?.code).toBe('synapse_cold_start');
+    // A name that does not resolve is a configuration error: retrying cannot fix it.
+    expect(classifyTransientSynapseError('Failed to connect to pool.example:1433 - getaddrinfo ENOTFOUND pool.example')).toBeNull();
     expect(classifyTransientSynapseError('Connection was closed by the remote host (ESOCKET)')?.code).toBe('synapse_cold_start');
   });
 

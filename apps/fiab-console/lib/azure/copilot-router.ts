@@ -38,6 +38,7 @@ import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
 
 import { fetchWithTimeout, LLM_FETCH_TIMEOUT_MS } from './fetch-with-timeout';
 import { cogScope } from './cloud-endpoints';
+import { logSafe } from '../util/log-safe';
 import { gatewayFetch, aoaiChatCompletionsUrl, aoaiApimHeaders } from './aoai-apim-gateway';
 import { sendWithReasoningFallbacks } from './aoai-model-contract';
 import {
@@ -231,8 +232,9 @@ export async function classifyIntent(
       {
         label: 'copilot-router',
         initialTemperature: false,
-        on400: () => {
+        on400: (body) => {
           rejected400 = true;
+          console.warn('[copilot-router] model answered 400', logSafe(body, 400));
           return new Error('router 400');
         },
       },
@@ -241,12 +243,14 @@ export async function classifyIntent(
       throw e;
     });
     if (!res || !res.ok) {
+      if (res) console.warn('[copilot-router] model answered', res.status, logSafe(await res.text().catch(() => ''), 400));
       return { agent: 'build', reason: 'Router unavailable — defaulted to the build & data agent.' };
     }
     const j = await res.json();
     const call = j?.choices?.[0]?.message?.tool_calls?.[0];
     return parseRouteDecision(call?.function?.arguments);
-  } catch {
+  } catch (e) {
+    console.warn('[copilot-router] call failed', logSafe((e as Error)?.message));
     return { agent: 'build', reason: 'Router error — defaulted to the build & data agent.' };
   }
 }
