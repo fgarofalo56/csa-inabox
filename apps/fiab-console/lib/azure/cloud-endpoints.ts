@@ -328,6 +328,18 @@ export function searchSuffix(): string {
   return isGovCloud() ? 'search.azure.us' : 'search.windows.net';
 }
 
+/** Azure Database for PostgreSQL host suffix (no leading dot). */
+export function postgresSuffix(): string {
+  return isGovCloud() ? 'postgres.database.usgovcloudapi.net' : 'postgres.database.azure.com';
+}
+
+/** Entra scope for Azure Database for PostgreSQL. */
+export function postgresAadScope(): string {
+  return isGovCloud()
+    ? 'https://ossrdbms-aad.database.usgovcloudapi.net/.default'
+    : 'https://ossrdbms-aad.database.windows.net/.default';
+}
+
 /** Build the AI Search data-plane base URL from a bare service name (FQDNs pass through). */
 export function searchEndpointBase(serviceName: string): string {
   if (serviceName.includes('.')) {

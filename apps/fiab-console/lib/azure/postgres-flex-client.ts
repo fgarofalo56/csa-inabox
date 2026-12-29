@@ -25,7 +25,7 @@
 import { armCountedFetch } from '@/lib/azure/arm-counted-fetch';
 import { ChainedTokenCredential, DefaultAzureCredential, ManagedIdentityCredential } from '@azure/identity';
 import { AcaManagedIdentityCredential } from '@/lib/azure/aca-managed-identity';
-import { armBase, isGovCloud } from './cloud-endpoints';
+import { armBase, postgresAadScope, postgresSuffix } from './cloud-endpoints';
 import { isAbsoluteHttpUrl, resolveSameOriginUrl } from '@/lib/util/same-origin-url';
 import { walkPagedListResult, type PagingTruncation } from './paging-budget';
 import { refusePostgresHost } from './postgres-host-policy';
@@ -38,7 +38,7 @@ function arm(): string {
 
 /** Commercial: postgres.database.azure.com  Gov: postgres.database.usgovcloudapi.net */
 export function pgHostSuffix(): string {
-  return process.env.LOOM_POSTGRES_HOST_SUFFIX || (isGovCloud() ? 'postgres.database.usgovcloudapi.net' : 'postgres.database.azure.com');
+  return process.env.LOOM_POSTGRES_HOST_SUFFIX || postgresSuffix();
 }
 
 const uamiClientId = process.env.LOOM_UAMI_CLIENT_ID || process.env.AZURE_CLIENT_ID;
@@ -376,7 +376,7 @@ export async function deleteFirewallRule(serverNameOrId: string, ruleName: strin
  *  the Console UAMI connect to the source. Gov override stays via LOOM_POSTGRES_AAD_SCOPE.) */
 function pgAadScope(): string {
   return process.env.LOOM_POSTGRES_AAD_SCOPE
-    || `https://ossrdbms-aad.database.${isGovCloud() ? 'usgovcloudapi.net' : 'windows.net'}/.default`;
+    || postgresAadScope();
 }
 
 export interface PgQueryResult {
