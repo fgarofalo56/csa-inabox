@@ -526,6 +526,8 @@ param observabilityConfig = {
   // API Gateway Plane W1-2 - GatewayLlmLogs APIM diagnostic category. W0-9: offered on Commercial.
   apiplaneLlmLogs: true
   programBudgetStartDate: readEnvironmentVariable('LOOM_PROGRAM_BUDGET_START_DATE', '')
+  // Extra mail address for the Loom alerts, besides the subscription owners.
+  alertEmail: readEnvironmentVariable('LOOM_ALERT_EMAIL', '')
   // Health console bind (#5346): resolved from the deployed estate by
   // scripts/csa-loom/resolve-health-console-binding.sh so a bicep re-render of loom-console does not blank them.
   // Unset = empty = the vars render empty (deploy-health.yml binds them after the fact).

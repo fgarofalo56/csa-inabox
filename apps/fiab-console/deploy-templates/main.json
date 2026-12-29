@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.47.16.16243",
-      "templateHash": "14786681483641030507"
+      "templateHash": "12166858320589131081"
     }
   },
   "definitions": {
@@ -2777,7 +2777,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.47.16.16243",
-              "templateHash": "14952911274351381114"
+              "templateHash": "11167960159232577986"
             }
           },
           "definitions": {
@@ -3173,6 +3173,13 @@
                   "nullable": true,
                   "metadata": {
                     "description": "Deploy the security guard (modules/security), the job that stops Loom when one of its own identities acts like an intruder. Default true. securityGuardMode and securityGuardSecretLimit are read by the root template."
+                  }
+                },
+                "alertEmail": {
+                  "type": "string",
+                  "nullable": true,
+                  "metadata": {
+                    "description": "Extra mail address on the default action group, besides the subscription owners. LOOM_ALERT_EMAIL."
                   }
                 },
                 "syntheticMonitorEnabled": {
@@ -7033,6 +7040,9 @@
                   },
                   "consoleAppName": {
                     "value": "loom-console"
+                  },
+                  "alertEmail": {
+                    "value": "[coalesce(tryGet(parameters('observabilityConfig'), 'alertEmail'), '')]"
                   },
                   "notifyOwners": {
                     "value": true

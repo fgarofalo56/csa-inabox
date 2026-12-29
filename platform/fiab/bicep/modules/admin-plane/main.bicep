@@ -372,6 +372,9 @@ type observabilityConfigT = {
   @description('Deploy the security guard (modules/security), the job that stops Loom when one of its own identities acts like an intruder. Default true. securityGuardMode and securityGuardSecretLimit are read by the root template.')
   securityGuardEnabled: bool?
 
+  @description('Extra mail address on the default action group, besides the subscription owners. LOOM_ALERT_EMAIL.')
+  alertEmail: string?
+
   @description('Deploy the V1 scheduled synthetic-journey monitor (loom-synthetic-monitor Container App Job — six real journeys incl. the TRUE MSAL login probe, every 15 min, in-VNet). Default ON (opt-out) per loom_default_on_opt_out; only honored on containerApps + deployAppsEnabled (the loom-uat image carries the specs).')
   syntheticMonitorEnabled: bool?
 
@@ -3146,8 +3149,8 @@ module defaultAlerts 'monitoring-default-alerts.bicep' = {
     complianceTags: complianceTags
     lawId: monitoring.outputs.lawId
     consoleAppName: 'loom-console'
-    // No admin email param day-one (keeps the admin-plane module under the
-    // 256 ARM/Bicep parameter limit). The default rules notify subscription
+    alertEmail: observabilityConfig.?alertEmail ?? ''
+    // The default rules notify subscription
     // Owners (the admin group) via the ARM-role receiver; an operator adds an
     // email/SMS/webhook receiver to the loom-default-alerts action group from
     // the /monitor Alerts editor. Opt-out via the the module skipDefaultAlerts.

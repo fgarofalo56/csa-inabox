@@ -514,6 +514,8 @@ param observabilityConfig = {
   // API Gateway Plane W1-2 - GatewayLlmLogs. W0-9: GCC-High lacks the category; IL5 / GCC / DoD are unmeasured, so false.
   apiplaneLlmLogs: false
   programBudgetStartDate: readEnvironmentVariable('LOOM_PROGRAM_BUDGET_START_DATE', '')
+  // Extra mail address for the Loom alerts, besides the subscription owners.
+  alertEmail: readEnvironmentVariable('LOOM_ALERT_EMAIL', '')
   // Health console bind (#5346): resolved from the deployed estate by
   // scripts/csa-loom/resolve-health-console-binding.sh so a bicep re-render of loom-console does not blank them.
   // Unset = empty = the vars render empty (deploy-health.yml binds them after the fact).
