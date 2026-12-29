@@ -369,6 +369,9 @@ type eventsConfigT = {
 param eventsConfig eventsConfigT = {}
 
 type observabilityConfigT = {
+  @description('Deploy the security guard (modules/security), the job that stops Loom when one of its own identities acts like an intruder. Default true. securityGuardMode and securityGuardSecretLimit are read by the root template.')
+  securityGuardEnabled: bool?
+
   @description('Deploy the V1 scheduled synthetic-journey monitor (loom-synthetic-monitor Container App Job — six real journeys incl. the TRUE MSAL login probe, every 15 min, in-VNet). Default ON (opt-out) per loom_default_on_opt_out; only honored on containerApps + deployAppsEnabled (the loom-uat image carries the specs).')
   syntheticMonitorEnabled: bool?
 
@@ -3164,6 +3167,8 @@ module defaultAlerts 'monitoring-default-alerts.bicep' = {
 module securityAlerts 'monitoring-security-alerts.bicep' = {
   name: 'monitoring-security-alerts'
   params: {
+    // Same condition as the guard itself in the root template.
+    guardDeployed: deployAppsEnabled && containerPlatform == 'containerApps' && bool(observabilityConfig.?securityGuardEnabled ?? true)
     location: location
     complianceTags: complianceTags
     lawId: monitoring.outputs.lawId
@@ -9570,6 +9575,7 @@ module vpnGateway 'vpn-gateway.bicep' = if (vpnGatewayEnabled) {
     // has one (discovered by the workflow preflight) it is ADOPTED by name
     // instead of colliding with MultipleGatewaysOfTypeVpnUseSameVnet.
     existingGatewayName: existingVpnGatewayName
+    aadAudience: string(byoExisting.?vpnAadAudience ?? '')
   }
 }
 
@@ -9912,6 +9918,7 @@ output caeId string = containerPlatformModule.outputs.caeId
 
 @description('Resource id of the privatelink.postgres.<sovereign-suffix> private DNS zone the DuckLake catalog store created (empty when the Postgres quota gate skipped it). ZONE-COLLISION CONTRACT: any other module standing up a Postgres Flexible Server behind a private endpoint on the hub VNet — notably LU-1\'s data-plane/loom-unity-postgres.bicep — must pass THIS id as its `privateDnsZoneId` instead of creating a second same-named zone, which Azure rejects when both link the same VNet.')
 output ducklakePrivateDnsZoneId string = ducklakeCatalogActive ? ducklakeCatalog!.outputs.privateDnsZoneId : ''
+output loomPrincipalIds string = identity.outputs.allPrincipalIds
 output uamiConsoleId string = identity.outputs.uamiConsoleId
 output uamiConsolePrincipalId string = identity.outputs.uamiConsolePrincipalId
 output uamiConsoleName string = identity.outputs.uamiConsoleName

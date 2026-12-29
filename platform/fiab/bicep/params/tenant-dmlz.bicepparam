@@ -306,6 +306,7 @@ param loomConsoleCosmosEnabled = true
 // Delegator grant are wired post-attach by csa-loom-post-deploy-bootstrap.yml.
 param loomOrgVisualsEnabled = true
 param vpnGatewayEnabled = true
+param vpnAadAudience = readEnvironmentVariable('LOOM_VPN_AAD_AUDIENCE', '')
 param appGatewayEnabled = true
 param mlWorkspaceEnabled = true
 

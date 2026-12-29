@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.47.16.16243",
-      "templateHash": "9010140714685070141"
+      "templateHash": "14786681483641030507"
     }
   },
   "definitions": {
@@ -2068,6 +2068,13 @@
         "description": "BROWNFIELD RECONCILE (deploy-integrity.md R5; run 31100384405): name of the EXISTING Vpn-type virtual network gateway on the hub VNet. Azure permits exactly ONE VPN gateway per VNet, so a create-new PUT against an estate that already has one (e.g. the live vpngw-loom-centralus, created under an earlier naming scheme) always fails with MultipleGatewaysOfTypeVpnUseSameVnet. The deploy workflow discovers this name via scripts/csa-loom/preflight-brownfield-adopt.mjs and the gateway is ADOPTED (referenced, left unchanged). Empty → vpn-gateway.bicep creates vgw-loom-<location> (greenfield, byte-identical to prior behavior). Folded into byoExisting.vpnGatewayName (admin-plane 256-param ceiling)."
       }
     },
+    "vpnAadAudience": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Client id of the app registration that limits the point-to-site VPN to one group (scripts/csa-loom/bootstrap-vpn-app-reg.sh prints it). Empty lets every account of the tenant connect."
+      }
+    },
     "apimGatewayDnsLinkName": {
       "type": "string",
       "defaultValue": "",
@@ -2239,6 +2246,7 @@
     "singleDlzRgName": "[format('rg-csa-loom-dlz-single-{0}', parameters('location'))]",
     "singleDlzRgId": "[subscriptionResourceId('Microsoft.Resources/resourceGroups', variables('singleDlzRgName'))]",
     "wsIdentityRbacRg": "[if(not(empty(coalesce(tryGet(parameters('workspaceIdentityConfig'), 'wsIdentityRg'), ''))), coalesce(tryGet(parameters('workspaceIdentityConfig'), 'wsIdentityRg'), ''), '')]",
+    "securityGuardActive": "[and(and(and(variables('deployAdminPlane'), parameters('deployAppsEnabled')), equals(parameters('containerPlatform'), 'containerApps')), bool(coalesce(tryGet(parameters('observabilityConfig'), 'securityGuardEnabled'), true())))]",
     "programBudgetEnabled": "[bool(coalesce(tryGet(parameters('observabilityConfig'), 'programBudgetEnabled'), true()))]",
     "programBudgetStartDate": "[string(coalesce(tryGet(parameters('observabilityConfig'), 'programBudgetStartDate'), ''))]",
     "dlzAttachConsoleEnvWired": "[and(and(equals(parameters('topology'), 'dlz-attach'), equals(parameters('containerPlatform'), 'containerApps')), variables('dlzAttachHasHubConsoleUami'))]"
@@ -2257,6 +2265,14 @@
       "type": "Microsoft.Resources/resourceGroups",
       "apiVersion": "2024-03-01",
       "name": "[format('rg-csa-loom-dlz-{0}-{1}', parameters('attachDomainName'), parameters('location'))]",
+      "location": "[parameters('location')]",
+      "tags": "[variables('loomTags')]"
+    },
+    "guardRg": {
+      "condition": "[variables('securityGuardActive')]",
+      "type": "Microsoft.Resources/resourceGroups",
+      "apiVersion": "2024-03-01",
+      "name": "[format('rg-csa-loom-guard-{0}', parameters('location'))]",
       "location": "[parameters('location')]",
       "tags": "[variables('loomTags')]"
     },
@@ -2505,6 +2521,7 @@
               "udfRuntimeEnabled": "[parameters('udfRuntimeEnabled')]",
               "sparkPoolEnabled": "[parameters('sparkPoolEnabled')]",
               "vpnGatewayName": "[parameters('existingVpnGatewayName')]",
+              "vpnAadAudience": "[parameters('vpnAadAudience')]",
               "apimDnsLinkName": "[parameters('apimGatewayDnsLinkName')]"
             }
           },
@@ -2760,7 +2777,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.47.16.16243",
-              "templateHash": "3989894156683928818"
+              "templateHash": "14952911274351381114"
             }
           },
           "definitions": {
@@ -3151,6 +3168,13 @@
             "observabilityConfigT": {
               "type": "object",
               "properties": {
+                "securityGuardEnabled": {
+                  "type": "bool",
+                  "nullable": true,
+                  "metadata": {
+                    "description": "Deploy the security guard (modules/security), the job that stops Loom when one of its own identities acts like an intruder. Default true. securityGuardMode and securityGuardSecretLimit are read by the root template."
+                  }
+                },
                 "syntheticMonitorEnabled": {
                   "type": "bool",
                   "nullable": true,
@@ -7261,6 +7285,9 @@
                 },
                 "mode": "Incremental",
                 "parameters": {
+                  "guardDeployed": {
+                    "value": "[and(and(parameters('deployAppsEnabled'), equals(parameters('containerPlatform'), 'containerApps')), bool(coalesce(tryGet(parameters('observabilityConfig'), 'securityGuardEnabled'), true())))]"
+                  },
                   "location": {
                     "value": "[parameters('location')]"
                   },
@@ -7281,7 +7308,7 @@
                     "_generator": {
                       "name": "bicep",
                       "version": "0.47.16.16243",
-                      "templateHash": "3183549838955260239"
+                      "templateHash": "1726484054777719227"
                     }
                   },
                   "parameters": {
@@ -7315,10 +7342,33 @@
                       "metadata": {
                         "description": "How many different secrets one caller may read in an hour before the rule fires."
                       }
+                    },
+                    "guardDeployed": {
+                      "type": "bool",
+                      "defaultValue": false,
+                      "metadata": {
+                        "description": "The security guard runs here (modules/security). Adds the two alerts about it."
+                      }
                     }
                   },
                   "variables": {
-                    "rules": [
+                    "guardRules": [
+                      {
+                        "name": "loom-security-blocked",
+                        "band": "P1",
+                        "every": "PT5M",
+                        "description": "The security guard saw a Loom identity act like an intruder. Unless it runs in alert mode, it removed the roles of that identity and stopped Loom.",
+                        "query": "union isfuzzy=true (datatable(Log_s: string)[]), ContainerAppConsoleLogs_CL\n| where Log_s has \"[guard] ATTACK SIGN\" or Log_s has \"[guard] BLOCK INCOMPLETE\"\n"
+                      },
+                      {
+                        "name": "loom-security-guard-silent",
+                        "band": "P1",
+                        "every": "PT15M",
+                        "description": "The security guard has not finished a check for an hour, so nothing blocks an attack automatically.",
+                        "query": "union isfuzzy=true (datatable(Log_s: string)[]), ContainerAppConsoleLogs_CL\n| summarize Passes = countif(Log_s has \"[guard] pass complete\" or Log_s has \"[guard] BLOCKED\")\n| where Passes == 0\n"
+                      }
+                    ],
+                    "baseRules": [
                       {
                         "name": "loom-security-foreign-sign-in",
                         "band": "P1",
@@ -7355,7 +7405,8 @@
                         "description": "Someone ran a command inside a virtual machine through Azure.",
                         "query": "AzureActivity\n| where ActivityStatusValue in~ (\"Start\", \"Started\", \"Accept\", \"Accepted\")\n| where OperationNameValue has_any (\"VIRTUALMACHINES/RUNCOMMAND\", \"VIRTUALMACHINES/RUNCOMMANDS/WRITE\", \"VIRTUALMACHINESCALESETS/VIRTUALMACHINES/RUNCOMMAND\")\n"
                       }
-                    ]
+                    ],
+                    "rules": "[concat(variables('baseRules'), if(parameters('guardDeployed'), variables('guardRules'), createArray()))]"
                   },
                   "resources": [
                     {
@@ -7378,7 +7429,7 @@
                         "scopes": [
                           "[parameters('lawId')]"
                         ],
-                        "evaluationFrequency": "PT15M",
+                        "evaluationFrequency": "[coalesce(tryGet(variables('rules')[copyIndex()], 'every'), 'PT15M')]",
                         "windowSize": "PT1H",
                         "criteria": {
                           "allOf": [
@@ -8631,7 +8682,7 @@
                     "_generator": {
                       "name": "bicep",
                       "version": "0.47.16.16243",
-                      "templateHash": "12800426582869341815"
+                      "templateHash": "15751977574593049973"
                     }
                   },
                   "parameters": {
@@ -8763,6 +8814,13 @@
                     }
                   ],
                   "outputs": {
+                    "allPrincipalIds": {
+                      "type": "string",
+                      "metadata": {
+                        "description": "Object ids of every identity above, comma-separated. The security guard watches them. Add a new identity here."
+                      },
+                      "value": "[join(createArray(reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('uami-loom-console-{0}', parameters('location'))), '2024-11-30').principalId, reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('uami-loom-mcp-{0}', parameters('location'))), '2024-11-30').principalId, reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('uami-loom-apps-{0}', parameters('location'))), '2024-11-30').principalId, reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('uami-loom-functions-{0}', parameters('location'))), '2024-11-30').principalId, reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('uami-loom-runner-{0}', parameters('location'))), '2024-11-30').principalId, reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('uami-loom-spark-{0}', parameters('location'))), '2024-11-30').principalId, reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('uami-loom-airflow-{0}', parameters('location'))), '2024-11-30').principalId, reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('uami-loom-query-{0}', parameters('location'))), '2024-11-30').principalId, reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('uami-loom-secret-reader-{0}', parameters('location'))), '2024-11-30').principalId, reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('uami-loom-mcp-bridge-{0}', parameters('location'))), '2024-11-30').principalId, reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('uami-loom-orchestrator-{0}', parameters('location'))), '2024-11-30').principalId, reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('uami-loom-copilot-{0}', parameters('location'))), '2024-11-30').principalId, reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('uami-loom-activator-{0}', parameters('location'))), '2024-11-30').principalId, reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('uami-loom-mirroring-{0}', parameters('location'))), '2024-11-30').principalId, reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('uami-loom-direct-lake-{0}', parameters('location'))), '2024-11-30').principalId, reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('uami-loom-maf-{0}', parameters('location'))), '2024-11-30').principalId), ',')]"
+                    },
                     "uamiConsoleId": {
                       "type": "string",
                       "value": "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('uami-loom-console-{0}', parameters('location')))]"
@@ -31027,6 +31085,9 @@
                   },
                   "existingGatewayName": {
                     "value": "[variables('existingVpnGatewayName')]"
+                  },
+                  "aadAudience": {
+                    "value": "[string(coalesce(tryGet(parameters('byoExisting'), 'vpnAadAudience'), ''))]"
                   }
                 },
                 "template": {
@@ -31036,7 +31097,7 @@
                     "_generator": {
                       "name": "bicep",
                       "version": "0.47.16.16243",
-                      "templateHash": "17778521190049466611"
+                      "templateHash": "12159815466997553521"
                     }
                   },
                   "parameters": {
@@ -31102,6 +31163,13 @@
                       "defaultValue": "",
                       "metadata": {
                         "description": "BROWNFIELD RECONCILE (deploy-integrity.md R5): name of an EXISTING\nVpn-type virtual network gateway already deployed on this VNet. Azure permits\nexactly ONE VPN gateway per virtual network, so when one exists the module's\ncreate-new PUT can NEVER succeed — observed live on run 31100384405, where the\nestate's `vpngw-loom-centralus` (created under an earlier naming scheme) blocked\nthis module's `vgw-loom-centralus` with `MultipleGatewaysOfTypeVpnUseSameVnet:\nThe VPN gateway … already exists in the virtual network. Delete it and retry.`\nDeleting a working gateway to satisfy a name is destructive (30-45 min recreate +\na VPN outage), so the existing gateway is ADOPTED: referenced as-is, its id/name\nsurfaced through the outputs, and NOTHING about it is changed. The deploy\nworkflow preflight (scripts/csa-loom/preflight-brownfield-adopt.mjs) discovers\nthe name by scope query and passes it here. Empty (default) => create\n`vgw-loom-<location>`, byte-identical to the prior greenfield behavior."
+                      }
+                    },
+                    "aadAudience": {
+                      "type": "string",
+                      "defaultValue": "",
+                      "metadata": {
+                        "description": "Client id of an app registration that limits who may connect (scripts/csa-loom/bootstrap-vpn-app-reg.sh). Empty uses the Microsoft audience, which every account of the tenant can use."
                       }
                     }
                   },
@@ -31175,7 +31243,7 @@
                             "AAD"
                           ],
                           "aadTenant": "[variables('aadTenantUrl')]",
-                          "aadAudience": "[variables('azureVpnClientAppId')]",
+                          "aadAudience": "[if(empty(parameters('aadAudience')), variables('azureVpnClientAppId'), parameters('aadAudience'))]",
                           "aadIssuer": "[format('https://sts.windows.net/{0}/', parameters('tenantId'))]"
                         }
                       },
@@ -33242,6 +33310,10 @@
                 "description": "Resource id of the privatelink.postgres.<sovereign-suffix> private DNS zone the DuckLake catalog store created (empty when the Postgres quota gate skipped it). ZONE-COLLISION CONTRACT: any other module standing up a Postgres Flexible Server behind a private endpoint on the hub VNet — notably LU-1's data-plane/loom-unity-postgres.bicep — must pass THIS id as its `privateDnsZoneId` instead of creating a second same-named zone, which Azure rejects when both link the same VNet."
               },
               "value": "[if(variables('ducklakeCatalogActive'), reference('ducklakeCatalog').outputs.privateDnsZoneId.value, '')]"
+            },
+            "loomPrincipalIds": {
+              "type": "string",
+              "value": "[reference('identity').outputs.allPrincipalIds.value]"
             },
             "uamiConsoleId": {
               "type": "string",
@@ -55317,6 +55389,539 @@
       },
       "dependsOn": [
         "adminPlane"
+      ]
+    },
+    "guardIdentity": {
+      "condition": "[variables('securityGuardActive')]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "security-guard-identity",
+      "resourceGroup": "[format('rg-csa-loom-guard-{0}', parameters('location'))]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "location": {
+            "value": "[parameters('location')]"
+          },
+          "complianceTags": {
+            "value": "[variables('loomTags')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.47.16.16243",
+              "templateHash": "13980319512505592677"
+            }
+          },
+          "parameters": {
+            "location": {
+              "type": "string",
+              "metadata": {
+                "description": "Region."
+              }
+            },
+            "complianceTags": {
+              "type": "object",
+              "metadata": {
+                "description": "Compliance tags."
+              }
+            }
+          },
+          "resources": [
+            {
+              "type": "Microsoft.ManagedIdentity/userAssignedIdentities",
+              "apiVersion": "2024-11-30",
+              "name": "[format('uami-loom-guard-{0}', parameters('location'))]",
+              "location": "[parameters('location')]",
+              "tags": "[parameters('complianceTags')]"
+            }
+          ],
+          "outputs": {
+            "principalId": {
+              "type": "string",
+              "metadata": {
+                "description": "Object id of the identity."
+              },
+              "value": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('uami-loom-guard-{0}', parameters('location'))), '2024-11-30').principalId]"
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "guardRg"
+      ]
+    },
+    "guardAppRbac": {
+      "condition": "[variables('securityGuardActive')]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "security-guard-app-rbac",
+      "resourceGroup": "[variables('adminPlaneRgName')]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "guardPrincipalId": {
+            "value": "[reference('guardIdentity').outputs.principalId.value]"
+          },
+          "acrName": {
+            "value": "[split(reference('adminPlane').outputs.acrLoginServer.value, '.')[0]]"
+          },
+          "workspaceName": {
+            "value": "[last(split(reference('adminPlane').outputs.lawId.value, '/'))]"
+          },
+          "skipRoleGrants": {
+            "value": "[parameters('skipRoleGrants')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.47.16.16243",
+              "templateHash": "2538789592720624607"
+            }
+          },
+          "parameters": {
+            "guardPrincipalId": {
+              "type": "string",
+              "metadata": {
+                "description": "Object id of the guard."
+              }
+            },
+            "acrName": {
+              "type": "string",
+              "metadata": {
+                "description": "Name of the registry."
+              }
+            },
+            "workspaceName": {
+              "type": "string",
+              "metadata": {
+                "description": "Name of the Log Analytics workspace."
+              }
+            },
+            "skipRoleGrants": {
+              "type": "bool",
+              "defaultValue": false,
+              "metadata": {
+                "description": "When true, skip the role definition and the grants."
+              }
+            }
+          },
+          "resources": [
+            {
+              "condition": "[not(parameters('skipRoleGrants'))]",
+              "type": "Microsoft.Authorization/roleDefinitions",
+              "apiVersion": "2022-04-01",
+              "name": "[guid(resourceGroup().id, 'loom-guard-stop-apps-v1')]",
+              "properties": {
+                "roleName": "[format('Loom Guard Stop Apps ({0})', uniqueString(resourceGroup().id))]",
+                "description": "List and stop the container apps of this resource group. Nothing else.",
+                "type": "CustomRole",
+                "assignableScopes": [
+                  "[resourceGroup().id]"
+                ],
+                "permissions": [
+                  {
+                    "actions": [
+                      "Microsoft.App/containerApps/read",
+                      "Microsoft.App/containerApps/stop/action"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "condition": "[not(parameters('skipRoleGrants'))]",
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "name": "[guid(resourceGroup().id, parameters('guardPrincipalId'), 'loom-guard-stop-apps-v1')]",
+              "properties": {
+                "roleDefinitionId": "[resourceId('Microsoft.Authorization/roleDefinitions', guid(resourceGroup().id, 'loom-guard-stop-apps-v1'))]",
+                "principalId": "[parameters('guardPrincipalId')]",
+                "principalType": "ServicePrincipal",
+                "description": "Loom security guard: stop the apps after an attack sign."
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Authorization/roleDefinitions', guid(resourceGroup().id, 'loom-guard-stop-apps-v1'))]"
+              ]
+            },
+            {
+              "condition": "[not(parameters('skipRoleGrants'))]",
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[resourceId('Microsoft.ContainerRegistry/registries', parameters('acrName'))]",
+              "name": "[guid(resourceId('Microsoft.ContainerRegistry/registries', parameters('acrName')), parameters('guardPrincipalId'), 'acrpull')]",
+              "properties": {
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '7f951dda-4ed3-4680-a7ca-43fe172d538d')]",
+                "principalId": "[parameters('guardPrincipalId')]",
+                "principalType": "ServicePrincipal"
+              }
+            },
+            {
+              "condition": "[not(parameters('skipRoleGrants'))]",
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[resourceId('Microsoft.OperationalInsights/workspaces', parameters('workspaceName'))]",
+              "name": "[guid(resourceId('Microsoft.OperationalInsights/workspaces', parameters('workspaceName')), parameters('guardPrincipalId'), 'log-analytics-reader')]",
+              "properties": {
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '73c42c96-874c-492b-b04d-ab87d138a893')]",
+                "principalId": "[parameters('guardPrincipalId')]",
+                "principalType": "ServicePrincipal"
+              }
+            }
+          ],
+          "outputs": {
+            "workspaceCustomerId": {
+              "type": "string",
+              "metadata": {
+                "description": "Workspace (customer) id, for the guard's queries."
+              },
+              "value": "[reference(resourceId('Microsoft.OperationalInsights/workspaces', parameters('workspaceName')), '2023-09-01').customerId]"
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "adminPlane",
+        "adminPlaneRg",
+        "guardIdentity"
+      ]
+    },
+    "guardRoleRbac": {
+      "condition": "[variables('securityGuardActive')]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "security-guard-role-rbac",
+      "location": "[deployment().location]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "guardPrincipalId": {
+            "value": "[reference('guardIdentity').outputs.principalId.value]"
+          },
+          "watchedPrincipalIds": {
+            "value": "[reference('adminPlane').outputs.loomPrincipalIds.value]"
+          },
+          "skipRoleGrants": {
+            "value": "[parameters('skipRoleGrants')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2018-05-01/subscriptionDeploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.47.16.16243",
+              "templateHash": "16722594040844468635"
+            }
+          },
+          "parameters": {
+            "guardPrincipalId": {
+              "type": "string",
+              "metadata": {
+                "description": "Object id of the guard."
+              }
+            },
+            "watchedPrincipalIds": {
+              "type": "string",
+              "metadata": {
+                "description": "Object ids of Loom's own identities, comma-separated."
+              }
+            },
+            "skipRoleGrants": {
+              "type": "bool",
+              "defaultValue": false,
+              "metadata": {
+                "description": "When true, skip the role definition and the grant."
+              }
+            }
+          },
+          "variables": {
+            "watched": "[join(split(parameters('watchedPrincipalIds'), ','), ', ')]"
+          },
+          "resources": [
+            {
+              "condition": "[not(parameters('skipRoleGrants'))]",
+              "type": "Microsoft.Authorization/roleDefinitions",
+              "apiVersion": "2022-04-01",
+              "name": "[guid(subscription().id, 'loom-guard-remove-roles-v1')]",
+              "properties": {
+                "roleName": "[format('Loom Guard Remove Roles ({0})', uniqueString(subscription().id))]",
+                "description": "Read and delete role assignments. Assign it only with a condition that names the identities.",
+                "type": "CustomRole",
+                "assignableScopes": [
+                  "[subscription().id]"
+                ],
+                "permissions": [
+                  {
+                    "actions": [
+                      "Microsoft.Authorization/roleAssignments/read",
+                      "Microsoft.Authorization/roleAssignments/delete"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "condition": "[not(parameters('skipRoleGrants'))]",
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "name": "[guid(subscription().id, parameters('guardPrincipalId'), 'loom-guard-remove-roles-v1')]",
+              "properties": {
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', guid(subscription().id, 'loom-guard-remove-roles-v1'))]",
+                "principalId": "[parameters('guardPrincipalId')]",
+                "principalType": "ServicePrincipal",
+                "description": "Loom security guard: remove the roles of a Loom identity after an attack sign.",
+                "conditionVersion": "2.0",
+                "condition": "[format('((!(ActionMatches{{''Microsoft.Authorization/roleAssignments/delete''}})) OR (@Resource[Microsoft.Authorization/roleAssignments:PrincipalId] ForAnyOfAnyValues:GuidEquals {{{0}}}))', variables('watched'))]"
+              },
+              "dependsOn": [
+                "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', guid(subscription().id, 'loom-guard-remove-roles-v1'))]"
+              ]
+            }
+          ]
+        }
+      },
+      "dependsOn": [
+        "adminPlane",
+        "guardIdentity"
+      ]
+    },
+    "guardJob": {
+      "condition": "[variables('securityGuardActive')]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "security-guard-job",
+      "resourceGroup": "[format('rg-csa-loom-guard-{0}', parameters('location'))]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "location": {
+            "value": "[parameters('location')]"
+          },
+          "complianceTags": {
+            "value": "[variables('loomTags')]"
+          },
+          "environmentId": {
+            "value": "[reference('adminPlane').outputs.caeId.value]"
+          },
+          "acrLoginServer": {
+            "value": "[reference('adminPlane').outputs.acrLoginServer.value]"
+          },
+          "workspaceCustomerId": {
+            "value": "[reference('guardAppRbac').outputs.workspaceCustomerId.value]"
+          },
+          "appGroupId": {
+            "value": "[subscriptionResourceId('Microsoft.Resources/resourceGroups', variables('adminPlaneRgName'))]"
+          },
+          "watchedPrincipalIds": {
+            "value": "[reference('adminPlane').outputs.loomPrincipalIds.value]"
+          },
+          "mode": "[if(equals(string(coalesce(tryGet(parameters('observabilityConfig'), 'securityGuardMode'), 'block')), 'alert'), createObject('value', 'alert'), createObject('value', 'block'))]",
+          "secretReadLimit": {
+            "value": "[int(coalesce(tryGet(parameters('observabilityConfig'), 'securityGuardSecretLimit'), 15))]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.47.16.16243",
+              "templateHash": "1237153599405173135"
+            }
+          },
+          "parameters": {
+            "location": {
+              "type": "string",
+              "metadata": {
+                "description": "Region."
+              }
+            },
+            "complianceTags": {
+              "type": "object",
+              "metadata": {
+                "description": "Compliance tags."
+              }
+            },
+            "environmentId": {
+              "type": "string",
+              "metadata": {
+                "description": "Container Apps environment the job runs in (admin-plane resource group)."
+              }
+            },
+            "acrLoginServer": {
+              "type": "string",
+              "metadata": {
+                "description": "Registry login server."
+              }
+            },
+            "workspaceCustomerId": {
+              "type": "string",
+              "metadata": {
+                "description": "Workspace (customer) id of the Log Analytics workspace."
+              }
+            },
+            "appGroupId": {
+              "type": "string",
+              "metadata": {
+                "description": "Resource id of the group whose apps are stopped."
+              }
+            },
+            "watchedPrincipalIds": {
+              "type": "string",
+              "metadata": {
+                "description": "Object ids of Loom's own identities, comma-separated. Only their actions can stop Loom."
+              }
+            },
+            "mode": {
+              "type": "string",
+              "defaultValue": "block",
+              "allowedValues": [
+                "block",
+                "alert"
+              ],
+              "metadata": {
+                "description": "block: remove the identity's roles and stop the apps. alert: only write the finding."
+              }
+            },
+            "secretReadLimit": {
+              "type": "int",
+              "defaultValue": 15,
+              "metadata": {
+                "description": "How many different secrets one Loom identity may read in an hour."
+              }
+            },
+            "image": {
+              "type": "string",
+              "defaultValue": "[format('{0}/loom-secret-expiry-monitor:latest', parameters('acrLoginServer'))]"
+            }
+          },
+          "resources": [
+            {
+              "type": "Microsoft.App/jobs",
+              "apiVersion": "2025-02-02-preview",
+              "name": "loom-security-guard",
+              "location": "[parameters('location')]",
+              "tags": "[parameters('complianceTags')]",
+              "identity": {
+                "type": "UserAssigned",
+                "userAssignedIdentities": {
+                  "[format('{0}', resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('uami-loom-guard-{0}', parameters('location'))))]": {}
+                }
+              },
+              "properties": {
+                "environmentId": "[parameters('environmentId')]",
+                "configuration": {
+                  "triggerType": "Schedule",
+                  "replicaTimeout": 280,
+                  "replicaRetryLimit": 1,
+                  "scheduleTriggerConfig": {
+                    "cronExpression": "*/5 * * * *",
+                    "parallelism": 1,
+                    "replicaCompletionCount": 1
+                  },
+                  "registries": [
+                    {
+                      "server": "[parameters('acrLoginServer')]",
+                      "identity": "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('uami-loom-guard-{0}', parameters('location')))]"
+                    }
+                  ]
+                },
+                "template": {
+                  "containers": [
+                    {
+                      "name": "guard",
+                      "image": "[parameters('image')]",
+                      "command": [
+                        "node",
+                        "dist/src/guard-main.js"
+                      ],
+                      "resources": {
+                        "cpu": "[json('0.25')]",
+                        "memory": "0.5Gi"
+                      },
+                      "env": [
+                        {
+                          "name": "AZURE_CLIENT_ID",
+                          "value": "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('uami-loom-guard-{0}', parameters('location'))), '2024-11-30').clientId]"
+                        },
+                        {
+                          "name": "LOOM_ARM_ENDPOINT",
+                          "value": "[environment().resourceManager]"
+                        },
+                        {
+                          "name": "LOOM_LOG_ANALYTICS_ENDPOINT",
+                          "value": "[if(equals(environment().name, 'AzureUSGovernment'), 'https://api.loganalytics.us', 'https://api.loganalytics.io')]"
+                        },
+                        {
+                          "name": "LOOM_LOG_ANALYTICS_WORKSPACE_ID",
+                          "value": "[parameters('workspaceCustomerId')]"
+                        },
+                        {
+                          "name": "LOOM_SUBSCRIPTION_ID",
+                          "value": "[subscription().subscriptionId]"
+                        },
+                        {
+                          "name": "LOOM_GUARD_APP_GROUPS",
+                          "value": "[parameters('appGroupId')]"
+                        },
+                        {
+                          "name": "LOOM_GUARD_IDENTITIES",
+                          "value": "[parameters('watchedPrincipalIds')]"
+                        },
+                        {
+                          "name": "LOOM_GUARD_MODE",
+                          "value": "[parameters('mode')]"
+                        },
+                        {
+                          "name": "LOOM_GUARD_SECRET_LIMIT",
+                          "value": "[string(parameters('secretReadLimit'))]"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          ],
+          "outputs": {
+            "jobName": {
+              "type": "string",
+              "metadata": {
+                "description": "Name of the job."
+              },
+              "value": "loom-security-guard"
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "adminPlane",
+        "adminPlaneRg",
+        "guardAppRbac",
+        "guardRg"
       ]
     },
     "programBudget": {

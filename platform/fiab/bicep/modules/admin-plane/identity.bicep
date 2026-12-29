@@ -134,6 +134,26 @@ resource uamiMaf 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30' =
 // Outputs
 // =====================================================================
 
+@description('Object ids of every identity above, comma-separated. The security guard watches them. Add a new identity here.')
+output allPrincipalIds string = join([
+  uamiConsole.properties.principalId
+  uamiMcp.properties.principalId
+  uamiApps.properties.principalId
+  uamiFunctions.properties.principalId
+  uamiRunner.properties.principalId
+  uamiSpark.properties.principalId
+  uamiAirflow.properties.principalId
+  uamiQuery.properties.principalId
+  uamiSecretReader.properties.principalId
+  uamiMcpBridge.properties.principalId
+  uamiOrchestrator.properties.principalId
+  uamiCopilot.properties.principalId
+  uamiActivator.properties.principalId
+  uamiMirroring.properties.principalId
+  uamiDirectLake.properties.principalId
+  uamiMaf.properties.principalId
+], ',')
+
 output uamiConsoleId string = uamiConsole.id
 output uamiConsoleClientId string = uamiConsole.properties.clientId
 output uamiConsolePrincipalId string = uamiConsole.properties.principalId

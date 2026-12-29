@@ -54,6 +54,6 @@ def test_the_alerts_and_their_log_are_deployed() -> None:
 def test_every_alert_has_steps_to_follow() -> None:
     runbook = (ROOT / "docs/fiab/runbooks/security-alerts.md").read_text(encoding="utf-8")
     names = re.findall(r"name: '(loom-security-[a-z-]+)'", ALERTS)
-    assert len(names) == 6
+    assert len(names) == 8
     for name in names:
         assert f"`{name}`" in runbook, name

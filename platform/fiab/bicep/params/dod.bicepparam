@@ -491,6 +491,7 @@ param setupTemplateUri = readEnvironmentVariable('LOOM_SETUP_TEMPLATE_URI', '')
 // is selected automatically from boundary='IL5'.
 param cosmosGraphVectorEnabled = true
 param vpnGatewayEnabled = true
+param vpnAadAudience = readEnvironmentVariable('LOOM_VPN_AAD_AUDIENCE', '')
 param appGatewayEnabled = true
 param frontDoorEnabled = false
 

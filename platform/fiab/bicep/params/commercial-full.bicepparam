@@ -345,6 +345,7 @@ param cosmosGraphVectorEnabled = true
 // medallion lake is unaffected. Azure Blob only — no Fabric/Power BI dependency.
 param loomOrgVisualsEnabled = true
 param vpnGatewayEnabled = true
+param vpnAadAudience = readEnvironmentVariable('LOOM_VPN_AAD_AUDIENCE', '')
 param appGatewayEnabled = true
 // Azure ML workspace — backs the notebook "Azure ML" compute path (Compute
 // Instances + datastores + Command-job cell runs). The deploy-planner

@@ -1169,6 +1169,9 @@ param loomUdfFunctionBase string = ''
 @description('BROWNFIELD RECONCILE (deploy-integrity.md R5; run 31100384405): name of the EXISTING Vpn-type virtual network gateway on the hub VNet. Azure permits exactly ONE VPN gateway per VNet, so a create-new PUT against an estate that already has one (e.g. the live vpngw-loom-centralus, created under an earlier naming scheme) always fails with MultipleGatewaysOfTypeVpnUseSameVnet. The deploy workflow discovers this name via scripts/csa-loom/preflight-brownfield-adopt.mjs and the gateway is ADOPTED (referenced, left unchanged). Empty → vpn-gateway.bicep creates vgw-loom-<location> (greenfield, byte-identical to prior behavior). Folded into byoExisting.vpnGatewayName (admin-plane 256-param ceiling).')
 param existingVpnGatewayName string = ''
 
+@description('Client id of the app registration that limits the point-to-site VPN to one group (scripts/csa-loom/bootstrap-vpn-app-reg.sh prints it). Empty lets every account of the tenant connect.')
+param vpnAadAudience string = ''
+
 @description('BROWNFIELD RECONCILE (deploy-integrity.md R5; run 31100384405): name of the EXISTING azure-api.net private-DNS zone virtual-network link for the hub VNet. Azure permits ONE link per (zone, VNet) pair and 409s a second link under a new name (the live estate carries link-apim-console, which blocked the module\'s link-<vnetName>). Discovered by scripts/csa-loom/preflight-brownfield-adopt.mjs so the PUT targets the SAME link. Empty → apim.bicep uses link-<vnetName> (greenfield, byte-identical). Folded into byoExisting.apimDnsLinkName (256-param ceiling).')
 param apimGatewayDnsLinkName string = ''
 
@@ -1653,6 +1656,7 @@ module adminPlane 'modules/admin-plane/main.bicep' = if (deployAdminPlane) {
       // workflow preflight (scripts/csa-loom/preflight-brownfield-adopt.mjs);
       // empty keeps create-new. Carried on the BYO object (256-param ceiling).
       vpnGatewayName: existingVpnGatewayName
+      vpnAadAudience: vpnAadAudience
       apimDnsLinkName: apimGatewayDnsLinkName
     }
     // Azure ML workspace for the notebook AML path. Name is the deterministic
@@ -2740,6 +2744,65 @@ module consoleCostReaderRbac 'modules/admin-plane/cost-management-reader-rbac.bi
 // observabilityConfig bag (R0 — never a new top-level param). Opt out
 // (programBudgetEnabled=false) on offer types without budgets API support.
 // =====================================================================
+// =====================================================================
+// Security guard: stops Loom when one of Loom's own identities acts like an intruder.
+// Its own resource group, because the Console may change everything in the admin-plane one.
+// observabilityConfig.securityGuardEnabled=false opts out; securityGuardMode='alert' only
+// reports. docs/fiab/runbooks/security-alerts.md
+// =====================================================================
+var securityGuardActive = deployAdminPlane && deployAppsEnabled && containerPlatform == 'containerApps' && bool(observabilityConfig.?securityGuardEnabled ?? true)
+
+resource guardRg 'Microsoft.Resources/resourceGroups@2024-03-01' = if (securityGuardActive) {
+  name: 'rg-csa-loom-guard-${location}'
+  location: location
+  tags: loomTags
+}
+
+module guardIdentity 'modules/security/security-guard-identity.bicep' = if (securityGuardActive) {
+  name: 'security-guard-identity'
+  scope: guardRg
+  params: {
+    location: location
+    complianceTags: loomTags
+  }
+}
+
+module guardAppRbac 'modules/security/security-guard-app-rbac.bicep' = if (securityGuardActive) {
+  name: 'security-guard-app-rbac'
+  scope: adminPlaneRg
+  params: {
+    guardPrincipalId: guardIdentity!.outputs.principalId
+    acrName: split(adminPlane!.outputs.acrLoginServer, '.')[0]
+    workspaceName: last(split(adminPlane!.outputs.lawId, '/'))
+    skipRoleGrants: skipRoleGrants
+  }
+}
+
+module guardRoleRbac 'modules/security/security-guard-role-rbac.bicep' = if (securityGuardActive) {
+  name: 'security-guard-role-rbac'
+  params: {
+    guardPrincipalId: guardIdentity!.outputs.principalId
+    watchedPrincipalIds: adminPlane!.outputs.loomPrincipalIds
+    skipRoleGrants: skipRoleGrants
+  }
+}
+
+module guardJob 'modules/security/security-guard-job.bicep' = if (securityGuardActive) {
+  name: 'security-guard-job'
+  scope: guardRg
+  params: {
+    location: location
+    complianceTags: loomTags
+    environmentId: adminPlane!.outputs.caeId
+    acrLoginServer: adminPlane!.outputs.acrLoginServer
+    workspaceCustomerId: guardAppRbac!.outputs.workspaceCustomerId
+    appGroupId: adminPlaneRg.id
+    watchedPrincipalIds: adminPlane!.outputs.loomPrincipalIds
+    mode: string(observabilityConfig.?securityGuardMode ?? 'block') == 'alert' ? 'alert' : 'block'
+    secretReadLimit: int(observabilityConfig.?securityGuardSecretLimit ?? 15)
+  }
+}
+
 var programBudgetEnabled = bool(observabilityConfig.?programBudgetEnabled ?? true)
 // #4253 — the budget's start date is DISCOVERED FROM THE ESTATE, never minted
 // here. `timePeriod.startDate` is IMMUTABLE on Microsoft.Consumption/budgets,

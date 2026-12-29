@@ -435,6 +435,7 @@ param setupTemplateUri = readEnvironmentVariable('LOOM_SETUP_TEMPLATE_URI', '')
 // is selected automatically from boundary='GCC-High'.
 param cosmosGraphVectorEnabled = true
 param vpnGatewayEnabled = true
+param vpnAadAudience = readEnvironmentVariable('LOOM_VPN_AAD_AUDIENCE', '')
 param appGatewayEnabled = publicEdge
 param frontDoorEnabled = publicEdge
 // Managed Grafana and the report e-mail Logic App have public addresses and no private endpoint wiring.
