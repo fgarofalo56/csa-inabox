@@ -520,6 +520,8 @@ param observabilityConfig = {
   // aoaiGateway '' (no gateway). See docs/fiab/apim-ai-gateway.md "Opt out".
   // Commercial (full): exercised estate; receipts are WB1-3.
   backendOverrides: {
+    // The app that fronts the data catalog (scripts/csa-loom/bootstrap-catalog-app-reg.sh). Empty = the sign-in app.
+    unityAudienceClientId: readEnvironmentVariable('LOOM_CATALOG_CLIENT_ID', '')
     aoaiGateway: 'apim'
     aoaiViaApim: 'true'
   }

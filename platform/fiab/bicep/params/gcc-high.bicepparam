@@ -505,6 +505,8 @@ param loomIqMcpEnabled = true
 // still alerting. Without this line that export is INERT.
 param observabilityConfig = {
   backendOverrides: {
+    // The app that fronts the data catalog (scripts/csa-loom/bootstrap-catalog-app-reg.sh). Empty = the sign-in app.
+    unityAudienceClientId: readEnvironmentVariable('LOOM_CATALOG_CLIENT_ID', '')
     publicEndpoints: publicEdge ? 'enabled' : 'disabled'
     // A Windows VM that only a Power BI tenant can use. Set LOOM_PBI_GATEWAY=enabled to deploy it.
     powerBiGateway: readEnvironmentVariable('LOOM_PBI_GATEWAY', 'disabled')
