@@ -376,8 +376,11 @@ resource apimVnet 'Microsoft.Network/virtualNetworks@2023-09-01' existing = {
   name: apimVnetName
 }
 
+// Azure Government gateways answer on azure-api.us, so the zone follows the cloud.
+var apimGatewayZoneName = environment().name == 'AzureUSGovernment' ? 'azure-api.us' : 'azure-api.net'
+
 resource apimGatewayDnsZone 'Microsoft.Network/privateDnsZones@2020-06-01' = {
-  name: 'azure-api.net'
+  name: apimGatewayZoneName
   location: 'global'
   tags: complianceTags
 }
@@ -400,7 +403,7 @@ module apimGatewayDnsA 'apim-gateway-dns-a.bicep' = {
   name: 'apim-gateway-dns-a'
   params: {
     zoneName: apimGatewayDnsZone.name
-    recordName: apim.name // <name>.azure-api.net -> the internal gateway IP
+    recordName: apim.name // <name>.<zone> -> the internal gateway IP
     ipv4Address: apimPrivateIpOrEmpty
   }
 }

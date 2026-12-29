@@ -100,3 +100,13 @@ def test_internet_rules_exist_only_for_a_published_gateway() -> None:
     assert gated.count("sourceAddressPrefix: 'Internet'") == 2
     assert [b.split("\n")[0] for b in inbound if "bastion" not in b.lower()] == []
     assert "publicEdgeEnabled ? appGatewayInternetRules : []" in network
+
+
+def test_the_api_gateway_zone_follows_the_cloud() -> None:
+    # Breaks if the zone name is fixed: with azure-api.net, a Government gateway name resolves to nothing.
+    template = (ROOT / "apps/fiab-console/deploy-templates/main.json").read_text(encoding="utf-8")
+    for text in (_src("modules/admin-plane/apim.bicep"), template):
+        assert "environment().name" in text
+        assert re.search(r"AzureUSGovernment'\)?\s*[?,]\s*'azure-api\.us'\s*[:,]\s*'azure-api\.net'", text)
+    assert "name: apimGatewayZoneName" in _src("modules/admin-plane/apim.bicep")
+    assert '"name": "[variables(\'apimGatewayZoneName\')]"' in template

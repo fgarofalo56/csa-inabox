@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.47.16.16243",
-      "templateHash": "9738177813754349"
+      "templateHash": "9010140714685070141"
     }
   },
   "definitions": {
@@ -2760,7 +2760,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.47.16.16243",
-              "templateHash": "9032254066718650670"
+              "templateHash": "3989894156683928818"
             }
           },
           "definitions": {
@@ -14550,7 +14550,7 @@
                     "_generator": {
                       "name": "bicep",
                       "version": "0.47.16.16243",
-                      "templateHash": "17008571594988825384"
+                      "templateHash": "13976621587878734455"
                     }
                   },
                   "parameters": {
@@ -14718,6 +14718,7 @@
                     ],
                     "isSovereign": "[or(equals(parameters('boundary'), 'GCC-High'), equals(parameters('boundary'), 'IL5'))]",
                     "apimVnetName": "[split(parameters('apimSubnetId'), '/')[8]]",
+                    "apimGatewayZoneName": "[if(equals(environment().name, 'AzureUSGovernment'), 'azure-api.us', 'azure-api.net')]",
                     "effDnsZoneLinkName": "[if(not(empty(parameters('dnsZoneLinkName'))), parameters('dnsZoneLinkName'), format('link-{0}', variables('apimVnetName')))]",
                     "aoaiGatewayActive": "[and(parameters('aoaiApimGatewayEnabled'), not(empty(parameters('aoaiBackendEndpoints'))))]",
                     "aoaiLlmPoliciesSupported": "[not(variables('isSovereign'))]",
@@ -14953,14 +14954,14 @@
                     {
                       "type": "Microsoft.Network/privateDnsZones",
                       "apiVersion": "2020-06-01",
-                      "name": "azure-api.net",
+                      "name": "[variables('apimGatewayZoneName')]",
                       "location": "global",
                       "tags": "[parameters('complianceTags')]"
                     },
                     {
                       "type": "Microsoft.Network/privateDnsZones/virtualNetworkLinks",
                       "apiVersion": "2020-06-01",
-                      "name": "[format('{0}/{1}', 'azure-api.net', variables('effDnsZoneLinkName'))]",
+                      "name": "[format('{0}/{1}', variables('apimGatewayZoneName'), variables('effDnsZoneLinkName'))]",
                       "location": "global",
                       "properties": {
                         "registrationEnabled": false,
@@ -14969,7 +14970,7 @@
                         }
                       },
                       "dependsOn": [
-                        "[resourceId('Microsoft.Network/privateDnsZones', 'azure-api.net')]"
+                        "[resourceId('Microsoft.Network/privateDnsZones', variables('apimGatewayZoneName'))]"
                       ]
                     },
                     {
@@ -15147,7 +15148,7 @@
                         "mode": "Incremental",
                         "parameters": {
                           "zoneName": {
-                            "value": "azure-api.net"
+                            "value": "[variables('apimGatewayZoneName')]"
                           },
                           "recordName": {
                             "value": "[if(empty(parameters('nameSalt')), format('apim-csa-loom-{0}', parameters('location')), format('apim-csa-loom-{0}-{1}', parameters('location'), parameters('nameSalt')))]"
@@ -15222,7 +15223,7 @@
                       },
                       "dependsOn": [
                         "[resourceId('Microsoft.ApiManagement/service', if(empty(parameters('nameSalt')), format('apim-csa-loom-{0}', parameters('location')), format('apim-csa-loom-{0}-{1}', parameters('location'), parameters('nameSalt'))))]",
-                        "[resourceId('Microsoft.Network/privateDnsZones', 'azure-api.net')]"
+                        "[resourceId('Microsoft.Network/privateDnsZones', variables('apimGatewayZoneName'))]"
                       ]
                     }
                   ],
