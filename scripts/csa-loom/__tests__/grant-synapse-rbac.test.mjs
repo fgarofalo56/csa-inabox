@@ -120,6 +120,19 @@ test('container: a role present for the OBJECT id only (app-id never lands) -> n
   assert.doesNotMatch(r.out, /NOT PRESENT \(object\)/, 'the object-id roles ARE present; only the app id is missing');
 });
 
+test('container: Synapse refuses the APP id as unknown -> the object-id grants are enough', () => {
+  const r = sh(CONTAINER, containerEnv({ STUB_INVALID_ID: APP }));
+  assert.equal(r.status, 0, r.out);
+  assert.match(r.out, /NOT USED \(appid\): Synapse Administrator/);
+  assert.equal(r.assign.length, 3);
+});
+
+test('container: Synapse refuses the OBJECT id as unknown -> non-zero, nothing excuses it', () => {
+  const r = sh(CONTAINER, containerEnv({ STUB_INVALID_ID: OBJ }));
+  assert.notEqual(r.status, 0, 'breaks if the exemption forgets to check the kind of id');
+  assert.match(r.out, /NOT PRESENT \(object\): Synapse Administrator/);
+});
+
 test('container: create returns 0 but stores nothing -> the read-back catches it, non-zero', () => {
   const r = sh(CONTAINER, containerEnv({ STUB_NOPERSIST: '1' }));
   assert.notEqual(r.status, 0, 'without the read-back this reports GRANTED and exits 0');
