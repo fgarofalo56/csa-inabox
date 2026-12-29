@@ -582,7 +582,7 @@ describe('#2642 — AUTO-BIND: the deploy produces the value, the operator does 
     const bundled = read(BUNDLED_ARM);
     expect(bundled).toContain('loom-redis-oss');
     expect(bundled).toContain('LOOM_RESULT_CACHE_REDIS');
-    expect(bundled).toContain('valkey/valkey:8.1.10-alpine');
+    expect(bundled).toContain('valkey/valkey:8.1.13-alpine');
     // Compiled, not asserted from a comment: the boundary exclusion and the
     // KV-backed secret must exist in the artifact that actually deploys. The
     // variable lives in the NESTED admin-plane template (main.bicep invokes it as

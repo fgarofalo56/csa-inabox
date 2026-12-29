@@ -61,10 +61,10 @@
     },
     {
       "acrRepo": "valkey/valkey",
-      "tag": "8.1.10-alpine",
+      "tag": "8.1.13-alpine",
       "sourceRegistry": "docker.io",
       "sourceRepo": "valkey/valkey",
-      "digest": "sha256:b21fd94099dcd4bc6b2b9230daef69b6558b887ad4a2a1afe56ff6e745a88cdb",
+      "digest": "sha256:082126f460d612af52b7266ca1b20e870a2f03487c680fabd1d6c053f6d2d6b1",
       "spdx": "BSD-3-Clause",
       "notice": "github.com/valkey-io/valkey COPYING = BSD 3-Clause License (Linux Foundation fork of Redis 7.2.4). Deliberately NOT the `redis` image: Redis relicensed to RSALv2/SSPL in 2024 and to AGPLv3 in Redis 8, neither of which LIC0 admits on a deploy path.",
       "consumers": [

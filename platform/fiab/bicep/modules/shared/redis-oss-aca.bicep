@@ -179,7 +179,7 @@ Auth (EXACTLY ONE is required — with neither the container refuses to start):
 
 Optional keys:
   valkeyImage         Valkey REPOSITORY:TAG **without a registry host** (default
-                      'valkey/valkey:8.1.10-alpine'). Recorded in
+                      'valkey/valkey:8.1.13-alpine'). Recorded in
                       platform/fiab/images/upstream-images.json as the mirror
                       source-of-truth AND the LIC0 licence record; the deploy lane
                       imports exactly that ref BY DIGEST into the estate ACR. The
@@ -225,7 +225,7 @@ var uamiId = redisConfig.uamiId
 // upstream coordinate + its pinned digest live in
 // platform/fiab/images/upstream-images.json.
 var acrLoginServer = redisConfig.acrLoginServer
-var valkeyImage = string(redisConfig.?valkeyImage ?? 'valkey/valkey:8.1.10-alpine')
+var valkeyImage = string(redisConfig.?valkeyImage ?? 'valkey/valkey:8.1.13-alpine')
 var image = '${acrLoginServer}/${valkeyImage}'
 
 var targetPort = int(redisConfig.?targetPort ?? 6379)
