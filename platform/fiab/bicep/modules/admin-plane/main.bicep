@@ -6678,6 +6678,8 @@ module appDeployments 'app-deployments.bicep' = if (containerPlatform == 'contai
           ],
           !empty(effectiveMsalClientId) ? [
             { name: 'LOOM_MSAL_CLIENT_ID', value: effectiveMsalClientId }
+            // 'disabled' = sign-in asks only for the basic profile. Use it where users cannot consent to Azure access.
+            { name: 'LOOM_SIGN_IN_AZURE_ACCESS', value: string(loomBackends.?signInAzureAccess ?? 'enabled') }
             { name: 'LOOM_MSAL_CLIENT_SECRET', secretRef: 'loom-msal-client-secret' }
             // NOTE: do NOT map this secret to AZURE_CLIENT_SECRET — the Console
             // authenticates to Azure with its MANAGED IDENTITY (AZURE_CLIENT_ID /

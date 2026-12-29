@@ -56,9 +56,10 @@ export const dynamic = 'force-dynamic';
 // Service Management scope. Requesting ARM user_impersonation at consent time
 // means that after callback we can silently obtain an ARM-audience token for
 // the user and cache it (lib/azure/user-token-store) — enabling per-user RBAC
-// in the cross-subscription resource picker. If this scope isn't admin-
-// consented, AAD simply omits it and login still succeeds (MSAL won't fail the
-// code exchange for the base scopes). The ARM host is sovereign-cloud aware via
+// in the cross-subscription resource picker. In a tenant where users may not
+// consent to this scope, Entra stops the WHOLE sign-in with "Approval required"
+// until an admin approves; LOOM_SIGN_IN_AZURE_ACCESS=disabled leaves it out
+// (see signInScopes). Without it, the picker uses Loom's identity. The ARM host is sovereign-cloud aware via
 // armBase() so the delegated scope matches the deployment's cloud (Commercial
 // management.azure.com vs Gov management.usgovcloudapi.net).
 const ARM_SCOPE = `${armBase()}/user_impersonation`;
@@ -70,11 +71,16 @@ const ARM_SCOPE = `${armBase()}/user_impersonation`;
 // the operator having to set the env var:
 //   Commercial/GCC:  https://database.windows.net/user_impersonation
 //   GCC-High/IL5/DoD: https://database.usgovcloudapi.net/user_impersonation
-// If this scope isn't admin-consented, AAD simply omits it and login still
-// succeeds (MSAL won't fail the code exchange for the base scopes); the query
-// route then surfaces an honest "sign in again / grant consent" gate.
+// The same consent rule applies as for the ARM scope above. Without it the query
+// route surfaces an honest "sign in again / grant consent" gate.
 const SQL_USER_SCOPE = `https://${process.env.LOOM_SYNAPSE_SQL_TOKEN_SCOPE || getSqlSuffix()}/user_impersonation`;
-const SCOPES = ['openid', 'profile', 'email', 'offline_access', 'User.Read', ARM_SCOPE, SQL_USER_SCOPE];
+const BASE_SCOPES = ['openid', 'profile', 'email', 'offline_access', 'User.Read'];
+
+/** Sign-in needs only the base scopes. The two Azure scopes let Loom act as the user, and are optional. */
+function signInScopes(): string[] {
+  const azureAccess = (process.env.LOOM_SIGN_IN_AZURE_ACCESS || '').trim().toLowerCase() !== 'disabled';
+  return azureAccess ? [...BASE_SCOPES, ARM_SCOPE, SQL_USER_SCOPE] : BASE_SCOPES;
+}
 
 function redirectUri(req: NextRequest): string {
   const host = req.headers.get('x-forwarded-host') ?? req.headers.get('host') ?? 'localhost:3000';
@@ -233,7 +239,7 @@ export async function GET(req: NextRequest) {
   const authFlowCookie = flow ? encodeAuthFlowCookie(flow) : null;
   const client = getMsalClient();
   const url = await client.getAuthCodeUrl({
-    scopes: SCOPES,
+    scopes: signInScopes(),
     redirectUri: redirectUri(req),
     prompt: 'select_account',
     ...(flow && authFlowCookie

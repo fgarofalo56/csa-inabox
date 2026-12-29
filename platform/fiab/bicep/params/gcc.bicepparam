@@ -288,6 +288,8 @@ param observabilityConfig = {
   // aoaiGateway '' (no gateway). See docs/fiab/apim-ai-gateway.md "Opt out".
   // GCC: supported-in-code, NEVER exercised (no GCC tenant; lane disabled_manually).
   backendOverrides: {
+    // Set LOOM_SIGN_IN_AZURE_ACCESS=disabled where the tenant stops sign-in with "Approval required".
+    signInAzureAccess: readEnvironmentVariable('LOOM_SIGN_IN_AZURE_ACCESS', 'enabled')
     aoaiGateway: 'apim'
     aoaiViaApim: 'true'
   }

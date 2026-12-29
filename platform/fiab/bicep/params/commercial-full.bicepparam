@@ -520,6 +520,8 @@ param observabilityConfig = {
   // aoaiGateway '' (no gateway). See docs/fiab/apim-ai-gateway.md "Opt out".
   // Commercial (full): exercised estate; receipts are WB1-3.
   backendOverrides: {
+    // Set LOOM_SIGN_IN_AZURE_ACCESS=disabled where the tenant stops sign-in with "Approval required".
+    signInAzureAccess: readEnvironmentVariable('LOOM_SIGN_IN_AZURE_ACCESS', 'enabled')
     // The app that fronts the data catalog (scripts/csa-loom/bootstrap-catalog-app-reg.sh). Empty = the sign-in app.
     unityAudienceClientId: readEnvironmentVariable('LOOM_CATALOG_CLIENT_ID', '')
     aoaiGateway: 'apim'

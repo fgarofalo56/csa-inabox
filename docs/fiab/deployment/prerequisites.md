@@ -747,6 +747,14 @@ A workflow that prints nothing has **never run**.
 
 ## Post-deploy tenant consents (optional, feature-scoped)
 
+If the first sign-in stops at **Approval required**, the tenant does not let users consent to the Azure
+permissions that Loom requests (`Azure Service Management` and `Azure SQL`). There are two ways out:
+
+- An admin approves the sign-in app once for all users.
+- Set `LOOM_SIGN_IN_AZURE_ACCESS=disabled` before you deploy. Sign-in then asks only for the basic profile.
+  The features that act as the signed-in user (the subscription picker, landing-zone discovery and SQL with
+  the user's identity) use Loom's identity or show what is missing.
+
 None of these block the deploy or sign-in. Each unlocks a specific surface, and
 until it is done that surface shows an honest gate rather than a broken screen.
 They are one-time and idempotent.
