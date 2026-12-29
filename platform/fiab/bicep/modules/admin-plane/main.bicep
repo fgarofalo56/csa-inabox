@@ -3503,6 +3503,7 @@ module containerPlatformModule 'container-platform.bicep' = {
     // created by network.bicep; the records must point at the CAE static IP.
     acaPrivatelinkZoneName: 'privatelink.${location}.azurecontainerapps.${(boundary == 'GCC-High' || boundary == 'IL5') ? 'us' : 'io'}'
     acaStorageIdentityMounts: acaStorageIdentityMounts
+    defaultDomainVnetId: (boundary == 'GCC-High' || boundary == 'IL5') ? network.outputs.hubVnetId : ''
   }
 }
 
@@ -4670,7 +4671,8 @@ module appDeployments 'app-deployments.bicep' = if (containerPlatform == 'contai
   // The loom-mcp app references the mcp-data managedEnvironments/storages
   // registration by name — make the storages resource a hard predecessor so
   // the mount exists before the container app is created.
-  dependsOn: mcpFilesActive ? [ mcpEnvStorage, mcpEnvStorageKeyAuth, mcpShare ] : []
+  // The apps cannot pull their images before govAppAcrPull.
+  dependsOn: mcpFilesActive ? [ mcpEnvStorage, mcpEnvStorageKeyAuth, mcpShare, govAppAcrPull ] : [ govAppAcrPull ]
   params: {
     location: location
     containerPlatform: containerPlatform
@@ -7464,6 +7466,9 @@ module presidio 'presidio-sidecar.bicep' = if (presidioImagesImported && contain
 // =====================================================================
 module copilotMaf '../copilot/maf.bicep' = if (copilotMafActive) {
   name: 'copilot-maf'
+  dependsOn: [
+    govAppAcrPull
+  ]
   params: {
     location: location
     caeId: containerPlatformModule.outputs.caeId
@@ -8248,6 +8253,29 @@ resource userCodeAcrPull 'Microsoft.Authorization/roleAssignments@2022-04-01' = 
   properties: {
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '7f951dda-4ed3-4680-a7ca-43fe172d538d')
     principalId: i == 0 ? identity.outputs.uamiRunnerPrincipalId : i == 1 ? identity.outputs.uamiAirflowPrincipalId : i == 2 ? identity.outputs.uamiQueryPrincipalId : identity.outputs.uamiOrchestratorPrincipalId
+    principalType: 'ServicePrincipal'
+  }
+  dependsOn: [
+    registry
+  ]
+}]
+
+// AcrPull for the remaining app identities, Gov only. In Commercial full-app-deploy-commercial.yml
+// grants it, and a second assignment for the same identity, role and scope fails the deploy (#3439).
+var govAppPullNames = ['uami-loom-mcp-bridge', 'uami-loom-activator', 'uami-loom-mirroring', 'uami-loom-direct-lake', 'uami-loom-copilot', 'uami-loom-maf']
+resource govAppAcrPull 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for i in range(0, 6): if (containerPlatform == 'containerApps' && deployAppsEnabled && !skipRoleGrants && (boundary == 'GCC-High' || boundary == 'IL5')) {
+  scope: acrForScriptRunner
+  name: guid(acrForScriptRunner.id, govAppPullNames[i], 'acrpull')
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '7f951dda-4ed3-4680-a7ca-43fe172d538d')
+    principalId: [
+      identity.outputs.uamiMcpBridgePrincipalId
+      identity.outputs.uamiActivatorPrincipalId
+      identity.outputs.uamiMirroringPrincipalId
+      identity.outputs.uamiDirectLakePrincipalId
+      identity.outputs.uamiCopilotPrincipalId
+      identity.outputs.uamiMafPrincipalId
+    ][i]
     principalType: 'ServicePrincipal'
   }
   dependsOn: [

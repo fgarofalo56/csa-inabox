@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.47.16.16243",
-      "templateHash": "11764869098807399986"
+      "templateHash": "6656328636719581322"
     }
   },
   "definitions": {
@@ -2777,7 +2777,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.47.16.16243",
-              "templateHash": "5558877324649393556"
+              "templateHash": "3215938919977600018"
             }
           },
           "definitions": {
@@ -5699,6 +5699,14 @@
             "purviewShirDeployed": "[and(and(and(parameters('purviewShirEnabled'), parameters('purviewEnabled')), not(empty(parameters('purviewIrAuthKey')))), not(empty(parameters('purviewShirAdminPassword'))))]",
             "pbiGatewayActive": "[and(parameters('pbiDataGatewayEnabled'), not(equals(string(coalesce(tryGet(parameters('loomBackends'), 'powerBiGateway'), 'enabled')), 'disabled')))]",
             "presidioImagesImported": false,
+            "govAppPullNames": [
+              "uami-loom-mcp-bridge",
+              "uami-loom-activator",
+              "uami-loom-mirroring",
+              "uami-loom-direct-lake",
+              "uami-loom-copilot",
+              "uami-loom-maf"
+            ],
             "syntheticMonitorActive": "[and(and(variables('syntheticMonitorEnabled'), equals(parameters('containerPlatform'), 'containerApps')), parameters('deployAppsEnabled'))]",
             "uatResultsStoreActive": "[variables('syntheticMonitorEnabled')]",
             "lineageExtractorActive": "[and(and(variables('lineageExtractorEnabled'), equals(parameters('containerPlatform'), 'containerApps')), parameters('deployAppsEnabled'))]",
@@ -6074,6 +6082,26 @@
               "properties": {
                 "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '7f951dda-4ed3-4680-a7ca-43fe172d538d')]",
                 "principalId": "[if(equals(range(0, 4)[copyIndex()], 0), reference('identity').outputs.uamiRunnerPrincipalId.value, if(equals(range(0, 4)[copyIndex()], 1), reference('identity').outputs.uamiAirflowPrincipalId.value, if(equals(range(0, 4)[copyIndex()], 2), reference('identity').outputs.uamiQueryPrincipalId.value, reference('identity').outputs.uamiOrchestratorPrincipalId.value)))]",
+                "principalType": "ServicePrincipal"
+              },
+              "dependsOn": [
+                "identity",
+                "registry"
+              ]
+            },
+            "govAppAcrPull": {
+              "copy": {
+                "name": "govAppAcrPull",
+                "count": "[length(range(0, 6))]"
+              },
+              "condition": "[and(and(and(equals(parameters('containerPlatform'), 'containerApps'), parameters('deployAppsEnabled')), not(parameters('skipRoleGrants'))), or(equals(parameters('boundary'), 'GCC-High'), equals(parameters('boundary'), 'IL5')))]",
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[resourceId('Microsoft.ContainerRegistry/registries', take(format('acrloom{0}', uniqueString(resourceGroup().id)), 50))]",
+              "name": "[guid(resourceId('Microsoft.ContainerRegistry/registries', take(format('acrloom{0}', uniqueString(resourceGroup().id)), 50)), variables('govAppPullNames')[range(0, 6)[copyIndex()]], 'acrpull')]",
+              "properties": {
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '7f951dda-4ed3-4680-a7ca-43fe172d538d')]",
+                "principalId": "[createArray(reference('identity').outputs.uamiMcpBridgePrincipalId.value, reference('identity').outputs.uamiActivatorPrincipalId.value, reference('identity').outputs.uamiMirroringPrincipalId.value, reference('identity').outputs.uamiDirectLakePrincipalId.value, reference('identity').outputs.uamiCopilotPrincipalId.value, reference('identity').outputs.uamiMafPrincipalId.value)[range(0, 6)[copyIndex()]]]",
                 "principalType": "ServicePrincipal"
               },
               "dependsOn": [
@@ -10775,7 +10803,8 @@
                   },
                   "acaStorageIdentityMounts": {
                     "value": "[parameters('acaStorageIdentityMounts')]"
-                  }
+                  },
+                  "defaultDomainVnetId": "[if(or(equals(parameters('boundary'), 'GCC-High'), equals(parameters('boundary'), 'IL5')), createObject('value', reference('network').outputs.hubVnetId.value), createObject('value', ''))]"
                 },
                 "template": {
                   "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
@@ -10784,7 +10813,7 @@
                     "_generator": {
                       "name": "bicep",
                       "version": "0.47.16.16243",
-                      "templateHash": "2529399303029716704"
+                      "templateHash": "12918710780512069501"
                     }
                   },
                   "parameters": {
@@ -10860,6 +10889,13 @@
                       "defaultValue": "",
                       "metadata": {
                         "description": "Private DNS zone for the internal CAE default domain (privatelink.<location>.azurecontainerapps.<suffix>, created by network.bicep). When set, A records for the env label + wildcard are created pointing at the CAE static IP so IN-VNET clients resolve every hosted app. Without them the zone ships EMPTY and authoritatively shadows public DNS — every *.azurecontainerapps FQDN is ENOTFOUND in-VNet (live incident 2026-07-19: hosted Loom-app probes failed until the records were added by hand). Empty = skip."
+                      }
+                    },
+                    "defaultDomainVnetId": {
+                      "type": "string",
+                      "defaultValue": "",
+                      "metadata": {
+                        "description": "Hub VNet id for a private zone on the default domain itself. See cae-dns-records.bicep. Empty = none."
                       }
                     }
                   },
@@ -11031,6 +11067,9 @@
                           },
                           "staticIp": {
                             "value": "[reference(resourceId('Microsoft.App/managedEnvironments', format('cae-csa-loom-{0}', parameters('location'))), '2025-02-02-preview').staticIp]"
+                          },
+                          "defaultDomainVnetId": {
+                            "value": "[parameters('defaultDomainVnetId')]"
                           }
                         },
                         "template": {
@@ -11040,7 +11079,7 @@
                             "_generator": {
                               "name": "bicep",
                               "version": "0.47.16.16243",
-                              "templateHash": "3660298261670684227"
+                              "templateHash": "5322865972064673175"
                             }
                           },
                           "parameters": {
@@ -11060,6 +11099,13 @@
                               "type": "string",
                               "metadata": {
                                 "description": "The CAE static (internal load balancer) IP."
+                              }
+                            },
+                            "defaultDomainVnetId": {
+                              "type": "string",
+                              "defaultValue": "",
+                              "metadata": {
+                                "description": "Hub VNet id. Set it where Azure publishes no public name for an internal environment (measured in Azure Government: NXDOMAIN): the default domain then gets its own private zone, linked to this VNet. Empty = no zone."
                               }
                             }
                           },
@@ -11092,6 +11138,46 @@
                                   }
                                 ]
                               }
+                            },
+                            {
+                              "condition": "[not(empty(parameters('defaultDomainVnetId')))]",
+                              "type": "Microsoft.Network/privateDnsZones",
+                              "apiVersion": "2024-06-01",
+                              "name": "[parameters('defaultDomain')]",
+                              "location": "global"
+                            },
+                            {
+                              "condition": "[not(empty(parameters('defaultDomainVnetId')))]",
+                              "type": "Microsoft.Network/privateDnsZones/virtualNetworkLinks",
+                              "apiVersion": "2024-06-01",
+                              "name": "[format('{0}/{1}', parameters('defaultDomain'), 'link-hub')]",
+                              "location": "global",
+                              "properties": {
+                                "registrationEnabled": false,
+                                "virtualNetwork": {
+                                  "id": "[parameters('defaultDomainVnetId')]"
+                                }
+                              },
+                              "dependsOn": [
+                                "[resourceId('Microsoft.Network/privateDnsZones', parameters('defaultDomain'))]"
+                              ]
+                            },
+                            {
+                              "condition": "[not(empty(parameters('defaultDomainVnetId')))]",
+                              "type": "Microsoft.Network/privateDnsZones/A",
+                              "apiVersion": "2024-06-01",
+                              "name": "[format('{0}/{1}', parameters('defaultDomain'), '*')]",
+                              "properties": {
+                                "ttl": 300,
+                                "aRecords": [
+                                  {
+                                    "ipv4Address": "[parameters('staticIp')]"
+                                  }
+                                ]
+                              },
+                              "dependsOn": [
+                                "[resourceId('Microsoft.Network/privateDnsZones', parameters('defaultDomain'))]"
+                              ]
                             }
                           ]
                         }
@@ -19160,6 +19246,7 @@
                 "duckdbTier",
                 "ducklakeCatalog",
                 "entraAppReg",
+                "govAppAcrPull",
                 "grafana",
                 "icebergCatalog",
                 "identity",
@@ -19799,6 +19886,7 @@
                 "agentFoundry",
                 "aiFoundry",
                 "containerPlatformModule",
+                "govAppAcrPull",
                 "identity",
                 "monitoring",
                 "registry"

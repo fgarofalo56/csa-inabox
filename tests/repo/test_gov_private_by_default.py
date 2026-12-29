@@ -115,3 +115,27 @@ def test_the_api_gateway_zone_follows_the_cloud() -> None:
         assert re.search(r"AzureUSGovernment'\)?\s*[?,]\s*'azure-api\.us'\s*[:,]\s*'azure-api\.net'", text)
     assert "name: apimGatewayZoneName" in _src("modules/admin-plane/apim.bicep")
     assert '"name": "[variables(\'apimGatewayZoneName\')]"' in template
+
+
+def test_every_gov_app_identity_can_pull_before_its_app_starts() -> None:
+    # Breaks if an app gets an identity nobody grants AcrPull, which fails a first Gov deploy.
+    admin = _src("modules/admin-plane/main.bicep")
+    start = admin.index("module appDeployments 'app-deployments.bicep'")
+    apps = admin[start : admin.index("module copilotMaf ", start)]
+    used = set(re.findall(r"^        uamiId: identity\.outputs\.uami(\w+)Id\r?$", apps, re.M))
+    assert {"McpBridge", "Activator", "Mirroring", "DirectLake"} <= used
+    grants = "".join(re.findall(r"^resource \w*AcrPull .*?^\}", admin, re.M | re.S))
+    granted = set(re.findall(r"identity\.outputs\.uami(\w+)PrincipalId", grants))
+    # The Console pulls through its operator role on the resource group.
+    assert used - granted <= {"Console"}, used - granted
+    for module in ("appDeployments", "copilotMaf"):
+        body = admin[admin.index(f"module {module} ") :]
+        assert "govAppAcrPull" in body[: body.index("  params: {")], module
+
+
+def test_the_internal_app_domain_resolves_in_gov() -> None:
+    # Breaks if the zone or its VNet link goes: no public name exists, so nothing could open the Console.
+    dns = _src("modules/admin-plane/cae-dns-records.bicep")
+    assert re.search(r"name: defaultDomain\r?$", dns, re.M)
+    assert "virtualNetwork: { id: defaultDomainVnetId }" in dns
+    assert "? network.outputs.hubVnetId : ''" in _src("modules/admin-plane/main.bicep")
