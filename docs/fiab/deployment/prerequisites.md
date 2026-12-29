@@ -755,6 +755,10 @@ permissions that Loom requests (`Azure Service Management` and `Azure SQL`). The
   The features that act as the signed-in user (the subscription picker, landing-zone discovery and SQL with
   the user's identity) use Loom's identity or show what is missing.
 
+The same page also appears when the enterprise app has **Assignment required** set to Yes, whatever Loom asks
+for: Microsoft Entra ID does not let users consent to such an app. An admin approves the app once, or an owner of
+the app sets Assignment required to No, each user signs in and accepts, and the owner sets it back to Yes.
+
 None of these block the deploy. Each unlocks a specific surface, and
 until it is done that surface shows an honest gate rather than a broken screen.
 They are one-time and idempotent.
