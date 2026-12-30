@@ -81,12 +81,12 @@ Legend: built ✅ · honest-gate ⚠️ · MISSING ❌
 | 17 | **SQL analytics endpoint** over the mirror | ✅ built | paired Synapse Serverless SQL (`…/sql-endpoint`); Copy-SQL per table |
 | 18 | **OneLake / data security** on the mirror | ✅ built | Security tab → `OneLakeSecurityTab` (Bronze container) |
 | 19 | Open-mirror (push Parquet → managed Delta) for generic sources | ✅ built | `OpenMirrorConfig` (ADLS → Synapse Spark merge → managed Delta) |
-| 20 | Snowflake Iceberg-table inclusion | ✅ built | wizard `includeIcebergTables` |
+| 20 | Snowflake Iceberg-table inclusion | ⚠️ built, not proven | wizard `includeIcebergTables`, applied in `mirror-adf-copy.ts` and unit-tested. No successful Snowflake copy on a live estate is on record; see [Snowflake evidence](#snowflake-evidence) |
 | 21 | Continuous/near-real-time streaming CDC (vs scheduled) | ⚠️ partial | snapshot + incremental + ADF CDC; `continuous` mode present, cadence gated on ADF/IR |
 | 22 | Replicate DDL / schema-drift auto-evolution | ❌ MISSING | table set is explicit; schema drift not auto-applied |
 | 23 | In-place data preview of mirrored data in the editor | ⚠️ partial | Copy-SQL to the paired Serverless endpoint; no inline grid preview |
 
-**Capability table totals: 20 ✅ · 2 ⚠️ · 1 ❌ (23 rows).**
+**Capability table totals: 19 ✅ · 3 ⚠️ · 1 ❌ (23 rows).**
 
 ## Mirrored source types
 
@@ -115,7 +115,7 @@ Fabric splits mirroring into two mechanisms, and they are not interchangeable:
 | `AzureSqlMI` | ✅ built | `MIRROR_SOURCES:50` |
 | `AzurePostgreSql` | ✅ built | `MIRROR_SOURCES:51` · `connTypes: ['postgres']` |
 | `CosmosDb` | ✅ built | `MIRROR_SOURCES:52` |
-| `Snowflake` | ✅ built | `MIRROR_SOURCES:53` · `includeIcebergTables` (row 20) |
+| `Snowflake` | ⚠️ built, not proven | `MIRROR_SOURCES:53` · `includeIcebergTables` (row 20) · [Snowflake evidence](#snowflake-evidence) |
 | `GoogleBigQuery` | ✅ built | `MIRROR_SOURCES:54` · `BIGQUERY_SOURCES:67` drives a projectId/dataset connection step instead of a SQL FQDN. **Closes the premise of #3762.** |
 | `Oracle` | ✅ built | `MIRROR_SOURCES:55` · `GATEWAY_SOURCES:69` drives the self-hosted-IR/gateway + sync-user step. **Closes the premise of #3763.** |
 | `SqlServer2025` | ✅ built | `MIRROR_SOURCES:56` |
@@ -125,7 +125,20 @@ Fabric splits mirroring into two mechanisms, and they are not interchangeable:
 | `SAP` | ❌ MISSING | Not modelled. |
 | `SharePointList` | ❌ MISSING | Not modelled. |
 
-**10 of Fabric's 13 database-mirroring source types built · 3 MISSING.**
+**9 of Fabric's 13 database-mirroring source types built · 1 built but not proven (Snowflake) · 3 MISSING.**
+
+### Snowflake evidence
+
+Re-graded 2026-12-30 on deployed evidence. The rest of this doc was not re-audited on that date.
+
+- **Commercial: no successful run on record.** The copy pipeline had no successful run from 2026-07-01 to 2026-10-03
+  (#4892). Data Factory rejected the ADLS Gen2 sink, because Snowflake can only unload to Azure Blob Storage (#4083).
+- **The fix is merged and has no receipt.** `platform/fiab/bicep/modules/landing-zone/mirror-staging.bicep` deploys a
+  Blob staging account and the console binds it (#4085). No successful run has been recorded since (#4086, open).
+- **Government: unverified.** The staging account is not deployed when `privateEstate` is true
+  (`landing-zone/main.bicep`), so on a private estate this source stops at its gate.
+
+One successful Snowflake copy with rows in Bronze moves row 20 and the source row back to ✅.
 
 ### Metadata / catalog mirroring — Fabric vs Loom
 
@@ -144,7 +157,7 @@ Fabric splits mirroring into two mechanisms, and they are not interchangeable:
 The full Fabric-Mirroring *lifecycle* — source wizard → test → table selection →
 start/stop/restart → per-table status + metrics + Monitor → paired SQL analytics
 endpoint → OneLake-equivalent security — is built end-to-end on **real Azure
-backends with no Fabric**, and that part is genuinely strong (20 ✅ of 23).
+backends with no Fabric**, and that part is genuinely strong (19 ✅ of 23).
 
 It is not A-grade, and the previous **B+** was scored against an inventory that
 undercounted the sources by half in one direction and omitted five ❌ rows in the

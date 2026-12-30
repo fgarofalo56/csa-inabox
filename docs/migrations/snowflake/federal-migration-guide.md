@@ -17,58 +17,48 @@
 
 **Status:** Authored 2026-04-30
 **Audience:** CISO, AO (Authorizing Official), ISSM, compliance officers, acquisition leads, federal program managers
-**Scope:** FedRAMP Moderate-to-High gap analysis, Snowflake Gov region limitations, IL coverage gaps, procurement path, ATO strategy
+**Scope:** Snowflake and Azure Government authorizations, Snowflake Gov region limitations, IL coverage gaps, procurement path, ATO strategy
 
 ---
 
-## 1. The compliance forcing function
+## 1. What the compliance difference is
 
-This document exists because of a specific compliance reality: Snowflake Government holds **FedRAMP Moderate** authorization as of April 2026. For federal systems that require **FedRAMP High**, **DoD IL4/IL5**, or certain **CMMC 2.0 Level 2** controls, Snowflake creates a compliance ceiling that cannot be resolved by customer-side controls alone.
+Snowflake is available in US government regions, including one on Azure Government, and that region is authorized at FedRAMP High. An earlier version of this guide said Snowflake Government held FedRAMP Moderate only. That was wrong.
 
-This is not a marketing argument. It is a factual gap in platform authorization that either blocks your ATO or requires compensating controls that are more expensive than migration.
+FedRAMP High alone is therefore not a reason to leave Snowflake. These four differences are:
+
+1. **IL4 and IL5 on Azure.** Snowflake lists no DoD impact level for its Azure Government region. Its IL4 and IL5 regions are on AWS GovCloud. A DoD customer that must stay on Azure has no Snowflake option at those levels.
+2. **Data Clean Rooms.** Snowflake does not offer them in government deployments.
+3. **Cortex on Azure Government.** From the Azure Government region, Cortex inference runs on AWS. Snowflake says that traffic crosses the public internet over mutual TLS 1.3. `AI_COMPLETE` is the only function its availability table lists for that region.
+4. **A governed catalog on Azure Government.** Databricks Unity Catalog is not available in the existing Azure Government regions. CSA Loom ships its own catalog, Loom Unity, for those customers.
 
 ---
 
-## 2. FedRAMP Moderate vs High: what is the actual gap
+## 2. Authorizations by region
 
-### Authorization levels
+### Snowflake
 
-| Level                           | Snowflake Gov      | Azure Government | Gap                         |
-| ------------------------------- | ------------------ | ---------------- | --------------------------- |
-| FedRAMP Moderate (110 controls) | Authorized         | Authorized       | None                        |
-| FedRAMP High (421 controls)     | **Not authorized** | Authorized       | **311 additional controls** |
+| Region | Cloud | Snowflake's stated authorizations |
+| --- | --- | --- |
+| US Gov Virginia (FedRAMP High Plus) | Azure Government | FedRAMP High, ITAR, TX-RAMP Level 2. No DoD impact level is listed |
+| US Gov Virginia (older deployment) | Azure Government | End of life. Snowflake will decommission it at the beginning of 2027 |
+| US Gov East 1 (FedRAMP High Plus) | AWS GovCloud | FedRAMP High, DoD IL4, ITAR |
+| US Gov West 1 (FedRAMP High Plus) | AWS GovCloud | FedRAMP High, DoD IL4, ITAR |
+| US Gov West 1 (DoW) | AWS GovCloud | DoD IL5, ITAR |
 
-### What FedRAMP High adds
+Snowflake also has two commercial regions, US East (N. Virginia) and US West (Oregon), with FedRAMP Moderate support.
 
-FedRAMP High includes 311 controls beyond Moderate, covering:
+### Azure Government
 
-| Control family             | Additional controls | What they protect                                                 |
-| -------------------------- | ------------------- | ----------------------------------------------------------------- |
-| AC (Access Control)        | +18 controls        | Multi-factor, session controls, information flow enforcement      |
-| AU (Audit)                 | +14 controls        | Audit correlation, tamper resistance, non-repudiation             |
-| CA (Assessment)            | +6 controls         | Continuous monitoring, penetration testing                        |
-| CM (Configuration)         | +12 controls        | Software restriction, component inventory, baseline config        |
-| CP (Contingency)           | +10 controls        | Alternate sites, system backup, information system recovery       |
-| IA (Identification)        | +8 controls         | PIV authentication, cryptographic authentication                  |
-| IR (Incident Response)     | +6 controls         | Automated incident handling, supply chain coordination            |
-| MA (Maintenance)           | +4 controls         | Non-local maintenance, maintenance personnel                      |
-| MP (Media Protection)      | +6 controls         | Media sanitization, CUI marking                                   |
-| PE (Physical)              | +12 controls        | Facility access, environmental controls                           |
-| PL (Planning)              | +4 controls         | Security architecture, rules of behavior                          |
-| PM (Program Management)    | +8 controls         | Risk management strategy, senior leadership                       |
-| PS (Personnel)             | +4 controls         | Personnel screening, termination                                  |
-| RA (Risk Assessment)       | +6 controls         | Vulnerability monitoring, threat intelligence                     |
-| SA (System Acquisition)    | +16 controls        | Supply chain risk, developer security                             |
-| SC (System Communications) | +22 controls        | Cryptographic protection, network disconnect, boundary protection |
-| SI (System Information)    | +16 controls        | Flaw remediation, malicious code, input validation                |
+The US Gov regions (Arizona, Texas, Virginia) hold FedRAMP High, DoD IL2, IL4 and IL5 authorizations. Scope is set service by service, and not every service reaches IL5. Check each one in [Azure services by compliance boundary](../../fiab/boundary-service-matrix.md) before it goes into an ATO package.
+
+Sources, fetched 2026-12-30: [Snowflake regions](https://docs.snowflake.com/en/user-guide/intro-regions), [Snowflake Data Clean Rooms](https://docs.snowflake.com/en/user-guide/cleanrooms/introduction), [Cortex cross-region inference](https://docs.snowflake.com/en/user-guide/snowflake-cortex/cross-region-inference), [Cortex AI function availability](https://docs.snowflake.com/en/user-guide/snowflake-cortex/aisql-regional-availability), [Azure Government audit scope](https://learn.microsoft.com/en-us/azure/azure-government/compliance/azure-services-in-fedramp-auditscope).
 
 ### What this means for your ATO
 
-If your system's security categorization is **High** (per FIPS 199), your ATO package must demonstrate compliance with all 421 FedRAMP High controls. When Snowflake provides 110 (Moderate), you must either:
-
-1. **Accept risk** -- Your AO accepts a platform that does not meet the required authorization level. Most federal AOs will not sign this.
-2. **Implement compensating controls** -- You build and evidence 311 additional controls yourself, on top of Snowflake. This is technically possible but costs more than migration.
-3. **Use a different platform** -- Migrate to a FedRAMP High-authorized platform. Azure Government inherits FedRAMP High, and csa-inabox maps controls to implementation.
+1. **Find out which Snowflake region your account is in.** The older US Gov Virginia deployment shuts down at the beginning of 2027, so that account has to move either way.
+2. **If FedRAMP High is your requirement,** Snowflake's FedRAMP High Plus regions meet it. Decide on cost, features and the differences in section 1.
+3. **If you need IL4 or IL5 and must stay on Azure,** Snowflake has no region for you.
 
 ### csa-inabox control coverage
 
@@ -88,8 +78,8 @@ csa-inabox provides:
 
 | Requirement                     | Snowflake Gov               | Azure Government                | Notes                       |
 | ------------------------------- | --------------------------- | ------------------------------- | --------------------------- |
-| FedRAMP High baseline           | Not met                     | Met                             | Required for IL4            |
-| DoD Cloud SRG compliance        | Limited (partner-dependent) | Direct compliance               | Azure Gov is in DISA SWIP   |
+| FedRAMP High baseline           | Met in the High Plus regions | Met                             | Required for IL4            |
+| DoD IL4 authorization           | AWS GovCloud regions only; none listed on Azure | US Gov regions, per service | Container Apps is not in IL4 scope |
 | Encryption at rest (FIPS 140-2) | Yes                         | Yes (HSM via Key Vault Premium) | Both meet this              |
 | PIV/CAC authentication          | Via SAML to agency IdP      | Native Entra ID + PIV           | Entra natively supports PIV |
 | Data residency (CONUS)          | Snowflake Gov region        | Azure Gov (physically separate) | Both meet this              |
@@ -98,39 +88,32 @@ csa-inabox provides:
 
 | Requirement                         | Snowflake Gov                   | Azure Government                   | Notes                            |
 | ----------------------------------- | ------------------------------- | ---------------------------------- | -------------------------------- |
-| FedRAMP High baseline               | Not met                         | Met                                | Required for IL5                 |
-| Dedicated infrastructure            | Shared Gov region               | Azure Gov isolated from commercial | Azure Gov is physically separate |
+| FedRAMP High baseline               | Met in the High Plus regions; not listed for the DoW region | Met | Required for IL5 |
+| Dedicated infrastructure            | Separate DoW region on AWS GovCloud | Azure Gov isolated from commercial | Azure Gov is physically separate |
 | National security background checks | Unknown for Snowflake ops staff | Microsoft Gov ops staff cleared    | Required for IL5                 |
-| Service-level IL5 authorization     | **Gap**                         | Most services; Fabric per roadmap  | See `docs/GOV_SERVICE_MATRIX.md` |
+| Service-level IL5 authorization     | US Gov West 1 (DoW) on AWS only; **no Azure region** | Per service; Purview and Container Apps are not in IL5 scope | See [the boundary matrix](../../fiab/boundary-service-matrix.md) |
 
 ### IL6 (Classified)
 
-Neither Snowflake nor csa-inabox addresses IL6. This requires Top Secret cloud infrastructure (Azure Top Secret or AWS Secret Region).
+Neither Snowflake nor csa-inabox addresses IL6. IL6 covers data classified up to Secret and needs a Secret cloud such as Azure Government Secret.
 
 ---
 
 ## 4. Snowflake Gov region limitations
 
-As of April 2026, Snowflake Government operates in a single region (`us-gov-west-1`) with these limitations:
+Snowflake documents these limits for its government regions:
 
-| Capability                  | Commercial Snowflake | Snowflake Gov                  | Gap                     |
-| --------------------------- | -------------------- | ------------------------------ | ----------------------- |
-| Core SQL warehousing        | GA                   | GA                             | None                    |
-| Snowpark Python             | GA                   | GA                             | None                    |
-| Snowpark Java/Scala         | GA                   | GA                             | None                    |
-| Cortex LLM functions        | GA (multiple models) | **Limited** (subset of models) | Reduced model selection |
-| Cortex Search               | GA                   | **Not available**              | Full gap                |
-| Cortex Analyst              | GA                   | **Not available**              | Full gap                |
-| Cortex Guard                | GA                   | **Not available**              | Full gap                |
-| Cortex Fine-tuning          | GA                   | **Not available**              | Full gap                |
-| Snowpark Container Services | GA                   | **Limited**                    | Partial availability    |
-| Snowpipe Streaming          | GA                   | **Partial**                    | Not all features        |
-| Data Clean Rooms            | GA                   | **Not available**              | Full gap                |
-| Marketplace                 | GA (full catalog)    | Available (reduced catalog)    | Reduced listings        |
-| Notebooks                   | GA                   | **Limited**                    | Partial availability    |
-| Replication (cross-region)  | Multi-region         | Single Gov region              | No Gov-to-Gov DR        |
+| Limit | Detail |
+| --- | --- |
+| Account creation | You cannot create the first account yourself. Snowflake provisions it |
+| Who may use them | US government customers and contractors only, unless Snowflake agrees otherwise |
+| Event notifications | Not allowed to or from commercial regions |
+| Data Clean Rooms | Not available in government deployments |
+| Cortex from Azure Government | Runs on AWS through cross-region inference, over the public internet with mutual TLS 1.3 |
 
-**Key observation:** Many of the capabilities Snowflake markets (AI, streaming, containers, clean rooms) are either not available or limited in the Gov region. You are paying for a commercial feature set but receiving a subset.
+Snowflake also says some commercial features may be missing or different in these regions, without listing them all. Earlier versions of this guide rated Snowpark, Snowpipe Streaming, Cortex Search and other features here without a source. Those ratings were removed. Confirm each feature you use with Snowflake for your own region.
+
+Sources are listed in section 2.
 
 ---
 
@@ -203,7 +186,7 @@ See `examples/tribal-health/` for the IHS / tribal health worked implementation 
 | Phase                   | Duration    | Actions                                                  |
 | ----------------------- | ----------- | -------------------------------------------------------- |
 | Market research         | 2-4 weeks   | Compare Snowflake Gov vs Azure Gov for your requirements |
-| Requirements definition | 2-4 weeks   | Document FedRAMP High need; map to PWS/SOO               |
+| Requirements definition | 2-4 weeks   | Document impact level and cloud requirement; map to PWS/SOO |
 | Solicitation            | 4-8 weeks   | RFQ or task order under existing vehicle                 |
 | Evaluation              | 2-4 weeks   | Technical evaluation + cost comparison                   |
 | Award                   | 1-2 weeks   | Contract award                                           |
@@ -267,9 +250,9 @@ csa-inabox's compliance-as-code approach (YAML + Bicep + automated scanning) is 
 
 ### Snowflake Gov data residency
 
-- Data resides in Snowflake's Gov region (`us-gov-west-1`, typically hosted on AWS GovCloud)
+- Data resides in the government region the account was created in: US Gov Virginia on Azure Government, or US Gov East 1 or US Gov West 1 on AWS GovCloud
 - Snowflake manages the infrastructure; customer has limited visibility into physical location
-- Cross-region replication within Gov is not available (single region)
+- Cortex inference from the Azure Government region is processed on AWS in the United States
 
 ### Azure Gov data residency
 
@@ -285,7 +268,7 @@ Both Snowflake Gov and Azure Gov support ITAR data residency. Azure Gov's advant
 
 - Physically separate infrastructure (not shared with commercial)
 - Cleared operations personnel in Azure Gov datacenters
-- Multiple regions for DR without leaving the ITAR boundary
+- Three Azure regions for DR without leaving Azure Government; Snowflake has one on Azure Government
 
 ---
 
@@ -298,13 +281,13 @@ Document these risks in your migration risk register:
 | R-001   | Snowflake contract lock-in prevents timely migration  | Medium     | High     | Review contract terms; negotiate exit clause; begin migration before renewal    |
 | R-002   | Partner agencies cannot consume Delta Sharing         | Low        | Medium   | Delta Sharing is open protocol; provide pandas/DuckDB client guide              |
 | R-003   | FedRAMP High evidence gaps during ATO                 | Medium     | High     | Use csa-inabox compliance YAML mappings; engage 3PAO early                      |
-| R-004   | Snowflake Gov features used that are not in Azure Gov | Low        | Medium   | Feature mapping identifies all gaps; only Clean Rooms is material               |
+| R-004   | Snowflake Gov features used that are not in Azure Gov | Medium     | Medium   | Check the Gov column in the feature mapping; Databricks SQL and Unity Catalog are the largest gaps |
 | R-005   | Data loss during migration                            | Low        | Critical | Run parallel for 2+ weeks; reconcile row counts and aggregates                  |
 | R-006   | Performance regression after migration                | Medium     | Medium   | Benchmark top 20 queries; right-size warehouses; apply Z-ORDER                  |
 | R-007   | Staff retraining delay                                | Medium     | Medium   | Start training in Phase 0; Databricks Academy and Microsoft Learn available     |
 | R-008   | Procurement delay blocks Azure deployment             | Medium     | High     | Use existing Azure ELA if available; start procurement in parallel with Phase 0 |
-| R-009   | Cortex features needed in Gov that Azure has          | Low        | Low      | Azure OpenAI in Gov exceeds Cortex; AI Search replaces Cortex Search            |
-| R-010   | Snowflake releases FedRAMP High during migration      | Low        | Medium   | Continue migration -- Azure advantages extend beyond FedRAMP authorization      |
+| R-009   | Cortex features needed in Gov that Azure has          | Low        | Low      | Use Azure OpenAI and Azure AI Search; both are in IL5 audit scope               |
+| R-010   | Account is on the older US Gov Virginia deployment, which closes at the beginning of 2027 | Unknown | High | Confirm the account's region now; plan the cutover before the shutdown |
 
 ---
 
@@ -341,5 +324,5 @@ Document these risks in your migration risk register:
 
 ---
 
-**Last updated:** 2026-04-30
+**Last updated:** 2026-12-30
 **Maintainers:** CSA-in-a-Box core team

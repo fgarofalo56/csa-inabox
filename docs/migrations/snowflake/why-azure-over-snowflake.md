@@ -23,36 +23,34 @@
 
 ## Executive summary
 
-Snowflake is a good product. For many commercial enterprises, it is the right choice. For federal agencies operating under FedRAMP High, DoD IL4/IL5, ITAR, or CMMC 2.0 Level 2 requirements, Snowflake presents compliance ceilings, AI capability gaps, and storage lock-in that Azure resolves structurally. This paper documents the comparison honestly -- including where Snowflake wins today.
+Snowflake is a good product. For many commercial enterprises, it is the right choice. Snowflake runs in US government regions and is authorized at FedRAMP High. For federal agencies that must stay on Azure at DoD IL4 or IL5, need clean rooms in Government, or need AI inference to stay inside Azure Government, it has gaps that Azure does not. This paper documents the comparison honestly -- including where Snowflake wins today.
 
 ---
 
-## 1. FedRAMP authorization gap
+## 1. Authorization by region
 
-This is the single most consequential differentiator for federal customers.
+An earlier version of this paper said Snowflake Government held FedRAMP Moderate only. That was wrong. Snowflake's own region list says:
 
-### Current authorization status (as of April 2026)
+| Region | Cloud | Snowflake's stated authorizations |
+| --- | --- | --- |
+| US Gov Virginia (FedRAMP High Plus) | Azure Government | FedRAMP High, ITAR, TX-RAMP Level 2. No DoD impact level is listed |
+| US Gov Virginia (older deployment) | Azure Government | End of life. Snowflake will decommission it at the beginning of 2027 |
+| US Gov East 1 (FedRAMP High Plus) | AWS GovCloud | FedRAMP High, DoD IL4, ITAR |
+| US Gov West 1 (FedRAMP High Plus) | AWS GovCloud | FedRAMP High, DoD IL4, ITAR |
+| US Gov West 1 (DoW) | AWS GovCloud | DoD IL5, ITAR |
 
-| Framework        | Snowflake Gov                        | Azure Government                                                 |
-| ---------------- | ------------------------------------ | ---------------------------------------------------------------- |
-| FedRAMP Moderate | Authorized                           | Authorized                                                       |
-| FedRAMP High     | **Not authorized**                   | Authorized                                                       |
-| DoD IL4          | Limited (partner-dependent)          | Covered                                                          |
-| DoD IL5          | **Gap**                              | Covered (most services; Fabric IL5 parity per Microsoft roadmap) |
-| DoD IL6          | Gap                                  | Gap (Top Secret cloud required)                                  |
-| ITAR             | Covered (Gov region)                 | Covered (tenant-binding)                                         |
-| CMMC 2.0 Level 2 | Controls available; customer-managed | Controls mapped in platform YAML + narrative docs                |
-| HIPAA            | Covered with BAA                     | Covered; mapped in compliance automation                         |
+The four differences that hold for a federal customer:
 
-### What this means in practice
+1. **IL4 and IL5 on Azure.** Snowflake's IL4 and IL5 regions are on AWS GovCloud. It lists no DoD impact level on Azure Government.
+2. **Data Clean Rooms.** Not available in Snowflake government deployments.
+3. **Cortex on Azure Government.** Inference from that region runs on AWS and crosses the public internet over mutual TLS 1.3. Azure OpenAI is in audit scope in Azure Government at FedRAMP High, IL4 and IL5.
+4. **A governed catalog on Azure Government.** Databricks Unity Catalog is not available in the existing Azure Government regions either. CSA Loom ships its own catalog, Loom Unity, for those customers.
 
-For any federal system whose Authority to Operate (ATO) requires FedRAMP High, the Snowflake path requires one of:
+FedRAMP High alone does not force a move: Snowflake's High Plus regions meet it. The [Federal Migration Guide](federal-migration-guide.md) covers the ATO consequences.
 
-1. **Accepting risk** -- operating at Moderate when High is required, which most Authorizing Officials will reject.
-2. **Second-vendor stitch** -- using Snowflake for warehousing and bolting on a FedRAMP High-authorized platform for everything else (storage, AI, governance, streaming). This doubles operational complexity and eliminates Snowflake's simplicity advantage.
-3. **Waiting** -- Snowflake has not publicly committed to a FedRAMP High timeline.
+csa-inabox documents control-level mappings in `csa_platform/csa_platform/governance/compliance/nist-800-53-rev5.yaml`.
 
-Azure Government resolves this structurally. The entire platform inherits FedRAMP High through the Azure Government boundary, and csa-inabox documents control-level mappings in `csa_platform/csa_platform/governance/compliance/nist-800-53-rev5.yaml`.
+Sources, fetched 2026-12-30: [Snowflake regions](https://docs.snowflake.com/en/user-guide/intro-regions), [Snowflake Data Clean Rooms](https://docs.snowflake.com/en/user-guide/cleanrooms/introduction), [Cortex cross-region inference](https://docs.snowflake.com/en/user-guide/snowflake-cortex/cross-region-inference), [Cortex AI function availability](https://docs.snowflake.com/en/user-guide/snowflake-cortex/aisql-regional-availability), [Azure Government audit scope](https://learn.microsoft.com/en-us/azure/azure-government/compliance/azure-services-in-fedramp-auditscope).
 
 ### Control mapping depth
 
@@ -61,7 +59,7 @@ csa-inabox provides:
 - **NIST 800-53 Rev 5** -- full control family mappings with evidence trails
 - **CMMC 2.0 Level 2** -- practice-level mappings for DIB primes
 - **HIPAA Security Rule** -- safeguard-to-control mappings for HHS/IHS/tribal health
-- **Tamper-evident audit chain** (CSA-0016) -- stronger than Snowflake's out-of-box audit for FedRAMP High evidence requirements
+- **Tamper-evident audit chain** (CSA-0016) -- shows whether audit records were changed after they were written
 
 Snowflake provides compliance documentation but leaves the control-to-capability mapping as a customer exercise. For agencies that have been through an ATO, the difference between "controls are available" and "controls are mapped and evidenced in code" is weeks of assessment effort.
 
@@ -108,11 +106,11 @@ Snowflake started as a SQL warehouse and has been bolting on capabilities:
 
 | Capability       | Snowflake product           | Status                                        |
 | ---------------- | --------------------------- | --------------------------------------------- |
-| AI/ML            | Cortex                      | Commercial: GA (limited models). Gov: partial |
-| Search           | Cortex Search               | Commercial only (as of 2026-04)               |
-| Containers       | Snowpark Container Services | Commercial: GA. Gov: limited                  |
-| Streaming        | Snowpipe Streaming          | Commercial: GA. Gov: partial                  |
-| Notebooks        | Snowflake Notebooks         | Commercial: GA. Gov: limited                  |
+| AI/ML            | Cortex                      | Commercial: GA. Azure Gov: `AI_COMPLETE` only, run on AWS |
+| Search           | Cortex Search               | Commercial: GA. Gov: confirm with Snowflake   |
+| Containers       | Snowpark Container Services | Commercial: GA. Gov: confirm with Snowflake   |
+| Streaming        | Snowpipe Streaming          | Commercial: GA. Gov: confirm with Snowflake   |
+| Notebooks        | Snowflake Notebooks         | Commercial: GA. Gov: confirm with Snowflake   |
 | Governance       | Horizon                     | Included, but Snowflake-scoped only           |
 | BI               | Snowsight dashboards        | Basic; most customers add Tableau/Power BI    |
 | Data Marketplace | Marketplace                 | Available                                     |
@@ -127,10 +125,10 @@ Azure provides each capability as a first-class service that predates and exceed
 | ---------------- | ------------------------------------------------ | --------- |
 | AI/ML            | Azure OpenAI (full GPT-4o, GPT-4.1) + AI Foundry | GA in Gov |
 | Search           | Azure AI Search (hybrid vector + keyword)        | GA in Gov |
-| Containers       | Azure Container Apps, AKS                        | GA in Gov |
+| Containers       | Azure Container Apps, AKS                        | GA in Gov; AKS only at IL4 and IL5 |
 | Streaming        | Event Hubs, Azure Data Explorer                  | GA in Gov |
-| Notebooks        | Fabric notebooks, Databricks notebooks           | GA in Gov |
-| Governance       | Microsoft Purview (cross-platform)               | GA in Gov |
+| Notebooks        | Fabric notebooks, Databricks notebooks           | Databricks in Gov; Fabric is not in Gov audit scope |
+| Governance       | Microsoft Purview (cross-platform)               | GA in Gov, through IL4 |
 | BI               | Power BI (market leader) + Copilot               | GA in Gov |
 | Data Marketplace | Fabric Data Marketplace + Purview data products  | GA        |
 
@@ -166,33 +164,21 @@ For agencies where "data democratization" means giving analysts self-service acc
 
 ## 5. Azure Government IL4/IL5 coverage vs Snowflake Gov gaps
 
-### What runs in Snowflake Gov today
+### What Snowflake documents for its government regions
 
-Snowflake Government operates in a single US Government region (`us-gov-west-1`). As of April 2026:
-
-- Core SQL warehousing: available
-- Snowpark Python: available
-- Cortex LLM functions: **limited** (subset of models, no fine-tuning)
-- Cortex Search: **not available** in Gov
-- Snowpark Container Services: **limited**
-- Snowpipe Streaming: **partial**
-- Data Clean Rooms: **not available** in Gov
-- Marketplace: available (reduced catalog)
+Snowflake has government regions on Azure Government and on AWS GovCloud (section 1). It documents Data Clean Rooms as unavailable there, and Cortex from Azure Government as running on AWS. It says other features may be missing or different without listing them all, so confirm the ones you use for your own region.
 
 ### What runs in Azure Government today
 
-Azure Government is a physically separate cloud instance (not a logical region) with:
+Azure Government is a physically separate cloud with its own identity system. For the services this platform uses:
 
-- 60+ data and AI services authorized at FedRAMP High
-- Azure OpenAI with GPT-4o, GPT-4.1, and embedding models: **GA**
-- Azure AI Search: **GA**
-- Databricks on Azure Gov: **GA** with Unity Catalog
-- Event Hubs, Azure Data Explorer: **GA**
-- Microsoft Fabric: **GA** (IL5 parity per Microsoft roadmap)
-- Purview: **GA**
-- Container Apps, AKS: **GA**
+- Azure OpenAI, Azure AI Search, Event Hubs, Azure Data Explorer, Synapse Analytics and AKS are in audit scope at FedRAMP High, IL4 and IL5.
+- Purview is in scope through IL4.
+- Container Apps is in scope at FedRAMP High and IL2.
+- Databricks is in scope through IL5, without Databricks SQL or Unity Catalog. A new Databricks environment that adds features is in Beta, and Microsoft does not allow production or CUI workloads in it.
+- Microsoft Fabric is not in the Azure Government audit scope.
 
-The gap is not "Azure has more services" -- it is "Azure has the services you need, authorized at the level you need, in Government today."
+[Azure services by compliance boundary](../../fiab/boundary-service-matrix.md) has the full table and its sources.
 
 ---
 
@@ -241,23 +227,17 @@ See [TCO Analysis](tco-analysis.md) for detailed 5-year projections.
 
 ## 7. AI capabilities: Cortex vs Azure OpenAI + AI Foundry
 
-### Snowflake Cortex (as of April 2026)
+### Snowflake Cortex (as of December 2026)
 
-Cortex provides SQL-callable AI functions:
+Cortex provides AI functions you call from SQL. Snowflake's availability table lists these for its FedRAMP High Plus region on Azure Government, through cross-region inference:
 
-| Function           | Capability                                | Gov availability |
-| ------------------ | ----------------------------------------- | ---------------- |
-| `COMPLETE`         | Text generation (limited model selection) | Partial          |
-| `SUMMARIZE`        | Summarization                             | Partial          |
-| `TRANSLATE`        | Translation                               | Partial          |
-| `EXTRACT_ANSWER`   | Extractive QA                             | Partial          |
-| `SENTIMENT`        | Sentiment analysis                        | Partial          |
-| Cortex Search      | Hybrid vector + keyword search            | **Not in Gov**   |
-| Cortex Analyst     | Natural-language BI                       | **Not in Gov**   |
-| Cortex Guard       | Content safety filtering                  | **Not in Gov**   |
-| Cortex Fine-tuning | Model customization                       | **Not in Gov**   |
+| Function | Azure Government |
+| --- | --- |
+| `AI_COMPLETE` | Available, processed on AWS in the United States |
+| `SUMMARIZE`, `TRANSLATE`, `EXTRACT_ANSWER`, `SENTIMENT` | Not listed |
+| `AI_EMBED`, `AI_CLASSIFY`, `AI_EXTRACT`, `AI_REDACT` | Not listed |
 
-Cortex is limited to models Snowflake has chosen to host. You cannot bring your own model. You cannot fine-tune in Gov. You cannot use the latest GPT-4o or GPT-4.1 models.
+Cortex Search, Cortex Analyst, Cortex Guard and fine-tuning are not in that table. Confirm them with Snowflake for your region.
 
 ### Azure OpenAI + AI Foundry + AI Search
 
@@ -267,13 +247,13 @@ Cortex is limited to models Snowflake has chosen to host. You cannot bring your 
 | Embeddings (text-embedding-3-large)        | Azure OpenAI             | **GA in Gov**    |
 | Fine-tuning                                | Azure OpenAI fine-tuning | **GA in Gov**    |
 | Hybrid vector + keyword search             | Azure AI Search          | **GA in Gov**    |
-| Content safety                             | Azure AI Content Safety  | **GA in Gov**    |
+| Content safety                             | Azure AI Content Safety  | **GA in Gov**; audit scope is FedRAMP High and IL2 |
 | RAG pipeline                               | AI Foundry + AI Search   | **GA in Gov**    |
 | Model catalog (1000+ models)               | AI Foundry model catalog | **GA**           |
 | Agent orchestration                        | AI Foundry agent service | **GA**           |
 | Natural-language BI                        | Power BI Copilot         | **GA**           |
 
-The scope difference is not incremental -- it is categorical. Azure OpenAI provides the full GPT-4o family. Cortex provides a curated subset of older models with no fine-tuning in Gov.
+For an Azure Government customer the difference is where the prompt goes. Azure OpenAI processes it inside Azure Government. Cortex sends it to AWS.
 
 For the detailed migration path, see [Cortex Migration](cortex-migration.md) and [Tutorial: Cortex to Azure AI](tutorial-cortex-to-azure-ai.md).
 
@@ -297,7 +277,7 @@ Snowpark's single-vendor experience -- write Python, deploy to Snowflake, done -
 
 ### Data Clean Rooms
 
-Snowflake's purpose-built clean-room product is more integrated than the Azure stitch of Delta Sharing + Purview + Confidential Computing. For agencies where clean rooms are the primary workload, evaluate this gap carefully.
+Snowflake's purpose-built clean-room product is more integrated than the Azure stitch of Delta Sharing + Purview + Confidential Computing. Snowflake does not offer it in government deployments, so this advantage applies to commercial workloads only.
 
 ### SQL-first developer experience
 
@@ -309,8 +289,8 @@ SnowSQL + Snowsight provide a tight, fast SQL development loop. The Databricks S
 
 ### Migrate to Azure when
 
-- FedRAMP High is required (or will be within 2 years)
-- DoD IL4/IL5 is required
+- DoD IL4 or IL5 is required and the workload must stay on Azure
+- AI inference must stay inside Azure Government
 - Azure-first mandate exists (many federal agencies have ELAs)
 - Open-standards or open-data policy is in effect
 - AI workloads require GPT-4o, fine-tuning, or RAG pipelines
@@ -322,22 +302,22 @@ SnowSQL + Snowsight provide a tight, fast SQL development loop. The Databricks S
 
 ### Stay on Snowflake when
 
-- FedRAMP Moderate ATO is sufficient and no forcing function exists
+- A Snowflake FedRAMP Moderate or High Plus region meets your ATO and nothing else forces a move
 - Workload is dbt-only SQL with minimal streaming or AI
 - Day-one simplicity is valued over long-run flexibility
-- Data Clean Rooms are the primary workload
+- Data Clean Rooms are the primary workload and the account is commercial
 - Team has deep Snowflake expertise and no retraining budget
 - All data sharing partners are also on Snowflake
 - No Azure ELA or Azure skills exist in the organization
 
 ### The forcing-function test
 
-If any of the following are true, migration is not optional -- it is a compliance requirement:
+If any of the following are true, you have to move off your current Snowflake deployment:
 
-1. Your ATO requires FedRAMP High and Snowflake is your data platform
-2. Your system processes IL4/IL5 data and relies on Snowflake Gov features that are not yet authorized
+1. Your account is on the older US Gov Virginia deployment, which Snowflake decommissions at the beginning of 2027. Moving to the FedRAMP High Plus region also solves this one
+2. Your system processes IL4 or IL5 data and must run on Azure
 3. Your agency has an open-standards mandate and your data is in Snowflake's proprietary format
-4. Your Cortex usage depends on features not available in Snowflake Gov
+4. Your policy does not allow Cortex prompts to leave Azure Government for AWS
 
 ---
 
@@ -355,7 +335,7 @@ If any of the following are true, migration is not optional -- it is a complianc
 
 ## References
 
-- Snowflake Trust Center: FedRAMP authorization status
+- Snowflake region and authorization list: [docs.snowflake.com](https://docs.snowflake.com/en/user-guide/intro-regions)
 - Azure Government compliance: [docs.microsoft.com/azure/compliance](https://docs.microsoft.com/azure/compliance)
 - csa-inabox compliance automation: `csa_platform/csa_platform/governance/compliance/`
 - Delta Lake specification: [delta.io](https://delta.io)
@@ -363,5 +343,5 @@ If any of the following are true, migration is not optional -- it is a complianc
 
 ---
 
-**Last updated:** 2026-04-30
+**Last updated:** 2026-12-30
 **Maintainers:** CSA-in-a-Box core team
