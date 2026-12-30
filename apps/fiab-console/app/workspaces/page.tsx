@@ -77,6 +77,7 @@ import { WorkspaceAvatar } from '@/lib/components/workspace-avatar';
 import { TileGrid } from '@/lib/components/ui/tile-grid';
 import { LoomDataTable, type LoomColumn } from '@/lib/components/ui/loom-data-table';
 import { itemVisual } from '@/lib/components/ui/item-type-visual';
+import { BulkTeardownSummary, teardownFailures } from '@/lib/components/bulk-teardown-summary';
 import {
   bulkDeleteWorkspaces,
   getWorkspaceAdminStatus,
@@ -998,7 +999,7 @@ export default function WorkspacesPage() {
 
       {/* Bulk-delete result */}
       {bulkResult && (
-        <MessageBar intent={bulkResult.failed.length > 0 ? 'warning' : 'success'}>
+        <MessageBar intent={bulkResult.failed.length > 0 || teardownFailures(bulkResult.teardown).length > 0 ? 'warning' : 'success'}>
           <MessageBarBody style={{ overflowWrap: 'anywhere', wordBreak: 'break-word', minWidth: 0 }}>
             Deleted {bulkResult.deleted.length} workspace
             {bulkResult.deleted.length === 1 ? '' : 's'}.
@@ -1007,18 +1008,7 @@ export default function WorkspacesPage() {
                 .map(f => `${nameById.get(f.id) ?? f.id} (${f.error})`)
                 .join(', ')}.</>
             )}
-            {bulkResult.teardown && (() => {
-              const acc = { deleted: 0, not_found: 0, skipped: 0, error: 0 };
-              for (const list of Object.values(bulkResult.teardown)) {
-                for (const o of list) for (const r of o.resources) acc[r.result] += 1;
-              }
-              return (
-                <> Azure teardown: {acc.deleted} deleted
-                  {acc.not_found > 0 ? `, ${acc.not_found} already gone` : ''}
-                  {acc.skipped > 0 ? `, ${acc.skipped} retained` : ''}
-                  {acc.error > 0 ? `, ${acc.error} failed` : ''}.</>
-              );
-            })()}
+            <BulkTeardownSummary teardown={bulkResult.teardown} />
           </MessageBarBody>
         </MessageBar>
       )}

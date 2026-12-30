@@ -665,10 +665,14 @@ export async function deletePath(
   path: string,
   recursive = false,
 ): Promise<{ ok: true }> {
+  // Storage answers "The request URI is invalid" to a path that ends in "/",
+  // so a folder is named without it. An empty path would be the container.
+  const target = path.replace(/\/+$/, '');
+  if (!target) throw new Error('No path given; refusing to delete a whole container.');
   const fs = getFileSystem(container);
   // file or directory? Try directory delete with recursive flag; fall back to file.
   try {
-    const dir = fs.getDirectoryClient(path);
+    const dir = fs.getDirectoryClient(target);
     if (await dir.exists()) {
       await dir.delete(recursive);
       return { ok: true };
@@ -676,7 +680,7 @@ export async function deletePath(
   } catch {
     // ignore and try file path
   }
-  const file = fs.getFileClient(path);
+  const file = fs.getFileClient(target);
   await file.delete();
   return { ok: true };
 }
