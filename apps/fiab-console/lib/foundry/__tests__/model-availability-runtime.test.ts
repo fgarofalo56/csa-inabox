@@ -12,6 +12,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import {
   applyAvailabilityFallback,
   availabilityCheckEnabled,
+  peekLiveDeployments,
   _resetAvailabilityCache,
   _peekAvailabilityCache,
 } from '../model-availability-runtime';
@@ -50,6 +51,7 @@ describe('applyAvailabilityFallback', () => {
     _resetAvailabilityCache({
       at: Date.now(),
       region: 'usgovvirginia',
+      hosts: ['aoai-loom'],
       deployments: [{ name: 'gpt-4.1' }, { name: 'text-embedding-ada-002' }],
     });
     const out = applyAvailabilityFallback(TARGET);
@@ -62,10 +64,26 @@ describe('applyAvailabilityFallback', () => {
     _resetAvailabilityCache({
       at: Date.now(),
       region: 'usgovvirginia',
+      hosts: ['aoai-loom'],
       deployments: [{ name: 'gpt-5.6' }, { name: 'gpt-4.1' }],
     });
     const out = applyAvailabilityFallback(TARGET);
     expect(out).toBe(TARGET);
+  });
+
+  it("another account's list never changes the target, nor is handed out for it", () => {
+    // Breaks if the account check is dropped: 'chat' would become 'gpt-4.1', a
+    // deployment the called account does not have.
+    _resetAvailabilityCache({
+      at: Date.now(),
+      region: 'usgovvirginia',
+      hosts: ['aoai-other'],
+      deployments: [{ name: 'gpt-4.1' }],
+    });
+    const chat = { ...TARGET, deployment: 'chat' };
+    expect(applyAvailabilityFallback(chat)).toBe(chat);
+    expect(peekLiveDeployments(TARGET.endpoint)).toBeNull();
+    expect(peekLiveDeployments('https://AOAI-other.cognitiveservices.azure.us/')?.deployments).toHaveLength(1);
   });
 
   it('opt-out flag → unchanged even with a warm cache that would swap', () => {
@@ -73,6 +91,7 @@ describe('applyAvailabilityFallback', () => {
     _resetAvailabilityCache({
       at: Date.now(),
       region: 'usgovvirginia',
+      hosts: ['aoai-loom'],
       deployments: [{ name: 'gpt-4.1' }],
     });
     expect(availabilityCheckEnabled()).toBe(false);
@@ -83,6 +102,7 @@ describe('applyAvailabilityFallback', () => {
     _resetAvailabilityCache({
       at: Date.now(),
       region: 'usgovvirginia',
+      hosts: ['aoai-loom'],
       deployments: [{ name: 'some-unrelated-model' }],
     });
     // No chat-chain model deployed → ensureDeploymentAvailable returns available:false,

@@ -103,6 +103,14 @@ describe('AdminShell — per-group collapse (#5467)', () => {
     expect(header(RELIABILITY)).toHaveAttribute('aria-expanded', 'true');
   });
 
+  it('never links to a page that needs an id: that address is a dead link', () => {
+    // Breaks if the menu renders every registry entry, `.../cost-centers/[id]` included.
+    render(ui());
+    const hrefs = screen.getAllByRole('link').map((a) => a.getAttribute('href') ?? '');
+    expect(hrefs).toContain('/admin/api-gateway/cost-centers');
+    expect(hrefs.filter((h) => h.includes('[') || h.includes('%5B'))).toEqual([]);
+  });
+
   it('defaults to every group expanded', () => {
     mount();
     for (const g of ADMIN_SECTIONS) {
@@ -144,7 +152,7 @@ describe('AdminShell — per-group collapse (#5467)', () => {
     for (const g of ADMIN_SECTIONS) {
       expect(header(g.label)).toHaveAttribute('aria-expanded', 'true');
     }
-    const total = ADMIN_SECTIONS.reduce((n, g) => n + g.items.length, 0);
+    const total = ADMIN_SECTIONS.reduce((n, g) => n + g.items.filter((s) => !s.href.includes('[')).length, 0);
     expect(visibleHrefs()).toHaveLength(total);
   });
 

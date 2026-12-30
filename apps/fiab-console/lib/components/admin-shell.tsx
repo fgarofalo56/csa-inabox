@@ -318,7 +318,8 @@ export function AdminShell({ sectionTitle, learn, children }: { sectionTitle?: s
                   </button>
                 )}
                 <div id={regionId} hidden={groupCollapsed}>
-                  {group.items.map(renderItem)}
+                  {/* A page for one record (`.../[id]`) has no address of its own: it opens from its list. */}
+                  {group.items.filter((s) => !s.href.includes('[')).map(renderItem)}
                 </div>
               </div>
             );

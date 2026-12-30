@@ -47,6 +47,18 @@ function mcpToolPrefixSlug(srv: McpServerConfig): string {
 }
 
 /**
+ * A server that did not answer is left out of the next turns for a while. Every
+ * turn waits for the slowest server, so one that is unreachable from a private
+ * network cost each question the full 5 s timeout. Per user: a server can refuse
+ * one person's token and accept another's.
+ */
+const SKIP_AFTER_FAILURE_MS = 10 * 60 * 1000;
+const _skipUntil = new Map<string, number>();
+export function _resetMcpSkips(): void {
+  _skipUntil.clear();
+}
+
+/**
  * Fetch all enabled MCP servers' tool lists and register them in the Loom registry.
  *
  * Each tool is registered as:
@@ -72,6 +84,8 @@ export async function buildMcpShim(registry: LoomToolRegistry, tenantId: string)
   // Fetch tool lists in parallel (with timeout)
   const toolLists = await Promise.allSettled(
     servers.map(async (srv) => {
+      const skipKey = `${tenantId}|${srv.endpoint}`;
+      if ((_skipUntil.get(skipKey) ?? 0) > Date.now()) return null;
       try {
         // entra-obo servers (the opt-in remote Microsoft MCP servers — Power BI,
         // Azure Resource Manager, AI Foundry, Microsoft Graph / M365 / Teams /
@@ -106,7 +120,9 @@ export async function buildMcpShim(registry: LoomToolRegistry, tenantId: string)
         return { serverId: srv.name, serverName: srv.name, name: srv.name, prefix: mcpToolPrefixSlug(srv), endpoint: srv.endpoint, authMethod: srv.authMethod, authValue: srv.authValue, userToken, tools };
       } catch (e: any) {
         // Log but don't fail the whole orchestration
-        console.warn(`Failed to fetch tools from MCP server ${srv.name}: ${e?.message}`);
+        if (_skipUntil.size > 5000) _skipUntil.clear();
+        _skipUntil.set(skipKey, Date.now() + SKIP_AFTER_FAILURE_MS);
+        console.warn(`Failed to fetch tools from MCP server ${srv.name} (left out for 10 minutes): ${e?.message}`);
         return null;
       }
     }),
