@@ -134,6 +134,10 @@ on:
       # admin-plane/main.bicep and bound LOOM_DIRECTLAKE_URL. Same reason as the
       # two above: without its image in ACR the Container App cannot start.
       - 'apps/loom-directlake/**'
+      # loom-mcp is the stdio loom-catalog MCP server; its image also copies the SDK.
+      # (The loom-mcp Container App runs loom-azmcp, from apps/fiab-mcp-config.)
+      - 'apps/loom-mcp/**'
+      - 'apps/loom-sdk/**'
       # loom-health-cp is the LHDS control plane (W1-3); health/control-plane.bicep
       # pulls its image once healthEnabled=true. Without a producer that PUT fails
       # with MANIFEST_UNKNOWN. This lane builds for GCC-High/IL5 too (boundary input).
@@ -334,7 +338,7 @@ jobs:
             # would add ~10 min to each one for no benefit. It IS in the
             # from-scratch app phase (full-app-deploy-commercial.yml), and it can
             # be built on demand here with `apps: loom-uat`.
-          DEFAULT_APPS='[{"name":"loom-console","ctx":"./apps/fiab-console"},{"name":"loom-setup-orchestrator","ctx":"./apps/fiab-setup-orchestrator"},{"name":"loom-mcp","ctx":"./apps/fiab-mcp-config"},{"name":"loom-mcp-bridge","ctx":"./apps/fiab-mcp-bridge"},{"name":"loom-activator","ctx":"./apps/fiab-activator-engine"},{"name":"loom-mirroring","ctx":"./apps/fiab-mirroring-engine"},{"name":"loom-direct-lake-shim","ctx":"./apps/fiab-direct-lake-shim"},{"name":"loom-copilot-maf","ctx":"./apps/copilot-maf"},{"name":"loom-unity","ctx":"./apps/loom-unity"},{"name":"loom-migrate","ctx":"./apps/loom-migrate"},{"name":"loom-prpt-renderer","ctx":"./apps/fiab-prpt-renderer"},{"name":"loom-risingwave","ctx":"./apps/loom-risingwave"},{"name":"loom-trino","ctx":"./apps/loom-trino"},{"name":"loom-directlake","ctx":"./apps/loom-directlake"},{"name":"loom-health-cp","ctx":".","file":"./apps/loom-health-cp/Dockerfile","watch":["platform/fiab/bicep/modules/health"]},{"name":"loom-health-fhir","ctx":"./apps/loom-health-fhir"},{"name":"loom-health-dicom-ldap","ctx":"./apps/loom-health-dicom/ldap"},{"name":"loom-health-dicom","ctx":"./apps/loom-health-dicom"},{"name":"loom-health-scrubber","ctx":"./apps/loom-health-scrubber"},{"name":"loom-health-dicom-gateway","ctx":"./apps/loom-health-dicom-gateway"}]'
+          DEFAULT_APPS='[{"name":"loom-console","ctx":"./apps/fiab-console"},{"name":"loom-setup-orchestrator","ctx":"./apps/fiab-setup-orchestrator"},{"name":"loom-azmcp","ctx":"./apps/fiab-mcp-config"},{"name":"loom-mcp","ctx":".","file":"./apps/loom-mcp/Dockerfile","watch":["apps/loom-sdk"]},{"name":"loom-mcp-bridge","ctx":"./apps/fiab-mcp-bridge"},{"name":"loom-activator","ctx":"./apps/fiab-activator-engine"},{"name":"loom-mirroring","ctx":"./apps/fiab-mirroring-engine"},{"name":"loom-direct-lake-shim","ctx":"./apps/fiab-direct-lake-shim"},{"name":"loom-copilot-maf","ctx":"./apps/copilot-maf"},{"name":"loom-unity","ctx":"./apps/loom-unity"},{"name":"loom-migrate","ctx":"./apps/loom-migrate"},{"name":"loom-prpt-renderer","ctx":"./apps/fiab-prpt-renderer"},{"name":"loom-risingwave","ctx":"./apps/loom-risingwave"},{"name":"loom-trino","ctx":"./apps/loom-trino"},{"name":"loom-directlake","ctx":"./apps/loom-directlake"},{"name":"loom-health-cp","ctx":".","file":"./apps/loom-health-cp/Dockerfile","watch":["platform/fiab/bicep/modules/health"]},{"name":"loom-health-fhir","ctx":"./apps/loom-health-fhir"},{"name":"loom-health-dicom-ldap","ctx":"./apps/loom-health-dicom/ldap"},{"name":"loom-health-dicom","ctx":"./apps/loom-health-dicom"},{"name":"loom-health-scrubber","ctx":"./apps/loom-health-scrubber"},{"name":"loom-health-dicom-gateway","ctx":"./apps/loom-health-dicom-gateway"}]'
           if [[ "$INPUT" == "all" ]]; then
             APPS="$DEFAULT_APPS"
           elif [[ "$INPUT" == "loom-copilot-maf" ]]; then
@@ -374,7 +378,7 @@ jobs:
                 # Legacy ./apps/fiab-* convention, with the handful of names whose
                 # directory stem does not match the image name.
                 case "$APP" in
-                  loom-mcp)                 STEM=mcp-config ;;
+                  loom-azmcp)               STEM=mcp-config ;;
                   loom-setup-orchestrator)  STEM=setup-orchestrator ;;
                   loom-activator)           STEM=activator-engine ;;
                   loom-mirroring)           STEM=mirroring-engine ;;

@@ -8,9 +8,17 @@
 // IMPORTANT — TEMPLATE FOR MANUAL APPLY ONLY
 //   Conditional Access policies live in Entra ID (Azure AD), not in ARM.
 //   Bicep / ARM cannot create CA policies. They must be applied via:
-//     - Microsoft Graph (DELEGATED admin user token; SPNs cannot create CA)
+//     - Microsoft Graph, POST /identity/conditionalAccess/policies. Both
+//       delegated and APPLICATION permissions work, in the global service and
+//       in US Government L4 and L5. An app-only caller (service principal or
+//       managed identity) needs Policy.Read.All and
+//       Policy.ReadWrite.ConditionalAccess with admin consent. A delegated
+//       caller needs the same scopes plus the Conditional Access Administrator
+//       or Security Administrator role.
+//       https://learn.microsoft.com/graph/api/conditionalaccessroot-post-policies
 //     - Entra admin center > Protection > Conditional Access
-//     - Microsoft365DSC / Terraform azuread provider (also delegated auth)
+//     - Microsoft365DSC / Terraform azuread provider (both call Graph)
+//   Nothing in this repo creates the policies today.
 //
 //   This file exists so the policy definition is checked in, reviewed, and
 //   versioned alongside the Loom Console platform code. The exact REST
@@ -54,7 +62,8 @@ param policyDisplayNameSuffix string = 'Loom Console'
 //     }
 //   }
 //
-// Apply via az CLI (delegated user with Conditional Access Administrator):
+// Apply via az CLI, signed in as either caller described at the top of this file
+// (US Government: graph.microsoft.us at L4, dod-graph.microsoft.us at L5):
 //   az rest --method POST \
 //     --url "https://graph.microsoft.com/v1.0/identity/conditionalAccess/policies" \
 //     --body @ca-loom-mfa.json
@@ -106,4 +115,4 @@ param policyDisplayNameSuffix string = 'Loom Console'
 // =============================================================================
 
 output policySpecApplied bool = false
-output reason string = 'CA policies require delegated user auth to Microsoft Graph. Apply manually using the JSON payloads embedded in this template. See docs/fiab/v3-security-hardening.md Phase 5.'
+output reason string = 'ARM and Bicep cannot create CA policies. Apply through Microsoft Graph (delegated or application permissions) using the JSON payloads embedded in this template. See docs/fiab/v3-security-hardening.md Phase 5.'

@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url';
 import {
   ROLL_APPS,
   NOT_ROLL_BLOCKING,
+  imageForApp,
   reposFromRefs,
   resolveVerifySet,
   classifyMatrix,
@@ -153,6 +154,17 @@ test('CLI --print roll-apps emits exactly ROLL_APPS', () => {
   assert.deepEqual(out.trim().split(/\r?\n/), [...ROLL_APPS]);
 });
 
+test('the loom-mcp app rolls the loom-azmcp image; every other app rolls its own name', () => {
+  // RED if the mapping is dropped (the stdio image would be put on the HTTP app).
+  const cli = (...a) => execFileSync(process.execPath, [CLI, ...a], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  assert.equal(cli('--image-for', 'loom-mcp'), 'loom-azmcp');
+  assert.equal(cli('--image-for', 'loom-console'), 'loom-console');
+  assert.deepEqual(cli('--print', 'roll-images').split(/\r?\n/), ROLL_APPS.map((a) => (a === 'loom-mcp' ? 'loom-azmcp' : a)));
+  // An unknown or missing app must fail, not echo a name the roll would then use.
+  assert.throws(() => cli('--image-for', 'loom-ghost'), /not a rolled Container App/);
+  assert.throws(() => cli('--image-for'), /not a rolled Container App/);
+});
+
 test('CLI --print verify-set emits the union and PRINTS every exclusion', () => {
   const out = execFileSync(
     process.execPath,
@@ -160,7 +172,7 @@ test('CLI --print verify-set emits the union and PRINTS every exclusion', () => 
     { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
   );
   const apps = out.trim().split(/\s+/);
-  for (const a of ROLL_APPS) assert.ok(apps.includes(a), `${a} must be verified`);
+  for (const a of ROLL_APPS) assert.ok(apps.includes(imageForApp(a)), `${a} must be verified`);
   assert.ok(apps.includes('loom-duckdb'));
 });
 

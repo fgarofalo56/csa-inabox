@@ -107,6 +107,19 @@ export const ROLL_APPS = Object.freeze([
 ]);
 
 /**
+ * Container App -> image repository, for rolled apps whose image is not named
+ * after the app. `loom-mcp` runs the Azure MCP Server (apps/fiab-mcp-config).
+ * The `loom-mcp` IMAGE is a different program, the stdio server in
+ * apps/loom-mcp; rolling it onto the app would crash-loop it.
+ *
+ * @type {Readonly<Record<string,string>>}
+ */
+export const ROLL_IMAGE_NAMES = Object.freeze({ 'loom-mcp': 'loom-azmcp' });
+
+/** The image repository a rolled Container App runs. @param {string} app */
+export const imageForApp = (app) => (Object.hasOwn(ROLL_IMAGE_NAMES, app) ? ROLL_IMAGE_NAMES[app] : app);
+
+/**
  * Images the build matrix produces that are NOT roll-blocking — i.e. neither
  * rolled by `redeploy-with-apps` nor pulled by the apps-enabled deploy.
  *
@@ -182,7 +195,7 @@ export function resolveVerifySet({ rollApps = ROLL_APPS, contractRepos }) {
         'exists to protect; an empty one is a broken caller, not "nothing to do".',
     );
   }
-  return [...new Set([...rollApps, ...contractRepos])].sort();
+  return [...new Set([...rollApps.map(imageForApp), ...contractRepos])].sort();
 }
 
 /**
@@ -205,14 +218,14 @@ export function classifyMatrix({
   const excluded = [];
   const verifySet = resolveVerifySet({ rollApps, contractRepos });
   const inVerify = new Set(verifySet);
-  const inRoll = new Set(rollApps);
+  const inRoll = new Set(rollApps.map(imageForApp));
   const inContract = new Set(contractRepos);
 
   // Direction that matters #1: an image the roll ships must be verified.
   // Structurally guaranteed by resolveVerifySet today — asserted anyway so a
   // future refactor of that function cannot silently drop the roll set.
   for (const app of rollApps) {
-    if (!inVerify.has(app)) {
+    if (!inVerify.has(imageForApp(app))) {
       problems.push(
         `${app} is ROLLED by redeploy-with-apps but is NOT in the derived verify set — ` +
           `the roll would ship an image whose signature was never checked`,
@@ -277,6 +290,16 @@ if (isMain) {
     const i = argv.indexOf(name);
     return i >= 0 ? argv[i + 1] : undefined;
   };
+  if (argv.includes('--image-for')) {
+    const app = flagValue('--image-for');
+    if (!ROLL_APPS.includes(app)) {
+      console.error(`deploy-image-roles: --image-for ${app}: not a rolled Container App`);
+      process.exit(2);
+    }
+    console.log(imageForApp(app));
+    process.exit(0);
+  }
+
   const what = flagValue('--print') || 'verify-set';
 
   if (what === 'roll-apps') {
@@ -284,9 +307,14 @@ if (isMain) {
     process.exit(0);
   }
 
+  if (what === 'roll-images') {
+    for (const a of ROLL_APPS) console.log(imageForApp(a));
+    process.exit(0);
+  }
+
   if (what !== 'verify-set') {
     console.error(
-      `deploy-image-roles: unknown --print ${what} (expected verify-set | roll-apps)`,
+      `deploy-image-roles: unknown --print ${what} (expected verify-set | roll-apps | roll-images)`,
     );
     process.exit(2);
   }

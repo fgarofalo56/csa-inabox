@@ -410,7 +410,8 @@ jobs:
             ctx: ./apps/fiab-console
           - app: loom-setup-orchestrator
             ctx: ./apps/fiab-setup-orchestrator
-          - app: loom-mcp
+          # Runs in the Container App named loom-mcp (deploy-image-roles.mjs ROLL_IMAGE_NAMES).
+          - app: loom-azmcp
             ctx: ./apps/fiab-mcp-config
           - app: loom-mcp-bridge
             ctx: ./apps/fiab-mcp-bridge
@@ -983,7 +984,7 @@ jobs:
           ACR_NAME="${{ needs.resolve.outputs.acr_name }}"
           TAG="${EXPR_TAG}"
           SHA="${{ github.sha }}"
-          if ! ROLL_SET=$(node scripts/ci/deploy-image-roles.mjs --print roll-apps) || [ -z "${ROLL_SET// /}" ]; then
+          if ! ROLL_SET=$(node scripts/ci/deploy-image-roles.mjs --print roll-images) || [ -z "${ROLL_SET// /}" ]; then
             echo "::error::scripts/ci/deploy-image-roles.mjs produced no roll set. Refusing to hand the roll an empty list: that would report success having rolled nothing."
             exit 1
           fi
@@ -1245,8 +1246,10 @@ jobs:
               echo "::warning::loom-duckdb was not rolled, because loom-console was not rolled in this run. It stays on the image it runs now. Roll both in one run."
               continue
             fi
-            if [[ "${IN_SKIP_BUILD}" != "true" && " ${ROLLABLE:-} " != *" $app "* ]]; then
-              echo "::warning::$app has no :$ROLL_TAG image from this run (verify-images found none) — not rolled; it stays on the image it runs now."
+            # The image is not always named after the app (loom-mcp runs loom-azmcp).
+            IMG=$(node scripts/ci/deploy-image-roles.mjs --image-for "$app") || { echo "::error::No image name resolved for container app $app. Nothing further was rolled."; exit 1; }
+            if [[ "${IN_SKIP_BUILD}" != "true" && " ${ROLLABLE:-} " != *" $IMG "* ]]; then
+              echo "::warning::$app has no $IMG:$ROLL_TAG image from this run (verify-images found none) — not rolled; it stays on the image it runs now."
               continue
             fi
             set +e
@@ -1269,7 +1272,7 @@ jobs:
               RW_PLAN=$(node scripts/ci/risingwave-roll-guard.mjs --rg "$RG" --accept-view-loss "$ACCEPT_RW_LOSS") || exit 1
               [[ "$RW_PLAN" == "roll" ]] || continue
             fi
-            echo "::group::roll $app -> $ACR/$app:$ROLL_TAG"
+            echo "::group::roll $app -> $ACR/$IMG:$ROLL_TAG"
             # #5876: a dormant app that is already Stopped is NOT updated (the effect
             # of `az containerapp update` on a Stopped app is unmeasured, and a red
             # roll is P0): a decided skip, logged by --plan. An unreadable status
@@ -1281,7 +1284,7 @@ jobs:
                 --max-attempts 6 --backoff 30 --jitter 0.3 --wall-clock 15m \
                 --step "az containerapp update ($app)" \
                 --artifact "$GITHUB_WORKSPACE/deploy-failure.json" \
-                -- az containerapp update -g "$RG" -n "$app" --image "$ACR/$app:$ROLL_TAG" --revision-suffix "$SUFFIX" -o none
+                -- az containerapp update -g "$RG" -n "$app" --image "$ACR/$IMG:$ROLL_TAG" --revision-suffix "$SUFFIX" -o none
               if [[ "$app" == "loom-console" ]]; then CONSOLE_ROLLED=true; fi
               if [[ "$app" == "loom-risingwave" ]]; then node scripts/ci/risingwave-roll-guard.mjs --rg "$RG" --verify; fi
             else

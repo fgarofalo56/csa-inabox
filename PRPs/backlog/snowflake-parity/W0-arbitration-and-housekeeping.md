@@ -100,7 +100,7 @@ Bicep queue: see PRPs/reference/GLOBAL-SCHEDULE.md
 | W0.A decisions D1-D4 | review | docs/snowflake-w0-decisions | opus | `W0-DECISIONS.md`; D1-D4 ratified 2026-12-30 | 2026-12-30 |
 | W0.B boundary table + D5 | review | docs/snowflake-w0-decisions | opus | D5 ratified 2026-12-30; table fetched 2026-12-30; ACA absent at IL4/IL5WI; Managed Grafana now listed at IL4 (REF s7.2 said no) | 2026-12-30 |
 | W0.C docs corrections | review | docs/snowflake-w0-decisions | opus | three guides corrected; mirroring row 20 graded down, not stamped: no successful Snowflake copy is on record (#4083 #4086 #4892) | 2026-12-30 |
-| W0.D bicep truth fixes | todo | | sonnet | parked by operator 2026-12-30: needs a live roll for its receipt; D5 is ratified | 2026-12-30 |
+| W0.D bicep truth fixes | review | fix/snowflake-w0-bicep-truth | opus | validated locally (Actions off): both images built, Bicep compiles; no roll done, so the live receipt is still owed | 2026-12-31 |
 | W0.E housekeeping | review | docs/snowflake-w0-decisions | opus | both stamps present; governance parses to 36 (7/13/15/1) and mcpagentic to 30 (0/23/7), matching their headers; hub table fixed | 2026-12-30 |
 
 ## Kickoff prompt

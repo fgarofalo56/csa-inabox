@@ -130,9 +130,15 @@ jobs:
           - app: loom-setup-orchestrator
             context: ./apps/fiab-setup-orchestrator
             dockerfile: Dockerfile
-          - app: loom-mcp
+          # The Azure MCP Server (HTTP). The `loom-mcp` Container App runs THIS image.
+          - app: loom-azmcp
             context: ./apps/fiab-mcp-config
             dockerfile: Dockerfile
+          # The stdio loom-catalog MCP server. No Container App runs it. Its
+          # Dockerfile copies apps/loom-sdk too, so the context is the repo root.
+          - app: loom-mcp
+            context: .
+            dockerfile: apps/loom-mcp/Dockerfile
           - app: loom-mcp-bridge
             context: ./apps/fiab-mcp-bridge
             dockerfile: Dockerfile

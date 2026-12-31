@@ -49,6 +49,10 @@ jobs:
             context: ./apps/fiab-console
           - app: loom-setup-orchestrator
             context: ./apps/fiab-setup-orchestrator
+          # Public name kept as loom-mcp although the private registries call this
+          # image loom-azmcp: released Consoles ask ghcr for `loom-mcp`
+          # (apps/fiab-console/lib/updates/update-apply.ts) and put it on the
+          # loom-mcp Container App. Do not point it at apps/loom-mcp.
           - app: loom-mcp
             context: ./apps/fiab-mcp-config
           - app: loom-mcp-bridge

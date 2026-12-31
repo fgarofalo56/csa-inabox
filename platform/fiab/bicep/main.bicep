@@ -1051,9 +1051,9 @@ param appGatewayEnabled bool = false
 // — below what 64 of the console's 81 maxDuration-declaring API routes allow
 // themselves (re-measured at this head; #4431 says "54 of 71" from 2026-09-09,
 // before the 60s bucket grew from 21 to 31). Four shipped params files stand
-// the gateway up (commercial-full, gcc-high, il5, tenant-dmlz); on IL5 it is
-// the ONLY edge, because Front Door is not IL5-certified
-// (il5.bicepparam frontDoorEnabled=false).
+// the gateway up (commercial-full, gcc-high, il5, tenant-dmlz). il5 sets
+// frontDoorEnabled=false, and because it is an AKS boundary the gateway module,
+// which fronts Container Apps, does not deploy there yet either.
 //
 // The bounds are HERE and not only on the modules because this is where a
 // .bicepparam literal binds: `param appGatewayRequestTimeoutSeconds = 99999` in

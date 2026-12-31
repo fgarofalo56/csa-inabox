@@ -334,10 +334,12 @@ test('the derived verify set is the roll ∪ contract images, and EXCLUDES loom-
   assert.equal(apps.length, 19);
   assert.ok(apps.includes('loom-prpt-renderer'), 'the renderer is rolled and in the contract: it must be signature-verified');
   assert.ok(!apps.includes('loom-uat'), 'loom-uat must not be roll-blocking');
+  // RED if the gate goes back to app names: it would check an image nothing here rolls.
+  assert.ok(!apps.includes('loom-mcp'), 'the stdio loom-mcp image is not rolled');
   // Non-weakening: every app the roll actually ships is still in the set.
   for (const app of [
     'loom-console',
-    'loom-mcp',
+    'loom-azmcp', // the image the loom-mcp Container App runs
     'loom-setup-orchestrator',
     'loom-activator',
     'loom-mirroring',

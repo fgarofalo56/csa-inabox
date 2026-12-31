@@ -178,7 +178,7 @@ const STALE = '587ac3b813606f56fc7cef188dca2d1e8e1206a5';    // what the deploy 
 /** `az containerapp list` projection, at a given console tag. */
 const estateAt = (consoleTag) => [
   { name: 'loom-console', image: `acr1.azurecr.io/loom-console:${consoleTag}` },
-  { name: 'loom-mcp', image: 'acr1.azurecr.io/loom-mcp:0.80.0' },
+  { name: 'loom-mcp', image: 'acr1.azurecr.io/loom-azmcp:0.80.0' },
   { name: 'loom-unity', image: 'acr1.azurecr.io/loom-unity:0.80.0' },
 ];
 
@@ -879,7 +879,7 @@ test('selectWatchedApps derives the population from the PINS x the live list, no
     containers: listAt([
       ['loom-console', 'loom-console', ROLLED],
       ['loom-mirroring', 'loom-mirroring', '0.80.0'],
-      ['loom-mcp', 'loom-mcp', '0.80.0'],
+      ['loom-mcp', 'loom-azmcp', '0.80.0'],
     ]),
     pinned: { console: ROLLED, mirroring: '0.80.0' },
   });
@@ -6278,12 +6278,12 @@ test('ACK WIRING: the GCC-High re-pin step passes vars.LOOM_ALLOW_IMAGE_TAG_REVE
 const MCP_APPLIED = '0.80.0';
 const MCP_NEWER = '0.81.0';
 const mcpRev = (name, createdTime, tag, trafficWeight) => ({
-  name, createdTime, trafficWeight, image: `acr1.azurecr.io/loom-mcp:${tag}`,
+  name, createdTime, trafficWeight, image: `acr1.azurecr.io/loom-azmcp:${tag}`,
 });
 const consoleOk = [rev('loom-console--0000900', '2026-08-19T07:10:19+00:00', ROLLED, 100)];
 const mcpContainers = (tag) => [
   { name: 'loom-console', image: `acr1.azurecr.io/loom-console:${ROLLED}` },
-  { name: 'loom-mcp', image: `acr1.azurecr.io/loom-mcp:${tag}` },
+  { name: 'loom-mcp', image: `acr1.azurecr.io/loom-azmcp:${tag}` },
 ];
 const runMcp = (mcpRevs, templateTag, extraRevs = {}) => runRollAll({
   revs: { 'loom-console.json': consoleOk, 'loom-mcp.json': mcpRevs, ...extraRevs },
@@ -6341,7 +6341,7 @@ test('#5815: a FAILED revision read stays UNKNOWN (no template fallback launders
 test('#5815: zero traffic AND a tagless template image is UNKNOWN', () => {
   const sel = selectServingRevision(
     [mcpRev('loom-mcp--0000001', '2026-08-01T00:00:00+00:00', MCP_APPLIED, 0)],
-    { app: 'loom-mcp', templateImage: 'acr1.azurecr.io/loom-mcp@sha256:abc' },
+    { app: 'loom-mcp', templateImage: 'acr1.azurecr.io/loom-azmcp@sha256:abc' },
   );
   assert.equal(sel.status, 'unknown');
   const none = selectServingRevision([mcpRev('x', '2026-08-01T00:00:00+00:00', MCP_APPLIED, 0)], { app: 'loom-mcp' });

@@ -250,7 +250,7 @@ env:
   # Commercial lane's (build-fiab-images-acr-tasks.yml DEFAULT_APPS);
   # scripts/ci/__tests__/gov-gh-runner-build.test.mjs fails if they drift.
   # Names not listed build from apps/<name>, as before.
-  GOV_APP_CONTEXTS: '{"loom-setup-orchestrator":"apps/fiab-setup-orchestrator","loom-mcp":"apps/fiab-mcp-config","loom-mcp-bridge":"apps/fiab-mcp-bridge","loom-activator":"apps/fiab-activator-engine","loom-mirroring":"apps/fiab-mirroring-engine","loom-direct-lake-shim":"apps/fiab-direct-lake-shim","loom-copilot-maf":"apps/copilot-maf","loom-prpt-renderer":"apps/fiab-prpt-renderer","loom-health-dicom-ldap":"apps/loom-health-dicom/ldap"}'
+  GOV_APP_CONTEXTS: '{"loom-setup-orchestrator":"apps/fiab-setup-orchestrator","loom-azmcp":"apps/fiab-mcp-config","loom-mcp-bridge":"apps/fiab-mcp-bridge","loom-activator":"apps/fiab-activator-engine","loom-mirroring":"apps/fiab-mirroring-engine","loom-direct-lake-shim":"apps/fiab-direct-lake-shim","loom-copilot-maf":"apps/copilot-maf","loom-prpt-renderer":"apps/fiab-prpt-renderer","loom-health-dicom-ldap":"apps/loom-health-dicom/ldap"}'
 
 jobs:
   resolve:
@@ -344,6 +344,7 @@ jobs:
             case "$a" in
               loom-uat) [ -f apps/fiab-console/Dockerfile.uat ] || { echo "::error::apps/fiab-console/Dockerfile.uat missing"; exit 1; } ;;
               loom-console) [ -f apps/fiab-console/Dockerfile ] || { echo "::error::apps/fiab-console/Dockerfile missing"; exit 1; } ;;
+              loom-mcp) echo "::error::This lane builds each image from its own app directory, and loom-mcp (the stdio server in apps/loom-mcp) needs the repo root. Build it with build-fiab-images-acr-tasks.yml. If you want the image the loom-mcp Container App runs, ask for loom-azmcp."; exit 1 ;;
               *) CTX=$(jq -r --arg a "$a" '.[$a] // ("apps/" + $a)' <<<"$GOV_APP_CONTEXTS")
                  [ -f "$CTX/Dockerfile" ] || { echo "::error::$CTX/Dockerfile missing — no build context for '$a'"; exit 1; } ;;
             esac

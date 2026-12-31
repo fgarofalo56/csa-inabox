@@ -86,7 +86,7 @@ const KNOWN_UNBUILT = new Map([
   // header says a wired-but-unbuilt image fails the Container App PUT with
   // MANIFEST_UNKNOWN.
   ['loom-onelake', 'compute/loom-onelake-app.bicep is a standalone entrypoint not invoked by admin-plane/main.bicep — its own header still carries the "TODO wire into main.bicep" block. Needs a producer before it is wired.'],
-  ['loom-mcp', 'Dev-tool stdio MCP server (loom-devtools). Distributed via npm + the loom-skills marketplace and run locally / self-hosted (`claude mcp add` or the optional Dockerfile). By design it is NOT a platform-deployed Container App — no bicep references its image, so there is no admin-plane deploy to hit MANIFEST_UNKNOWN. The Dockerfile is a self-host convenience, not an estate image; this entry is permanent, not a pending-wiring gap.'],
+  // loom-mcp was here. REMOVED: build-fiab-images.yml and build-fiab-images-acr-tasks.yml build it now.
 ]);
 
 /**

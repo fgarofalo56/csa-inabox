@@ -136,7 +136,7 @@ const readNorm = (p) => readFileSync(p, 'utf8').replace(/\r\n/g, '\n');
 /** A running-estate fixture shaped like the real `az containerapp list` output. */
 const LIVE = [
   { name: 'loom-console', image: 'acr123.azurecr.io/loom-console:5f9edba7694b254c68f0d41c03bc37c8b9cf7651' },
-  { name: 'loom-mcp', image: 'acr123.azurecr.io/loom-mcp:0.80.0' },
+  { name: 'loom-mcp', image: 'acr123.azurecr.io/loom-azmcp:0.80.0' },
   { name: 'loom-mcp-bridge', image: 'acr123.azurecr.io/loom-mcp-bridge:v0.1' },
   { name: 'loom-activator', image: 'acr123.azurecr.io/loom-activator:0.80.0' },
   { name: 'loom-mirroring', image: 'acr123.azurecr.io/loom-mirroring:0.80.0' },
@@ -191,6 +191,15 @@ test('parseImageRef returns null for junk rather than a half-parsed guess', () =
 // ---------------------------------------------------------------------------
 // resolveRunningImageTags — the measurement the invariant rests on
 // ---------------------------------------------------------------------------
+
+test('an app still on the pre-rename loom-mcp repository yields no mcp pin', () => {
+  // RED if the key matches the old repository again: its tag would be pinned onto
+  // loom-azmcp, which may hold no such tag. The deploy then uses the param default.
+  const old = LIVE.map((a) => (a.name === 'loom-mcp' ? { ...a, image: 'acr123.azurecr.io/loom-mcp:0.80.0' } : a));
+  const r = resolveRunningImageTags(old);
+  assert.equal(r.pinned.mcp, undefined);
+  assert.equal(r.pinned.console, '5f9edba7694b254c68f0d41c03bc37c8b9cf7651', 'the other apps are still pinned');
+});
 
 test('every running image is pinned to the tag it is ACTUALLY running', () => {
   const r = resolveRunningImageTags(LIVE);

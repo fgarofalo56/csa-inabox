@@ -70,7 +70,7 @@ services:
     docker:
       # ./Dockerfile, not ./Dockerfile.wrapper — the latter has never existed in
       # apps/fiab-mcp-config. The authoritative answer is the build lane:
-      # build-fiab-images-acr-tasks.yml maps loom-mcp -> ./apps/fiab-mcp-config
+      # build-fiab-images-acr-tasks.yml maps loom-azmcp -> ./apps/fiab-mcp-config
       # with no `file:` override, i.e. the default Dockerfile.
       path: ./Dockerfile
 

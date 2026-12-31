@@ -5,7 +5,9 @@
 //
 // - storageRequireCmk: true (IL5 mandates CMK)
 // - keyVaultHsmIsolated: true (Premium HSM, isolated key pool)
-// - frontDoorEnabled: false (Front Door not IL5-certified — use AGW only)
+// - containerPlatform: aks (Container Apps is not listed at IL4 or IL5)
+// - frontDoorEnabled: false (Front Door IS listed at IL5; the module here fronts
+//   only a Container Apps environment, so there is nothing for it to front)
 // - aiFoundryEnabled: false (Foundry Hub not certified IL5 yet — MAF + AOAI direct)
 // - atlasOnAksEnabled: true (Atlas on AKS replaces Purview at IL5)
 // - aiSearchEnabled: false (limited IL5 region surface)
@@ -118,14 +120,23 @@ param deploymentMode = 'multi-sub'
 param topology = 'tenant'
 
 // Compute (IL5 differences)
-// containerApps: Microsoft.App (Azure Container Apps) is LIVE-verified GA in the
-// USGov regions (US Gov Virginia / Arizona / Texas) this param targets (location
-// below = usgovvirginia) — see docs/fiab/gov-parity-audit.md GOV-3. The prior
-// 'aks' selection assumed ACA was unavailable in Gov; that assumption is
-// superseded. IL5 workloads must confirm the ACA IL5 authorization scope for
-// their accreditation; if AKS is required, flip this back to 'aks' and register
-// the AKS EnableAPIServerVnetIntegrationPreview feature in the subscription.
-param containerPlatform = 'containerApps' // ACA GA in USGov Virginia/Arizona/Texas (GOV-3)
+// AKS, by decision D5 (ratified 2026-12-30). Container Apps runs in the US Gov
+// regions, but Microsoft's audit-scope table does not list it at IL4 or IL5, and
+// region availability is not audit scope. AKS is listed at both. Sources:
+// docs/fiab/boundary-service-matrix.md. Do not assume scale-to-zero cost here.
+//
+// WHAT THIS DEPLOYS TODAY: the platform with NO Loom apps. In
+// admin-plane/main.bicep the Console, every other Loom app and the App Gateway
+// edge are gated on containerPlatform == 'containerApps', and no AKS workload
+// deployment exists in this repo yet.
+//
+// KNOWN BLOCKER, not fixed here: container-platform.bicep gives the API server
+// and the node pools the same undelegated subnet. API Server VNet Integration
+// needs its own subnet delegated to Microsoft.ContainerService/managedClusters
+// (https://learn.microsoft.com/azure/aks/api-server-vnet-integration), so expect
+// the cluster create to be rejected until that is fixed. IL5 has never been
+// deployed; this file is validated by compile only.
+param containerPlatform = 'aks'
 param functionsHostSku = 'EP1'
 param apimSku = 'Premium'
 
@@ -137,12 +148,9 @@ param agentOrchestrator = 'maf'           // Foundry Agent Service NOT IL5
 param foundryPortalEnabled = false
 // MAF orchestration tier (loom-copilot-maf) — the Gov AOAI-direct copilot
 // backend for boundaries with no AI Foundry Hub (IL5). It deploys as an Azure
-// Container App. Now that this boundary runs on the Container Apps compute path
-// (containerPlatform above — ACA is GA in the USGov regions, GOV-3), the MAF tier
-// CAN activate here. It is kept FALSE as the conservative default: the Console
-// copilot-orchestrator uses Gov AOAI-direct, which is the real, working backend
-// at IL5, and enabling MAF requires the loom-copilot-maf image in ACR first.
-// Flip to true (with the image pushed) to stand up the dedicated MAF tier. The
+// Container App, so it cannot activate while containerPlatform above is 'aks';
+// setting this to true changes nothing here. The Console copilot-orchestrator
+// uses Gov AOAI-direct, which does not need this tier. The
 // flag is threaded through main.bicep (test_main_bicep_threads_copilot_maf_enabled);
 // its activation gate additionally requires containerPlatform==containerApps +
 // deployAppsEnabled. See docs/fiab/runbooks/il5-gcch-fullstack-verification.md (gap #2/#3).
@@ -297,14 +305,14 @@ param appImageTags = {
   // deploys over a live estate.
   duckdb: readEnvironmentVariable('LOOM_DUCKDB_TAG', 'v0.1')
   // loom-migrate (M1 estate-assessment reader) + loom-risingwave (N7a stateful
-  // streaming-SQL tier) are DEFAULT-ON in EVERY Container Apps boundary as of
-  // 2026-07-28. IL5 sets containerPlatform='containerApps' (L76) and
-  // deployAppsEnabled=true (below), so admin-plane/main.bicep DOES deploy both
-  // here and DOES pull these tags. A .bicepparam assignment REPLACES the object
+  // streaming-SQL tier) are DEFAULT-ON in every Container Apps boundary as of
+  // 2026-07-28. IL5 is containerPlatform='aks', so neither deploys here and
+  // these tags are not pulled today; they are kept so the tag contract holds
+  // when the apps get an AKS deployment. A .bicepparam assignment REPLACES the object
   // (it does not merge with the template default), so omitting these keys left
   // the tag pinned to the `?? 'v0.1'` fallback with no operator lever at all.
   //
-  // Both images MUST be in the IL5 ACR before an apps-enabled deploy — same
+  // Once they do deploy here, both images MUST be in the IL5 ACR first — same
   // precondition as loom-console. Build them SERVER-SIDE with
   // .github/workflows/build-fiab-images-acr-tasks.yml (boundary=IL5) or, for
   // just these two, gov-provision-streaming-migrate.yml (boundary=IL5,
@@ -321,9 +329,9 @@ param appImageTags = {
   // two repos, one key would recreate the #2775 defect.
   directLakeSvc: readEnvironmentVariable('LOOM_DIRECTLAKE_SVC_TAG', 'v0.1')
   // loom-unity (#2681) — the Unity-Catalog-compatible OSS metastore.
-  // admin-plane/main.bicep now deploys it DEFAULT-ON on every boundary (it was
-  // an out-of-band standalone entrypoint before), so this image is a hard
-  // prerequisite of the apps phase — a missing manifest fails the Container App
+  // admin-plane/main.bicep deploys it DEFAULT-ON on every Container Apps boundary
+  // (it was an out-of-band standalone entrypoint before; not on AKS, so not here
+  // today), and there this image is a hard prerequisite of the apps phase — a missing manifest fails the Container App
   // PUT with MANIFEST_UNKNOWN, not just the feature.
   unity: readEnvironmentVariable('LOOM_UNITY_TAG', 'v0.1')
   // loom-trino (N7e) — the DEFAULT-ON Federated SQL engine. Together with the
@@ -347,7 +355,8 @@ param dlzSubscriptionIds = []
 param dlzDomainNames = []
 
 // Feature flags — IL5 has TIGHTER edge surface
-//   - Front Door: NOT IL5-certified → false. Use AGW WAF only.
+//   - Front Door: listed at IL5, still false. front-door.bicep only fronts a
+//     Container Apps environment, so it cannot serve this AKS boundary.
 //   - AI Foundry: not IL5 yet → false.
 //   - AI Search: limited IL5 region surface → false.
 param deployAppsEnabled = true
