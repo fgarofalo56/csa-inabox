@@ -53,8 +53,8 @@ Loom has no parameter file for the US DoD regions. Microsoft recommends the US G
 ## What this means for Loom
 
 - Loom's IL5 parameters currently choose Container Apps (`platform/fiab/bicep/params/il5.bicepparam`). That
-  service is not listed at IL4 or IL5WI. Changing it to AKS is decision D5 in
-  `PRPs/backlog/snowflake-parity/W0-DECISIONS.md`, which is waiting for the operator.
+  service is not listed at IL4 or IL5WI. Changing it to AKS was ratified on 2026-12-30 as decision D5 in
+  `PRPs/backlog/snowflake-parity/W0-DECISIONS.md`. The parameters have not been changed yet.
 - Purview stops at IL4. The IL5 parameters already use Apache Atlas on AKS in its place.
 - Front Door is listed at IL5WI. The comment in `il5.bicepparam` that calls it "not IL5-certified" is out of date.
 - Azure Databricks is listed through IL5WI in source [1], but that covers the service as a whole. Databricks SQL and Unity

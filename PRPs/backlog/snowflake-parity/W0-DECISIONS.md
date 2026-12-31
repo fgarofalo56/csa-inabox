@@ -1,7 +1,7 @@
 # W0 decisions: Snowflake parity (D1-D5)
 
-Status: drafted 2026-12-30 against `origin/main` `227374677`. **Nothing here is decided.** Each decision
-takes effect when the operator replaces its empty `- RATIFIED:` item with a line reading
+Status: drafted 2026-12-30 against `origin/main` `227374677`. D1-D5 were ratified by the operator on 2026-12-30. Each decision
+took effect when the operator replaced its empty `- RATIFIED:` item with a line reading
 `RATIFIED <date> by <operator>`. No agent writes that line. An amended decision is written under the recommendation, above the line.
 
 Sources: REF is [`REFERENCE-2026-08-25-full-draft.md`](./REFERENCE-2026-08-25-full-draft.md). Repo evidence
@@ -40,7 +40,7 @@ may edit those files, and in what order?
 until its PR merges. Slots go in wave order: W3, W4, W5, W6, W7, W8. W1 takes no slot, because an MCP server and a
 container app are not catalog item types. The operator names who keeps the register.
 
-- RATIFIED:
+RATIFIED 2026-12-30 by Frank Garofalo
 
 ## D2 - One resource-monitor design, and whether `replication-group` exists
 
@@ -74,7 +74,7 @@ described as an orchestration plan. Both agree Loom cannot offer one atomic poin
 group with consistency tracked per service, and its headline number is the oldest service's consistency point. The
 text on the page says it is not atomic. This replaces the earlier runbook-only position.
 
-- RATIFIED:
+RATIFIED 2026-12-30 by Frank Garofalo
 
 ## D3 - One usage mart
 
@@ -104,7 +104,7 @@ REF s9.3 cites the third design as governance row 35. The row is numbered 28 in 
 views are the main SQL surface. ADX external tables are the KQL surface, and they show an honest gate when the
 cluster is paused. The ops and governance rows feed this mart and do not build their own.
 
-- RATIFIED:
+RATIFIED 2026-12-30 by Frank Garofalo
 
 ## D4 - How the three unmapped domains get researched, and one cross-boundary refusal
 
@@ -138,7 +138,7 @@ cluster is paused. The ops and governance rows feed this mart and do not build t
 statement and one new module next to `tenant-boundary.ts`. Sharing, listings, clean rooms, replication and reader
 accounts all call it, and a row in `MATRIX-sharing.md` requires it.
 
-- RATIFIED:
+RATIFIED 2026-12-30 by Frank Garofalo
 
 ## D5 - Azure Container Apps at IL4 and IL5, and what "DoD" means
 
@@ -173,4 +173,4 @@ accounts all call it, and a row in `MATRIX-sharing.md` requires it.
 risk in writing. No plan assumes scale-to-zero cost there. "DoD" means US Gov regions at IL5WI. IL6 is a named gap for
 the whole program. If ratified, W0.D changes the `il5.bicepparam` platform and comments.
 
-- RATIFIED:
+RATIFIED 2026-12-30 by Frank Garofalo

@@ -125,7 +125,7 @@ W0 covers: ACA at IL5 (D5), DoD meaning (D5). Still open and not yet assigned: w
 ## Execution state
 | Item | Status | Branch | Model | Evidence | Updated |
 |------|--------|--------|-------|----------|---------|
-| W0 | in-progress | docs/snowflake-w0-decisions | opus | docs items drafted; D1-D5 not ratified; W0.D parked | 2026-12-30 |
+| W0 | in-progress | docs/snowflake-w0-decisions | opus | docs items in review (#6035); D1-D5 ratified 2026-12-30; W0.D parked | 2026-12-30 |
 | W1 | todo | | sonnet | companion PRP; blocked by W0 | 2026-11-14 |
 | WR, W2-W9 | todo | | | table rows only, no PRP | 2026-11-14 |
 
