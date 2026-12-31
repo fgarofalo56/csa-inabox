@@ -84,11 +84,11 @@ row is the tracked gap, not a silent omission.
 | Test connection | ⚠️ reachability only | HTTPS round-trip to `<account>.snowflakecomputing.com`; the login itself is exercised by the linked service at Start, and the message says so |
 | Bind a linked service | ✅ **auto** | `snowflake-adf.ensureSnowflakeBinding` upserts a `SnowflakeV2` linked service named after the Loom connection |
 | List tables | ✅ | ADF Lookup over `INFORMATION_SCHEMA.TABLES` via the same linked service |
-| Include Iceberg tables | ✅ | `IS_ICEBERG` column; filters both the wizard's offered list and the engine's replicated set |
+| Include Iceberg tables | ⚠️ not proven | `IS_ICEBERG` column; filters both the wizard's offered list and the engine's replicated set. Unit-tested; no successful live copy is on record |
 | Sync mode — snapshot | ✅ | one pipeline run, **no** trigger |
 | Sync mode — incremental | ✅ | `ScheduleTrigger` at `LOOM_MIRROR_COPY_CADENCE` (default 1h) |
 | Sync mode — continuous | ✅ | `TumblingWindowTrigger`, 15-minute floor, `maxConcurrency: 1` |
-| Replicate to Bronze | ✅ | delete-then-copy → Parquet in ADLS Bronze |
+| Replicate to Bronze | ⚠️ not proven | staged copy through Azure Blob Storage → Parquet in ADLS Bronze. No successful live run is on record; see [Snowflake evidence](mirrored-database.md#snowflake-evidence) |
 | Report run outcome | ✅ | the initial load is polled to a terminal state; `Failed` is an error with a classified remediation, still-running is reported as unestablished, never as success (#4025) |
 
 
@@ -260,6 +260,7 @@ schedule and tumbling-window triggers, Key Vault linked services, and the
 available in Azure Government as well as Commercial. Nothing on this path
 depends on a Commercial-only service.
 
-**Verified against:** Commercial and Gov — **neither**, at time of writing. This
-change is merged, not deployed; see the PR body for the exact verification state
-and what a live Snowflake account is needed for.
+**Verified against:** neither cloud, as of 2026-12-30. On Commercial the connection and
+table list worked, and no copy run is recorded as successful (#4083, #4892). The fix is merged and no
+successful run has been recorded (#4086). Government has not been tried, and the
+staging account the copy needs is not deployed on a private estate.

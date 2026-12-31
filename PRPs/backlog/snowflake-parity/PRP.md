@@ -26,7 +26,7 @@ dialect strategy and parity depth are settled and not re-opened: REF s3 (MIGRATI
 outcome parity with named differences).
 
 ## Why
-365 matrix rows across 9 domains: 11 Built, 206 Partial, 132 Missing, 16 cannot-match (REF s2; two matrices carry a 1-row tally mismatch, see W0.E).
+365 matrix rows across 9 domains: 11 Built, 206 Partial, 132 Missing, 16 cannot-match (REF s2).
 Dominant failure mode is a built mechanism with no user-visible surface, and "Partial" often means "Commercial only", which `cloud-parity.md` calls incomplete.
 
 ## Scope / Non-goals
@@ -67,12 +67,12 @@ Migration extraction spine (W1), landing substrate (W2), domain parity (W3-W6), 
 |---|---|---:|
 | Compute & warehouses | [`MATRIX-compute.md`](./MATRIX-compute.md) | 48 |
 | Storage & table types | [`MATRIX-storage.md`](./MATRIX-storage.md) | 41 |
-| Governance & data quality | [`MATRIX-governance.md`](./MATRIX-governance.md) | 36 (parse finds 35) |
+| Governance & data quality | [`MATRIX-governance.md`](./MATRIX-governance.md) | 36 |
 | Security & identity | [`MATRIX-security.md`](./MATRIX-security.md) | 41 |
 | Ops, cost & observability | [`MATRIX-ops.md`](./MATRIX-ops.md) | 37 |
 | Programmability | [`MATRIX-programmability.md`](./MATRIX-programmability.md) | 51 |
 | AI, ML & Cortex | [`MATRIX-ai.md`](./MATRIX-ai.md) | 41 |
-| MCP & agentic | [`MATRIX-mcpagentic.md`](./MATRIX-mcpagentic.md) | 30 (rollup 0/23/7, parse 0/24/6) |
+| MCP & agentic | [`MATRIX-mcpagentic.md`](./MATRIX-mcpagentic.md) | 30 |
 | Snowsight UI | [`MATRIX-ui.md`](./MATRIX-ui.md) | 40 |
 | Ingestion / Sharing / SQL dialect | **no matrix exists** (WR) | 0 |
 Companion: [`MCP-INTEGRATION.md`](./MCP-INTEGRATION.md).
@@ -125,7 +125,7 @@ W0 covers: ACA at IL5 (D5), DoD meaning (D5). Still open and not yet assigned: w
 ## Execution state
 | Item | Status | Branch | Model | Evidence | Updated |
 |------|--------|--------|-------|----------|---------|
-| W0 | todo | | opus | companion PRP | 2026-11-14 |
+| W0 | in-progress | docs/snowflake-w0-decisions | opus | docs items in review (#6035); D1-D5 ratified 2026-12-30; W0.D parked | 2026-12-30 |
 | W1 | todo | | sonnet | companion PRP; blocked by W0 | 2026-11-14 |
 | WR, W2-W9 | todo | | | table rows only, no PRP | 2026-11-14 |
 
