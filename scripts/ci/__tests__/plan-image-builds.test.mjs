@@ -31,11 +31,11 @@ const MATRIX = JSON.parse(/APPS='(\[[^']*\])'/.exec(wfText)[1]);
 const names = MATRIX.map((a) => a.name);
 const SHA = 'a'.repeat(40);
 const BASE = 'b'.repeat(40);
-// The ONE literal pin on the default-matrix size (loom-prpt-renderer made it 20, #5524). Every other
+// The ONE literal pin on the default-matrix size (loom-prpt-renderer made it 20, #5524; loom-azmcp split from loom-mcp made it 21). Every other
 // count below is derived from MATRIX so a matrix change needs this single edit.
-const TOTAL = 20;
+const TOTAL = 21;
 
-test('lifted matrix is the 20-app default set (input: an app dropped from or added to APPS)', () => {
+test('lifted matrix is the 21-app default set (input: an app dropped from or added to APPS)', () => {
   assert.equal(MATRIX.length, TOTAL, `matrix has ${MATRIX.length} apps; update this pin AND the carry contract if it changed on purpose`);
 });
 
@@ -62,6 +62,16 @@ test('#5171: a root-context image owns its Dockerfile dir + declared watch dirs,
   assert.equal(bicep.carry.length, MATRIX.length - 2, 'only health-cp and the console are built: every other app is carried (breaks if the carry set is not matrix minus 2)');
 });
 
+test('loom-azmcp and loom-mcp are two images from two sources (input: either entry pointed at the other dir)', () => {
+  const entry = (n) => MATRIX.find((a) => a.name === n);
+  assert.equal(entry('loom-azmcp').ctx, './apps/fiab-mcp-config');
+  assert.equal(entry('loom-mcp').ctx, '.', 'apps/loom-mcp/Dockerfile COPYs apps/loom-sdk, so it needs the repo root');
+  assert.equal(entry('loom-mcp').file, './apps/loom-mcp/Dockerfile');
+  // The SDK is baked into the stdio image, so an SDK change must rebuild it and nothing else.
+  const p = planBuild({ changedFiles: ['apps/loom-sdk/src/x.ts'], matrix: MATRIX });
+  assert.deepEqual([...p.build].sort(), ['loom-console', 'loom-mcp']);
+});
+
 test('B1: the console is in the plan for a loom-unity-ONLY push (input: apps/loom-unity/x, no console path)', () => {
   const p = planBuild({ changedFiles: ['apps/loom-unity/src/authz.py'], matrix: MATRIX });
   assert.ok(p.build.includes(CONSOLE), `a carried console strands an unrolled console change when its roll replaces a pending one; build=${p.build}`);
@@ -79,7 +89,7 @@ test('S2: console-embedded corpus paths alone still yield a plan WITH the consol
 
 test('build and carry partition the matrix: no app lost, none in both (input: two apps changed)', () => {
   const p = planBuild({ changedFiles: ['apps/loom-trino/a', 'apps/fiab-mcp-config/b'], matrix: MATRIX });
-  assert.deepEqual([...p.build].sort(), ['loom-console', 'loom-mcp', 'loom-trino'], 'loom-mcp is dir fiab-mcp-config (name != dir stem); console always built');
+  assert.deepEqual([...p.build].sort(), ['loom-azmcp', 'loom-console', 'loom-trino'], 'loom-azmcp is dir fiab-mcp-config (name != dir stem); console always built');
   assert.deepEqual([...p.build, ...p.carry].sort(), [...names].sort(), 'build+carry must equal the matrix exactly');
   assert.equal(p.build.filter((n) => p.carry.includes(n)).length, 0, 'an app in both lists would be built AND re-tagged over');
 });

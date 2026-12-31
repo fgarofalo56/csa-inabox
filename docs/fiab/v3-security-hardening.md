@@ -268,9 +268,13 @@ Key Vault Secrets User (NEW)    kv-loom-m56yejezt7bjo                   (Phase 3
 ## Phase 5 — Conditional Access policy template
 
 Conditional Access policies cannot be created via ARM / Bicep — they live in
-Entra ID and only the Microsoft Graph API can create them, using a
-**delegated** user token with the *Conditional Access Administrator* role
-(service principals cannot create CA policies).
+Entra ID and are created through the Microsoft Graph API. Graph accepts a
+delegated user token (with the *Conditional Access Administrator* or *Security
+Administrator* role) or an app-only token from a service principal that has
+admin consent for `Policy.Read.All` and `Policy.ReadWrite.ConditionalAccess`
+([Graph reference](https://learn.microsoft.com/graph/api/conditionalaccessroot-post-policies)).
+Loom grants none of its identities those permissions, so the procedure below
+uses a signed-in administrator.
 
 To keep the policy definition reviewed-and-versioned with the platform code,
 v3 ships `platform/fiab/bicep/modules/admin-plane/conditional-access.bicep`.
@@ -290,7 +294,7 @@ manually.
    - Grant: `compliantDevice` OR `domainJoinedDevice`
    - Requires Intune-enrolled devices with a compliance policy assigned
 
-### Apply procedure (manual, requires delegated user auth)
+### Apply procedure (manual, signed in as an administrator)
 
 ```bash
 # Authenticate as a user (NOT the deploy SP) with CA Administrator

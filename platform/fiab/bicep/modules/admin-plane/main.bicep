@@ -2352,7 +2352,10 @@ var loomUdfFunctionBase = string(byoExisting.?udfFunctionBase ?? '')
 // Enable-gates for the integration modules wired below. Folded on the
 // byoExisting object (root params udfRuntimeEnabled / sparkPoolEnabled) to stay
 // under the 256-param ceiling.
-var udfRuntimeEnabled = bool(byoExisting.?udfRuntimeEnabled ?? true)
+// Both runtimes are Container Apps: on an AKS boundary there is no managed
+// environment (caeId is ''), so neither may deploy there.
+var udfRuntimeEnabled = containerPlatform == 'containerApps' && bool(byoExisting.?udfRuntimeEnabled ?? true)
+var dabRuntimeActive = containerPlatform == 'containerApps' && dabRuntimeEnabled && !empty(dabSqlServerFqdn)
 var sparkPoolEnabled = bool(byoExisting.?sparkPoolEnabled ?? false)
 // D4 brownfield reconcile (run 31100384405; deploy-integrity R5). Estate-owned
 // SINGLETONS that Azure allows exactly one of — the Vpn-type gateway on the hub
@@ -4090,7 +4093,7 @@ var loomAiEnrichEndpoint = agentFoundryCreate
   : ((aiFoundryEnabled && empty(existingFoundryAccountName)) ? aiFoundry!.outputs.aiServicesEndpoint : '')
 
 // Shared Data API builder preview runtime (off by default — needs a SQL target).
-module dabRuntime 'dab-runtime.bicep' = if (dabRuntimeEnabled && !empty(dabSqlServerFqdn)) {
+module dabRuntime 'dab-runtime.bicep' = if (dabRuntimeActive) {
   name: 'dab-runtime'
   params: {
     location: location
@@ -6949,7 +6952,7 @@ module appDeployments 'app-deployments.bicep' = if (containerPlatform == 'contai
             // returns an honest 503 gate naming this var + the Cognitive Services
             // OpenAI User role. LOOM_AOAI_DEPLOYMENT (above) supplies the model.
             { name: 'LOOM_AZURE_OPENAI_ENDPOINT',  value: !empty(loomAzureOpenAiEndpoint) ? loomAzureOpenAiEndpoint : (agentFoundryCreate ? agentFoundry!.outputs.aoaiEndpoint : byoFoundryEndpoint) }
-            { name: 'LOOM_DAB_PREVIEW_URL',        value: (dabRuntimeEnabled && !empty(dabSqlServerFqdn)) ? dabRuntime!.outputs.dabPreviewUrl : '' }
+            { name: 'LOOM_DAB_PREVIEW_URL',        value: dabRuntimeActive ? dabRuntime!.outputs.dabPreviewUrl : '' }
             // E2 copilot-evaluator — the eval-harness JOB's ARM resource id so
             // the admin "Run now" (E5) + gate surface can start an execution.
             // B-FN (2026-07-27): the evaluator is an ACA job, not a Y1 Function,
@@ -7263,7 +7266,11 @@ module appDeployments 'app-deployments.bicep' = if (containerPlatform == 'contai
       }
       {
         name: 'loom-mcp'
-        image: 'loom-mcp:${appImageTags.mcp}'
+        // App name and image name differ on purpose. The app keeps `loom-mcp`
+        // (FQDN, identity, smoke tests). The image is the Azure MCP Server built
+        // from apps/fiab-mcp-config; the `loom-mcp` image is the stdio server in
+        // apps/loom-mcp, which has no HTTP listener and would crash-loop here.
+        image: 'loom-azmcp:${appImageTags.mcp}'
         uamiId: identity.outputs.uamiMcpId
         uamiClientId: identity.outputs.uamiMcpClientId
         ingressPort: 8080

@@ -137,10 +137,9 @@ jobs:
 
   # IMAGE PHASE (no-vaporware.md two-phase contract). admin-plane/main.bicep
   # deploys loom-migrate + loom-risingwave DEFAULT-ON in every Container Apps
-  # boundary, IL5 included, and params/il5.bicepparam sets containerPlatform=
-  # 'containerApps' + deployAppsEnabled=true — so those two manifests must be in
-  # the sovereign ACR before the deploy below, or their Container App PUTs fail
-  # MANIFEST_UNKNOWN. `az acr build` runs server-side, the only mechanism that
+  # boundary. IL5 is containerPlatform='aks' (decision D5), so neither deploys
+  # here today and this phase is ahead of need: it keeps the images in the
+  # sovereign ACR for when the apps get an AKS deployment. `az acr build` runs server-side, the only mechanism that
   # reaches a publicNetworkAccess=Disabled Gov registry. On a from-scratch
   # subscription there is no ACR yet; the reusable workflow warns and exits 0 in
   # build-only mode and the images get built in the documented phase 2 instead —
@@ -789,8 +788,9 @@ jobs:
           #   redisOssActive  = redisOssEnabled && boundary != 'Commercial'
           #                     && containerPlatform == 'containerApps' && deployAppsEnabled
           # params/il5.bicepparam sets `deployAppsEnabled = true` and does NOT
-          # set redisOss, so it takes the opt-OUT default: redisOssActive is TRUE
-          # here. This deploy therefore PUTs a `loom-redis-oss` Container App
+          # set redisOss, but it is containerPlatform='aks' (decision D5), so
+          # redisOssActive is FALSE here today and this check is stricter than the
+          # deploy needs. On a Container Apps boundary it is TRUE: that deploy therefore PUTs a `loom-redis-oss` Container App
           # pulling <acr>/valkey/valkey:<tag>, and an app that cannot pull fails
           # its nested deployment and takes the surrounding live-estate-adopting
           # deployment with it.

@@ -203,7 +203,7 @@ import { readFileSync, writeFileSync, appendFileSync } from 'node:fs';
  */
 export const APP_IMAGE_TAGS = Object.freeze([
   { key: 'console', repo: 'loom-console', envVar: 'LOOM_CONSOLE_TAG' },
-  { key: 'mcp', repo: 'loom-mcp', envVar: 'LOOM_MCP_TAG' },
+  { key: 'mcp', repo: 'loom-azmcp', envVar: 'LOOM_MCP_TAG' },
   { key: 'mcpBridge', repo: 'loom-mcp-bridge', envVar: 'LOOM_MCP_BRIDGE_TAG' },
   { key: 'orchestrator', repo: 'loom-orchestrator', envVar: 'LOOM_ORCHESTRATOR_TAG' },
   { key: 'activator', repo: 'loom-activator', envVar: 'LOOM_ACTIVATOR_TAG' },

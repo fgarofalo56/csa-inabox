@@ -31,9 +31,11 @@ function roll({ rollable, missing = '' }) {
     `az() { case " $* " in *" -n ${missing || 'none'} "*) echo ResourceNotFound; return 1;; esac; }`,
     'node() { case "$1 $2" in',
     '  *deploy-classify*) return 0;;',
+    // The real script, so the loop is tested with the mapping it ships with.
+    `  *deploy-image-roles*) shift; command node "${join(ROOT, 'scripts/ci/deploy-image-roles.mjs').replaceAll('\\', '/')}" "$@";;`,
     '  *hold-dormant-apps.mjs\\ --plan) echo update;;',
     '  *hold-dormant-apps.mjs\\ --is-dormant) return 1;;',
-    '  *deploy-retry*) while [ "$1" != "-n" ]; do shift; done; echo "ROLLED $2";;',
+    '  *deploy-retry*) while [ "$1" != "-n" ]; do shift; done; echo "ROLLED $2 $4";;',
     'esac; }',
     loop,
   ].join('\n');
@@ -42,18 +44,26 @@ function roll({ rollable, missing = '' }) {
     writeFileSync(join(dir, 'roll.sh'), script);
     const r = spawnSync('bash', ['roll.sh'], { cwd: dir, encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr);
-    return { rolled: [...r.stdout.matchAll(/^ROLLED (\S+)/gm)].map((m) => m[1]), out: r.stdout };
+    const lines = [...r.stdout.matchAll(/^ROLLED (\S+) (\S+)/gm)];
+    return { rolled: lines.map((m) => m[1]), images: lines.map((m) => m[2]), out: r.stdout };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
 test('Commercial rolls loom-duckdb after the Console', () => {
-  assert.deepEqual(roll({ rollable: 'loom-console loom-mcp loom-duckdb' }).rolled, ['loom-console', 'loom-mcp', 'loom-duckdb']);
+  assert.deepEqual(roll({ rollable: 'loom-console loom-azmcp loom-duckdb' }).rolled, ['loom-console', 'loom-mcp', 'loom-duckdb']);
+});
+
+test('the loom-mcp app is rolled to loom-azmcp, never to the stdio loom-mcp image', () => {
+  // RED if the loop goes back to `$ACR/$app`, or tests ROLLABLE (image names) with the app name.
+  assert.deepEqual(roll({ rollable: 'loom-console loom-azmcp' }).images, ['acr/loom-console:tag', 'acr/loom-azmcp:tag']);
+  // Only the stdio image was built: the app stays where it is.
+  assert.deepEqual(roll({ rollable: 'loom-console loom-mcp' }).rolled, ['loom-console']);
 });
 
 test('Commercial leaves loom-duckdb on its image when the Console was not rolled', () => {
-  for (const r of [roll({ rollable: 'loom-mcp loom-duckdb loom-migrate' }), roll({ rollable: 'loom-console loom-mcp loom-duckdb loom-migrate', missing: 'loom-console' })]) {
+  for (const r of [roll({ rollable: 'loom-azmcp loom-duckdb loom-migrate' }), roll({ rollable: 'loom-console loom-azmcp loom-duckdb loom-migrate', missing: 'loom-console' })]) {
     // The other apps still roll.
     assert.deepEqual(r.rolled, ['loom-mcp', 'loom-migrate']);
     assert.match(r.out, /::warning::loom-duckdb was not rolled, because loom-console was not rolled in this run/);

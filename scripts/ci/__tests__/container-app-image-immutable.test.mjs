@@ -100,7 +100,7 @@ test('the REAL tree passes and the full-app-deploy roll site is immutable by con
   const roll = sites.filter((s) => s.file === FULL_APP);
   // Breaks if the scanner stops finding the roll (a blind guard): exactly one site.
   assert.equal(roll.length, 1, JSON.stringify(roll));
-  assert.equal(roll[0].image, '$ACR/$app:$ROLL_TAG');
+  assert.equal(roll[0].image, '$ACR/$IMG:$ROLL_TAG');
   assert.equal(roll[0].verdict, 'immutable');
 });
 
@@ -117,7 +117,7 @@ test('MUTATION (sandbox): reintroducing the v0.1 fallback into the full-app-depl
     assert.deepEqual(scan(green).problems, [], 'positive control: the unmutated copy must pass');
     const { problems } = scan(red);
     assert.equal(problems.length, 1, problems.join('\n'));
-    assert.match(problems[0], /full-app-deploy-commercial\.yml:\d+ sets a Container App image to a MUTABLE reference "\$ACR\/\$app:\$ROLL_TAG" \(falls back to the mutable tag 'v0\.1'\)/);
+    assert.match(problems[0], /full-app-deploy-commercial\.yml:\d+ sets a Container App image to a MUTABLE reference "\$ACR\/\$IMG:\$ROLL_TAG" \(falls back to the mutable tag 'v0\.1'\)/);
   } finally {
     rmSync(green, { recursive: true, force: true });
     rmSync(red, { recursive: true, force: true });
@@ -126,7 +126,7 @@ test('MUTATION (sandbox): reintroducing the v0.1 fallback into the full-app-depl
 
 test('MUTATION (sandbox): a literal :v0.1 in the roll --image goes RED', () => {
   const src = real(FULL_APP);
-  const mutated = src.replace('--image "$ACR/$app:$ROLL_TAG"', '--image "$ACR/$app:v0.1"');
+  const mutated = src.replace('--image "$ACR/$IMG:$ROLL_TAG"', '--image "$ACR/$IMG:v0.1"');
   assert.notEqual(mutated, src, 'mutation changed nothing');
   const red = sandbox({ [FULL_APP]: mutated });
   try {

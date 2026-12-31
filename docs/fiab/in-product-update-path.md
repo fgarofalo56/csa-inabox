@@ -73,6 +73,11 @@ ACR) still runs. The ghcr channel is the **public** self-update source.
 > done
 > ```
 >
+> The public `loom-mcp` package is the Azure MCP Server that the `loom-mcp`
+> Container App runs. The private registries call that image `loom-azmcp`, and
+> use `loom-mcp` for the stdio server in `apps/loom-mcp`. Do not mirror a private
+> `loom-mcp` image into the registry the updater reads.
+>
 > (The `publish-ghcr-images` workflow prints this reminder in its run summary.)
 
 ### 2. In-product apply (BFF)
