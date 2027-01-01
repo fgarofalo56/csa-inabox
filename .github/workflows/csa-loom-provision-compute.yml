@@ -72,7 +72,7 @@ jobs:
 
       - name: Azure login (Commercial — deploy SP)
         if: inputs.boundary == 'Commercial'
-        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
+        uses: azure/login@514eba5804f0f7e4d1ff10eb33856fe14bc5f3f2 # v2.3.2
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
@@ -80,7 +80,7 @@ jobs:
 
       - name: Azure login (GCC — public cloud)
         if: inputs.boundary == 'GCC'
-        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
+        uses: azure/login@514eba5804f0f7e4d1ff10eb33856fe14bc5f3f2 # v2.3.2
         with:
           client-id: ${{ secrets.AZURE_GCC_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_GCC_TENANT_ID }}
@@ -88,7 +88,7 @@ jobs:
 
       - name: Azure login (Gov — GCC-High / IL5)
         if: inputs.boundary == 'GCC-High' || inputs.boundary == 'IL5'
-        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
+        uses: azure/login@514eba5804f0f7e4d1ff10eb33856fe14bc5f3f2 # v2.3.2
         with:
           environment: AzureUSGovernment
           client-id: ${{ secrets.AZURE_GOV_CLIENT_ID }}
