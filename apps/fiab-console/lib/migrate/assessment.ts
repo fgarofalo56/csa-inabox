@@ -18,6 +18,13 @@
  * actually enumerated; an object kind with no confident Loom target resolves to
  * `needs-review` with a reason — never a fabricated 1:1.
  *
+ * VERDICTS: beside `effort`, every object gets a three-way
+ * {@link MigrationVerdict} read from its DEFINITION (`meta.ddl`, optional text
+ * the reader may attach). No definition means "definition not read" and
+ * `needs-review`, never `auto-convertible`. Only Snowflake definitions are read,
+ * and the dialect scope is the tables in `sql-transpile.ts` until
+ * `MATRIX-dialect.md` exists.
+ *
  * The Loom item-type slugs the mapping targets are drawn from the catalog
  * item-type vocabulary (`lib/catalog/item-types/*` — e.g. `lakehouse`,
  * `warehouse`, `semantic-model`, `report`, `notebook`, `data-pipeline`,
@@ -25,6 +32,16 @@
  * `paginated-report`, `dashboard`, `ml-model`). Kept as string literals here so
  * the engine stays free of the (React/icon-bearing) catalog import graph.
  */
+
+import {
+  transpileSql,
+  type CannotMatchRef, type MigrationVerdict, type SqlConstructFlag,
+} from './sql-transpile';
+
+export type { CannotMatchRef, MigrationVerdict } from './sql-transpile';
+
+/** The `SourceObject.meta` key holding the object's definition text. */
+export const DEFINITION_META_KEY = 'ddl';
 
 /** The four inbound-migration source estates M1 assesses. A Fabric / Power BI
  * estate is ONLY ever a migration SOURCE here — Loom itself has no Fabric
@@ -98,6 +115,14 @@ export interface AssessedObject {
   loomItemType: string | 'needs-review';
   effort: MigrationEffort;
   reason: string;
+  verdict: MigrationVerdict;
+  /** Why the verdict; starts with "definition not read" when it was not. */
+  verdictReasons: string[];
+  /** Constructs found in the definition (empty when it was not read). */
+  constructs: SqlConstructFlag[];
+  /** The section 6 rows behind a `cannot-match` verdict. */
+  cannotMatch: CannotMatchRef[];
+  definitionRead: boolean;
 }
 
 /** The migration-readiness report — the SHARED SUBSTRATE (M2/M3 consume this). */
@@ -107,6 +132,8 @@ export interface ReadinessReport {
   /** ISO-8601 time the report was produced. */
   generatedAt: string;
   totals: { objects: number; oneToOne: number; needsReview: number };
+  /** Objects per verdict. Separate from `totals`, which counts by `effort`. */
+  verdictTotals: Record<MigrationVerdict, number>;
   /** Count of assessed objects grouped by resolved Loom item type (the
    * `needs-review` bucket is keyed by the literal `needs-review`). */
   byLoomItemType: Record<string, number>;
@@ -205,6 +232,34 @@ const MAPPING: Record<SourceObjectKind, MappingRule> = {
   },
 };
 
+type VerdictFields = Pick<AssessedObject, 'verdict' | 'verdictReasons' | 'constructs' | 'cannotMatch' | 'definitionRead'>;
+
+function unread(why: string): VerdictFields {
+  return { verdict: 'needs-review', verdictReasons: [why], constructs: [], cannotMatch: [], definitionRead: false };
+}
+
+function judge(obj: SourceObject, sourceType: MigrationSourceType): VerdictFields {
+  const ddl = obj.meta?.[DEFINITION_META_KEY];
+  if (typeof ddl !== 'string' || !ddl.trim()) return unread('definition not read');
+  if (sourceType !== 'snowflake') return unread('definition not read: verdicts read Snowflake definitions only.');
+
+  const r = transpileSql(ddl, 'snowflake');
+  if (r.statements.length === 0) return unread('definition not read: it holds no statement.');
+
+  const constructs = r.statements.flatMap((s) => s.flags);
+  const cannotMatch = constructs.flatMap((f) => (f.cannotMatch ? [f.cannotMatch] : []));
+  const reasons = [...new Set(constructs.filter((f) => !f.supported).map((f) => f.reason))];
+  let verdict = r.verdict;
+  // Only a view's text is the whole object. A table's rows or a routine's
+  // behaviour do not move by converting SQL.
+  if (verdict === 'auto-convertible' && obj.kind !== 'sql-view') {
+    verdict = 'needs-review';
+    reasons.push(`The definition parses, but a ${obj.kind} is more than its SQL text.`);
+  }
+  if (verdict === 'auto-convertible') reasons.push('The view definition converts to Loom SQL.');
+  return { verdict, verdictReasons: reasons, constructs, cannotMatch, definitionRead: true };
+}
+
 /**
  * Assess ONE enumerated object → its per-object readiness row. An unrecognized
  * kind falls through to the `unknown` rule (→ needs-review with a reason),
@@ -222,6 +277,7 @@ export function assessObject(obj: SourceObject, sourceType: MigrationSourceType)
     loomItemType: rule.loomItemType,
     effort: rule.effort,
     reason: rule.reason,
+    ...judge(obj, sourceType),
   };
 }
 
@@ -238,7 +294,9 @@ export function assessInventory(
   const byLoomItemType: Record<string, number> = {};
   let oneToOne = 0;
   let needsReview = 0;
+  const verdictTotals: Record<MigrationVerdict, number> = { 'auto-convertible': 0, 'needs-review': 0, 'cannot-match': 0 };
   for (const a of objects) {
+    verdictTotals[a.verdict] += 1;
     byLoomItemType[a.loomItemType] = (byLoomItemType[a.loomItemType] ?? 0) + 1;
     if (a.effort === '1:1') oneToOne += 1;
     else needsReview += 1;
@@ -248,6 +306,7 @@ export function assessInventory(
     sourceLabel: inventory.sourceLabel,
     generatedAt: now,
     totals: { objects: objects.length, oneToOne, needsReview },
+    verdictTotals,
     byLoomItemType,
     objects,
   };
