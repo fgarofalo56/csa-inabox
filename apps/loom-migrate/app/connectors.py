@@ -21,6 +21,7 @@ Transport is the Python standard library (urllib) — no third-party HTTP client
 so the image's only embeds stay fastapi/uvicorn/pydantic/azure-identity (all
 license-reviewed).
 """
+
 from __future__ import annotations
 
 import json
@@ -162,13 +163,16 @@ class _SameOriginRedirectHandler(urllib.request.HTTPRedirectHandler):
         target = urllib.parse.urljoin(req.full_url, newurl)
         if _origin(target) != _origin(req.full_url):
             raise urllib.error.HTTPError(
-                target, code,
+                target,
+                code,
                 f"refusing cross-origin redirect "
                 f"{_origin_str(_origin(req.full_url))} -> "
                 f"{_origin_str(_origin(target))} — urllib copies the "
                 f"Authorization header across a host change, so following this "
                 f"would hand the source-estate token to that host",
-                headers, fp)
+                headers,
+                fp,
+            )
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
@@ -184,11 +188,7 @@ def _http_only_opener() -> urllib.request.OpenerDirector:
     `'no'` key does not break `no_proxy` — `proxy_open` calls the module-level
     `proxy_bypass()`, which re-reads the environment itself.
     """
-    proxies = {
-        scheme: url
-        for scheme, url in urllib.request.getproxies().items()
-        if scheme in ("http", "https")
-    }
+    proxies = {scheme: url for scheme, url in urllib.request.getproxies().items() if scheme in ("http", "https")}
     handlers: list[urllib.request.BaseHandler] = [
         urllib.request.ProxyHandler(proxies),
         urllib.request.HTTPHandler(),
@@ -299,7 +299,9 @@ def enumerate_databricks_uc(conn: dict[str, Any]) -> Inventory:
         cname = cat.get("name")
         if not cname:
             continue
-        schemas = (_get_json(f"{base}/schemas?catalog_name={urllib.parse.quote(cname)}", token) or {}).get("schemas", []) or []
+        schemas = (_get_json(f"{base}/schemas?catalog_name={urllib.parse.quote(cname)}", token) or {}).get(
+            "schemas", []
+        ) or []
         for sch in schemas:
             sname = sch.get("name")
             if not sname:
@@ -308,9 +310,15 @@ def enumerate_databricks_uc(conn: dict[str, Any]) -> Inventory:
             for tbl in (_get_json(f"{base}/tables?{q}", token) or {}).get("tables", []) or []:
                 raw = str(tbl.get("table_type") or "TABLE")
                 kind = "sql-view" if raw.upper() in {"VIEW", "MATERIALIZED_VIEW"} else "relational-table"
-                inv.objects.append(SourceObject(kind=kind, name=tbl.get("name", ""), schema=sname, database=cname, rawType=raw))
+                inv.objects.append(
+                    SourceObject(kind=kind, name=tbl.get("name", ""), schema=sname, database=cname, rawType=raw)
+                )
             for fn in (_get_json(f"{base}/functions?{q}", token) or {}).get("functions", []) or []:
-                inv.objects.append(SourceObject(kind="stored-routine", name=fn.get("name", ""), schema=sname, database=cname, rawType="FUNCTION"))
+                inv.objects.append(
+                    SourceObject(
+                        kind="stored-routine", name=fn.get("name", ""), schema=sname, database=cname, rawType="FUNCTION"
+                    )
+                )
     return inv
 
 
@@ -356,7 +364,11 @@ def enumerate_fabric(conn: dict[str, Any]) -> Inventory:
     items = (_get_json(f"{api_base}/v1/workspaces/{urllib.parse.quote(ws)}/items", token) or {}).get("value", []) or []
     for it in items:
         raw = str(it.get("type") or "")
-        inv.objects.append(SourceObject(kind=_FABRIC_ITEM_KIND.get(raw, "unknown"), name=it.get("displayName") or it.get("id", ""), rawType=raw))
+        inv.objects.append(
+            SourceObject(
+                kind=_FABRIC_ITEM_KIND.get(raw, "unknown"), name=it.get("displayName") or it.get("id", ""), rawType=raw
+            )
+        )
     return inv
 
 
@@ -413,20 +425,19 @@ def enumerate_snowflake(conn: dict[str, Any]) -> Inventory:
             ["host", "token", "catalog"],
             "Provide the Snowflake account URL (host), an OAuth/key-pair bearer token (token, stored as a Key Vault secret), and the database to enumerate (catalog).",
         )
+    # Imported here because `snowflake` imports this module for the opener.
+    from .snowflake import list_tables
+
+    rows = list_tables(conn, database)
     inv = Inventory(sourceType="snowflake", sourceLabel=f"{host} · {database}")
-    db = database.replace('"', '""')
-    sql = (
-        f'SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE FROM "{db}".INFORMATION_SCHEMA.TABLES '
-        "WHERE TABLE_SCHEMA <> 'INFORMATION_SCHEMA' ORDER BY TABLE_SCHEMA, TABLE_NAME"
-    )
-    body = _post_json(f"{host}/api/v2/statements", token, {"statement": sql, "timeout": 60})
-    rows = (body or {}).get("data", []) or []
     for row in rows:
         if not isinstance(row, list) or len(row) < 3:
             continue
         schema, name, ttype = str(row[0]), str(row[1]), str(row[2] or "")
         kind = "sql-view" if "VIEW" in ttype.upper() else "relational-table"
-        inv.objects.append(SourceObject(kind=kind, name=name, schema=schema, database=database, rawType=ttype or "TABLE"))
+        inv.objects.append(
+            SourceObject(kind=kind, name=name, schema=schema, database=database, rawType=ttype or "TABLE")
+        )
     return inv
 
 
