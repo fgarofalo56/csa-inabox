@@ -22,8 +22,7 @@
  * {@link MigrationVerdict} read from its DEFINITION (`meta.ddl`, optional text
  * the reader may attach). No definition means "definition not read" and
  * `needs-review`, never `auto-convertible`. Only Snowflake definitions are read,
- * and the dialect scope is the tables in `sql-transpile.ts` until
- * `MATRIX-dialect.md` exists.
+ * and only SQL inside the subset in `snowflake-subset.ts` converts.
  *
  * The Loom item-type slugs the mapping targets are drawn from the catalog
  * item-type vocabulary (`lib/catalog/item-types/*` — e.g. `lakehouse`,

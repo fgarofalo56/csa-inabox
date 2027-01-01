@@ -14,27 +14,27 @@
  * (identifier requoting + a same-meaning function rename + a view-header rename)
  * yields a translated `loomSql`.
  *
- * SCOPE OF THE DIALECT: until `MATRIX-dialect.md` exists, what this module knows
- * about Snowflake SQL is the tables in THIS FILE and nothing else. Function
- * calls are checked against an allow list ({@link SAME_MEANING_FUNCTIONS}), so an
- * unlisted function is `needs-review`. Syntax is checked against deny lists, so
- * `auto-convertible` means "nothing in these tables matched", not "proved to run".
- * Text alone cannot show column types, so these are NOT detected: string
- * comparisons between two columns (Snowflake is case-sensitive, the serverless
- * default collation is not), string grouping / DISTINCT, date or string
- * arithmetic with `+`, integer overflow, and a column name that is a T-SQL
- * reserved word.
+ * SNOWFLAKE: a statement is `auto-convertible` ONLY when the parser in
+ * `snowflake-subset.ts` reads every token of it and raises no issue. That file
+ * documents the grammar and what text cannot show (column types). The regex
+ * tables below never permit a conversion. They run on statements the parser has
+ * already rejected, to name what a reviewer will meet.
  *
  * Every statement also carries a {@link MigrationVerdict}. `cannot-match` is used
  * only where a numbered row of section 6 of
  * `PRPs/backlog/snowflake-parity/REFERENCE-2026-08-25-full-draft.md` covers it.
  *
- * PURE + dependency-light: string/regex only, plus the shared bracket-quoter
- * (@/lib/sql/quoting — never inline identifier quoting per the sql-quoting rule).
+ * PURE + dependency-light: string/regex only. Identifier quoting goes through
+ * the shared bracket-quoter (@/lib/sql/quoting) per the sql-quoting rule.
  * No Azure / Cosmos / React imports, so it unit-tests in isolation and runs in
  * the client editor's live diff and the server route with zero drift.
  */
-import { bracket } from '@/lib/sql/quoting';
+import {
+  SAME_MEANING_FUNCTIONS, lexSnowflake, parseSubset, unlistedFunction,
+  type SnowComment, type SnowToken, type SubsetIssue, type SubsetResult,
+} from './snowflake-subset';
+
+export { SAME_MEANING_FUNCTIONS };
 
 /** The two inbound SQL dialects M3 transpiles from. */
 export type SqlSourceDialect = 'snowflake' | 'tsql';
@@ -120,33 +120,27 @@ export interface SqlTranspileResult {
   loomSql: string | null;
 }
 
-// ── Literal / comment masking (so detection never fires inside a string) ──────
+// ── T-SQL literal / comment masking (so detection never fires inside a string) ─
 
 /** Opaque placeholder sentinel — a control char that never appears in SQL. */
 const MASK = String.fromCharCode(1);
 const PLACEHOLDER = new RegExp(`${MASK}(\\d+)${MASK}`, 'g');
 
-type SpanKind = 'string' | 'dollar' | 'ident' | 'comment' | 'slash-comment';
-
 interface Span {
   text: string;
-  kind: SpanKind;
-  /** False when the input ended before the closing delimiter. */
-  closed: boolean;
+  kind: 'string' | 'ident' | 'comment';
 }
 
-/** Replace every string, quoted identifier and comment with an opaque
- * placeholder, so detection, rewrites and `;` splitting only ever see real SQL
- * code. Snowflake also has `$$…$$` literals, `//` comments and backslash escapes. */
-function maskLiterals(sql: string, dialect: SqlSourceDialect): { masked: string; spans: Span[] } {
-  const snow = dialect === 'snowflake';
+/** Replace every T-SQL string, quoted identifier and comment with an opaque
+ * placeholder, so detection and `;` splitting only ever see real SQL code. */
+function maskLiterals(sql: string): { masked: string; spans: Span[] } {
   const spans: Span[] = [];
   let out = '';
   let i = 0;
   const n = sql.length;
-  const push = (end: number, kind: SpanKind, closed: boolean) => {
+  const push = (end: number, kind: Span['kind']) => {
     out += `${MASK}${spans.length}${MASK}`;
-    spans.push({ text: sql.slice(i, end), kind, closed });
+    spans.push({ text: sql.slice(i, end), kind });
     i = end;
   };
   while (i < n) {
@@ -154,26 +148,19 @@ function maskLiterals(sql: string, dialect: SqlSourceDialect): { masked: string;
     const nx = sql[i + 1];
     if (ch === "'" || ch === '"') {
       let j = i + 1;
-      let closed = false;
       while (j < n) {
-        if (snow && ch === "'" && sql[j] === '\\') { j += 2; continue; }
         if (sql[j] === ch && sql[j + 1] === ch) { j += 2; continue; }
-        if (sql[j] === ch) { j += 1; closed = true; break; }
+        if (sql[j] === ch) { j += 1; break; }
         j += 1;
       }
-      push(Math.min(n, j), ch === "'" ? 'string' : 'ident', closed);
-    } else if (snow && ch === '$' && nx === '$') {
-      const end = sql.indexOf('$$', i + 2);
-      push(end < 0 ? n : end + 2, 'dollar', end >= 0);
-    } else if ((ch === '-' && nx === '-')
-      // `file:///x` is not a comment, so `//` must follow a break.
-      || (snow && ch === '/' && nx === '/' && (i === 0 || /[\s;,)]/.test(sql[i - 1])))) {
+      push(Math.min(n, j), ch === "'" ? 'string' : 'ident');
+    } else if (ch === '-' && nx === '-') {
       let j = i + 2;
       while (j < n && sql[j] !== '\n') j += 1;
-      push(j, ch === '/' ? 'slash-comment' : 'comment', true);
+      push(j, 'comment');
     } else if (ch === '/' && nx === '*') {
       const end = sql.indexOf('*/', i + 2);
-      push(end < 0 ? n : end + 2, 'comment', end >= 0);
+      push(end < 0 ? n : end + 2, 'comment');
     } else {
       out += ch;
       i += 1;
@@ -186,53 +173,68 @@ function unmask(masked: string, spans: Span[]): string {
   return masked.replace(PLACEHOLDER, (_, d) => spans[Number(d)]?.text ?? '');
 }
 
-/** Code with literals reduced to stand-ins: strings → `''`, quoted identifiers →
- * `_qid_<name>`, comments → a space. T-SQL keeps quoted identifiers, so `"#tmp"` is seen. */
-function codeOnly(masked: string, spans: Span[], dialect: SqlSourceDialect): string {
+/** T-SQL code with strings → `''` and comments → a space. Quoted identifiers
+ * stay, so `"#tmp"` is seen. */
+function codeOnly(masked: string, spans: Span[]): string {
   return masked.replace(PLACEHOLDER, (_, d) => {
     const span = spans[Number(d)];
-    if (span.kind === 'string' || span.kind === 'dollar') return "''";
-    if (span.kind === 'ident') return dialect === 'snowflake' ? ` _qid_${span.text.slice(1, -1).replace(/\W/g, '_')} ` : span.text;
-    return ' ';
+    return span.kind === 'string' ? "''" : span.kind === 'ident' ? span.text : ' ';
   });
 }
 
+// ── Snowflake statement splitting ─────────────────────────────────────────────
+
+/** One Snowflake statement: its tokens and its text range in the source. */
+interface Piece {
+  tokens: SnowToken[];
+  from: number;
+  to: number;
+  /** Comments after the last token. */
+  tail: SnowComment[];
+}
+
+const TRANSACTION_WORDS = new Set(['', ';', 'TRANSACTION', 'WORK', 'NAME']);
+const LOOP_WORDS = new Set(['IF', 'FOR', 'LOOP', 'WHILE', 'REPEAT']);
+const ROUTINE_WORDS = new Set(['PROCEDURE', 'FUNCTION', 'TASK', 'ALERT']);
+
 /** Split on `;`, keeping a Snowflake Scripting block (`BEGIN … END`, with or
- * without `DECLARE`) in one piece so its inner statements are never converted
- * on their own. A block whose end is not found swallows the rest of the input. */
-function splitStatements(masked: string, spans: Span[], dialect: SqlSourceDialect): string[] {
-  const parts = masked.split(';');
-  const out: string[] = [];
-  const code = (p: string) => codeOnly(p, spans, dialect).trim();
-  const opensBlock = (c: string) =>
-    /^DECLARE\b/i.test(c)
-    || /^BEGIN\b(?!\s*$|\s+(TRANSACTION|WORK|NAME)\b)/i.test(c)
-    || /^(CREATE|WITH)\b[\s\S]*\bPROCEDURE\b[\s\S]*\bAS\s+(BEGIN|DECLARE)\b/i.test(c);
-  for (let i = 0; i < parts.length; i += 1) {
-    let part = parts[i];
-    if (dialect === 'snowflake' && opensBlock(code(part))) {
-      while (i + 1 < parts.length) {
-        i += 1;
-        part += `;${parts[i]}`;
-        if (/^END(\s+(?!(IF|FOR|LOOP|WHILE|REPEAT|CASE)\b)\w+)?$/i.test(code(parts[i]))) break;
-      }
+ * without `DECLARE`, alone or as a routine body) in one piece, so its inner
+ * statements are never converted on their own. A block whose end is not found
+ * swallows the rest of the input. */
+function splitSnowflake(sql: string): Piece[] {
+  const { tokens, tail } = lexSnowflake(sql);
+  const out: Piece[] = [];
+  const up = (i: number) => tokens[i]?.up ?? '';
+  let first = 0;
+  let from = 0;
+  let routine = false;
+  let inBlock = false;
+  let open: string[] = [];
+  for (let i = 0; i <= tokens.length; i += 1) {
+    const t = tokens[i];
+    if (!t || (t.up === ';' && !inBlock)) {
+      // A piece that is only whitespace / comments is not a statement.
+      if (i > first) out.push({ tokens: tokens.slice(first, i), from, to: t ? t.start : sql.length, tail: t ? t.comments : tail });
+      first = i + 1;
+      from = t?.end ?? sql.length;
+      routine = false;
+      open = [];
+      continue;
     }
-    // A piece that is only whitespace / comments is not a statement.
-    if (code(part) !== '') out.push(part.trim());
+    const begins = t.up === 'BEGIN' && !TRANSACTION_WORDS.has(up(i + 1));
+    if (ROUTINE_WORDS.has(t.up) && i - first < 8 && (up(first) === 'CREATE' || up(first) === 'WITH')) routine = true;
+    if (!inBlock && (begins || t.up === 'DECLARE')) {
+      inBlock = i === first || (routine && (up(i - 1) === 'AS' || up(i - 1) === 'THEN'));
+    }
+    if (!inBlock) continue;
+    if (begins) open.push('BEGIN');
+    else if (t.up === 'CASE' && up(i - 1) !== 'END') open.push('CASE');
+    else if (t.up === 'END' && !LOOP_WORDS.has(up(i + 1)) && open.pop() === 'BEGIN' && open.length === 0) inBlock = false;
   }
   return out;
 }
 
 // ── Construct catalogs (the honest boundary of what we translate) ─────────────
-
-/** Function rewrites that keep the meaning. `ISNULL` is NOT used for `NVL`: it
- * takes the first argument's type and can truncate. `LENGTH` has no rewrite:
- * `LEN` ignores trailing spaces. */
-const SNOWFLAKE_RENAMES: Array<{ re: RegExp; to: string; label: string }> = [
-  { re: /\bNVL\s*\(/gi, to: 'COALESCE(', label: 'NVL→COALESCE' },
-  { re: /\bIFNULL\s*\(/gi, to: 'COALESCE(', label: 'IFNULL→COALESCE' },
-  { re: /\bIFF\s*\(/gi, to: 'IIF(', label: 'IFF→IIF' },
-];
 
 /** Constructs with NO confident mechanical translation → needs-review + reason. */
 const SNOWFLAKE_UNSUPPORTED: Array<{ re: RegExp; construct: string; reason: string }> = [
@@ -250,8 +252,8 @@ const SNOWFLAKE_UNSUPPORTED: Array<{ re: RegExp; construct: string; reason: stri
   { re: /\bCONNECT\s+BY\b/i, construct: 'CONNECT BY', reason: 'Hierarchical CONNECT BY — re-express with a recursive CTE (WITH … UNION ALL).' },
 ];
 
-/** Syntax that does not run, or means something else, on serverless T-SQL.
- * Checked on queries and view bodies. */
+/** Syntax that does not run, or means something else, on serverless T-SQL. Names
+ * only: used on queries and view bodies the parser has already rejected. */
 const SNOWFLAKE_QUERY_HAZARDS: Array<{ re: RegExp; construct: string; reason: string }> = [
   { re: /\bLIMIT\b|\bOFFSET\b|\bFETCH\s+(FIRST|NEXT)\b/i, construct: 'LIMIT/OFFSET', reason: 'LIMIT / OFFSET / FETCH is not valid serverless T-SQL in this form. Rewrite with TOP or ORDER BY … OFFSET and check which rows come back.' },
   { re: /\bORDER\s+BY\b/i, construct: 'ORDER BY', reason: 'Snowflake sorts NULLs last in ascending order, T-SQL sorts them first. A view also cannot keep ORDER BY without TOP.' },
@@ -289,162 +291,104 @@ const SNOWFLAKE_QUERY_HAZARDS: Array<{ re: RegExp; construct: string; reason: st
   { re: /\bWINDOW\s+\w+\s+AS\b/i, construct: 'WINDOW clause', reason: 'A named WINDOW clause is not available on serverless.' },
   { re: /\bAS\s+PROCEDURE\b/i, construct: 'anonymous procedure', reason: 'WITH … AS PROCEDURE has no T-SQL equivalent.' },
   { re: /\bCURRENT_(DATE|TIME|TIMESTAMP|USER|ROLE|WAREHOUSE|DATABASE|SCHEMA|ACCOUNT|SESSION)\b|\bLOCALTIME(STAMP)?\b/i, construct: 'context function', reason: 'Snowflake context functions differ in name, type or time zone on Synapse.' },
-  { re: /\bAS\s+(KEY|USER|PLAN|OPEN|FILE|PUBLIC|PERCENT|READ|RULE|SAVE|DUMP|LOAD|BACKUP|INDEX|IDENTITY)\b/i, construct: 'reserved alias', reason: 'This alias is a reserved word in T-SQL and needs brackets.' },
 ];
-
-/** Functions with the same name and meaning on serverless T-SQL, at the listed
- * argument counts. `COUNT`/`MIN`/`MAX` over strings still follow the collation. */
-export const SAME_MEANING_FUNCTIONS: Readonly<Record<string, number[]>> = {
-  COUNT: [1], SUM: [1], MIN: [1], MAX: [1], COALESCE: [2, 3, 4, 5, 6, 7, 8], NULLIF: [2],
-  ABS: [1], SIGN: [1], SQRT: [1], FLOOR: [1], ROUND: [2], UPPER: [1], LOWER: [1],
-  TRIM: [1], LTRIM: [1], RTRIM: [1], LEFT: [2], RIGHT: [2], SUBSTRING: [3],
-  YEAR: [1], MONTH: [1], DAY: [1],
-  ROW_NUMBER: [0], RANK: [0], DENSE_RANK: [0], NTILE: [1], LAG: [1, 2, 3], LEAD: [1, 2, 3], FIRST_VALUE: [1],
-  // Rewritten (see SNOWFLAKE_RENAMES); IFF is also checked for a predicate.
-  NVL: [2], IFNULL: [2], IFF: [3],
-  // Checked separately for the target type.
-  CAST: [1],
-};
-
-/** Why a common function is not on the list. */
-const FUNCTION_REASONS: Readonly<Record<string, string>> = {
-  LENGTH: 'T-SQL LEN ignores trailing spaces and Snowflake LENGTH counts them, so LEN is not an exact rename.',
-  LEN: 'T-SQL LEN ignores trailing spaces; Snowflake LEN counts them.',
-  AVG: 'T-SQL AVG of an integer column returns an integer; Snowflake returns a decimal.',
-  CONCAT: 'Snowflake CONCAT returns NULL if any argument is NULL; T-SQL treats NULL as an empty string.',
-  REPLACE: 'T-SQL REPLACE follows the collation (case-insensitive by default); Snowflake is case-sensitive.',
-  DATEADD: 'DATEADD differs in unit names and result type between the two engines.',
-  DATEDIFF: 'DATEDIFF differs in unit names, week start and overflow behaviour between the two engines.',
-  DECODE: 'DECODE matches NULL to NULL; a CASE rewrite needs IS NULL for that.',
-  ZEROIFNULL: 'ZEROIFNULL does not exist in T-SQL; check the result type of a COALESCE(x, 0) rewrite.',
-  LAST_VALUE: 'The default window frame differs, so LAST_VALUE can return another row.',
-  POWER: 'T-SQL POWER returns the type of its first argument and can round to zero.',
-  ISNULL: 'T-SQL ISNULL takes the first argument’s type and can truncate the second.',
-};
 
 /** Words that may precede `(` without being a function call. */
 const NOT_FUNCTIONS = new Set(('AS IN EXISTS OVER ON AND OR NOT SELECT FROM JOIN WHERE HAVING WITH UNION ALL ANY SOME BY VALUES '
   + 'CASE WHEN THEN ELSE END DISTINCT TOP APPLY GROUP INTERSECT EXCEPT BETWEEN LIKE IS VIEW USING INTO LATERAL').split(' '));
 
-/** The text inside the parenthesis opened at `open`, split on top-level commas. */
-function argsAt(code: string, open: number): string[] {
-  const args: string[] = [];
-  let depth = 0;
-  let from = open + 1;
-  for (let i = open; i < code.length; i += 1) {
-    if (code[i] === '(') depth += 1;
-    else if (code[i] === ')') {
-      depth -= 1;
-      if (depth === 0) { args.push(code.slice(from, i).trim()); break; }
-    } else if (code[i] === ',' && depth === 1) { args.push(code.slice(from, i).trim()); from = i + 1; }
-  }
-  return args.length === 1 && args[0] === '' ? [] : args;
+/** Names and quoted names longer than this are cut in {@link codeText}. */
+const MAX_CODE_NAME = 128;
+
+/** Snowflake tokens as the plain code the tables below match: strings → `''`,
+ * quoted identifiers → `_qid_<name>`, each gap → one space. ORDER and NULLS inside
+ * OVER (…) are blanked, because the parser converts those. */
+function codeParts(tokens: SnowToken[]): string[] {
+  const overs: boolean[] = [];
+  return tokens.map((t, i) => {
+    const prev = tokens[i - 1];
+    if (t.up === '(') overs.push(prev?.up === 'OVER');
+    else if (t.up === ')') overs.pop();
+    const gap = prev && t.start > prev.end ? ' ' : '';
+    if (t.kind === 'string' || t.kind === 'dollar') return `${gap}''`;
+    if (t.kind === 'ident') return ` _qid_${t.text.slice(1, MAX_CODE_NAME).replace(/"$/, '').replace(/\W/g, '_')} `;
+    if ((t.up === 'ORDER' || t.up === 'NULLS') && overs[overs.length - 1]) return `${gap}_`;
+    return gap + t.text.slice(0, MAX_CODE_NAME);
+  });
 }
 
-function functionHazards(code: string): SqlConstructFlag[] {
-  const found = new Map<string, SqlConstructFlag>();
-  const add = (construct: string, reason: string) => found.set(construct, { construct, supported: false, reason });
-
-  for (const m of code.matchAll(/\bCAST\s*\(/gi)) {
-    const inner = argsAt(code, m.index! + m[0].length - 1).join(',');
-    const type = inner.split(/\bAS\b/i).pop()!.trim();
-    if (!/^((DECIMAL|NUMERIC)\s*\(\s*\d+\s*(,\s*\d+\s*)?\)|DATE)$/i.test(type)) {
-      add('CAST target type', `CAST to ${type || 'an unknown type'}: default length, rounding or truncation can differ. Only DECIMAL(p,s), NUMERIC(p,s) and DATE pass.`);
+/** Overlapping stretches of the code. Some table patterns look ahead without a
+ * bound, so matching them stretch by stretch keeps the total time linear. */
+function codeWindows(parts: string[], size = 4000, step = 3000): string[] {
+  const out: string[] = [];
+  for (let start = 0; ;) {
+    let end = start;
+    let next = start;
+    let length = 0;
+    while (end < parts.length && length < size) {
+      length += parts[end].length;
+      end += 1;
+      if (length < step) next = end;
     }
+    const last = end >= parts.length;
+    // A stretch that is cut short must not look like the end of the statement.
+    out.push(parts.slice(start, end).join('') + (last ? '' : ' ;'));
+    if (last) return out;
+    start = Math.max(next, start + 1);
   }
+}
 
-  // Column lists after a CTE name or a table alias are not calls.
-  const scan = code
-    .replace(/(\bWITH\b|,)\s*\w+\s*\([^()]*\)\s*AS\s*\(/gi, '$1 _cte_ AS (')
-    .replace(/\bAS\s+\w+\s*\([^()]*\)/gi, ' ');
-
-  for (const m of scan.matchAll(/((?:[A-Za-z_][\w$]*\s*\.\s*)*)([A-Za-z_][\w$]*)\s*\(/g)) {
-    const qualified = m[1] !== '';
-    const name = m[2].toUpperCase();
-    if (!qualified && NOT_FUNCTIONS.has(name)) continue;
+/** Unlisted functions from token `from` on: the part the parser did not reach. */
+function unreachedFunctions(tokens: SnowToken[], from: number): SubsetIssue[] {
+  const out: SubsetIssue[] = [];
+  for (let i = Math.max(from, 0); i < tokens.length; i += 1) {
+    const t = tokens[i];
+    if (t.kind !== 'word' || tokens[i + 1]?.up !== '(') continue;
+    const qualified = tokens[i - 1]?.up === '.';
+    const name = t.up.slice(0, MAX_CODE_NAME);
+    if (!qualified && (NOT_FUNCTIONS.has(name) || Object.hasOwn(SAME_MEANING_FUNCTIONS, name))) continue;
     // Already reported under its own construct name.
     if (!qualified && SNOWFLAKE_UNSUPPORTED.some((u) => u.re.test(`${name}(`))) continue;
-    const args = argsAt(scan, m.index! + m[0].length - 1);
-    const counts = qualified ? undefined : SAME_MEANING_FUNCTIONS[name];
-    if (!counts) {
-      add(`function ${name}`, (!qualified && FUNCTION_REASONS[name])
-        || `${name}() is not on this file’s list of functions that behave the same on Synapse serverless.`);
-    } else if (name !== 'CAST' && !counts.includes(args.length)) {
-      add(`function ${name}`, `${name}() with ${args.length} argument(s) does not mean the same in T-SQL.`);
-    } else if (name === 'IFF' && !/[=<>]|\b(IS|LIKE|IN|BETWEEN|EXISTS)\b/i.test(args[0])) {
-      add('IFF on a boolean value', 'T-SQL IIF needs a comparison as its first argument, not a boolean column.');
-    } else if (name === 'NULLIF' && args.some((a) => a === "''")) {
-      add('string comparison', 'NULLIF against a string follows the collation, which ignores case on serverless.');
-    } else if (name === 'SUBSTRING' && args[1].includes('-')) {
-      add('function SUBSTRING', 'A negative start counts from the end in Snowflake and does not in T-SQL.');
-    }
+    // `name (a, b) AS`, and the columns after `AS name`, are not calls.
+    let j = i + 2;
+    while (tokens[j] && (tokens[j].up === ',' || tokens[j].kind === 'word' || tokens[j].kind === 'ident')) j += 1;
+    if (tokens[j]?.up === ')' && (tokens[j + 1]?.up === 'AS' || tokens[i - 1]?.up === 'AS')) continue;
+    out.push(unlistedFunction(name, qualified));
   }
-  return [...found.values()];
+  return out;
 }
 
-/** Hazards that depend on the shape of a SELECT list. */
-function selectListHazards(code: string): SqlConstructFlag[] {
-  const flags: SqlConstructFlag[] = [];
-  const aliases = new Set<string>();
-  let comparison = false;
-  for (const m of code.matchAll(/\bSELECT\b/gi)) {
-    // The list runs to the first FROM / set operator at this depth.
-    const start = m.index! + m[0].length;
-    let depth = 0;
-    let end = start;
-    for (; end < code.length; end += 1) {
-      if (code[end] === '(') depth += 1;
-      else if (code[end] === ')') { if (depth === 0) break; depth -= 1; }
-      else if (depth === 0 && !/\w/.test(code[end - 1]) && /^(FROM|WHERE|UNION|INTERSECT|EXCEPT)\b/i.test(code.slice(end, end + 10))) break;
-    }
-    const list = code.slice(start, end);
-    for (const item of argsAt(`(${list})`, 0)) {
-      const alias = item.match(/^([\s\S]*?)\s+AS\s+([A-Za-z_]\w*)$/i);
-      // `a.name AS name` does not introduce a new name.
-      if (alias && !new RegExp(`^(\\w+\\s*\\.\\s*)*${alias[2]}$`, 'i').test(alias[1].trim())) aliases.add(alias[2]);
-    }
-    let bare = list.replace(/\bCASE\b(?:(?!\bCASE\b)[\s\S])*?\bEND\b/gi, ' ');
-    while (/\([^()]*\)/.test(bare)) bare = bare.replace(/\([^()]*\)/g, ' ');
-    if (/[<>=]|\b(IS|IN|NOT|AND|OR|BETWEEN|EXISTS)\b/i.test(bare)) comparison = true;
-  }
-  if (comparison) {
-    flags.push({ construct: 'boolean column', supported: false, reason: 'A condition in the SELECT list is a boolean value in Snowflake. T-SQL rejects it, or reads `a = b` as naming the column a.' });
-  }
-  const clauses = code.split(/\b(?=WHERE\b|GROUP\s+BY\b|HAVING\b)/i).slice(1).join(' ');
-  for (const a of aliases) {
-    if (new RegExp(`(?<![.\\w])${a}(?![\\w.(])`, 'i').test(clauses)) {
-      flags.push({ construct: 'alias reuse', supported: false, reason: `Column alias "${a}" is used in WHERE / GROUP BY / HAVING. T-SQL cannot see a SELECT alias there.` });
-    }
-  }
-  return flags;
+/** The value of the first `KEY = value` (quoted or bare), upper-cased. */
+function optionValue(tokens: SnowToken[], key: string): string {
+  const i = tokens.findIndex((t, at) => t.up === key && tokens[at + 1]?.up === '=');
+  const first = tokens[i + 2];
+  if (i < 0 || !first) return '';
+  if (first.kind === 'string') return first.text.replace(/^'|'$/g, '').toUpperCase();
+  let value = first.text;
+  // `SNOWPARK-OPTIMIZED` is three tokens when it is not quoted.
+  for (let j = i + 3; tokens[j]?.start === tokens[j - 1].end && /^[\w-]/.test(tokens[j].text); j += 1) value += tokens[j].text;
+  return value.toUpperCase();
 }
 
-/** The value of `KEY = value` where KEY is real code (quoted or bare value). */
-function optionValue(masked: string, spans: Span[], key: string): string {
-  const m = masked.match(new RegExp(`\\b${key}\\s*=\\s*(?:${MASK}(\\d+)${MASK}|([\\w-]+))`, 'i'));
-  if (!m) return '';
-  return (m[2] ?? spans[Number(m[1])].text.replace(/^'|'$/g, '')).toUpperCase();
-}
-
-/** Section 6 rows this statement falls under (Snowflake only). */
-function cannotMatchRows(code: string, masked: string, spans: Span[]): number[] {
-  const head = code.trim();
+/** Section 6 rows this statement falls under. `head` is its code text. */
+function cannotMatchRows(head: string, tokens: SnowToken[]): number[] {
   const create = '^CREATE\\s+(OR\\s+(REPLACE|ALTER)\\s+)?((SECURE|TEMP|TEMPORARY|TRANSIENT)\\s+)*';
   const creates = (what: string) => new RegExp(create + what, 'i').test(head);
-  const warehouse = optionValue(masked, spans, 'WAREHOUSE_TYPE');
+  const search = head.search(/\bADD\s+SEARCH\s+OPTIMIZATION\b/i);
+  const warehouse = optionValue(tokens, 'WAREHOUSE_TYPE');
   const hits: Array<[number, boolean]> = [
     [1, creates('ADAPTIVE\\s+WAREHOUSE\\b') || warehouse === 'ADAPTIVE'],
     [2, creates('(REPLICATION|FAILOVER)\\s+GROUP\\b')],
     [4, creates('PRIVACY\\s+POLICY\\b') || /\b(ADD|SET|WITH)\s+PRIVACY\s+POLICY\b/i.test(head)],
     [5, creates('SNOWFLAKE\\s*\\.\\s*\\w+\\s*\\.\\s*\\w+') || /\bINSTANCE\s+ROLE\b|\b\w+!\w+\s*\(/i.test(head)
-      || /^GRANT\b[\s\S]*\b\w+!\w+/i.test(head)],
-    [7, optionValue(masked, spans, 'PERIODIC_DATA_REKEYING') === 'TRUE'],
+      || (/^GRANT\b/i.test(head) && /\w!\w/.test(head))],
+    [7, optionValue(tokens, 'PERIODIC_DATA_REKEYING') === 'TRUE'],
     [9, creates('AGGREGATE\\s+FUNCTION\\b') && /\bLANGUAGE\s+PYTHON\b/i.test(head)],
     [10, creates('FUNCTION\\b') && /\bMEMOIZABLE\b/i.test(head)],
     [12, warehouse === 'SNOWPARK-OPTIMIZED'],
-    [13, optionValue(masked, spans, 'EXTERNAL_VOLUME') === 'SNOWFLAKE_MANAGED'],
+    [13, optionValue(tokens, 'EXTERNAL_VOLUME') === 'SNOWFLAKE_MANAGED'],
     [15, creates('HYBRID\\s+TABLE\\b')],
-    [16, /\bADD\s+SEARCH\s+OPTIMIZATION\b[\s\S]*\bSUBSTRING\s*\(/i.test(head)],
+    [16, search >= 0 && /\bSUBSTRING\s*\(/i.test(head.slice(search))],
     [19, /^USE\s+SECONDARY\s+ROLES\s+ALL\b/i.test(head)],
     [21, /\bDATA_AGENT_RUN\s*\(/i.test(head) && /\bFROM\b/i.test(head)],
     [23, /\bGET_QUERY_OPERATOR_STATS\s*\(/i.test(head)],
@@ -453,10 +397,7 @@ function cannotMatchRows(code: string, masked: string, spans: Span[]): number[] 
   return hits.filter(([, hit]) => hit).map(([row]) => row);
 }
 
-/** A view header with nothing T-SQL lacks: name, optional plain column list, AS. */
-const PLAIN_VIEW_HEADER = /^CREATE\s+(OR\s+(REPLACE|ALTER)\s+)?VIEW\s+[A-Za-z_]\w*(\s*\.\s*[A-Za-z_]\w*)*(\s*\(\s*[A-Za-z_]\w*(\s*,\s*[A-Za-z_]\w*)*\s*\))?\s+AS\b/i;
-
-/** View options reported by name, as well as by the header check. */
+/** View options reported by name, beside the parser’s own stop at the header. */
 const VIEW_OPTIONS: Array<{ re: RegExp; construct: string; reason: string }> = [
   { re: /\bCOPY\s+GRANTS\b/i, construct: 'COPY GRANTS', reason: 'COPY GRANTS has no T-SQL form. Grant access on the new view explicitly.' },
   { re: /\bMASKING\s+POLICY\b/i, construct: 'masking policy', reason: 'A column masking policy is not carried by a view. Re-apply it in Loom governance before exposing the data.' },
@@ -516,97 +457,109 @@ function classifyLead(code: string): LeadClass {
 
 // ── Per-dialect statement transpile ───────────────────────────────────────────
 
-/** Requote Snowflake double-quoted identifiers as Loom bracket identifiers. */
-function requoteIdentifiers(masked: string, spans: Span[]): string {
-  return masked.replace(PLACEHOLDER, (all, d) => {
-    const span = spans[Number(d)];
-    return span.kind === 'ident' ? bracket(span.text.slice(1, -1).replace(/""/g, '"')) : all;
-  });
+/** Text that is a literal or comment in Snowflake and not the same one in T-SQL. */
+function literalIssues(piece: Piece): SubsetIssue[] {
+  const comments = [...piece.tokens.flatMap((t) => t.comments), ...piece.tail];
+  const some = (kind: SnowToken['kind'], re: RegExp) => piece.tokens.some((t) => t.kind === kind && re.test(t.text));
+  const out: Array<[boolean, string, string]> = [
+    [some('dollar', /^/), 'dollar quoting', '`$$` quoting is not valid T-SQL.'],
+    [comments.some((c) => c.kind === 'slash'), '// comment', 'T-SQL does not accept `//` comments.'],
+    [some('string', /\\/), 'backslash escape', 'Snowflake reads backslash escapes in strings; T-SQL keeps the backslash as text.'],
+    [comments.some((c) => c.kind === 'block' && c.text.indexOf('/*', 2) > 0), 'nested comment', 'T-SQL nests `/* … */` comments and Snowflake does not, so a second `/*` leaves the comment open.'],
+    [comments.some((c) => c.kind === 'line' && /[\r\u0085\u2028\u2029]./.test(c.text)), 'line break in comment', 'A `--` comment holds an unusual line break that the two engines can read differently.'],
+    // eslint-disable-next-line no-control-regex
+    [[...piece.tokens, ...comments].some((t) => /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(t.text)), 'control character', 'The statement holds a control character.'],
+  ];
+  return out.filter(([hit]) => hit).map(([, construct, reason]) => ({ construct, reason }));
 }
 
-/** Everything in one Snowflake statement that blocks a confident translation. */
-function snowflakeBlockers(rawMasked: string, code: string, spans: Span[], lead: LeadClass): SqlConstructFlag[] {
-  const flags: SqlConstructFlag[] = [];
-  const add = (f: { construct: string; reason: string }) => flags.push({ construct: f.construct, supported: false, reason: f.reason });
-  const own = [...rawMasked.matchAll(PLACEHOLDER)].map((m) => spans[Number(m[1])]);
-
-  for (const u of SNOWFLAKE_UNSUPPORTED) if (u.re.test(code)) add(u);
-  if (/^\s*CREATE\b/i.test(code)) for (const o of VIEW_OPTIONS) if (o.re.test(code)) add(o);
-  if (own.some((p) => !p.closed)) add({ construct: 'unterminated literal', reason: 'A string, identifier or comment is not closed, so the statement cannot be read.' });
-  if (lead.kind === 'unsupported') return flags;
-
-  let body = code.trim();
-  if (lead.kind === 'view') {
-    const header = body.match(PLAIN_VIEW_HEADER);
-    if (header) body = body.slice(header[0].length);
-    else add({ construct: 'view options', reason: 'The view header has options (comment, column policy, IF NOT EXISTS, …) that T-SQL does not accept.' });
+/** Everything that blocks a confident translation of one Snowflake statement.
+ * `parsed` is absent for a statement that is not a query or a view. */
+function snowflakeBlockers(piece: Piece, parts: string[], parsed: SubsetResult | undefined): SubsetIssue[] {
+  const all: SubsetIssue[] = [];
+  const comments = [...piece.tokens.flatMap((t) => t.comments), ...piece.tail];
+  if (!parsed?.ok) {
+    const windows = codeWindows(parts);
+    // The AND of `BETWEEN x AND y` does not start a condition.
+    const conditions = windows.map((w) => w.replace(/(\bBETWEEN\s+\S+\s+)AND\b/gi, '$1..'));
+    all.push(...SNOWFLAKE_UNSUPPORTED.filter((u) => windows.some((w) => u.re.test(w))));
+    if (piece.tokens[0].up === 'CREATE') all.push(...VIEW_OPTIONS.filter((o) => windows.some((w) => o.re.test(w))));
+    if (parsed) {
+      all.push(...SNOWFLAKE_QUERY_HAZARDS.filter((h) => conditions.some((w) => h.re.test(w))), ...parsed.issues);
+      if (parsed.stoppedAt >= 0) all.push(...unreachedFunctions(piece.tokens, parsed.stoppedAt));
+    }
   }
-  // The AND of `BETWEEN x AND y` does not start a condition.
-  const conditions = body.replace(/(\bBETWEEN\s+\S+\s+)AND\b/gi, '$1..');
-  for (const h of SNOWFLAKE_QUERY_HAZARDS) if (h.re.test(conditions)) add(h);
-  flags.push(...functionHazards(body), ...selectListHazards(body));
-  if (own.some((p) => p.kind === 'dollar')) add({ construct: 'dollar quoting', reason: '`$$` quoting is not valid T-SQL.' });
-  if (own.some((p) => p.kind === 'slash-comment')) add({ construct: '// comment', reason: 'T-SQL does not accept `//` comments.' });
-  if (own.some((p) => p.kind === 'string' && p.text.includes('\\'))) add({ construct: 'backslash escape', reason: 'Snowflake reads backslash escapes in strings; T-SQL keeps the backslash as text.' });
-  return flags;
+  if (parsed) all.push(...literalIssues(piece));
+  if (piece.tokens.some((t) => !t.closed) || comments.some((c) => !c.closed)) {
+    all.push({ construct: 'unterminated literal', reason: 'A string, identifier or comment is not closed, so the statement cannot be read.' });
+  }
+  return [...new Map(all.map(({ construct, reason }) => [`${construct}\n${reason}`, { construct, reason }])).values()];
 }
 
-function transpileStatement(rawMasked: string, spans: Span[], dialect: SqlSourceDialect): SqlStatementResult {
-  const source = unmask(rawMasked, spans).trim();
-  const code = codeOnly(rawMasked, spans, dialect);
-  const flags: SqlConstructFlag[] = [];
+/** Why a rewrite the parser made keeps the meaning. */
+const REWRITE_REASONS: Readonly<Record<string, string>> = {
+  'OR REPLACE→OR ALTER': 'Snowflake CREATE OR REPLACE VIEW → Synapse CREATE OR ALTER VIEW (idempotent redefine).',
+  identifiers: 'Double-quoted identifiers requoted as Loom bracket identifiers.',
+  'reserved words': 'Names that are reserved words in T-SQL are written in brackets.',
+  "'…'→N'…'": 'Text with characters outside ASCII gets the N prefix, so they are not lost.',
+  'NULL order in OVER': 'Snowflake sorts NULL as the highest value, T-SQL as the lowest. An extra sort key keeps the Snowflake order.',
+};
 
-  const lead = classifyLead(code);
+function transpileSnowflake(piece: Piece, sql: string, alone: boolean): SqlStatementResult {
+  const source = sql.slice(piece.from, piece.to).trim();
+  const parts = codeParts(piece.tokens);
+  const code = parts.join('').trim();
+  // A query may open with parentheses: `(SELECT …) UNION ALL (SELECT …)`.
+  const lead = classifyLead(code.replace(/^[( ]+/, ''));
+  const parsed = lead.kind === 'unsupported' ? undefined : parseSubset(piece.tokens, sql, piece.from, piece.to);
+
+  const flags: SqlConstructFlag[] = [];
   if (lead.kind === 'unsupported') {
     flags.push({ construct: lead.construct || 'unsupported', supported: false, reason: lead.reason || 'Needs review.' });
   }
+  flags.push(...snowflakeBlockers(piece, parts, parsed).map((f) => ({ ...f, supported: false })));
+  if (parsed?.ok && parsed.isView && !alone) {
+    flags.push({ construct: 'view in a script', supported: false, reason: 'T-SQL needs CREATE VIEW to be the only statement in its batch. Convert each view on its own.' });
+  }
+  for (const row of cannotMatchRows(code, piece.tokens)) {
+    const ref = CANNOT_MATCH_ROWS[row];
+    flags.push({
+      construct: ref.title, supported: false, cannotMatch: ref,
+      reason: `Cannot match (section 6, row ${row}). Closest: ${ref.closestEquivalent} ${ref.difference}`,
+    });
+  }
+  // The parser has to have read the whole statement: an empty flag list is not enough.
+  if (!parsed?.ok || flags.length > 0) return needsReview(source, flags);
 
-  // Collect every unsupported construct present (report them ALL in one pass).
-  if (dialect === 'snowflake') {
-    flags.push(...snowflakeBlockers(rawMasked, code, spans, lead));
-    for (const row of cannotMatchRows(code, rawMasked, spans)) {
-      const ref = CANNOT_MATCH_ROWS[row];
-      flags.push({
-        construct: ref.title, supported: false, cannotMatch: ref,
-        reason: `Cannot match (section 6, row ${row}). Closest: ${ref.closestEquivalent} ${ref.difference}`,
-      });
-    }
-  } else if (lead.kind !== 'unsupported') {
+  return {
+    source, supported: true, loomSql: parsed.sql.trim(), verdict: 'auto-convertible',
+    flags: parsed.rewrites.map((construct) => ({
+      construct, supported: true, reason: REWRITE_REASONS[construct] ?? 'Function rename to the Loom SQL (T-SQL) equivalent.',
+    })),
+  };
+}
+
+function needsReview(source: string, flags: SqlConstructFlag[]): SqlStatementResult {
+  const verdict: MigrationVerdict = flags.some((f) => f.cannotMatch) ? 'cannot-match' : 'needs-review';
+  return { source, supported: false, loomSql: null, flags, verdict };
+}
+
+/** T-SQL → Loom SQL: dialect-compatible, so it passes through verbatim unless flagged. */
+function transpileTsql(rawMasked: string, spans: Span[]): SqlStatementResult {
+  const source = unmask(rawMasked, spans).trim();
+  const code = codeOnly(rawMasked, spans);
+  const flags: SqlConstructFlag[] = [];
+  const lead = classifyLead(code);
+  if (lead.kind === 'unsupported') {
+    flags.push({ construct: lead.construct || 'unsupported', supported: false, reason: lead.reason || 'Needs review.' });
+  } else {
     for (const u of TSQL_UNSUPPORTED) {
       if (u.re.test(code)) flags.push({ construct: u.construct, supported: false, reason: u.reason });
     }
   }
-  if (flags.length > 0) {
-    const verdict: MigrationVerdict = flags.some((f) => f.cannotMatch) ? 'cannot-match' : 'needs-review';
-    return { source, supported: false, loomSql: null, flags, verdict };
-  }
-
-  // Confident mechanical translation only.
-  let out = rawMasked;
-  if (dialect === 'snowflake') {
-    for (const r of SNOWFLAKE_RENAMES) {
-      const next = out.replace(r.re, r.to);
-      if (next !== out) {
-        out = next;
-        flags.push({ construct: r.label, supported: true, reason: 'Function rename to the Loom SQL (T-SQL) equivalent.' });
-      }
-    }
-    if (lead.kind === 'view' && /\bCREATE\s+OR\s+REPLACE\s+VIEW\b/i.test(out)) {
-      out = out.replace(/\bCREATE\s+OR\s+REPLACE\s+VIEW\b/i, 'CREATE OR ALTER VIEW');
-      flags.push({ construct: 'OR REPLACE→OR ALTER', supported: true, reason: 'Snowflake CREATE OR REPLACE VIEW → Synapse CREATE OR ALTER VIEW (idempotent redefine).' });
-    }
-    const requoted = requoteIdentifiers(out, spans);
-    if (requoted !== out) {
-      out = requoted;
-      flags.push({ construct: 'identifiers', supported: true, reason: 'Double-quoted identifiers requoted as Loom bracket identifiers.' });
-    }
-  } else {
-    // T-SQL → Loom SQL: dialect-compatible; passes through verbatim.
-    flags.push({ construct: 'passthrough', supported: true, reason: 'T-SQL is dialect-compatible with the Synapse-serverless Loom SQL endpoint — carried over verbatim.' });
-  }
-
-  const loomSql = unmask(out, spans).trim();
-  return { source, supported: true, loomSql, flags, verdict: 'auto-convertible' };
+  if (flags.length > 0) return needsReview(source, flags);
+  flags.push({ construct: 'passthrough', supported: true, reason: 'T-SQL is dialect-compatible with the Synapse-serverless Loom SQL endpoint — carried over verbatim.' });
+  return { source, supported: true, loomSql: source, flags, verdict: 'auto-convertible' };
 }
 
 // ── Public API ────────────────────────────────────────────────────────────────
@@ -625,12 +578,22 @@ function worstVerdict(verdicts: MigrationVerdict[]): MigrationVerdict {
  * stays `null` — never a fabricated translation.
  */
 export function transpileSql(sql: string, dialect: SqlSourceDialect): SqlTranspileResult {
-  const { masked, spans } = maskLiterals(String(sql ?? ''), dialect);
-  const statements = splitStatements(masked, spans, dialect).map((p) => transpileStatement(p, spans, dialect));
+  const text = String(sql ?? '');
+  const pieces = dialect === 'snowflake' ? splitSnowflake(text) : [];
+  let statements = pieces.map((p) => transpileSnowflake(p, text, pieces.length === 1));
+  if (dialect === 'tsql') {
+    const { masked, spans } = maskLiterals(text);
+    // A piece that is only whitespace / comments is not a statement.
+    statements = masked.split(';').filter((p) => codeOnly(p, spans).trim() !== '').map((p) => transpileTsql(p.trim(), spans));
+  }
   const needsReviewCount = statements.filter((s) => !s.supported).length;
   const cannotMatchCount = statements.filter((s) => s.verdict === 'cannot-match').length;
   const supported = statements.length > 0 && needsReviewCount === 0;
-  const loomSql = supported ? statements.map((s) => s.loomSql).join(';\n\n') : null;
+  // A `;` after a trailing `--` comment would be part of the comment.
+  const ends = (i: number) => (pieces[i]?.tail.at(-1)?.kind === 'line' ? '\n;' : ';');
+  const loomSql = supported
+    ? statements.map((s, i) => s.loomSql + (i < statements.length - 1 ? `${ends(i)}\n\n` : '')).join('')
+    : null;
   const verdict = worstVerdict(statements.map((s) => s.verdict));
   return { dialect, statements, supported, needsReviewCount, cannotMatchCount, verdict, loomSql };
 }
