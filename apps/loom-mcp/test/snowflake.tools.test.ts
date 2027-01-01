@@ -9,9 +9,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { LoomClient } from '@csa-loom/sdk';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { buildToolHandler } from '../src/core/tool.js';
 import { snowflakeTools } from '../src/servers/loom-snowflake/tools.js';
-import { SNOWFLAKE_AUTHZ } from '../src/servers/loom-snowflake/server.js';
+import { createSnowflakeServer, SNOWFLAKE_AUTHZ } from '../src/servers/loom-snowflake/server.js';
 import type { AuthContext, AuditEvent, TokenScope } from '../src/core/types.js';
 
 interface Call {
@@ -380,7 +382,7 @@ function mirrorConsole(start: Reply) {
     if (c.path.endsWith('/lifecycle')) return start;
     if (c.path === '/api/items/mirrored-database') return json({ ok: true, mirroredDatabase: { id: 'm-1' } });
     if (c.path === '/api/items/mirrored-database/m-1') {
-      return json({ ok: true, source: { sourceType: 'Snowflake', tables: TABLES } });
+      return json({ ok: true, source: { sourceType: 'Snowflake', connectionId: CONN, database: 'SALES', tables: TABLES } });
     }
     return reader(LISTING);
   });
@@ -533,4 +535,202 @@ test('plan says the tables were not checked when the reader cannot sign in, and 
   assert.equal(soft.data.tables[0].found, null);
   assert.match(soft.data.warnings.join(' '), /NOT checked/);
   assert.equal((await run(denied)).code, 'admin_only');
+});
+
+// ── the database mirrored is the connection's ────────────────────────────────
+
+/** A call through the MCP server, so the SDK's argument validation runs. */
+async function viaMcp(name: string, args: Record<string, unknown>, who: AuthContext) {
+  const server = await createSnowflakeServer({ auth: who, audit: () => {} });
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: 'test', version: '0.0.0' });
+  await server.connect(serverSide);
+  await client.connect(clientSide);
+  try {
+    const res = await client.callTool({ name, arguments: args });
+    return { isError: res.isError === true, text: JSON.stringify(res.content) };
+  } finally {
+    await client.close();
+  }
+}
+
+const writes = (calls: Call[]) => calls.filter((c) => c.method !== 'GET');
+
+test('a database argument is refused by the server, and nothing is sent', async () => {
+  const cases: Array<[string, Record<string, unknown>, RegExp]> = [
+    ['loom.snowflake.mirror.apply', { ...APPLY, database: 'FINANCE', apply: true }, /Unknown argument: database/],
+    ['loom.snowflake.mirror.plan', { connectionId: CONN, database: 'FINANCE', tables: TABLES }, /Unknown argument: database/],
+    [
+      'loom.snowflake.mirror.apply',
+      { ...APPLY, tables: [{ database: 'FINANCE', schema: 'S', table: 'PLAIN' }], apply: true },
+      /database/,
+    ],
+  ];
+  for (const [name, args, says] of cases) {
+    const fake = mirrorConsole(SUCCEEDED);
+    const res = await viaMcp(name, args, auth(fake.fetch));
+    // Red if the SDK strips the key (a raw shape, or z.object items): SALES is then copied.
+    assert.equal(res.isError, true, name);
+    assert.match(res.text, says, name);
+    assert.equal(fake.calls.length, 0, name);
+  }
+});
+
+test('without a database argument the server applies the connection’s database', async () => {
+  const fake = mirrorConsole(SUCCEEDED);
+  const res = await viaMcp('loom.snowflake.mirror.apply', { ...APPLY, apply: true }, auth(fake.fetch));
+  // Red if the strict schema refuses a valid call, or another database is sent.
+  assert.equal(res.isError, false, res.text);
+  assert.equal(writes(fake.calls)[0]?.body?.database, 'SALES');
+});
+
+/** A console whose saved mirror has this source. */
+function savedMirror(source: Record<string, unknown>) {
+  const base = mirrorConsole(SUCCEEDED);
+  const saved = { sourceType: 'Snowflake', connectionId: CONN, database: 'SALES', tables: TABLES, ...source };
+  const routed: typeof fetch = async (input, init) =>
+    !init?.body && new URL(String(input)).pathname === '/api/items/mirrored-database/m-1'
+      ? new Response(JSON.stringify({ ok: true, source: saved }), { status: 200 })
+      : base.fetch(input, init);
+  return { calls: base.calls, fetch: routed };
+}
+
+test('an existing mirror that disagrees with its connection is refused before any write', async () => {
+  const cases: Array<[Record<string, unknown>, Record<string, unknown>, string]> = [
+    [{ database: 'FINANCE' }, {}, 'mirror_database_mismatch'],
+    // Case differs: a quoted "sales" is another database.
+    [{ database: 'sales' }, {}, 'mirror_database_mismatch'],
+    [{ database: '' }, {}, 'mirror_database_mismatch'],
+    [{}, { connectionId: 'conn-2' }, 'mirror_connection_mismatch'],
+    [{ connectionId: undefined }, {}, 'mirror_without_connection'],
+    [{ connectionId: 'someone-else' }, {}, 'connection_not_found'],
+    [{ tables: [{ schema: 'FINANCE.PUBLIC', table: 'T' }] }, {}, 'qualified_table_name'],
+  ];
+  for (const [source, args, code] of cases) {
+    for (const apply of [true, false]) {
+      const fake = savedMirror(source);
+      const res = await call(
+        'loom.snowflake.mirror.apply',
+        { workspaceId: 'ws-1', mirrorId: 'm-1', apply, ...args },
+        auth(fake.fetch),
+      );
+      // Red if that check is removed: apply then POSTs the start, dry-run returns a plan.
+      assert.equal(res.code, code, `${JSON.stringify(source)} ${apply}: ${res.error}`);
+      assert.deepEqual(writes(fake.calls), []);
+    }
+  }
+});
+
+test('an existing mirror that matches its connection is started', async () => {
+  for (const args of [{}, { connectionId: CONN }]) {
+    const fake = savedMirror({});
+    const res = await call(
+      'loom.snowflake.mirror.apply',
+      { workspaceId: 'ws-1', mirrorId: 'm-1', apply: true, ...args },
+      auth(fake.fetch),
+    );
+    // Red if a matching database or connection is refused, or a second mirror is created.
+    assert.equal(res.isError, false, res.error);
+    assert.deepEqual(writes(fake.calls).map((c) => c.path), ['/api/items/mirrored-database/m-1/lifecycle']);
+  }
+});
+
+test('a table name with a database part is refused, and nothing is sent', async () => {
+  for (const ref of [
+    { schema: 'PUBLIC', table: 'FINANCE.PUBLIC.T' },
+    { schema: 'FINANCE.PUBLIC', table: 'T' },
+  ]) {
+    for (const name of ['loom.snowflake.mirror.apply', 'loom.snowflake.mirror.plan']) {
+      const fake = mirrorConsole(SUCCEEDED);
+      const res = await call(name, { ...APPLY, tables: [ref], apply: true }, auth(fake.fetch));
+      // Red if the dot check is removed: requests are sent.
+      assert.equal(res.code, 'qualified_table_name', name);
+      assert.equal(fake.calls.length, 0, name);
+    }
+  }
+});
+
+test('a connection without a database is refused', async () => {
+  const fake = fakeConsole(() =>
+    json({ ok: true, connections: [{ id: CONN, name: 'sf', type: 'snowflake', host: 'org-acct' }] }),
+  );
+  const res = await call('loom.snowflake.mirror.apply', { ...APPLY, apply: true }, auth(fake.fetch));
+  // Red if a database is made up or an empty one is sent.
+  assert.equal(res.code, 'database_required');
+  assert.deepEqual(writes(fake.calls), []);
+});
+
+// ── a retry must not make a second mirror ────────────────────────────────────
+
+const ID = '3f2b8c1e-9a47-4d2e-b1c5-7e0a6d94f812';
+
+test('every failure after the create returns the id and says to retry with mirrorId', async () => {
+  const starts: Array<Reply | Error> = [
+    started(false, 'Error', { tables: [], error: 'boom' }),
+    started(false, 'NotStarted', { gate: { missing: 'LOOM_ADF_NAME', message: 'No factory.' } }),
+    json({ ok: false, error: 'mirrored database not found' }, 404),
+    { status: 504, body: 'gateway timeout' },
+    new TypeError('socket hang up'),
+  ];
+  for (const start of starts) {
+    const fake = fakeConsole((c) => {
+      if (c.path === '/api/connections') return CONNECTIONS;
+      if (c.path === '/api/items/mirrored-database') return json({ ok: true, mirroredDatabase: { id: ID } });
+      if (start instanceof Error) throw start;
+      return start;
+    });
+    const res = await call('loom.snowflake.mirror.apply', { ...APPLY, apply: true }, auth(fake.fetch));
+    // Red if the id is dropped (or scrubbed) from any of these errors.
+    assert.equal(res.isError, true);
+    assert.ok(res.error.includes(`WAS created, with mirrorId "${ID}"`), res.error);
+  }
+});
+
+test('a failed start of an EXISTING mirror does not claim it was created', async () => {
+  const fake = mirrorConsole(started(false, 'Error', { tables: [], error: 'boom' }));
+  const res = await call(
+    'loom.snowflake.mirror.apply',
+    { workspaceId: 'ws-1', mirrorId: 'm-1', apply: true },
+    auth(fake.fetch),
+  );
+  assert.equal(res.code, 'mirror_run_failed');
+  // Red if the after-create text is added on the mirrorId path.
+  assert.doesNotMatch(res.error, /WAS created/);
+});
+
+test('a create with no clear answer says the mirror may exist and how to check', async () => {
+  const creates: Array<Reply | Error> = [
+    new DOMException('This operation was aborted', 'AbortError'),
+    { status: 504, body: 'gateway timeout' },
+    json({ ok: false, error: 'internal error' }, 500),
+    json({ ok: true }),
+  ];
+  for (const create of creates) {
+    const fake = fakeConsole((c) => {
+      if (c.path === '/api/connections') return CONNECTIONS;
+      if (create instanceof Error) throw create;
+      return create;
+    });
+    const res = await call('loom.snowflake.mirror.apply', { ...APPLY, apply: true }, auth(fake.fetch));
+    // Red if the transport or server error is passed on as a plain failure.
+    assert.equal(res.code, 'mirror_create_unknown', res.error);
+    assert.match(res.error, /may or may not have been created.*"SALES \(Snowflake\)".*workspaceId=ws-1/);
+  }
+});
+
+test('a create the console refused is not reported as possibly created', async () => {
+  const fake = fakeConsole((c) =>
+    c.path === '/api/connections' ? CONNECTIONS : json({ ok: false, error: 'workspace not found' }, 404),
+  );
+  const res = await call('loom.snowflake.mirror.apply', { ...APPLY, apply: true }, auth(fake.fetch));
+  // Red if every create failure is called unknown.
+  assert.equal(res.code, 'http_404');
+  assert.doesNotMatch(res.error, /may or may not/);
+});
+
+test('a device-code refusal says signing in that way again will not help', async () => {
+  const fake = fakeConsole(() => json({ ok: false, error: 'forbidden', code: 'interactive_sign_in_required' }, 403));
+  const res = await call('loom.snowflake.databases.list', { connectionId: CONN }, auth(fake.fetch));
+  // Red if no hint is given, or it sends the caller back to `loom auth login`.
+  assert.match(res.hint ?? '', /signing in that way again will not help/);
 });

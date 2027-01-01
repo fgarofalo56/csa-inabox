@@ -21,6 +21,15 @@ export interface ConsoleReply {
 
 export const DEFAULT_TIMEOUT_MS = 30_000;
 
+const PAT_HINT =
+  'LOOM_TOKEN (an API token) was sent. These routes read only the loom_session cookie. A `loom auth login` ' +
+  '(device code) session is accepted by the connection and mirrored-database routes, so by mirror.apply, ' +
+  'but the Snowflake reader route (browse, query, mirror.plan) refuses it.';
+
+const DEVICE_CODE_HINT =
+  'This is a `loom auth login` (device code) session, which the Snowflake reader route refuses; signing in ' +
+  'that way again will not help. Browse in the Loom console in a browser. mirror.apply does not use this route.';
+
 export function isObject(v: unknown): v is Json {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
@@ -89,9 +98,11 @@ export function refusal(auth: AuthContext, what: string, reply: ConsoleReply): L
   const code = typeof body.code === 'string' ? body.code : `http_${status}`;
   const reader = typeof body.readerCode === 'string' ? ` [reader code ${body.readerCode}]` : '';
   const hint =
-    status === 401 && auth.mode === 'pat'
-      ? 'LOOM_TOKEN (an API token) was sent. The Snowflake, connection and mirrored-database routes read only the loom_session cookie, so use a `loom auth login` session.'
-      : undefined;
+    code === 'interactive_sign_in_required'
+      ? DEVICE_CODE_HINT
+      : status === 401 && auth.mode === 'pat'
+        ? PAT_HINT
+        : undefined;
   return new LoomApiError(`${what} refused (HTTP ${status}): ${said || 'no reason was given'}${reader}`, status, code, hint);
 }
 

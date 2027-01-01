@@ -146,16 +146,34 @@ The guard cannot see inside a user-defined function, so give the connection a
 read-only Snowflake role. Rows default to 500 (maximum 5000, 512 KB), and a cut
 result says `truncated` and `cappedBy`.
 
+`mirror.plan` and `mirror.apply` always use the connection's database, because
+the copy is built from the connection. They take no `database` argument, and
+they refuse unknown arguments and schema or table names that contain a dot. With
+`mirrorId`, the mirror must record the same database as its saved connection,
+spelled the same way including case. This server cannot see one exception: a
+console that sets `LOOM_MIRROR_SNOWFLAKE_LINKED_SERVICE` copies through that
+linked service, and so from its database.
+
 `mirror.apply` is a dry run unless `apply:true`. It answers
 `initial_load_succeeded` or `unknown`, and a failed run is an error with the
 run's message. `unknown` means the console stopped waiting: check the mirror in
-Loom.
+Loom. If a start fails after the mirror was created, the error gives its id, so
+retry with `mirrorId`. If the create request got no clear answer, look for the
+mirror in the workspace before retrying.
 
 Sign-in limits come from the console routes:
 
 - They read the session cookie only. A `LOOM_TOKEN` PAT gets HTTP 401.
-- Reads through `/api/migrate/snowflake` need a tenant admin, and a device-code
-  `loom auth login` session is refused there.
+- `/api/migrate/snowflake` (every browse and query tool, and `mirror.plan`)
+  needs a tenant admin and refuses a device-code `loom auth login` session with
+  HTTP 403.
+- The connection and mirrored-database routes accept a device-code session, so
+  `mirror.apply` works with one.
+- With `loom auth login --service-principal`, the reader route needs all of: the
+  app listed in `LOOM_CLI_APP_IDS`, its object id set as
+  `LOOM_TENANT_ADMIN_OID` (that session carries no groups), and a connection
+  the principal saved itself. This is read from the console code and has not
+  been run.
 - Connections belong to the user who saved them, and reading them needs a
   key-pair connection.
 
