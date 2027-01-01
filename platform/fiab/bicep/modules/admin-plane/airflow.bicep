@@ -245,7 +245,7 @@ resource pgDb 'Microsoft.DBforPostgreSQL/flexibleServers/databases@2024-08-01' =
 // (Learn "Use storage mounts in Azure Container Apps", ARM tab) and reaches the
 // account over the `file` private endpoint below.
 // #5764 BOUNDARY GATE: the key-auth twin is origin/main's account, deployed
-// where acaStorageIdentityMounts is false (Gov until #5792). Same name; one of
+// where acaStorageIdentityMounts is false (GCC, IL5 and DoD until #5792). Same name; one of
 // the two deploys.
 resource storageKeyAuth 'Microsoft.Storage/storageAccounts@2024-01-01' = if (!acaStorageIdentityMounts) {
   name: storageAccountName

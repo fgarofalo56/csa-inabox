@@ -6,7 +6,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.47.16.16243",
-      "templateHash": "6484920897605035573"
+      "templateHash": "17364605247463418970"
     }
   },
   "definitions": {
@@ -935,7 +935,7 @@
       "type": "bool",
       "defaultValue": "[equals(parameters('environment'), 'AzureCloud')]",
       "metadata": {
-        "description": "#5764: mount the loom-mcp / loom-airflow Azure Files shares with the Container Apps environment managed identity (managedEnvironments/storages 2026-03-02-preview + SMB OAuth). Default true only for AzureCloud, where that API is measured available; false keeps the previous account-key mounts unchanged. gcc / gcc-high / il5 / dod param files set false explicitly until #5792."
+        "description": "#5764: mount the loom-mcp / loom-airflow Azure Files shares with the Container Apps environment managed identity (managedEnvironments/storages 2026-03-02-preview + SMB OAuth). Default true only for AzureCloud, where that API is measured available; false keeps the previous account-key mounts unchanged. The gcc-high param file sets true; gcc / il5 / dod set false explicitly until #5792."
       }
     },
     "crossSubLakeGrantsEnabled": {
@@ -2768,7 +2768,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.47.16.16243",
-              "templateHash": "14073160672774244191"
+              "templateHash": "15469632380314861293"
             }
           },
           "definitions": {
@@ -3757,7 +3757,7 @@
               "type": "bool",
               "defaultValue": "[equals(environment().name, 'AzureCloud')]",
               "metadata": {
-                "description": "#5764: mount the loom-mcp and loom-airflow Azure Files shares with the Container Apps environment managed identity (SMB OAuth, managedEnvironments/storages 2026-03-02-preview). Default true only in AzureCloud, where that API is measured available. False deploys the previous account-key mounts unchanged. The Gov param files set it false explicitly (follow-up #5792)."
+                "description": "#5764: mount the loom-mcp and loom-airflow Azure Files shares with the Container Apps environment managed identity (SMB OAuth, managedEnvironments/storages 2026-03-02-preview). Default true only in AzureCloud, where that API is measured available. False deploys the previous account-key mounts unchanged. The gcc-high param file sets it true; gcc, il5 and dod set it false (#5792)."
               }
             },
             "recycleRetentionDays": {
