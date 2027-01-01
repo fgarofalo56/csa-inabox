@@ -205,9 +205,10 @@ def assert_read_only(sql: str) -> str:
         raise _refuse("SYSTEM$ functions are not allowed.")
     # IDENTIFIER('...') names a function from a string, and Snowflake decodes
     # \x24, \u0024 and \044 in strings to `$`, so the text cannot be checked.
+    # It always takes parentheses, so a column named `identifier` is allowed.
     # https://docs.snowflake.com/en/sql-reference/identifier-literal
     # https://docs.snowflake.com/en/sql-reference/data-types-text
-    if re.search(r"(?<![A-Z0-9_$])IDENTIFIER(?![A-Z0-9_$])", upper):
+    if re.search(r"(?<![A-Z0-9_$])IDENTIFIER\s*\(", upper):
         raise _refuse("IDENTIFIER() is not allowed; write the name itself.")
     if re.search(r"\b(GET)?NEXTVAL\b", upper) or {"NEXTVAL", "GETNEXTVAL"} & set(quoted):
         raise _refuse("advancing a sequence changes it.")

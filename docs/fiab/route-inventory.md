@@ -13,13 +13,13 @@ verdict is DERIVED, not name-matched — see "How the owner column is decided".
 
 | Metric | Count |
 | --- | ---: |
-| Total routes | 1755 |
+| Total routes | 1756 |
 | Public (no session) | 55 |
 | Session-only | 343 |
 | Owner-scoped | 799 |
-| Admin | 558 |
+| Admin | 559 |
 | Unknown (generator fails) | 0 |
-| Gated (backend config) | 511 |
+| Gated (backend config) | 512 |
 | Areas | 123 |
 
 **Auth scope** — `public`: no session check; `session-only`: signed-in but
@@ -2062,6 +2062,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | --- | --- | --- | :---: | --- |
 | `migrate/assess/route.ts` | POST | admin | ● | ADX, Azure Cache for Redis, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics, Loom service |
 | `migrate/copy/route.ts` | GET POST | admin |  | ADF, ADLS, ARM, Azure Cache for Redis, Azure Monitor, Azure Storage, Cosmos, Resource Graph, Synapse |
+| `migrate/snowflake/route.ts` | POST | admin | ● | ADX, ARM, Azure Cache for Redis, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Key Vault, Log Analytics, Loom service |
 | `migrate/translate/route.ts` | POST | admin |  | Azure Cache for Redis, Azure Monitor, Cosmos |
 
 ## monitor
@@ -2489,7 +2490,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 
 ## Authorization resolvers (derived)
 
-380 function(s) across 150 module(s) reach an owner / workspace-ACL
+381 function(s) across 151 module(s) reach an owner / workspace-ACL
 decision. Derived by `scripts/ci/_route-auth-scope.mjs` from the seeds above —
 nothing here is hand-maintained. A change to this list in a diff means the
 authorization surface moved.
@@ -2637,6 +2638,7 @@ authorization surface moved.
 | `apps/fiab-console/lib/governance/inventory.ts` | `resolveVisible` |
 | `apps/fiab-console/lib/insights/digest-store.ts` | `getDigest`, `requestRunNow` |
 | `apps/fiab-console/lib/install/provisioners/mirrored-databricks.ts` | `mirroredDatabricksProvisioner` |
+| `apps/fiab-console/lib/migrate/snowflake-reader.ts` | `runSnowflakeOp` |
 | `apps/fiab-console/lib/notebook/synapse-notebook-write.ts` | `authorizeNotebookWrite` |
 | `apps/fiab-console/lib/report/console-read.ts` | `admitDatabricksRead`, `admitViewer` |
 | `apps/fiab-console/lib/scheduler/run-adapters.ts` | `runAdf`, `runAdx`, `triggerRun` |

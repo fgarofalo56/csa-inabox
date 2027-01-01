@@ -290,6 +290,9 @@ ALLOWED = [
     'SELECT "identifier" FROM t',
     "SELECT my_identifier, identifier_2 FROM t",
     "SELECT 1 -- IDENTIFIER('f')",
+    # A column with that name: fails if the bare word is refused.
+    "SELECT identifier FROM t",
+    "SELECT t.identifier, (t.identifier) FROM t",
     # Neighbours of the lexer refusals.
     "SELECT 1 -- note\r\n, 2\r\n",
     "SELECT 'a\rb'",

@@ -132,9 +132,9 @@ Refused before any network call:
 
 - a second statement, or `->>`
 - `SYSTEM$` functions and `NEXTVAL`
-- `IDENTIFIER` written as code. Its argument is a string or variable, and
+- `IDENTIFIER(...)` as code. Its argument is a string or variable, and
   Snowflake decodes escapes such as `\x24` to `$`, so the name cannot be
-  checked. A string or quoted column containing the word is fine.
+  checked. A column named `identifier`, or the word in a string, is fine.
 - a `WITH` that contains `CALL`, `PROCEDURE`, `INSERT`, `UPDATE`, `DELETE` or
   `MERGE` as code. This also refuses a read that uses one of these words as an
   unquoted column name; quote the column (`"DELETE"`).
