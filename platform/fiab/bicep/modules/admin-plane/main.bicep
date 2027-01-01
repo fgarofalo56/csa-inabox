@@ -156,7 +156,7 @@ var effectiveLoomEstateId = string(complianceTags[?'loom-estate-id'] ?? 'loom:${
 @description('Skip role-assignment grants — set true when re-provisioning an environment that already has the grants, to avoid RoleAssignmentExists.')
 param skipRoleGrants bool = false
 
-@description('#5764: mount the loom-mcp and loom-airflow Azure Files shares with the Container Apps environment managed identity (SMB OAuth, managedEnvironments/storages 2026-03-02-preview). Default true only in AzureCloud, where that API is measured available. False deploys the previous account-key mounts unchanged. The Gov param files set it false explicitly (follow-up #5792).')
+@description('#5764: mount the loom-mcp and loom-airflow Azure Files shares with the Container Apps environment managed identity (SMB OAuth, managedEnvironments/storages 2026-03-02-preview). Default true only in AzureCloud, where that API is measured available. False deploys the previous account-key mounts unchanged. The gcc-high param file sets it true; gcc, il5 and dod set it false (#5792).')
 param acaStorageIdentityMounts bool = environment().name == 'AzureCloud'
 
 @description('Soft-delete retention days for ADLS Gen2 recovery — surfaced to the Console as LOOM_RECYCLE_RETENTION_DAYS (OneLake Recycle bin restore window). Must match the storage account deleteRetentionPolicy. 1–365. Default 30.')
@@ -3589,7 +3589,8 @@ var mcpCaeName = 'cae-csa-loom-${location}'
 var storageFileDataSmbMiAdminRoleId = 'a235d3ee-5935-4cfb-8cc5-a3303ad5995e'
 
 // #5764 BOUNDARY GATE. Identity mounts need managedEnvironments/storages
-// 2026-03-02-preview and SMB OAuth, measured available in Commercial ARM only.
+// 2026-03-02-preview and SMB OAuth, measured available in Commercial and
+// usgovvirginia (GCC-High) ARM.
 // Where acaStorageIdentityMounts is false the KEY-AUTH twins below deploy
 // instead, byte-for-byte origin/main's resources and API versions, so those
 // boundaries are unchanged. Gov follow-up: #5792.

@@ -1,4 +1,4 @@
-"""ACA Azure Files mounts: identity in Commercial, unchanged key mounts in Gov (#5764, #5792).
+"""ACA Azure Files mounts: identity in Commercial and GCC-High, key mounts elsewhere (#5764, #5792).
 
 Measured on the Commercial estate before #5764: loom-mcp logged 77,389 and
 loom-airflow 7,494 (per container) "mount error(13): Permission denied" in 90
@@ -10,11 +10,12 @@ mounts in Azure Container Apps", ARM tab): SMB OAuth on the account, Storage
 File Data SMB MI Admin for the environment identity, an identity on the
 environment, and a storages definition on 2026-03-02-preview naming `identity`.
 
-That API is not established in Azure Government (a GCC-High what-if against
-the branch could not run, run 49942911920), so the bicep param
-acaStorageIdentityMounts gates it: true for AzureCloud by default, pinned false
-in gcc / gcc-high / il5 / dod. Where it is false every resource keeps
-origin/main's shape and API version (#5792 tracks the Gov switch).
+The bicep param acaStorageIdentityMounts gates it: true for AzureCloud by
+default, set true in gcc-high (the API was measured in usgovvirginia on
+2027-01-01, and the key mount failed there 764 times), pinned false in gcc /
+il5 / dod, which nobody has measured (#5792). Where it is false every resource
+keeps the key-mount shape and API version. In the tests below "Gov twin" means
+that key-mount shape.
 
 These tests read the COMPILED template (apps/fiab-console/deploy-templates/
 main.json, kept equal to a fresh build by check-deploy-template-sync), resolve
@@ -30,10 +31,12 @@ What makes each test fail (assertion-design.md):
   following the param.
 - test_boundary_resolution: deleting the `= false` pin from gcc.bicepparam
   (GCC is AzureCloud, so the default would turn identity mounts on there); or
-  pinning commercial true->false. The Gov-cloud pins are also covered by the
-  default; their removal is caught only by test_gov_param_files_pin_false.
+  pinning commercial true->false; or removing or flipping the gcc-high `true`
+  (the AzureUSGovernment default is false, so its key mount would come back).
+  The il5 / dod pins are also covered by the default; their removal is caught
+  only by test_gov_param_files_pin_false.
 - test_gov_param_files_pin_false: removing the explicit pin or its #5792
-  reference from any of the four Gov-side param files.
+  reference from gcc, il5 or dod.
 - test_each_boundary_deploys_one_mount_shape: in Commercial, a key-shaped
   storages resource admitted (accountKey present, API older than
   2026-03-02-preview, or no identity); in Gov, an identity-shaped one admitted,
@@ -78,16 +81,17 @@ STORAGES = "Microsoft.App/managedEnvironments/storages"
 ACCOUNTS = "Microsoft.Storage/storageAccounts"
 
 # Effective value per boundary param file. GCC is AzureCloud, so only its pin
-# keeps it off; the AzureUSGovernment files are off by default and pinned too.
+# keeps it off. AzureUSGovernment defaults to off: gcc-high opts in, il5 and dod
+# are pinned off.
 EXPECTED = {
     "commercial.bicepparam": True,
     "commercial-full.bicepparam": True,
     "gcc.bicepparam": False,
-    "gcc-high.bicepparam": False,
+    "gcc-high.bicepparam": True,
     "il5.bicepparam": False,
     "dod.bicepparam": False,
 }
-GOV_SIDE = ("gcc.bicepparam", "gcc-high.bicepparam", "il5.bicepparam", "dod.bicepparam")
+PINNED_OFF = ("gcc.bicepparam", "il5.bicepparam", "dod.bicepparam")
 
 
 def _template() -> dict[str, Any]:
@@ -177,7 +181,7 @@ def test_boundary_resolution() -> None:
 
 
 def test_gov_param_files_pin_false() -> None:
-    for f in GOV_SIDE:
+    for f in PINNED_OFF:
         text = (PARAMS / f).read_text(encoding="utf-8")
         assert re.search(rf"^param {PARAM} = false\s*$", text, re.MULTILINE), f"{f}: no explicit pin"
         assert "#5792" in text, f"{f}: the pin does not name its follow-up issue"
