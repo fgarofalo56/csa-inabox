@@ -98,7 +98,7 @@ functions = [
     # those fixed versions; the ceiling ADMITS it — see
     # portal/shared/requirements.txt for the mistake of a ceiling below the fix,
     # which shipped twice on one line.  Refs #3492.
-    "cryptography>=50.0.0,<51.0.0",
+    "cryptography>=50.0.0,<52.0.0",
 ]
 platform = [
     "structlog>=24.1.0,<27.0.0",
@@ -140,7 +140,7 @@ platform = [
     # below the fix — which is how this lock came to pin 46.0.7 with four open
     # advisories.  Floor = the highest fixed version of those four (50.0.0);
     # the ceiling admits it.  Refs #3492.
-    "cryptography>=50.0.0,<51.0.0",
+    "cryptography>=50.0.0,<52.0.0",
 ]
 portal = [
     # Web framework
@@ -156,7 +156,7 @@ portal = [
     # CVE-2026-69249 / 69248 (fixed 49.0.0) or CVE-2026-69247 (fixed 50.0.0);
     # the floor is the HIGHEST of the three.  The <51.0.0 ceiling already
     # admitted the fix here — only the floor was permitting vulnerable builds.
-    "cryptography>=50.0.0,<51.0.0",
+    "cryptography>=50.0.0,<52.0.0",
     # Caching (JWKS TTL cache)
     "cachetools>=5.3.0,<8.0.0",
     # HTTP client
@@ -195,7 +195,7 @@ bff = [
     # advisories.  Floor = the highest fixed version of those four (50.0.0);
     # the ceiling admits it.  msal <1.37.0 caps cryptography at <49, so a
     # regeneration here needs `--upgrade-package msal` too (#3491).  Refs #3492.
-    "cryptography>=50.0.0,<51.0.0",
+    "cryptography>=50.0.0,<52.0.0",
 ]
 postgres = [
     # CSA-0046 — Postgres backend for portal persistence (AQ-0016).
@@ -222,7 +222,7 @@ postgres = [
     # drift back below the fix — which is how this lock came to pin 46.0.7 with
     # four open advisories.  Floor = the highest fixed version of those four
     # (50.0.0); the ceiling admits it.  Refs #3492.
-    "cryptography>=50.0.0,<51.0.0",
+    "cryptography>=50.0.0,<52.0.0",
 ]
 copilot-evals = [
     # CSA-0008 — Minimal install for the deterministic eval harness
@@ -299,7 +299,7 @@ copilot = [
     "sse-starlette>=2.1.0,<4.0.0",
     "jinja2>=3.1.0,<4.0.0",
     # mcp 2.x removed the Server decorators that apps/copilot/surfaces/mcp uses.
-    "mcp>=1.30.0,<2.0.0",
+    "mcp>=1.30.0,<3.0.0",
     # CSA-0116 — Cosmos-backed conversation store.  Imported lazily
     # inside apps.copilot.conversation.CosmosConversationStore so
     # memory/redis deployments never resolve this dep.
@@ -311,7 +311,7 @@ copilot = [
     # is how this lock came to pin 46.0.7 with four open advisories.  Floor =
     # the highest fixed version of those four (50.0.0); the ceiling admits it.
     # Refs #3492.
-    "cryptography>=50.0.0,<51.0.0",
+    "cryptography>=50.0.0,<52.0.0",
 ]
 streaming = [
     # CSA-0137 streaming spine — unified streaming contract (source,
@@ -358,7 +358,7 @@ streaming = [
     # the next regeneration can drift back below the fix — which is how this
     # lock came to pin 46.0.7 with four open advisories.  Floor = the highest
     # fixed version of those four (50.0.0); the ceiling admits it.  Refs #3492.
-    "cryptography>=50.0.0,<51.0.0",
+    "cryptography>=50.0.0,<52.0.0",
 ]
 serving = [
     # apps/loom-duckdb — the N2b DuckDB serving tier + the N3 Arrow Flight SQL
