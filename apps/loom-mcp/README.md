@@ -127,6 +127,59 @@ Per-item authorization is the BFF's job (the tool calls the same route the
 browser does — it does not reimplement the ACL). Run input/output receipts are
 scrubbed by the core before they leave the process.
 
+### M6 · `loom-snowflake` (Snowflake browse, query and mirroring)
+
+Reads a Snowflake account and starts mirrors through the Loom console, using a
+connection you saved in Loom. The server never talks to Snowflake itself and has
+no credential tool.
+
+| Tool | Loom endpoint | Auth floor |
+|------|---------------|------------|
+| `loom.snowflake.databases.list`, `schemas.list`, `tables.list`, `table.describe`, `definition.get` | `POST /api/migrate/snowflake` | `read-only` |
+| `loom.snowflake.query`, `warehouses.list`, `lineage.get`, `grants.list`, `governance.get` | `POST /api/migrate/snowflake` | `read-only` |
+| `loom.snowflake.mirror.plan` | `GET /api/connections`, `POST /api/migrate/snowflake` | `read-only` |
+| `loom.snowflake.mirror.apply` | `GET /api/connections`, `GET`/`POST /api/items/mirrored-database`, `POST .../{id}/lifecycle` | `read-write` |
+
+`query` takes one `SELECT`, `WITH`, `SHOW` or `DESCRIBE` statement. Anything
+else is refused before a request is sent, by the same rules the reader applies.
+The guard cannot see inside a user-defined function, so give the connection a
+read-only Snowflake role. Rows default to 500 (maximum 5000, 512 KB), and a cut
+result says `truncated` and `cappedBy`.
+
+`mirror.plan` and `mirror.apply` always use the connection's database, because
+the copy is built from the connection. They take no `database` argument, and
+they refuse unknown arguments and schema or table names that contain a dot. With
+`mirrorId`, the mirror must record the same database as its saved connection,
+spelled the same way including case. This server cannot see one exception: a
+console that sets `LOOM_MIRROR_SNOWFLAKE_LINKED_SERVICE` copies through that
+linked service, and so from its database.
+
+`mirror.apply` is a dry run unless `apply:true`. It answers
+`initial_load_succeeded` or `unknown`, and a failed run is an error with the
+run's message. `unknown` means the console stopped waiting: check the mirror in
+Loom. If a start fails after the mirror was created, the error gives its id, so
+retry with `mirrorId`. If the create request got no clear answer, look for the
+mirror in the workspace before retrying.
+
+Sign-in limits come from the console routes:
+
+- They read the session cookie only. A `LOOM_TOKEN` PAT gets HTTP 401.
+- `/api/migrate/snowflake` (every browse and query tool, and `mirror.plan`)
+  needs a tenant admin and refuses a device-code `loom auth login` session with
+  HTTP 403.
+- The connection and mirrored-database routes accept a device-code session, so
+  `mirror.apply` works with one.
+- With `loom auth login --service-principal`, the reader route needs all of: the
+  app listed in `LOOM_CLI_APP_IDS`, its object id set as
+  `LOOM_TENANT_ADMIN_OID` (that session carries no groups), and a connection
+  the principal saved itself. This is read from the console code and has not
+  been run.
+- Connections belong to the user who saved them, and reading them needs a
+  key-pair connection.
+
+Start it with `npm run start:snowflake`, or register
+`dist/servers/loom-snowflake/bin.js` as in [Register it](#register-it).
+
 ## Authentication
 
 The server needs a Loom credential — **there is no anonymous access**. It
