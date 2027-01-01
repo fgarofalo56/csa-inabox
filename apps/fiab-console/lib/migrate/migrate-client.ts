@@ -147,3 +147,45 @@ export async function enumerateEstate(
   // `unknown` rule for anything it does not recognize (never a fake 1:1).
   return { ok: true, inventory: { ...inventory, sourceType } };
 }
+
+/** One Snowflake browse call. `connection.token` is a short-lived bearer. */
+export interface SnowflakeReaderRequest {
+  op: string;
+  connection: Record<string, string>;
+  params: Record<string, unknown>;
+}
+
+/**
+ * POST the reader's `/snowflake` route. Returns its status and JSON body as
+ * they are: a refused or failed statement is a normal, quoted answer. Throws
+ * {@link MigrateReaderError} only when there is no usable answer at all.
+ */
+export async function callSnowflakeReader(
+  request: SnowflakeReaderRequest,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const base = (process.env.LOOM_MIGRATE_URL || '').trim().replace(/\/+$/, '');
+  if (!base) throw new MigrateReaderError('LOOM_MIGRATE_URL is not configured', 503);
+  const headers: Record<string, string> = { 'content-type': 'application/json', ...serviceCallerHeader('loom-migrate') };
+  const bearer = await readerBearer();
+  if (bearer) headers.authorization = `Bearer ${bearer}`;
+
+  let res: Response;
+  try {
+    res = await fetch(`${base}/snowflake`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(request),
+      cache: 'no-store',
+      // The body carries a token, so a redirect is never followed.
+      redirect: 'error',
+      signal: AbortSignal.timeout(75_000),
+    });
+  } catch (e) {
+    throw new MigrateReaderError(`Estate reader unreachable: ${(e as Error)?.message || e}`);
+  }
+  const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!body || typeof body.ok !== 'boolean') {
+    throw new MigrateReaderError(`Estate reader answered ${res.status} without a result`);
+  }
+  return { status: res.status, body };
+}

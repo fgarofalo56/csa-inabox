@@ -36,6 +36,8 @@ Measured at `29f1a9391`. Where these disagree with the text below, these win.
 - **Receipts.** GitHub Actions is off and Commercial is gone. Done = the local checks for the touched packages pass, one review pass, merged, reported as "merged, not deployed". A Gov update by hand is asked for separately; it supplies the live receipts. The operator adds the Snowflake connection (key pair or token) in Loom.
 - **Delivery.** One integration branch `feat/W1-extraction-spine`, one merge commit per item so each can be reverted alone, one PR.
 - **Order.** W1.1 and W1.2 in parallel, then W1.3 and W1.4 in parallel, then W1.5 alone. At most 2 lanes.
+- **W1.2b added.** The assessment fetches object definitions through the reader and `/admin/migrate` shows the three verdicts. Runs after W1.1 and W1.2 merge.
+- **Connection isolation.** Loom stores connections per user, so the cross-tenant criterion is met more strictly: only the caller's own connections resolve, and a session with no `tid` is refused.
 
 ## Acceptance criteria
 Each names the value that would break it (assertion-design).
@@ -54,6 +56,7 @@ Each names the value that would break it (assertion-design).
 ## Owns
 - W1.1: `apps/loom-migrate/**`, `apps/fiab-console/lib/migrate/migrate-client.ts`, `apps/fiab-console/lib/migrate/snowflake-reader.ts` (new), `apps/fiab-console/app/api/migrate/snowflake/**` (new).
 - W1.2: `apps/fiab-console/lib/migrate/sql-transpile.ts`, `assessment.ts`, `translate.ts`, `lib/migrate/__tests__/**`.
+- W1.2b: `apps/fiab-console/app/admin/migrate/**`, `apps/fiab-console/app/api/migrate/{assess,translate}/route.ts`, `apps/loom-migrate/app/**` (enumerate only), and their tests.
 - W1.3: `apps/loom-mcp/src/servers/loom-snowflake/**` (new).
 - W1.4: `apps/fiab-console/lib/install/provisioners/snowflake-connection.ts` (new; the Snowflake connection provisioner only), `apps/fiab-console/app/api/connections/route.ts`, `apps/fiab-console/lib/migrate/copy-engine.ts`, and their tests.
 - W1.5: `apps/fiab-mcp-bridge/**`; `apps/loom-mcp/src/transport/**` (new, only if the bridge cannot carry it).
@@ -100,9 +103,10 @@ Bicep queue: see PRPs/reference/GLOBAL-SCHEDULE.md
 ## Execution state
 | Item | Status | Branch | Model | Evidence | Updated |
 |------|--------|--------|-------|----------|---------|
-| W1.1 Snowflake reader (in loom-migrate) | in-progress | | sonnet | | 2027-01-01 |
+| W1.1 Snowflake reader (in loom-migrate) | merged | feat/W1-extraction-spine | sonnet | merge cf49e862d; pytest, vitest, ruff pass; review blocker fixed and confirmed; no live run | 2027-01-01 |
 | W1.2 transpiler + assessment | in-progress | | sonnet | | 2027-01-01 |
-| W1.3 loom-snowflake MCP (stdio) | todo | | sonnet | | 2026-11-14 |
+| W1.2b assessment wiring + page | todo | | sonnet | | 2027-01-01 |
+| W1.3 loom-snowflake MCP (stdio) | in-progress | | sonnet | | 2027-01-01 |
 | W1.4 auto-bind ADF linked service | todo | | sonnet | | 2026-11-14 |
 | W1.5 loom-mcp over HTTP (bridge) | todo | | opus | security crux: per-request auth | 2026-11-14 |
 
