@@ -57,6 +57,8 @@ class SnowflakeError(connectors.ConnectorError):
     def __init__(self, message: str, status: int = 502, code: str = "snowflake_error") -> None:
         super().__init__(message, status=status)
         self.code = code
+        #: The status Snowflake answered with, when it answered with an error.
+        self.http_status: int | None = None
 
 
 # ── where the bearer may go ───────────────────────────────────────────────────
@@ -103,19 +105,36 @@ def _refuse(reason: str) -> SnowflakeError:
     return SnowflakeError(f"Statement refused: {reason}", status=400, code="refused_statement")
 
 
+def _refuse_bare_cr(sql: str, start: int, end: int) -> None:
+    """Refuse a CR with no LF after it in ``sql[start:end]``: it may or may not end a line."""
+    # One character past `end` is kept, so a CR in last place can still see its LF.
+    found = re.search(r"\r(?!\n)", sql[start : end + 1])
+    if found and found.start() < end - start:
+        raise _refuse("it has a carriage return with no line feed outside a string.")
+
+
 def _mask(sql: str) -> tuple[str, list[str], list[str]]:
     """``sql`` with comments removed and quoted text blanked.
 
     Returns (masked, string literals, quoted identifiers). An unterminated
     quote or comment is refused, because what follows it cannot be classified.
+    So is input Snowflake might split differently from this scan, because a
+    wrong mask can hide code.
     """
     out: list[str] = []
     strings: list[str] = []
     identifiers: list[str] = []
     i, n = 0, len(sql)
+    # True from an `@` until the unquoted stage path it starts has ended.
+    in_stage_path = False
     while i < n:
         ch = sql[i]
         two = sql[i : i + 2]
+        if in_stage_path:
+            if ch.isspace() or ch in ";,()":
+                in_stage_path = False
+            elif ch == "'" or two in ("--", "//", "/*", "$$"):
+                raise _refuse("a stage path runs into a comment or quote marker; quote the path or add a space.")
         if two in ("--", "//"):
             while i < n and sql[i] not in "\r\n":
                 i += 1
@@ -124,10 +143,15 @@ def _mask(sql: str) -> tuple[str, list[str], list[str]]:
             end = sql.find("*/", i + 2)
             if end < 0:
                 raise _refuse("a block comment is not closed.")
+            if "/*" in sql[i + 2 : end]:
+                raise _refuse("a block comment contains another /*.")
+            _refuse_bare_cr(sql, i, end)
             i = end + 2
             out.append(" ")
-        # `$` is legal inside an unquoted identifier, so `a$$` opens no string.
-        elif two == "$$" and not (i and (sql[i - 1].isalnum() or sql[i - 1] in "_$")):
+        elif two == "$$":
+            # `$` is legal inside an unquoted identifier, so what `a$$` means is not clear here.
+            if i and (sql[i - 1].isalnum() or sql[i - 1] in "_$"):
+                raise _refuse("$$ directly follows a name or number; add a space.")
             end = sql.find("$$", i + 2)
             if end < 0:
                 raise _refuse("a $$ string is not closed.")
@@ -147,10 +171,14 @@ def _mask(sql: str) -> tuple[str, list[str], list[str]]:
                     j += 2
                 else:
                     j += 1
+            if ch == '"':
+                _refuse_bare_cr(sql, i, j)
             (strings if ch == "'" else identifiers).append(sql[i + 1 : j])
             out.append(" '' " if ch == "'" else ' "_" ')
             i = j + 1
         else:
+            _refuse_bare_cr(sql, i, i + 1)
+            in_stage_path = in_stage_path or ch == "@"
             out.append(ch)
             i += 1
     return "".join(out), strings, identifiers
@@ -162,7 +190,7 @@ def assert_read_only(sql: str) -> str:
         raise _refuse("it is empty.")
     if len(sql) > MAX_SQL_CHARS:
         raise _refuse(f"it is longer than {MAX_SQL_CHARS} characters.")
-    masked, strings, identifiers = _mask(sql)
+    masked, _strings, identifiers = _mask(sql)
     body = masked.strip()
     if body.endswith(";"):
         body = body[:-1].rstrip()
@@ -175,8 +203,12 @@ def assert_read_only(sql: str) -> str:
     quoted = [name.upper() for name in identifiers]
     if "SYSTEM$" in upper or any(name.startswith("SYSTEM$") for name in quoted):
         raise _refuse("SYSTEM$ functions are not allowed.")
-    if "IDENTIFIER" in upper and any("SYSTEM$" in text.upper() for text in strings):
-        raise _refuse("SYSTEM$ functions are not allowed.")
+    # IDENTIFIER('...') names a function from a string, and Snowflake decodes
+    # \x24, \u0024 and \044 in strings to `$`, so the text cannot be checked.
+    # https://docs.snowflake.com/en/sql-reference/identifier-literal
+    # https://docs.snowflake.com/en/sql-reference/data-types-text
+    if re.search(r"(?<![A-Z0-9_$])IDENTIFIER(?![A-Z0-9_$])", upper):
+        raise _refuse("IDENTIFIER() is not allowed; write the name itself.")
     if re.search(r"\b(GET)?NEXTVAL\b", upper) or {"NEXTVAL", "GETNEXTVAL"} & set(quoted):
         raise _refuse("advancing a sequence changes it.")
     if first.group(1).upper() == "WITH":
@@ -297,7 +329,9 @@ class Client:
         message = message or text.strip() or str(exc.msg)
         # Redact BEFORE cutting, so a cut cannot leave part of an echoed token.
         message = redact(message, {"token": self.token})[:1000]
-        return self._error(f"Snowflake returned an error ({', '.join(facts)}): {message}")
+        error = self._error(f"Snowflake returned an error ({', '.join(facts)}): {message}")
+        error.http_status = exc.code
+        return error
 
     def _cancel(self, handle: str) -> str:
         try:
@@ -335,12 +369,23 @@ class Client:
                 for i, v in enumerate(bindings, start=1)
             }
         try:
-            status, doc = self._request("POST", "/api/v2/statements", payload)
+            # Without async=true Snowflake holds the request for up to 45 s before
+            # it answers 202, so a slow statement times out here and is never polled.
+            # https://docs.snowflake.com/en/developer-guide/sql-api/reference
+            status, doc = self._request("POST", "/api/v2/statements?async=true", payload)
             handle = str(doc.get("statementHandle") or "") if isinstance(doc, dict) else ""
             delay = 0.5
+            throttled = False
             while status == 202:
                 if not _HANDLE.fullmatch(handle):
                     raise self._error("Snowflake said the statement is running but gave no usable handle.")
+                if self._remaining() <= 0 and throttled:
+                    raise self._error(
+                        "Snowflake was still answering HTTP 429 (too many requests) to status checks when the "
+                        f"time budget ran out (handle {handle}). No result was read. {self._cancel(handle)}",
+                        429,
+                        "rate_limited",
+                    )
                 if self._remaining() <= 0:
                     raise self._error(
                         f"The statement was still running when the time budget ran out (handle {handle}). "
@@ -350,7 +395,15 @@ class Client:
                     )
                 time.sleep(min(delay, max(0.0, self._remaining())))
                 delay = min(delay * 2, 3.0)
-                status, doc = self._request("GET", f"/api/v2/statements/{handle}")
+                # A 429 on a status check means wait and ask again.
+                # https://docs.snowflake.com/en/developer-guide/sql-api/handling-responses
+                try:
+                    status, doc = self._request("GET", f"/api/v2/statements/{handle}")
+                    throttled = False
+                except SnowflakeError as exc:
+                    if exc.http_status != 429:
+                        raise
+                    throttled = True
             meta = doc.get("resultSetMetaData") if isinstance(doc, dict) else None
             data = doc.get("data") if isinstance(doc, dict) else None
             if status != 200 or not isinstance(meta, dict) or not isinstance(data, list):
@@ -358,7 +411,9 @@ class Client:
                 raise self._error(f"Snowflake answered HTTP {status} without a result set. {said[:500]}".strip())
         except _TooLargeError:
             raise self._error(f"The first part of the result is larger than {MAX_BYTES} bytes.") from None
-        return self._collect(meta, data, handle, max_rows, is_show=sql.lstrip()[:4].upper() == "SHOW")
+        # Read the first word past any comment, or `-- x` then SHOW skips the SHOW row limit.
+        is_show = _mask(sql)[0].lstrip()[:4].upper() == "SHOW"
+        return self._collect(meta, data, handle, max_rows, is_show=is_show)
 
     def _collect(self, meta: dict[str, Any], data: list[Any], handle: str, max_rows: int, *, is_show: bool) -> Result:
         columns = [{"name": c.get("name"), "type": c.get("type")} for c in meta.get("rowType") or []]

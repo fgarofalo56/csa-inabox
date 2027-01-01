@@ -244,6 +244,36 @@ REFUSED = [
     "CALL p()",
     "SELECTX",
     "",
+    # IDENTIFIER(): Snowflake decodes each of these escapes to `$`.
+    "SELECT IDENTIFIER('SYSTEM\\x24CANCEL_ALL_QUERIES')(1)",
+    "SELECT IDENTIFIER('SYSTEM\\u0024CANCEL_ALL_QUERIES')(1)",
+    "SELECT IDENTIFIER('SYSTEM\\044CANCEL_ALL_QUERIES')(1)",
+    "select identifier ('f')(1)",
+    "SELECT Identifier /* c */ ('f')(1)",
+    "SELECT IDENTIFIER\r\n-- c\r\n('f')(1)",
+    "SELECT IDENTIFIER($v)(1)",
+    # Text Snowflake may split differently from the guard.
+    "SELECT 1 -- x\r, 2",
+    "SELECT 1 -- x\r",
+    "SELECT\r1",
+    "SELECT 1 /* a\rb */",
+    'SELECT "a\rb" FROM t',
+    "SELECT 1 /* a /* b */ , 2",
+    "SELECT a$$x$$",
+    "SELECT 1$$x$$",
+    "SELECT $1 FROM @stage//path",
+    "SELECT $1 FROM @db.s.stage/dir//f",
+    'SELECT $1 FROM @"my stage"//path',
+    "SELECT $1 FROM @~//path",
+    "SELECT $1 FROM @stage/*.csv */",
+    "SELECT $1 FROM @stage/a--b",
+    "SELECT $1 FROM @stage/a'b'",
+    # WITH: writes stay refused, and so does this harmless read (see the README).
+    "WITH a AS (SELECT 1) SELECT delete FROM a",
+    "WITH a AS (SELECT 1) DELETE FROM x",
+    "WITH a AS (SELECT 1) UPDATE x SET y = 1",
+    "WITH a AS (SELECT 1) INSERT INTO x SELECT * FROM a",
+    "WITH a AS (SELECT 1) MERGE INTO x USING a ON 1 = 1 WHEN MATCHED THEN DELETE",
 ]
 
 ALLOWED = [
@@ -255,6 +285,24 @@ ALLOWED = [
     "DESC TABLE x",
     'SELECT "delete; me" FROM t',
     "SELECT 'SYSTEM$WAIT'",
+    # Neighbours of the IDENTIFIER refusals: the word, but not as the keyword.
+    "SELECT 'IDENTIFIER(x)'",
+    'SELECT "identifier" FROM t',
+    "SELECT my_identifier, identifier_2 FROM t",
+    "SELECT 1 -- IDENTIFIER('f')",
+    # Neighbours of the lexer refusals.
+    "SELECT 1 -- note\r\n, 2\r\n",
+    "SELECT 'a\rb'",
+    "SELECT $$a\rb /* /* $$",
+    "SELECT 1 /* a\r\nb */ /* c */",
+    "SELECT $$x$$, f($$y$$)",
+    "SELECT a$b FROM t",
+    "SELECT $1 FROM @stage/path // note",
+    "SELECT $1 FROM @stage/path -- note",
+    "SELECT $1 FROM '@stage//path'",
+    'SELECT $1 FROM @"my//stage"/path',
+    "SELECT 1//note",
+    'WITH a AS (SELECT 1 AS "delete") SELECT "delete", \'update\' FROM a',
 ]
 
 
@@ -275,7 +323,66 @@ def test_a_read_statement_is_sent_unchanged(fake: Any, sql: str) -> None:
     assert seam.sent()["statement"] == sql
 
 
-# ── where the token may go ───────────────────────────────────────────────────
+# ── slow statements, throttling, SHOW behind a comment ───────────────────────
+
+RUNNING = {"statementHandle": "01ab-handle"}
+THROTTLED = {"message": "too many requests"}
+
+
+def test_a_statement_is_submitted_async(fake: Any) -> None:
+    seam = fake((202, RUNNING), (200, result([["x"]])))
+    assert run("query", {"sql": "SELECT 1"})["data"]["rows"] == [["x"]]
+    # Red if async=true is dropped: Snowflake then holds the POST past the HTTP timeout.
+    assert seam.requests[0].full_url.endswith("/api/v2/statements?async=true")
+
+
+def test_a_429_while_polling_is_retried(fake: Any) -> None:
+    seam = fake((202, RUNNING), (429, THROTTLED), (429, THROTTLED), (200, result([["x"]])))
+    # Red if the first 429 raises.
+    assert run("databases")["data"]["rows"] == [["x"]]
+    assert [r.get_method() for r in seam.requests] == ["POST", "GET", "GET", "GET"]
+
+
+def test_a_429_that_outlasts_the_budget_says_so(fake: Any) -> None:
+    seam = fake((202, RUNNING), (429, THROTTLED), (200, {"message": "cancelled"}))
+    client = sf.Client(CONN)
+    client._remaining = lambda: 1.0 if len(seam.requests) < 2 else 0.0  # type: ignore[method-assign]
+    with pytest.raises(sf.SnowflakeError, match="HTTP 429") as caught:
+        client.execute("SHOW DATABASES")
+    # Red if it is reported as "still running" (not established) or as empty rows.
+    assert (caught.value.status, caught.value.code) == (429, "rate_limited")
+    assert "still running" not in str(caught.value)
+    assert seam.requests[-1].full_url.endswith("/01ab-handle/cancel")
+
+
+def test_another_error_while_polling_is_not_retried(fake: Any) -> None:
+    seam = fake((202, RUNNING), (422, {"message": "bad column"}))
+    # Red if every error is retried: the fake has no third reply.
+    with pytest.raises(sf.SnowflakeError, match="bad column"):
+        run("databases")
+    assert len(seam.requests) == 2
+
+
+@pytest.mark.parametrize(
+    ("sql", "capped"),
+    [
+        ("SHOW TABLES", "showLimit"),
+        ("-- c\nSHOW TABLES", "showLimit"),
+        ("/* c */ show tables", "showLimit"),
+        ("// c\r\nSHOW TABLES", "showLimit"),
+        ("-- SHOW\nSELECT 1", None),
+    ],
+)
+def test_a_comment_does_not_skip_the_show_limit(
+    fake: Any, monkeypatch: pytest.MonkeyPatch, sql: str, capped: str | None
+) -> None:
+    monkeypatch.setattr(sf, "SHOW_LIMIT", 1)
+    fake((200, result([["a"]])))
+    # Red if the first four raw characters decide, or if every statement is capped.
+    assert run("query", {"sql": sql}).get("cappedBy") == capped
+
+
+# ── where the token may go───────────────────────────────────────────────────
 
 
 @pytest.mark.parametrize(

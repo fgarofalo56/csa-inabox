@@ -72,6 +72,9 @@ A bounded read has `"truncated": true` and `"cappedBy"`: `maxRows`,
 `maxBytes` (32 MiB), `maxPartitions` (64), `timeBudget` (55 s per op) or
 `showLimit` (Snowflake returns at most 10,000 rows from SHOW).
 
+Every statement is submitted with `async=true` and then polled. An HTTP 429
+on a status check is retried with backoff until the time budget ends.
+
 Failure: `{ "ok": false, "error": "...", "code": "..." }`. The Console route
 uses `code: "reader_error"` and keeps this service's code in `readerCode`.
 
@@ -83,6 +86,7 @@ uses `code: "reader_error"` and keeps this service's code in `readerCode`.
 | `snowflake_error` | 502 | `error` quotes Snowflake's HTTP status, code, SQLSTATE and message. |
 | `unreachable` | 502 | The request did not complete. |
 | `still_running`, `deadline` | 504 | No result was read. |
+| `rate_limited` | 429 | Status checks were still answered HTTP 429 when the time budget ran out. No result was read. |
 
 A missing connection prerequisite is a gate:
 `{ "ok": false, "gated": true, "gate": { ... } }` with status 200. A password
@@ -124,9 +128,22 @@ need a privileged role, some need Enterprise edition, and they lag real time.
 
 One statement starting `SELECT`, `WITH`, `SHOW`, `DESCRIBE` or `DESC`.
 Comments, strings, `$$` strings and quoted identifiers are masked first.
-Refused before any network call: a second statement, `->>`, `SYSTEM$`
-functions, `NEXTVAL`, and a `WITH` that declares or calls a procedure. The
-guard cannot see what a user-defined or external function does, so the
+Refused before any network call:
+
+- a second statement, or `->>`
+- `SYSTEM$` functions and `NEXTVAL`
+- `IDENTIFIER` written as code. Its argument is a string or variable, and
+  Snowflake decodes escapes such as `\x24` to `$`, so the name cannot be
+  checked. A string or quoted column containing the word is fine.
+- a `WITH` that contains `CALL`, `PROCEDURE`, `INSERT`, `UPDATE`, `DELETE` or
+  `MERGE` as code. This also refuses a read that uses one of these words as an
+  unquoted column name; quote the column (`"DELETE"`).
+- text Snowflake might split differently from the guard: a carriage return with
+  no line feed outside a string, `/*` inside a block comment, `$$` directly
+  after a name or number, and an unquoted stage path running straight into
+  `//`, `--`, `/*`, `$$` or `'`
+
+The guard cannot see what a user-defined or external function does, so the
 connection's Snowflake role is the real limit on writes.
 
 ### `/enumerate` for Snowflake
