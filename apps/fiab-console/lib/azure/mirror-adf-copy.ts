@@ -26,6 +26,7 @@ import {
 // replicates it, so the table list can never disagree with what Copy can read.
 import { resolveSnowflakeLinkedService, snowflakeDatasetKind, listSnowflakeTables } from './snowflake-adf';
 import { statusToken } from './status-token';
+import { loadConnection } from './connections-store';
 import type { MirrorSource, MirrorTableSpec, MirrorTableResult, MirrorRunResult } from './mirror-engine';
 
 // ============================================================
@@ -698,6 +699,94 @@ export function describeTriggerStartFailure(
 
 
 /**
+ * The database a Snowflake name resolves to, for comparison.
+ *
+ * Snowflake folds an unquoted identifier to upper case and keeps a
+ * double-quoted one exactly. The listing query interpolates `src.database`
+ * unquoted, and the linked service hands its value to the connector as typed.
+ * So `sales`, `Sales`, `SALES` and `"SALES"` are one database, while `"sales"`
+ * is another. A name that cannot be written unquoted (`my-db`) is compared
+ * exactly: folding it could merge two databases.
+ */
+function snowflakeDatabaseKey(name: string): string {
+  const n = name.trim();
+  const quoted = /^"((?:[^"]|"")*)"$/.exec(n);
+  if (quoted) return quoted[1].replace(/""/g, '"');
+  return /^[A-Za-z_][A-Za-z0-9_$]*$/.test(n) ? n.toUpperCase() : n;
+}
+
+/**
+ * The database an operator-pinned linked service names, or null when it cannot
+ * be established (unreadable, absent, or parameterised). V2 carries `database`;
+ * the legacy V1 connector carries `db=` in its connection string, which is never
+ * echoed because it can hold other values.
+ */
+async function pinnedSnowflakeDatabase(linkedServiceName: string): Promise<string | null> {
+  try {
+    const props: any = (await getLinkedService(linkedServiceName))?.properties?.typeProperties;
+    let db: unknown = props?.database;
+    if (db === undefined && typeof props?.connectionString === 'string') {
+      const hit = /[?&;]db=([^&;]*)/i.exec(props.connectionString);
+      db = hit ? decodeURIComponent(hit[1]) : undefined;
+    }
+    if (typeof db !== 'string' || !db.trim() || db.trim().startsWith('@')) return null;
+    return db.trim();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Compare the mirror's database with the one the Copy will actually read.
+ *
+ * Tables are listed from `src.database`, but the source dataset carries only
+ * schema + table, so the linked service's database is what gets copied. When the
+ * two differ, a same-named table in the other database is copied and reported as
+ * success.
+ *
+ * A missing database or a missing / non-Snowflake connection is not judged here:
+ * `ensureSnowflakeBinding` already gates each of those with its own message.
+ */
+async function checkSnowflakeDatabase(src: MirrorSource): Promise<{ mismatch?: string; note: string }> {
+  const wanted = (src.database || '').trim();
+  if (!wanted) return { note: '' };
+  // Same variable as `resolveSnowflakeLinkedService`, which ignores the connection when it is set.
+  const pinned = (process.env.LOOM_MIRROR_SNOWFLAKE_LINKED_SERVICE || '').trim();
+  let actual: string;
+  let source: string;
+  let fix: string;
+  if (pinned) {
+    const db = await pinnedSnowflakeDatabase(pinned);
+    if (!db) {
+      return {
+        note:
+          `Loom could not read a database name from the linked service ${pinned} (pinned by ` +
+          `LOOM_MIRROR_SNOWFLAKE_LINKED_SERVICE), so it has NOT confirmed that it matches this mirror's database ` +
+          `${wanted}. The copy reads whichever database that linked service connects to.`,
+      };
+    }
+    actual = db;
+    source = `the linked service ${pinned} (pinned by LOOM_MIRROR_SNOWFLAKE_LINKED_SERVICE)`;
+    fix = `point that linked service at ${wanted}`;
+  } else {
+    if (!src.connectionId) return { note: '' };
+    const conn = await loadConnection(src.tenantId || '', src.connectionId);
+    if (!conn || conn.type !== 'snowflake' || !conn.database?.trim()) return { note: '' };
+    actual = conn.database.trim();
+    source = `connection "${conn.name}"`;
+    fix = `bind a Snowflake connection for database ${wanted}`;
+  }
+  if (snowflakeDatabaseKey(actual) === snowflakeDatabaseKey(wanted)) return { note: '' };
+  return {
+    note: '',
+    mismatch:
+      `This mirror is set to Snowflake database ${wanted}, but ${source} names database ${actual}, and the copy ` +
+      `would read ${actual}. Loom did not start it. Change the mirror's database to ${actual} if that is the ` +
+      `data you want, or ${fix}.`,
+  };
+}
+
+/**
  * Provision + run an ADF Copy pipeline that lands each selected table as Parquet
  * in ADLS Bronze (copy-then-swap full refresh), and — unless syncMode is
  * 'snapshot' — register a schedule trigger that re-runs the copy on a cadence
@@ -731,6 +820,15 @@ export async function runMirrorAdfCopy(
       note,
     );
   }
+
+  // ── Refuse a database mismatch BEFORE anything is written ─────────────────
+  // Every bind below writes to ADF, so this has to come first.
+  const database = await checkSnowflakeDatabase(src);
+  if (database.mismatch) {
+    return gatedRun(mirrorId, 'snowflake-database-mismatch', database.mismatch, note);
+  }
+  // Carried on every later outcome: `note` on gates and errors, `adfNote` on runs.
+  if (database.note) note = `${note} ${database.note}`;
 
   // ── Validate the source/sink pairing BEFORE authoring anything ────────────
   // Cheapest gate first: if this deployment cannot move a Snowflake row into
@@ -1084,7 +1182,8 @@ export async function runMirrorAdfCopy(
     `generation deleted only after that copy succeeded. Pipeline: ${pipelineName}. ` +
     `Snowflake linked service: ${sourceLs}. ADLS sink linked service: ${adlsLs}` +
     `${sink.pinned ? ' (pinned by LOOM_MIRROR_ADLS_LINKED_SERVICE)' : ' (auto-bound by Loom)'}.` +
-    `${credNote}${stagingNote}${tableNote}${triggerNote}`;
+    `${credNote}${stagingNote}${tableNote}${triggerNote}` +
+    (database.note ? ` ${database.note}` : '');
   const lastSync = new Date().toISOString();
 
   // #4025 — PER-TABLE STATE COMES FROM THE RUN, NOT FROM A TEMPLATE.
