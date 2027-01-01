@@ -8,7 +8,7 @@
 |---|---|---|---|---|---|
 | [loom-health-data-services](active/loom-health-data-services/PRP.md) | P1 | 1/22 (4%) | todo 16, in-progress 4, merged 1, blocked 1 | sonnet / sonnet | required |
 | [W01-control-plane-identity-stamp](active/loom-health-data-services/W01-control-plane-identity-stamp.md) | P1 | 9/9 (100%) | merged 9 | sonnet / sonnet | required |
-| [W1-extraction-spine](backlog/snowflake-parity/W1-extraction-spine.md) | P1 | 1/6 (16%) | todo 3, in-progress 2, merged 1 | opus / sonnet | required |
+| [W1-extraction-spine](backlog/snowflake-parity/W1-extraction-spine.md) | P1 | 1/7 (14%) | todo 3, in-progress 3, merged 1 | opus / sonnet | required |
 | [W01b-close-deploy-receipts](active/loom-health-data-services/W01b-close-deploy-receipts.md) | P1 | 4/7 (57%) | in-progress 3, merged 4 | sonnet / sonnet | required |
 | [W02a-fhir-core-build](active/loom-health-data-services/W02a-fhir-core-build.md) | P1 | 3/5 (60%) | in-progress 1, review 1, merged 3 | sonnet / sonnet | required |
 | [W03a-dicom-core-a](active/loom-health-data-services/W03a-dicom-core-a.md) | P1 | 4/4 (100%) | merged 4 | sonnet / sonnet | required |
