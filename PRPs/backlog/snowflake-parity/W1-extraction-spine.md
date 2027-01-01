@@ -108,9 +108,9 @@ Bicep queue: see PRPs/reference/GLOBAL-SCHEDULE.md
 | W1.1 Snowflake reader (in loom-migrate) | merged | feat/W1-extraction-spine | sonnet | merge cf49e862d; pytest, vitest, ruff pass; review blocker fixed and confirmed; no live run | 2027-01-01 |
 | W1.2 transpiler + assessment | in-progress | | opus | review found false conversions; rework to an allow-list parser | 2027-01-01 |
 | W1.2b assessment wiring + page | todo | | sonnet | | 2027-01-01 |
-| W1.3 loom-snowflake MCP (stdio) | in-progress | | sonnet | review blocker (wrong database mirrored) being fixed | 2027-01-01 |
-| W1.4 auto-bind ADF linked service | in-progress | | sonnet | | 2027-01-01 |
-| W1.6 mirror database mismatch | todo | | sonnet | | 2027-01-01 |
+| W1.3 loom-snowflake MCP (stdio) | merged | feat/W1-extraction-spine | sonnet | merge 37e97977c; typecheck and 85 tests pass; review blocker fixed and confirmed; no live run | 2027-01-01 |
+| W1.4 auto-bind ADF linked service | review | | sonnet | 1f73c1f9f; vitest 821 pass | 2027-01-01 |
+| W1.6 mirror database mismatch | in-progress | | sonnet | | 2027-01-01 |
 | W1.5 loom-mcp over HTTP (bridge) | todo | | opus | security crux: per-request auth | 2026-11-14 |
 
 ## Kickoff prompt
