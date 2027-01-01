@@ -44,7 +44,8 @@ vi.mock('@/lib/azure/adf-client', () => ({
 
 import { POST } from '../route';
 import { snowflakeLinkedServiceName } from '@/lib/azure/snowflake-adf';
-import { bindSnowflakeConnection } from '@/lib/install/provisioners/snowflake-connection';
+import { bindSnowflakeConnection, SNOWFLAKE_BIND_TIMEOUT_MS } from '@/lib/install/provisioners/snowflake-connection';
+import { CLIENT_FETCH_TIMEOUT_MS } from '@/lib/client-fetch';
 
 const SECRET = 'Zq9-DISTINCTIVE-secret-7f3a';
 const ENV = { ...process.env };
@@ -177,6 +178,49 @@ describe('POST /api/connections binds Snowflake at create time', () => {
     expect(out.reason).toContain('outcome is not known');
     expect(out.sink?.status).toBe('pending');
   });
+
+  it('waits at most half of the browser fetch budget', () => {
+    // Fails for any cap above CLIENT_FETCH_TIMEOUT_MS / 2, e.g. the 20 s it had.
+    expect(SNOWFLAKE_BIND_TIMEOUT_MS).toBeGreaterThan(0);
+    expect(SNOWFLAKE_BIND_TIMEOUT_MS).toBeLessThanOrEqual(CLIENT_FETCH_TIMEOUT_MS / 2);
+  });
+
+  it('answers 201 pending, before the browser gives up, when a binding call never settles', async () => {
+    // Fails (no response yet) with a cap above half the browser budget or none;
+    // fails on the reason if an unfinished binding is reported as a failed one.
+    state.upsert.mockImplementation(() => new Promise(() => {}));
+    vi.useFakeTimers();
+    try {
+      let res: Response | undefined;
+      void Promise.resolve(create()).then((r: Response) => { res = r; });
+      await vi.waitFor(() => expect(state.upsert).toHaveBeenCalled());
+      await vi.advanceTimersByTimeAsync(CLIENT_FETCH_TIMEOUT_MS / 2);
+      expect(res?.status).toBe(201);
+      const j = await res!.json();
+      expect(state.docs.size).toBe(1);
+      for (const b of [j.binding, j.binding.sink]) {
+        expect(b.status).toBe('pending');
+        expect(b.reason).toContain('did not finish within');
+        expect(b.reason).toContain('outcome is not known');
+        expect(b.reason).not.toMatch(/fail|was not created/i);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(['entra-mi', 'connection-string'])(
+    'does not report a "%s" connection as bound',
+    async (authMethod) => {
+      // Fails if it is `bound` (with credential `none` for entra-mi), or if a
+      // linked service that cannot sign in is written.
+      const j = await (await create({ authMethod })).json();
+      expect(j.binding.status).toBe('pending');
+      expect(j.binding.linkedServiceName).toBeUndefined();
+      expect(j.binding.reason).toContain('cannot be used for a copy');
+      expect(upsertedNames().filter((n) => n.startsWith('LS_Loom_'))).toEqual([]);
+    },
+  );
 
   it("does not bind another user's connection", async () => {
     // Fails if the lookup is not partitioned by the owner's oid.

@@ -20,10 +20,16 @@
 import { adfConfigGate } from '@/lib/azure/adf-client';
 import { resolveSnowflakeLinkedService, type SnowflakeBinding } from '@/lib/azure/snowflake-adf';
 import { ensureMirrorAdlsLinkedService } from '@/lib/azure/mirror-adf-shared';
+import { loadConnection, type AuthMethod } from '@/lib/azure/connections-store';
 import { logSafe } from '@/lib/util/log-safe';
 
-/** Longest a connection create waits for Data Factory. */
-export const SNOWFLAKE_BIND_TIMEOUT_MS = 20_000;
+/**
+ * Longest a connection create waits for the binding. The browser's
+ * `clientFetch` gives up at `CLIENT_FETCH_TIMEOUT_MS`, and the create saves to
+ * Key Vault, Cosmos and Purview before this wait starts, so it is kept well
+ * under that: a browser that times out invites a retry, and a duplicate.
+ */
+export const SNOWFLAKE_BIND_TIMEOUT_MS = 8_000;
 
 const OVERRIDE_ENV = 'LOOM_MIRROR_SNOWFLAKE_LINKED_SERVICE';
 
@@ -46,6 +52,20 @@ export interface SnowflakeConnectionBinding {
   reason?: string;
   /** The ADLS Bronze sink. Absent when nothing was attempted. */
   sink?: SinkBinding;
+}
+
+/** The ADF Snowflake connector signs in with a password or a key pair only. */
+export function snowflakeSignInUsable(authMethod: AuthMethod): boolean {
+  return authMethod === 'sql-password' || authMethod === 'key-pair';
+}
+
+/** Why a connection with any other sign-in method cannot be copied from. */
+export function unusableSignInReason(conn: { name: string; authMethod: AuthMethod }): string {
+  return (
+    `Connection "${conn.name}" uses the "${conn.authMethod}" sign-in method, which gives Data Factory no Snowflake ` +
+    'password or private key, so it cannot be used for a copy. Create a Snowflake connection with a password or a ' +
+    'key pair.'
+  );
 }
 
 /**
@@ -76,6 +96,11 @@ async function bindSource(
   connectionId: string,
 ): Promise<Omit<SnowflakeConnectionBinding, 'sink'>> {
   try {
+    // Checked before the resolve, so no linked service that cannot sign in is written.
+    const conn = await loadConnection(ownerOid, connectionId);
+    if (conn?.type === 'snowflake' && !snowflakeSignInUsable(conn.authMethod)) {
+      return { status: 'pending', credential: 'none', reason: unusableSignInReason(conn) };
+    }
     const resolved = await resolveSnowflakeLinkedService(ownerOid, connectionId);
     if ('gate' in resolved) return { status: 'pending', reason: resolved.gate.message };
     return {
@@ -143,7 +168,7 @@ export async function bindSnowflakeConnection(
 
   const ms = opts?.timeoutMs ?? SNOWFLAKE_BIND_TIMEOUT_MS;
   const late =
-    `Data Factory did not answer within ${ms / 1000} seconds, so the outcome is not known. ` +
+    `The binding did not finish within ${ms / 1000} seconds, so its outcome is not known. ` +
     'The next mirror run on this connection creates or repairs the linked service.';
   // Side by side, so the two waits share one budget.
   const [source, sink] = await Promise.all([
