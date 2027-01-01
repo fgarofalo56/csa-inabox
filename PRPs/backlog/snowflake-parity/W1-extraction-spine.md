@@ -37,6 +37,8 @@ Measured at `29f1a9391`. Where these disagree with the text below, these win.
 - **Delivery.** One integration branch `feat/W1-extraction-spine`, one merge commit per item so each can be reverted alone, one PR.
 - **Order.** W1.1 and W1.2 in parallel, then W1.3 and W1.4 in parallel, then W1.5 alone. At most 2 lanes.
 - **W1.2b added.** The assessment fetches object definitions through the reader and `/admin/migrate` shows the three verdicts. Runs after W1.1 and W1.2 merge.
+- **W1.6 added.** Snowflake mirroring lists tables from the mirror's database but copies from the connection's. Refuse to start when the two differ. Edits `lib/azure/mirror-adf-copy.ts`, by operator decision.
+- **API tokens.** The Snowflake routes stay sign-in only (operator decision). The `loom-snowflake` MCP server therefore works for a signed-in tenant admin and not with a Loom API token. W1.5 must not widen this.
 - **Connection isolation.** Loom stores connections per user, so the cross-tenant criterion is met more strictly: only the caller's own connections resolve, and a session with no `tid` is refused.
 
 ## Acceptance criteria
@@ -104,10 +106,11 @@ Bicep queue: see PRPs/reference/GLOBAL-SCHEDULE.md
 | Item | Status | Branch | Model | Evidence | Updated |
 |------|--------|--------|-------|----------|---------|
 | W1.1 Snowflake reader (in loom-migrate) | merged | feat/W1-extraction-spine | sonnet | merge cf49e862d; pytest, vitest, ruff pass; review blocker fixed and confirmed; no live run | 2027-01-01 |
-| W1.2 transpiler + assessment | in-progress | | sonnet | | 2027-01-01 |
+| W1.2 transpiler + assessment | in-progress | | opus | review found false conversions; rework to an allow-list parser | 2027-01-01 |
 | W1.2b assessment wiring + page | todo | | sonnet | | 2027-01-01 |
-| W1.3 loom-snowflake MCP (stdio) | in-progress | | sonnet | | 2027-01-01 |
-| W1.4 auto-bind ADF linked service | todo | | sonnet | | 2026-11-14 |
+| W1.3 loom-snowflake MCP (stdio) | merged | feat/W1-extraction-spine | sonnet | merge 37e97977c; typecheck and 85 tests pass; review blocker fixed and confirmed; no live run | 2027-01-01 |
+| W1.4 auto-bind ADF linked service | review | | sonnet | 1f73c1f9f; vitest 821 pass | 2027-01-01 |
+| W1.6 mirror database mismatch | in-progress | | sonnet | | 2027-01-01 |
 | W1.5 loom-mcp over HTTP (bridge) | todo | | opus | security crux: per-request auth | 2026-11-14 |
 
 ## Kickoff prompt
