@@ -219,7 +219,7 @@ jobs:
           echo "::notice::corpus manifest commit $COMMIT"
 
       - name: Azure login
-        uses: azure/login@a457da9ea143d694b1b9c7c869ebb04ebe844ef5 # v2.3.0
+        uses: azure/login@514eba5804f0f7e4d1ff10eb33856fe14bc5f3f2 # v2.3.2
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
@@ -937,14 +937,14 @@ jobs:
       # run must not present as a quality regression.
       - name: Sticky PR comment with per-surface deltas
         if: always() && github.event_name == 'pull_request' && steps.func.outputs.found == 'true' && hashFiles('eval-summary.md') != ''
-        uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88 # v3.0.5
+        uses: marocchino/sticky-pull-request-comment@c3e6139e1aa911ef0265c0fbefdcf036f68acdfe # v4.0.2
         with:
           header: copilot-quality-evals
           path: eval-summary.md
 
       - name: Sticky PR comment (evaluator job honest-gated)
         if: always() && github.event_name == 'pull_request' && steps.func.outputs.found != 'true'
-        uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88 # v3.0.5
+        uses: marocchino/sticky-pull-request-comment@c3e6139e1aa911ef0265c0fbefdcf036f68acdfe # v4.0.2
         with:
           header: copilot-quality-evals
           message: |
@@ -1089,7 +1089,7 @@ jobs:
           ${{ github.event_name == 'pull_request'
            && github.event.pull_request.head.repo.full_name == github.repository
            && needs.evals.result == 'cancelled' }}
-        uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88 # v3.0.5
+        uses: marocchino/sticky-pull-request-comment@c3e6139e1aa911ef0265c0fbefdcf036f68acdfe # v4.0.2
         with:
           header: copilot-quality-evals
           message: |
