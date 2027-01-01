@@ -1,6 +1,6 @@
 ---
 name: W0-arbitration-and-housekeeping
-status: backlog
+status: shipped
 priority: P1
 order: 1
 depends_on: []
@@ -8,6 +8,8 @@ review: none
 orchestrator_model: opus
 implementer_model: sonnet
 created: 2026-11-14
+shipped: 2027-01-01
+pr: 6036
 ---
 
 # W0 - Arbitration, boundary truth and housekeeping (decision-record PRP)
@@ -32,11 +34,11 @@ Out: the remaining REF s13 items (#1, #4-#10), listed in the hub as still open.
 > decision). No agent writes that line.
 
 ## Acceptance criteria
-- [ ] `W0-DECISIONS.md` has exactly five decision sections D1-D5, each with: options, evidence (path + symbol or fetched URL + date), a RECOMMENDED line, an empty `RATIFIED` line. Fails if any section is missing a RECOMMENDED label or has a pre-filled RATIFIED line.
-- [ ] `docs/fiab/boundary-service-matrix.md` exists; each of ACA, AKS, Purview, Managed Grafana, ADX, AOAI, AI Search, Front Door, Postgres Flexible, Cost Management has a row at FedRAMP High / IL2 / IL4 / IL5WI / IL6 with a fetched URL + date. Fails on any blank cell or any cell without a source.
-- [ ] `grep -rn "SPNs cannot create CA" platform/fiab/bicep` returns 0 hits. `il5.bicepparam` line 121 comment no longer equates regional GA with IL5 authorization (grep the old text `ACA GA in USGov Virginia/Arizona/Texas (GOV-3)` returns 0 or is qualified in-line).
-- [ ] A build run yields two distinct images (`loom-mcp` from `./apps/loom-mcp`, `loom-azmcp` for Azure.Mcp.Server) and the Container App resolves to the intended one (W0.D).
-- [ ] Both superseded matrices open with a SUPERSEDED line (`head -1`), and the governance and mcpagentic tallies each state one number that a mechanical row parse reproduces. Fails if the parse count differs from the stated count.
+- [x] `W0-DECISIONS.md` has exactly five decision sections D1-D5, each with: options, evidence (path + symbol or fetched URL + date), a RECOMMENDED line, an empty `RATIFIED` line. Fails if any section is missing a RECOMMENDED label or has a pre-filled RATIFIED line.
+- [x] `docs/fiab/boundary-service-matrix.md` exists; each of ACA, AKS, Purview, Managed Grafana, ADX, AOAI, AI Search, Front Door, Postgres Flexible, Cost Management has a row at FedRAMP High / IL2 / IL4 / IL5WI / IL6 with a fetched URL + date. Fails on any blank cell or any cell without a source.
+- [x] `grep -rn "SPNs cannot create CA" platform/fiab/bicep` returns 0 hits. `il5.bicepparam` line 121 comment no longer equates regional GA with IL5 authorization (grep the old text `ACA GA in USGov Virginia/Arizona/Texas (GOV-3)` returns 0 or is qualified in-line).
+- [x] A build run yields two distinct images (`loom-mcp` from `./apps/loom-mcp`, `loom-azmcp` for Azure.Mcp.Server) and the Container App resolves to the intended one (W0.D).
+- [x] Both superseded matrices open with a SUPERSEDED line (`head -1`), and the governance and mcpagentic tallies each state one number that a mechanical row parse reproduces. Fails if the parse count differs from the stated count.
 
 ## Read first
 - Hub [`PRP.md`](./PRP.md); REF s9 (all of it), s7.1-7.3, s13, s15 in [`REFERENCE-2026-08-25-full-draft.md`](./REFERENCE-2026-08-25-full-draft.md).
@@ -97,11 +99,41 @@ Bicep queue: see PRPs/reference/GLOBAL-SCHEDULE.md
 ## Execution state
 | Item | Status | Branch | Model | Evidence | Updated |
 |------|--------|--------|-------|----------|---------|
-| W0.A decisions D1-D4 | review | docs/snowflake-w0-decisions | opus | `W0-DECISIONS.md`; D1-D4 ratified 2026-12-30 | 2026-12-30 |
-| W0.B boundary table + D5 | review | docs/snowflake-w0-decisions | opus | D5 ratified 2026-12-30; table fetched 2026-12-30; ACA absent at IL4/IL5WI; Managed Grafana now listed at IL4 (REF s7.2 said no) | 2026-12-30 |
-| W0.C docs corrections | review | docs/snowflake-w0-decisions | opus | three guides corrected; mirroring row 20 graded down, not stamped: no successful Snowflake copy is on record (#4083 #4086 #4892) | 2026-12-30 |
-| W0.D bicep truth fixes | review | fix/snowflake-w0-bicep-truth | opus | validated locally (Actions off): both images built, Bicep compiles; no roll done, so the live receipt is still owed | 2026-12-31 |
-| W0.E housekeeping | review | docs/snowflake-w0-decisions | opus | both stamps present; governance parses to 36 (7/13/15/1) and mcpagentic to 30 (0/23/7), matching their headers; hub table fixed | 2026-12-30 |
+| W0.A decisions D1-D4 | merged | docs/snowflake-w0-decisions | opus | #6035 `d5efcb618`; `W0-DECISIONS.md`; D1-D4 ratified 2026-12-30 | 2027-01-01 |
+| W0.B boundary table + D5 | merged | docs/snowflake-w0-decisions | opus | #6035 `d5efcb618`; D5 ratified 2026-12-30; table fetched 2026-12-30; ACA absent at IL4/IL5WI; Managed Grafana now listed at IL4 (REF s7.2 said no) | 2027-01-01 |
+| W0.C docs corrections | merged | docs/snowflake-w0-decisions | opus | #6035 `d5efcb618`; three guides corrected; mirroring row 20 graded down, not stamped: no successful Snowflake copy is on record (#4083 #4086 #4892) | 2027-01-01 |
+| W0.D bicep truth fixes | merged | fix/snowflake-w0-bicep-truth | opus | #6036 `e5d9a74b3`, #6037 `2bde0b6af`; live in GCC-High 2027-01-01 (deployment `loom-gov-p4a`), see Completion note | 2027-01-01 |
+| W0.E housekeeping | merged | docs/snowflake-w0-decisions | opus | #6035 `d5efcb618`; both stamps present; governance parses to 36 (7/13/15/1) and mcpagentic to 30 (0/23/7), matching their headers; hub table fixed | 2027-01-01 |
+
+## Completion note
+
+**Shipped 2027-01-01.** #6035 (decisions and docs), #6036 (Bicep and image names), #6037 (GCC-High share mount, part of #5792).
+
+**Evidence per criterion** (in the order above, re-measured 2027-01-01 at `2bde0b6af`)
+
+1. `W0-DECISIONS.md` has five sections, D1 to D5. Each has options, evidence, a date and a RECOMMENDED line. The RATIFIED lines were empty when drafted; the operator ratified all five on 2026-12-30.
+2. `docs/fiab/boundary-service-matrix.md` has all ten services at all five levels, with no blank cell. Every row cites source [1], fetched 2026-12-30.
+3. `SPNs cannot create CA` has 0 hits under `platform/fiab/bicep`. The old `(GOV-3)` text has 0 hits in `il5.bicepparam`.
+4. Two images built on a workstation with different image IDs. In GCC-High, the `loom-mcp` Container App runs `loom-azmcp:v0.1` (built from `e5d9a74b3`). Twenty minutes after the deploy it had 0 restarts and 0 mount errors, and `/health` returned 200. No MCP tool call was tested through the Console.
+5. Both superseded matrices open with a SUPERSEDED line. Counting rows by status gives governance 36 (7 built, 13 partial, 15 missing, 1 cannot match) and mcpagentic 30 (0 built, 23 partial, 7 missing), which are the stated numbers.
+
+**Boundaries.** GCC-High is the only one deployed. Commercial, GCC, IL5 and DoD have no receipt for this change. IL5 has never been deployed.
+
+**No CI ran.** GitHub Actions is off. The operator approved the #6036 and #6037 merges and the Gov deploy. The `scripts/ci` tests (6,296, 0 failures, 5 skipped) and `tests/repo` passed locally. `make validate-bicep` fails on 18 files outside `platform/fiab`, and the full `make validate` was not run.
+
+**Deviations**
+
+- The `loom-mcp` app had never started in GCC-High, on the old image either: its Azure Files share was mounted with an account key that policy disables. The live receipt needed #6037.
+- The image rename also touched the Commercial and Gov image workflows, the roll scripts and their tests, which the Owns list did not name.
+- `prp_index.py check` exits 1 on `main` because of other PRPs and a stale `PRPs/INDEX.md`. This PRP adds no finding.
+
+**Follow-ups, not done here**
+
+- `apps/fiab-console/lib/updates/update-apply.ts` still asks for image `loom-mcp`. With a private `LOOM_UPDATE_IMAGE_REGISTRY` it could install the stdio server. One line to change.
+- `dod.bicepparam` still selects Container Apps, against D5.
+- IL5 on AKS deploys no Loom apps, and `container-platform.bicep` puts the API server in the node subnet, so the cluster create is expected to fail.
+- GCC, IL5 and DoD still mount the share with an account key (#5792).
+- `loom-azmcp` carries CVE-2026-142212 (high, YamlDotNet, fix available).
 
 ## Kickoff prompt
 Read PRPs/backlog/snowflake-parity/PRP.md, this file, then REFERENCE-2026-08-25-full-draft.md sections 9, 7.2, 13 and 15 only.
