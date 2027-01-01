@@ -338,7 +338,7 @@ streaming = [
     #   serving/speed    -> azure.kusto.data
     "azure-storage-file-datalake>=12.14.0,<13.0.0",
     "azure-eventhub-checkpointstoreblob-aio>=1.1.4,<2.0.0",
-    "azure-kusto-data>=4.5.0,<7.0.0",
+    "azure-kusto-data>=4.5.0,<8.0.0",
     # HTTP client — used by ConfluentCompatRegistry (schema registry)
     # and FabricRTISource (Fabric RTI REST API, ADR-0018).
     "httpx>=0.27.0,<1.0.0",
