@@ -24,22 +24,25 @@
  *
  * HONEST GATES (no-vaporware / no-fabric-dependency): the copy needs the env-
  * pinned ADF factory + a source ADF linked service + the ADLS sink linked
- * service. Snowflake is wired via the existing mirror Snowflake linked service;
+ * service. Snowflake's is built from the caller's own Loom Snowflake connection
+ * (the same `snowflake-adf` resolution the mirror uses);
  * Databricks-UC / Fabric / Power BI sources return an honest connector gate
  * naming the ADF linked service to provide (never a fabricated copy). A Fabric /
  * Power BI estate is only ever a migration SOURCE — the default path reaches no
  * Fabric/OneLake host.
  *
  * IL5 / sovereign: the copy runs IN-BOUNDARY — ADF in the deployment's VNet →
- * the deployment's own ADLS Bronze. SaaS-source connectors stay honest-gated
- * until their connection prerequisite (an ADF linked service) is provided.
+ * the deployment's own ADLS Bronze. SaaS sources without a connector here stay
+ * honest-gated.
  */
 import {
   adfConfigGate, upsertDataset, upsertPipeline, runPipeline, listActivityRuns,
   getLinkedService,
   type AdfDataset, type AdfPipeline,
 } from '@/lib/azure/adf-client';
-import { snowflakeDatasetKind } from '@/lib/azure/snowflake-adf';
+import { resolveSnowflakeLinkedService, snowflakeDatasetKind } from '@/lib/azure/snowflake-adf';
+import { loadConnection } from '@/lib/azure/connections-store';
+import { describeBindFailure } from '@/lib/install/provisioners/snowflake-connection';
 import { getAccountName, pathToHttpsUrl } from '@/lib/azure/adls-client';
 import { dfsSuffix } from '@/lib/azure/cloud-endpoints';
 // ONE owner for the Bronze sink linked service, shared with the mirror engine,
@@ -123,17 +126,71 @@ async function adlsLinkedService(): Promise<string | null> {
 }
 
 /**
- * The pre-existing ADF SOURCE linked service for a migration source, or null.
- * Snowflake reuses the mirror engine's Snowflake linked service (the ADF Copy
- * connector Loom already ships). Other sources have no default-path ADF Copy
- * connector wired yet → an honest connector gate names the prerequisite.
+ * The Loom connection a copy reads from. `ownerOid` is the CALLER's `oid` (the
+ * partition connections are stored under), never a tenant id.
  */
-function sourceLinkedService(sourceType: MigrationSourceType): string | null {
-  if (sourceType === 'snowflake') {
-    const v = process.env.LOOM_MIRROR_SNOWFLAKE_LINKED_SERVICE || process.env.LOOM_MIRROR_SOURCE_LINKED_SERVICE;
-    return v && v.trim() ? v.trim() : null;
+export interface CopyInConnection {
+  ownerOid: string;
+  connectionId: string;
+}
+
+/** An operator-pinned Snowflake linked service (brownfield override), or null. */
+function pinnedSnowflakeLinkedService(): string | null {
+  return (process.env.LOOM_MIRROR_SNOWFLAKE_LINKED_SERVICE || '').trim() || null;
+}
+
+/**
+ * The generic mirror source override this engine has also accepted. It names an
+ * arbitrary relational source, so a connection the caller picked outranks it.
+ */
+function legacySourceLinkedService(): string | null {
+  return (process.env.LOOM_MIRROR_SOURCE_LINKED_SERVICE || '').trim() || null;
+}
+
+/**
+ * The ADF SOURCE linked service for a Snowflake copy: the pinned override, else
+ * the one built from the caller's connection, else the legacy source override.
+ */
+async function snowflakeSourceLinkedService(
+  plan: CopyInPlan,
+  connection: CopyInConnection | undefined,
+): Promise<{ linkedServiceName: string } | { gate: CopyGate }> {
+  const pinned = pinnedSnowflakeLinkedService();
+  if (pinned) return { linkedServiceName: pinned };
+  // `copyGate` has already required one of the three.
+  if (!connection?.connectionId) return { linkedServiceName: legacySourceLinkedService()! };
+
+  const refuse = (missing: string, message: string) => ({ gate: { missing, message } });
+  try {
+    // Partitioned by owner: another user's connection id reads as not found.
+    const conn = await loadConnection(connection.ownerOid, connection.connectionId);
+    if (!conn) {
+      return refuse('snowflake-connection', 'That connection is not one of yours. Pick one of your Snowflake connections.');
+    }
+    if (conn.type !== 'snowflake') {
+      return refuse('snowflake-connection', `"${conn.name}" is a ${conn.type} connection. Pick a Snowflake connection.`);
+    }
+    // The linked service fixes the session database and the source dataset names
+    // only schema + table, so another database would be read as this one.
+    const bound = (conn.database || '').trim().toUpperCase();
+    const other = plan.objects.find((o) => o.source.database && o.source.database.toUpperCase() !== bound);
+    if (bound && other) {
+      return refuse(
+        'snowflake-connection-database',
+        `Connection "${conn.name}" reads database ${conn.database}, but this plan includes objects from ` +
+        `${other.source.database}. Pick a Snowflake connection for ${other.source.database}.`,
+      );
+    }
+    const resolved = await resolveSnowflakeLinkedService(connection.ownerOid, connection.connectionId);
+    if ('gate' in resolved) return { gate: resolved.gate };
+    return { linkedServiceName: resolved.binding.linkedServiceName };
+  } catch (e) {
+    // The raw message can echo an inline credential, so it is not repeated.
+    return refuse(
+      'snowflake-linked-service',
+      `The Snowflake linked service for this connection could not be prepared: ${describeBindFailure(e)}.`,
+    );
   }
-  return null;
 }
 
 /** Does this migration source have a default-path ADF Copy connector at all? */
@@ -297,7 +354,7 @@ async function probeStagingLinkedService(): Promise<StagingProbe> {
  * the operator. `bronzeConfigured()` above already covers the only genuine
  * prerequisite behind it.
  */
-export function copyGate(sourceType: MigrationSourceType): CopyGate | null {
+export function copyGate(sourceType: MigrationSourceType, connectionId?: string): CopyGate | null {
   const adf = adfConfigGate();
   if (adf) {
     return {
@@ -313,13 +370,18 @@ export function copyGate(sourceType: MigrationSourceType): CopyGate | null {
         'The Bronze landing zone is not configured. Set LOOM_BRONZE_URL to the deployment ADLS Gen2 Bronze container (platform/fiab/bicep/modules/landing-zone/storage*.bicep).',
     };
   }
-  const supported = sourceHasCopyConnector(sourceType) && sourceLinkedService(sourceType);
-  if (!supported) {
+  if (!sourceHasCopyConnector(sourceType)) {
     return {
-      missing: sourceType === 'snowflake' ? 'LOOM_MIRROR_SNOWFLAKE_LINKED_SERVICE' : `adf-linked-service:${sourceType}`,
-      message: sourceType === 'snowflake'
-        ? 'Set LOOM_MIRROR_SNOWFLAKE_LINKED_SERVICE to a Snowflake ADF linked service (credential in Key Vault) so ADF can read the source tables.'
-        : `Copy-in from ${sourceType} needs an ADF Copy linked service for that source, which is not wired on the default path yet. Snowflake sources copy today; ${sourceType} table copy-in is a disclosed follow-up (its assessment + code translation already work). Reach no Fabric/OneLake host on the default path.`,
+      missing: `adf-linked-service:${sourceType}`,
+      message: `Copy-in from ${sourceType} needs an ADF Copy linked service for that source, which is not wired on the default path yet. Snowflake sources copy today; ${sourceType} table copy-in is a disclosed follow-up (its assessment + code translation already work). Reach no Fabric/OneLake host on the default path.`,
+    };
+  }
+  if (!connectionId && !pinnedSnowflakeLinkedService() && !legacySourceLinkedService()) {
+    return {
+      missing: 'snowflake-connection',
+      message:
+        'Pick a Snowflake connection to copy from. Loom builds the Data Factory linked service from the connection, ' +
+        'so nothing has to be created by hand.',
     };
   }
   return null;
@@ -866,8 +928,9 @@ export function buildCopyActivities(
 export async function startCopyIn(
   plan: CopyInPlan,
   migrationId: string,
+  connection?: CopyInConnection,
 ): Promise<CopyStartResult> {
-  const gate = copyGate(plan.sourceType);
+  const gate = copyGate(plan.sourceType, connection?.connectionId);
   if (gate) return { ok: false, gate };
   if (!plan.objects.length) {
     return { ok: false, gate: { missing: 'objects', message: 'No copyable table objects in this plan. Assess a source estate with at least one table first.' } };
@@ -887,7 +950,6 @@ export async function startCopyIn(
     };
   }
 
-  const sourceLs = sourceLinkedService(plan.sourceType)!;
   // Bound (and created if absent) here rather than gated on. A null can only
   // mean the Bronze binding vanished between `copyGate` and now, so it reports
   // that rather than asserting a missing env var it never checked (R7).
@@ -912,6 +974,11 @@ export async function startCopyIn(
   if (transfer.kind === 'unsupported') {
     return { ok: false, gate: { missing: transfer.missing, message: transfer.message } };
   }
+
+  // Resolved only once the copy is known to be runnable: it writes to ADF.
+  const source = await snowflakeSourceLinkedService(plan, connection);
+  if ('gate' in source) return { ok: false, gate: source.gate };
+  const sourceLs = source.linkedServiceName;
 
   // A pinned linked service may be the LEGACY V1 connector, which Microsoft
   // lists at REMOVED. Read its type back rather than assuming: a V2 dataset on
