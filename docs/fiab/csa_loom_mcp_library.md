@@ -74,8 +74,9 @@ must not start with `/` (Azure Files constraint) — both enforced.
 > grants the environment identity Storage File Data SMB MI Admin on it, and
 > declares the storages resource with `identity: 'system'`. GCC, IL5 and DoD
 > keep the account-key mount (`acaStorageIdentityMounts = false` in their param
-> files) until each is measured, tracked in #5792. The GCC-High switch is not
-> deployed yet. The console's re-PUT follows the same switch.
+> files) until each is measured, tracked in #5792. GCC-High has run
+> on the identity mount since 2027-01-01. The console's re-PUT follows the same
+> switch.
 
 ---
 
