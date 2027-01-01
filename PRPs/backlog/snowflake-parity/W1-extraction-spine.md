@@ -1,6 +1,6 @@
 ---
 name: W1-extraction-spine
-status: backlog
+status: active
 priority: P1
 order: 2
 depends_on: [W0-arbitration-and-housekeeping]
@@ -8,6 +8,11 @@ review: required
 orchestrator_model: opus
 implementer_model: sonnet
 created: 2026-11-14
+started: 2027-01-01
+branch: feat/W1-extraction-spine
+execution: session
+allow_parallel: true
+max_lanes: 2
 ---
 
 # W1 - Extraction spine: get a customer's definitions and data OFF Snowflake
@@ -24,12 +29,20 @@ Evidence for W1.5's gap: no `loom-mcp` image is built from `./apps/loom-mcp` (`.
 ## Scope / Non-goals
 In: the five items below. Out: any new item type or catalog-file edit (W1 adds none: an MCP server and a container app are not catalog item types, so W0 D1 does not gate it). Out: W2 landing substrate, usage mart, wire-compatible endpoint, Snowflake-managed MCP registration (W9.2), re-specifying mirroring #4024/#4031/#4041 (consume only).
 
+## Amendments approved by the operator, 2027-01-01
+Measured at `29f1a9391`. Where these disagree with the text below, these win.
+- **W1.1 extends `apps/loom-migrate`.** No `apps/loom-snowflake`, no new Bicep module, image or container app. The reader is reached at the existing `LOOM_MIGRATE_URL`; `LOOM_SNOWFLAKE_URL` is dropped, and W1.3, W2.4 and W3 use the existing URL. The app keeps its one secret, the caller key (`app/caller.py`); "no secrets" means no Snowflake credential.
+- **W1.4 is the remainder only.** `snowflake-adf.ts` already builds the linked service from the Loom connection when a mirror runs. Left to do: bind when the connection is created, and remove the demand for `LOOM_MIRROR_SNOWFLAKE_LINKED_SERVICE` from `lib/migrate/copy-engine.ts`. That variable stays EMPTY in `params/`: it is a brownfield override, and a value there sends every Snowflake connection to one linked service.
+- **Receipts.** GitHub Actions is off and Commercial is gone. Done = the local checks for the touched packages pass, one review pass, merged, reported as "merged, not deployed". A Gov update by hand is asked for separately; it supplies the live receipts. The operator adds the Snowflake connection (key pair or token) in Loom.
+- **Delivery.** One integration branch `feat/W1-extraction-spine`, one merge commit per item so each can be reverted alone, one PR.
+- **Order.** W1.1 and W1.2 in parallel, then W1.3 and W1.4 in parallel, then W1.5 alone. At most 2 lanes.
+
 ## Acceptance criteria
 Each names the value that would break it (assertion-design).
-- [ ] **W1.1** Live browse of a real Snowflake account through the deployed app: database -> schema -> table -> describe, real response body in the PR, `LOOM_DEFAULT_FABRIC_WORKSPACE` unset. Fails if the response is empty/mock, or if the Container App has `external: true` or any non-empty `secrets`. Gov: a GitHub Actions receipt (never local `az`); if no Gov deploy runs, state "Gov supported-in-code, unverified".
+- [ ] **W1.1** Live browse of a real Snowflake account through the deployed app: database -> schema -> table -> describe, real response body in the PR, `LOOM_DEFAULT_FABRIC_WORKSPACE` unset. Fails if the response is empty/mock, or if the Container App has `external: true` or any secret besides the caller key. Gov: a GitHub Actions receipt (never local `az`); if no Gov deploy runs, state "Gov supported-in-code, unverified".
 - [ ] **W1.2** A real customer-shaped Snowflake DDL corpus transpiled; the report gives a per-object verdict (auto-convertible / needs-review / cannot-match) and every cannot-match cites a REF s6 row number. Fails if a construct in the named-unsupported list (`LATERAL FLATTEN`, `::` casts, `PIVOT`, `GENERATOR`, `SECURE VIEW`) comes back "converted" without a needs-review marker.
 - [ ] **W1.3** `SELECT` returns rows; `CREATE TABLE` is refused at parse and never dispatched; a capped result shows `truncated:true` + `cappedBy`; a failed ADF run surfaces as failed not `Running` (the #4025 shape is forbidden); caller in tenant A against a connection in tenant B is refused, and refused again when `tid` is absent. No `credential.*` tool exists (assert the tool list lacks the prefix). Fails if apply defaults true.
-- [ ] **W1.4** Clean create: Snowflake connection -> ADF linked service created with the matching name -> pipeline running -> Parquet landing in ADLS Bronze, no user binding step. `grep -rn "LOOM_MIRROR_SNOWFLAKE_LINKED_SERVICE" platform/fiab/bicep/params/` returns a real value (returns nothing today). Fails if the grep is empty or the linked-service name differs from the connection name.
+- [ ] **W1.4** Clean create: Snowflake connection -> ADF linked service created with the matching name -> pipeline running -> Parquet landing in ADLS Bronze, no user binding step. Two Snowflake connections get two linked services. Fails if `LOOM_MIRROR_SNOWFLAKE_LINKED_SERVICE` is given a value in `platform/fiab/bicep/params/`, if the migration copy gates on that variable, or if the linked-service name is not `snowflakeLinkedServiceName(conn)`.
 - [ ] **W1.5** A live `tools/list` against the deployed bridge URL; two concurrent HTTP callers with different credentials get different authorization outcomes from one process; mutation receipt: hoist the server instance to module scope in a sandbox copy and the cross-caller test goes RED (restore proven by `git hash-object` or by using a copy). `loom-admin` `rejectPat: true` still holds over HTTP.
 
 ## Read first
@@ -39,10 +52,10 @@ Each names the value that would break it (assertion-design).
 - `apps/fiab-console/lib/install/provisioners/**` (W1.4 pattern).
 
 ## Owns
-- W1.1: `apps/loom-snowflake/**` (new), `platform/fiab/bicep/modules/data-plane/loom-snowflake-aca.bicep` (new), `.github/workflows/build-fiab-images.yml` (matrix entry only).
+- W1.1: `apps/loom-migrate/**`, `apps/fiab-console/lib/migrate/migrate-client.ts`, `apps/fiab-console/lib/migrate/snowflake-reader.ts` (new), `apps/fiab-console/app/api/migrate/snowflake/**` (new).
 - W1.2: `apps/fiab-console/lib/migrate/sql-transpile.ts`, `assessment.ts`, `translate.ts`, `lib/migrate/__tests__/**`.
 - W1.3: `apps/loom-mcp/src/servers/loom-snowflake/**` (new).
-- W1.4: `apps/fiab-console/lib/install/provisioners/snowflake-connection.ts` (new; the Snowflake connection provisioner only), `platform/fiab/bicep/modules/admin-plane/main.bicep` (edit window), `platform/fiab/bicep/params/*.bicepparam`.
+- W1.4: `apps/fiab-console/lib/install/provisioners/snowflake-connection.ts` (new; the Snowflake connection provisioner only), `apps/fiab-console/app/api/connections/route.ts`, `apps/fiab-console/lib/migrate/copy-engine.ts`, and their tests.
 - W1.5: `apps/fiab-mcp-bridge/**`; `apps/loom-mcp/src/transport/**` (new, only if the bridge cannot carry it).
 
 ## Must NOT touch
@@ -87,8 +100,8 @@ Bicep queue: see PRPs/reference/GLOBAL-SCHEDULE.md
 ## Execution state
 | Item | Status | Branch | Model | Evidence | Updated |
 |------|--------|--------|-------|----------|---------|
-| W1.1 loom-snowflake reader | todo | | sonnet | | 2026-11-14 |
-| W1.2 transpiler + assessment | todo | | sonnet | | 2026-11-14 |
+| W1.1 Snowflake reader (in loom-migrate) | in-progress | | sonnet | | 2027-01-01 |
+| W1.2 transpiler + assessment | in-progress | | sonnet | | 2027-01-01 |
 | W1.3 loom-snowflake MCP (stdio) | todo | | sonnet | | 2026-11-14 |
 | W1.4 auto-bind ADF linked service | todo | | sonnet | | 2026-11-14 |
 | W1.5 loom-mcp over HTTP (bridge) | todo | | opus | security crux: per-request auth | 2026-11-14 |
