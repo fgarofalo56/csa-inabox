@@ -28,6 +28,7 @@ Endpoints
   GET  /health        liveness / readiness
   GET  /capabilities  which source connectors this build ships
   POST /enumerate     { sourceType, connection } → inventory | honest gate
+  POST /snowflake     { op, connection, params } → { ok, data, truncated, cappedBy? }
 """
 
 from __future__ import annotations
@@ -35,13 +36,15 @@ from __future__ import annotations
 import logging
 import os
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from .caller import ConsoleOnly, take_key
 from .connectors import CONNECTORS, ConnectorError, ConnectorGateError
 from .redact import redact  # dependency-free; see redact.py
+from .snowflake import SnowflakeError, run_operation
 
 logging.basicConfig(level=os.environ.get("LOOM_MIGRATE_LOG_LEVEL", "INFO"))
 log = logging.getLogger("loom-migrate")
@@ -55,6 +58,43 @@ SOURCE_TYPES = sorted(CONNECTORS.keys())
 class EnumerateRequest(BaseModel):
     sourceType: str  # noqa: N815 — camelCase IS the wire contract with the BFF
     connection: dict = {}
+
+
+class SnowflakeRequest(BaseModel):
+    op: str
+    connection: dict = {}
+    params: dict = {}
+
+
+@app.exception_handler(RequestValidationError)
+def invalid_request(_request: Request, exc: RequestValidationError) -> JSONResponse:
+    """FastAPI's default 422 echoes the input back, which can hold the token."""
+    where = ", ".join(".".join(str(part) for part in e.get("loc", ())) for e in exc.errors())
+    return JSONResponse({"ok": False, "error": f"Invalid request body: {where}"}, status_code=422)
+
+
+@app.post("/snowflake")
+def snowflake_operation(body: SnowflakeRequest) -> JSONResponse:
+    token = str(body.connection.get("token") or "")
+    try:
+        result = run_operation(body.op, body.connection, body.params)
+    except ConnectorGateError as gate:
+        return JSONResponse(
+            {"ok": False, "gated": True, "gate": {"prerequisite": gate.prerequisite, "message": gate.message}}
+        )
+    except SnowflakeError as err:
+        return JSONResponse(
+            {"ok": False, "error": redact(str(err), {"token": token}), "code": err.code}, status_code=err.status
+        )
+    except Exception as exc:  # pragma: no cover - defensive
+        # The class only: an unexpected message could quote the request.
+        log.error("snowflake operation failed: %s", type(exc).__name__)
+        return JSONResponse(
+            {"ok": False, "error": "The Snowflake operation failed inside the reader.", "code": "reader_error"},
+            status_code=500,
+        )
+    # Every section failed: still the section body, but not a 200.
+    return JSONResponse(result, status_code=200 if result["ok"] else 502)
 
 
 @app.get("/health")
