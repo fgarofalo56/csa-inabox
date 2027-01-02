@@ -358,6 +358,7 @@ export default function MigratePage() {
         {tab === 'copy' && (
           <CopyInTab
             report={state.report}
+            assessError={state.error}
             onGoAssess={() => setTab('assess')}
             connection={sfConnection}
             onSelectConnection={setSfConnection}

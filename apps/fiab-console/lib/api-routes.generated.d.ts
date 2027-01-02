@@ -1,6 +1,6 @@
 /**
  * GENERATED — do not edit by hand. TYPE-ONLY (no runtime import is emitted).
- * Source: apps/fiab-console/app/api/**\/route.ts   (1755 routes)
+ * Source: apps/fiab-console/app/api/**\/route.ts   (1756 routes)
  * Regenerate: node scripts/ci/generate-client-route-map.mjs
  * Drift gate:  node scripts/ci/generate-client-route-map.mjs --check
  *
@@ -726,6 +726,7 @@ export type StaticApiRoute =
   | '/api/metrics/query'
   | '/api/migrate/assess'
   | '/api/migrate/copy'
+  | '/api/migrate/snowflake'
   | '/api/migrate/translate'
   | '/api/monitor/action-groups'
   | '/api/monitor/activities'

@@ -36,8 +36,10 @@ async function postCopy(bodyObj: Record<string, unknown>) {
   return { status: res.status, json };
 }
 
-export function CopyInTab({ report, onGoAssess, connection, onSelectConnection, assessedWith }: {
+export function CopyInTab({ report, assessError, onGoAssess, connection, onSelectConnection, assessedWith }: {
   report?: ReadinessReport;
+  /** Why the last assessment failed, if it did. */
+  assessError?: string;
   onGoAssess: () => void;
   /** The Snowflake connection picked on either tab. */
   connection: SavedConnection | null;
@@ -114,6 +116,20 @@ export function CopyInTab({ report, onGoAssess, connection, onSelectConnection, 
       else setError(json?.error || 'Materialize failed.');
     } catch (e) { setError((e as Error)?.message || 'Materialize failed.'); }
     finally { setBusy(false); }
+  }
+
+  if (!report && assessError) {
+    return (
+      <>
+        <MessageBar intent="error" layout="multiline">
+          <MessageBarBody>
+            <MessageBarTitle>The last assessment failed</MessageBarTitle>
+            {assessError} There is no plan to copy until an assessment succeeds.
+          </MessageBarBody>
+        </MessageBar>
+        <div><Button appearance="primary" onClick={onGoAssess}>Go to Assess</Button></div>
+      </>
+    );
   }
 
   if (!report) {

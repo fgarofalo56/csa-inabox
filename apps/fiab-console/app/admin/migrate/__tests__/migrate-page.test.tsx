@@ -191,6 +191,25 @@ describe('/admin/migrate', () => {
     expect(links()).not.toContain(href);
   });
 
+  // Breaks if Copy in says "assess first" after an assessment that failed.
+  it('says on Copy in that the assessment failed, not that none was run', async () => {
+    replies['/api/migrate/assess'] = { ok: false, error: 'The reader timed out.', __status: 502 };
+    open([conn('k1', 'Key one')]);
+    await waitFor(() => expect(assessButton().disabled).toBe(false));
+    fireEvent.click(assessButton());
+    await screen.findByText('Assessment failed');
+    fireEvent.click(screen.getByRole('tab', { name: /Copy in/ }));
+    expect(await screen.findByText(/The reader timed out\./)).toBeTruthy();
+    expect(screen.queryByText('Assess a source estate first')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Go to Assess' })).toBeTruthy();
+  });
+
+  it('asks for an assessment on Copy in when none was run', async () => {
+    open([conn('k1', 'Key one')]);
+    fireEvent.click(screen.getByRole('tab', { name: /Copy in/ }));
+    expect(await screen.findByText('Assess a source estate first')).toBeTruthy();
+  });
+
   it('shows conditions on the Translate tab', async () => {
     const result = translateBatch([{ kind: 'sql-view', name: 'v', sql: GROUPED }]);
     replies['/api/migrate/translate'] = { ok: true, result };
