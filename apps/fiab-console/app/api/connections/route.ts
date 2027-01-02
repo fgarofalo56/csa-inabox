@@ -1,6 +1,8 @@
 /**
  * GET    /api/connections            → list the caller's connections (no secrets)
- * POST   /api/connections            → create (secret → Key Vault, metadata → Cosmos)
+ * POST   /api/connections            → create (secret → Key Vault, metadata → Cosmos);
+ *                                      a Snowflake connection is also bound to ADF and the
+ *                                      response carries `binding` (bound | pending)
  * DELETE /api/connections?id=<id>    → delete (+ best-effort KV secret delete)
  *
  * Loom Connections are reusable, Key Vault-backed data-source connections used
@@ -19,6 +21,7 @@ import { CONNECTION_TYPES, AUTH_METHODS } from '@/lib/azure/connectable-types';
 import { apiError, apiServerError } from '@/lib/api/respond';
 import { withSession } from '@/lib/api/route-toolkit';
 import { sqlPolicyResponse } from '@/lib/api/sql-refusal';
+import { bindSnowflakeConnection } from '@/lib/install/provisioners/snowflake-connection';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -62,7 +65,12 @@ export const POST = withSession(async (req: NextRequest, { session }) => {
       resourceGroup: body?.resourceGroup, location: body?.location,
       origin: body?.origin === 'existing' ? 'existing' : undefined,
     });
-    return NextResponse.json({ ok: true, connection: conn }, { status: 201 });
+    // Bind now, not at the first mirror run. Never throws: the connection is
+    // saved either way and a failed binding is reported as `pending`.
+    const binding = conn.type === 'snowflake'
+      ? await bindSnowflakeConnection(session.claims.oid, conn.id)
+      : undefined;
+    return NextResponse.json({ ok: true, connection: conn, ...(binding ? { binding } : {}) }, { status: 201 });
   } catch (e: any) {
     const status = e?.status || 500;
     return sqlPolicyResponse(e)

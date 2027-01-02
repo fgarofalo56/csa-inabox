@@ -24,22 +24,27 @@
  *
  * HONEST GATES (no-vaporware / no-fabric-dependency): the copy needs the env-
  * pinned ADF factory + a source ADF linked service + the ADLS sink linked
- * service. Snowflake is wired via the existing mirror Snowflake linked service;
+ * service. Snowflake's is built from the caller's own Loom Snowflake connection
+ * (the same `snowflake-adf` resolution the mirror uses);
  * Databricks-UC / Fabric / Power BI sources return an honest connector gate
  * naming the ADF linked service to provide (never a fabricated copy). A Fabric /
  * Power BI estate is only ever a migration SOURCE — the default path reaches no
  * Fabric/OneLake host.
  *
  * IL5 / sovereign: the copy runs IN-BOUNDARY — ADF in the deployment's VNet →
- * the deployment's own ADLS Bronze. SaaS-source connectors stay honest-gated
- * until their connection prerequisite (an ADF linked service) is provided.
+ * the deployment's own ADLS Bronze. SaaS sources without a connector here stay
+ * honest-gated.
  */
 import {
   adfConfigGate, upsertDataset, upsertPipeline, runPipeline, listActivityRuns,
   getLinkedService,
   type AdfDataset, type AdfPipeline,
 } from '@/lib/azure/adf-client';
-import { snowflakeDatasetKind } from '@/lib/azure/snowflake-adf';
+import { resolveSnowflakeLinkedService, snowflakeDatasetKind } from '@/lib/azure/snowflake-adf';
+import { loadConnection } from '@/lib/azure/connections-store';
+import {
+  describeBindFailure, snowflakeSignInUsable, unusableSignInReason,
+} from '@/lib/install/provisioners/snowflake-connection';
 import { getAccountName, pathToHttpsUrl } from '@/lib/azure/adls-client';
 import { dfsSuffix } from '@/lib/azure/cloud-endpoints';
 // ONE owner for the Bronze sink linked service, shared with the mirror engine,
@@ -87,8 +92,20 @@ export interface CopyGate {
 }
 
 export type CopyStartResult =
-  | { ok: true; pipelineName: string; adfRunId: string; basePath: string; objects: CopyObjectResult[] }
+  | {
+    ok: true; pipelineName: string; adfRunId: string; basePath: string; objects: CopyObjectResult[];
+    /** What was NOT checked about where the rows come from. Also on each object's note. */
+    sourceNote?: string;
+  }
   | { ok: false; gate: CopyGate };
+
+/** A result row that keeps its source note through later status rewrites. */
+type NotedCopyObjectResult = CopyObjectResult & { sourceNote?: string };
+
+function withSourceNote(o: NotedCopyObjectResult): NotedCopyObjectResult {
+  if (!o.sourceNote || o.note?.includes(o.sourceNote)) return o;
+  return { ...o, note: o.note ? `${o.note} ${o.sourceNote}` : o.sourceNote };
+}
 
 /** ADF resource names allow [A-Za-z0-9_]; derive a stable, safe name. */
 function adfSafe(s: string): string {
@@ -123,17 +140,142 @@ async function adlsLinkedService(): Promise<string | null> {
 }
 
 /**
- * The pre-existing ADF SOURCE linked service for a migration source, or null.
- * Snowflake reuses the mirror engine's Snowflake linked service (the ADF Copy
- * connector Loom already ships). Other sources have no default-path ADF Copy
- * connector wired yet → an honest connector gate names the prerequisite.
+ * The Loom connection a copy reads from. `ownerOid` is the CALLER's `oid` (the
+ * partition connections are stored under), never a tenant id.
  */
-function sourceLinkedService(sourceType: MigrationSourceType): string | null {
-  if (sourceType === 'snowflake') {
-    const v = process.env.LOOM_MIRROR_SNOWFLAKE_LINKED_SERVICE || process.env.LOOM_MIRROR_SOURCE_LINKED_SERVICE;
-    return v && v.trim() ? v.trim() : null;
+export interface CopyInConnection {
+  ownerOid: string;
+  connectionId: string;
+}
+
+/** An operator-pinned Snowflake linked service (brownfield override), or null. */
+function pinnedSnowflakeLinkedService(): string | null {
+  return (process.env.LOOM_MIRROR_SNOWFLAKE_LINKED_SERVICE || '').trim() || null;
+}
+
+/**
+ * The generic mirror source override this engine has also accepted. It names an
+ * arbitrary relational source, so a connection the caller picked outranks it.
+ */
+function legacySourceLinkedService(): string | null {
+  return (process.env.LOOM_MIRROR_SOURCE_LINKED_SERVICE || '').trim() || null;
+}
+
+/**
+ * The database a name TYPED on a connection resolves to, for comparison.
+ *
+ * Snowflake folds an unquoted identifier to upper case and keeps a
+ * double-quoted one exactly. A name that cannot be written unquoted (`my-db`)
+ * is compared exactly: folding it could merge two databases. The same rule the
+ * mirror check applies (`mirror-adf-copy.ts`). A plan's database names are
+ * already the stored ones and must not be passed through this.
+ */
+function snowflakeDatabaseKey(name: string): string {
+  const n = name.trim();
+  const quoted = /^"((?:[^"]|"")*)"$/.exec(n);
+  if (quoted) return quoted[1].replace(/""/g, '"');
+  return /^[A-Za-z_][A-Za-z0-9_$]*$/.test(n) ? n.toUpperCase() : n;
+}
+
+/** A stored name written as it would be typed on a connection. */
+function typedName(stored: string): string {
+  return /^[A-Z_][A-Z0-9_$]*$/.test(stored) ? stored : `"${stored.replace(/"/g, '""')}"`;
+}
+
+/**
+ * The ADF SOURCE linked service for a Snowflake copy: the pinned override, else
+ * the one built from the caller's connection, else the legacy source override.
+ *
+ * A supplied connection is checked for ownership and type in every case. The
+ * database is checked only when the connection is what gets read.
+ */
+async function snowflakeSourceLinkedService(
+  plan: CopyInPlan,
+  connection: CopyInConnection | undefined,
+): Promise<{ linkedServiceName: string; sourceNote?: string } | { gate: CopyGate }> {
+  const refuse = (missing: string, message: string) => ({ gate: { missing, message } });
+  const pinned = pinnedSnowflakeLinkedService();
+  // The plan's names are the stored ones (the inventory reads
+  // `"<database>".INFORMATION_SCHEMA`), so they are compared as written.
+  const databases = [...new Set(plan.objects.map((o) => o.source.database || '').filter(Boolean))];
+  const unnamed = plan.objects.filter((o) => !o.source.database).length;
+
+  try {
+    let conn: Awaited<ReturnType<typeof loadConnection>> = null;
+    if (connection?.connectionId) {
+      // Partitioned by owner: another user's connection id reads as not found.
+      conn = await loadConnection(connection.ownerOid, connection.connectionId);
+      if (!conn) {
+        return refuse(
+          'snowflake-connection',
+          'That connection was not found among yours: it may have been deleted, or it belongs to someone else. ' +
+          'Pick one of your Snowflake connections.',
+        );
+      }
+      if (conn.type !== 'snowflake') {
+        return refuse('snowflake-connection', `"${conn.name}" is a ${conn.type} connection. Pick a Snowflake connection.`);
+      }
+    }
+
+    if (pinned || !connection || !conn) {
+      // `copyGate` has already required a connection or one of the overrides.
+      const variable = pinned ? 'LOOM_MIRROR_SNOWFLAKE_LINKED_SERVICE' : 'LOOM_MIRROR_SOURCE_LINKED_SERVICE';
+      const linkedServiceName = pinned || legacySourceLinkedService()!;
+      const notTheConnection = conn ? `, not the connection "${conn.name}",` : '';
+      const several = databases.length > 1
+        ? ` The plan names ${databases.length} databases (${databases.join(', ')}), and a linked service reads one.`
+        : '';
+      return {
+        linkedServiceName,
+        sourceNote:
+          `${variable} pins this copy to linked service "${linkedServiceName}", so that linked service` +
+          `${notTheConnection} decides which Snowflake account and database are read. The plan's database ` +
+          `names were not checked against it.${several}`,
+      };
+    }
+
+    if (!snowflakeSignInUsable(conn.authMethod)) {
+      return refuse('snowflake-connection', unusableSignInReason(conn));
+    }
+    // The linked service fixes the session database and the source dataset names
+    // only schema + table, so another database would be read as this one.
+    if (databases.length > 1) {
+      return refuse(
+        'snowflake-connection-database',
+        `This plan reads from ${databases.length} databases (${databases.join(', ')}), and one Snowflake connection ` +
+        'covers one database. Split the plan into one copy per database, each with a connection for that database.',
+      );
+    }
+    const bound = (conn.database || '').trim();
+    // A connection with no database is refused by the resolve below.
+    if (bound && databases.length && snowflakeDatabaseKey(bound) !== databases[0]) {
+      return refuse(
+        'snowflake-connection-database',
+        `Connection "${conn.name}" reads database ${typedName(snowflakeDatabaseKey(bound))}, but this plan reads ` +
+        `${typedName(databases[0])}. Snowflake keeps the case of a quoted name and upper-cases an unquoted one. ` +
+        `Pick a Snowflake connection whose database is ${typedName(databases[0])}.`,
+      );
+    }
+    const resolved = await resolveSnowflakeLinkedService(connection.ownerOid, connection.connectionId);
+    if ('gate' in resolved) return { gate: resolved.gate };
+    // An object with no database is not refused: a hand-written inventory may
+    // leave it out, and the connection is then the only statement of where the
+    // table is. It is reported, because there was nothing to compare.
+    return {
+      linkedServiceName: resolved.binding.linkedServiceName,
+      ...(unnamed ? {
+        sourceNote:
+          `${unnamed} of ${plan.objects.length} objects in this plan name no database. They are read from database ` +
+          `${typedName(snowflakeDatabaseKey(bound))} of connection "${conn.name}", which was not checked against the plan.`,
+      } : {}),
+    };
+  } catch (e) {
+    // The raw message can echo an inline credential, so it is not repeated.
+    return refuse(
+      'snowflake-linked-service',
+      `The Snowflake linked service for this connection could not be prepared: ${describeBindFailure(e)}.`,
+    );
   }
-  return null;
 }
 
 /** Does this migration source have a default-path ADF Copy connector at all? */
@@ -297,7 +439,7 @@ async function probeStagingLinkedService(): Promise<StagingProbe> {
  * the operator. `bronzeConfigured()` above already covers the only genuine
  * prerequisite behind it.
  */
-export function copyGate(sourceType: MigrationSourceType): CopyGate | null {
+export function copyGate(sourceType: MigrationSourceType, connectionId?: string): CopyGate | null {
   const adf = adfConfigGate();
   if (adf) {
     return {
@@ -313,13 +455,18 @@ export function copyGate(sourceType: MigrationSourceType): CopyGate | null {
         'The Bronze landing zone is not configured. Set LOOM_BRONZE_URL to the deployment ADLS Gen2 Bronze container (platform/fiab/bicep/modules/landing-zone/storage*.bicep).',
     };
   }
-  const supported = sourceHasCopyConnector(sourceType) && sourceLinkedService(sourceType);
-  if (!supported) {
+  if (!sourceHasCopyConnector(sourceType)) {
     return {
-      missing: sourceType === 'snowflake' ? 'LOOM_MIRROR_SNOWFLAKE_LINKED_SERVICE' : `adf-linked-service:${sourceType}`,
-      message: sourceType === 'snowflake'
-        ? 'Set LOOM_MIRROR_SNOWFLAKE_LINKED_SERVICE to a Snowflake ADF linked service (credential in Key Vault) so ADF can read the source tables.'
-        : `Copy-in from ${sourceType} needs an ADF Copy linked service for that source, which is not wired on the default path yet. Snowflake sources copy today; ${sourceType} table copy-in is a disclosed follow-up (its assessment + code translation already work). Reach no Fabric/OneLake host on the default path.`,
+      missing: `adf-linked-service:${sourceType}`,
+      message: `Copy-in from ${sourceType} needs an ADF Copy linked service for that source, which is not wired on the default path yet. Snowflake sources copy today; ${sourceType} table copy-in is a disclosed follow-up (its assessment + code translation already work). Reach no Fabric/OneLake host on the default path.`,
+    };
+  }
+  if (!connectionId && !pinnedSnowflakeLinkedService() && !legacySourceLinkedService()) {
+    return {
+      missing: 'snowflake-connection',
+      message:
+        'Pick a Snowflake connection to copy from. Loom builds the Data Factory linked service from the connection, ' +
+        'so nothing has to be created by hand.',
     };
   }
   return null;
@@ -866,8 +1013,9 @@ export function buildCopyActivities(
 export async function startCopyIn(
   plan: CopyInPlan,
   migrationId: string,
+  connection?: CopyInConnection,
 ): Promise<CopyStartResult> {
-  const gate = copyGate(plan.sourceType);
+  const gate = copyGate(plan.sourceType, connection?.connectionId);
   if (gate) return { ok: false, gate };
   if (!plan.objects.length) {
     return { ok: false, gate: { missing: 'objects', message: 'No copyable table objects in this plan. Assess a source estate with at least one table first.' } };
@@ -887,7 +1035,6 @@ export async function startCopyIn(
     };
   }
 
-  const sourceLs = sourceLinkedService(plan.sourceType)!;
   // Bound (and created if absent) here rather than gated on. A null can only
   // mean the Bronze binding vanished between `copyGate` and now, so it reports
   // that rather than asserting a missing env var it never checked (R7).
@@ -912,6 +1059,12 @@ export async function startCopyIn(
   if (transfer.kind === 'unsupported') {
     return { ok: false, gate: { missing: transfer.missing, message: transfer.message } };
   }
+
+  // Resolved only once the copy is known to be runnable: it writes to ADF.
+  const source = await snowflakeSourceLinkedService(plan, connection);
+  if ('gate' in source) return { ok: false, gate: source.gate };
+  const sourceLs = source.linkedServiceName;
+  const { sourceNote } = source;
 
   // A pinned linked service may be the LEGACY V1 connector, which Microsoft
   // lists at REMOVED. Read its type back rather than assuming: a V2 dataset on
@@ -970,10 +1123,11 @@ export async function startCopyIn(
 
   const run = await runPipeline(pipelineName);
 
-  const objects: CopyObjectResult[] = plan.objects.map((o) => {
+  const objects: NotedCopyObjectResult[] = plan.objects.map((o) => {
     const folderUrl = pathToHttpsUrl(BRONZE, `${basePathSeg}/${o.landingSegment}/`);
     const readBack = `SELECT TOP 100 * FROM OPENROWSET(BULK N'${folderUrl}', FORMAT = 'PARQUET') AS rows`;
-    return {
+    return withSourceNote({
+      ...(sourceNote ? { sourceNote } : {}),
       source: o.landingSegment,
       targetTable: o.targetTable,
       targetKind: o.targetKind,
@@ -983,10 +1137,13 @@ export async function startCopyIn(
       landingPath: folderUrl,
       readBack,
       note: 'ADF Copy running: rows land as Parquet in Bronze; the count populates from the Copy activity output.',
-    };
+    });
   });
 
-  return { ok: true, pipelineName, adfRunId: run.runId, basePath: pathToHttpsUrl(BRONZE, `${basePathSeg}/`), objects };
+  return {
+    ok: true, pipelineName, adfRunId: run.runId, basePath: pathToHttpsUrl(BRONZE, `${basePathSeg}/`), objects,
+    ...(sourceNote ? { sourceNote } : {}),
+  };
 }
 
 /** Map an ADF Copy activity's output → rows copied (rowsCopied || rowsRead). */
@@ -1017,10 +1174,10 @@ export async function refreshCopyStatus(
     const run = byName.get(o.activityName);
     if (!run) return o;
     if (run.status === 'Succeeded') {
-      return { ...o, status: 'succeeded', rows: rowsFromActivityOutput(run.output), note: 'Copied to Bronze (Parquet). Materialize as managed Delta to read it in the lakehouse editor.' };
+      return withSourceNote({ ...o, status: 'succeeded', rows: rowsFromActivityOutput(run.output), note: 'Copied to Bronze (Parquet). Materialize as managed Delta to read it in the lakehouse editor.' });
     }
     if (run.status === 'Failed' || run.status === 'Cancelled') {
-      return { ...o, status: 'failed', note: run.error?.message || `ADF Copy ${String(run.status).toLowerCase()}.` };
+      return withSourceNote({ ...o, status: 'failed', note: run.error?.message || `ADF Copy ${String(run.status).toLowerCase()}.` });
     }
     return { ...o, status: 'running' };
   });
@@ -1048,6 +1205,12 @@ export function materializeGate(): CopyGate | null {
  * the updated result carrying the Delta row count, or an honest gate/note.
  */
 export async function materializeDelta(
+  obj: CopyObjectResult,
+): Promise<CopyObjectResult> {
+  return withSourceNote(await materialize(obj));
+}
+
+async function materialize(
   obj: CopyObjectResult,
 ): Promise<CopyObjectResult> {
   const gate = materializeGate();
