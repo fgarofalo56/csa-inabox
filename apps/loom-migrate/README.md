@@ -33,6 +33,9 @@ Fabric.
 - `POST /enumerate` — `{ sourceType, connection }` → `{ ok, inventory }`, or
   `{ ok:false, gated:true, gate:{ prerequisite, message } }` when the source
   needs credentials.
+- `POST /snowflake` — `{ op, connection, params }`, the browse contract below.
+- `POST /copy` — `{ connection, source, sink, cursor }`, see
+  [Table copy](#table-copy-post-copy).
 
 ## Snowflake browse contract
 
@@ -166,12 +169,74 @@ characters in total. A failed or bounded read still returns the inventory, and
 `inventory.notes` says what was not read. Stored procedures and functions are
 not in the inventory.
 
+## Table copy (`POST /copy`)
+
+For private deployments, where Snowflake cannot reach the lake: this service
+reads one table over the SQL REST API and writes Parquet to Blob storage. The
+caller key is required.
+
+```json
+{ "connection": { "host": "...", "token": "...", "tokenType": "KEYPAIR_JWT", "warehouse": "...", "role": "..." },
+  "source": { "database": "DB", "schema": "S", "table": "T" },
+  "sink": { "folderUrl": "https://<account>.blob.core.windows.net/<container>/migrations/<id>/<segment>/run-<nonce>",
+            "sas": "<query string, no leading ?>" },
+  "cursor": null }
+```
+
+Response: `{ "ok": true, "state": "running" | "done", "cursor": {...} | null,
+"rows": 123, "totalRows": 456 | null, "files": 2, "notes": ["..."] }`. Send
+`cursor` back unchanged until `state` is `done`. The service keeps nothing
+between calls.
+
+- The first call checks the table and submits one `SELECT` with a 3600 s
+  statement timeout. Every partition comes from that statement, so the copy is
+  one snapshot. A statement still running is left running.
+- A call works for at most 40 s and writes `part-00000.parquet`,
+  `part-00001.parquet` and so on, one per result partition, each with one Put
+  Blob. A repeated call overwrites the same file.
+- Limits (also in `GET /capabilities`): 10,000,000 rows, 4 GiB uncompressed,
+  and 128 MiB per result partition. One copy runs at a time per replica.
+- `sink.folderUrl` must be a `migrations/` folder on `.blob.core.windows.net`
+  or `.blob.core.usgovcloudapi.net`. Redirects are not followed.
+
+| Code | Status | Meaning |
+|---|---|---|
+| `invalid_sink`, `invalid_cursor`, `invalid_params` | 400 | Bad request. Nothing was written. |
+| `not_found` | 404 | Snowflake lists no such table for this role. |
+| `table_changed` | 409 | A column or the table was gone when the `SELECT` was compiled. |
+| `result_expired` | 410 | Snowflake no longer has the result. Start again. |
+| `table_too_large` | 413 | Over a limit above. |
+| `rate_limited` | 429 | Snowflake throttled, or another copy is running. Retry. |
+| `sink_rejected` | 502 | Storage refused the write; `error` has its error code. |
+| `sink_unreachable` | 502 | Timeout or 5xx from storage. Retry. |
+| `row_count_mismatch` | 502 | Rows read differ from Snowflake's count. |
+| `snowflake_error`, `unreachable` | 502 | As for `/snowflake`. Also a value that cannot be converted (the column is named, the value is not). |
+| `deadline`, `still_running` | 504 | Retry. |
+
+### Parquet types
+
+| Snowflake | Parquet |
+|---|---|
+| `NUMBER` with scale 0 and precision up to 18 | `int64` |
+| other `NUMBER` | `decimal128(p, s)` |
+| `FLOAT` | `double`, including NaN and infinity |
+| `BOOLEAN`, `DATE`, `BINARY` | `bool`, `date32`, `binary` |
+| `TIMESTAMP_NTZ` | timestamp in microseconds, no zone |
+| `TIMESTAMP_LTZ`, `TIMESTAMP_TZ` | timestamp in microseconds, UTC |
+| `TIME` | string `HH:MM:SS.nnnnnnnnn` (Spark cannot read Parquet `TIME`) |
+| `VARCHAR`, `VARIANT`, `OBJECT`, `ARRAY`, `GEOGRAPHY`, anything else | the string Snowflake sent |
+
+Digits below a microsecond and `TIMESTAMP_TZ` offsets are not kept; each such
+column gets an entry in `notes`.
+
 ## Security
 
 - **Internal ingress only.** The Console BFF is the sole door and audits every
   assessment.
 - The Snowflake bearer is sent only to an https host under
   `.snowflakecomputing.com`, with no user, port or path.
+- The copy's storage SAS is used for the upload only. It and the bearer are
+  kept out of responses and logs.
 - The reader holds **no standing source credentials**. Each request carries the
   source connection (URL + a bearer the BFF resolved from Key Vault); it is used
   for that one enumeration and kept nowhere.

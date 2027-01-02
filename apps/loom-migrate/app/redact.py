@@ -12,6 +12,9 @@ by hand; they are ~20 lines each.
 
 from __future__ import annotations
 
+import re
+import urllib.parse
+
 # Env values at or below this length are left alone. `db`, `1`, `s` occur inside
 # ordinary words, so blanking every occurrence would shred a legitimate source
 # message while protecting nothing that is secret at that length.
@@ -39,3 +42,27 @@ def redact(text: str, env: dict[str, str] | None) -> str:
         if len(v) > _MIN_REDACTABLE_LEN and v in out:
             out = out.replace(v, "[redacted]")
     return out
+
+
+def secret_forms(secrets: dict[str, str]) -> dict[str, str]:
+    """Each secret as sent, URL-decoded and URL-encoded, for `redact`.
+
+    A storage SAS is a query string, so a library or a proxy can echo it, or its
+    ``sig`` value alone, in either form.
+    """
+    forms: dict[str, str] = {}
+    for name, value in secrets.items():
+        value = (value or "").strip()
+        decoded = urllib.parse.unquote(value)
+        variants = [
+            value,
+            urllib.parse.quote(value, safe=""),
+            urllib.parse.quote(decoded, safe=""),
+            urllib.parse.quote(decoded),
+            decoded,
+        ]
+        # %2f and %2F are the same byte; both spellings are blanked.
+        variants += [re.sub("%[0-9A-F]{2}", lambda m: m.group(0).lower(), v) for v in variants]
+        for index, variant in enumerate(variants):
+            forms[f"{name}.{index}"] = variant
+    return forms

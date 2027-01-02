@@ -29,6 +29,7 @@ Endpoints
   GET  /capabilities  which source connectors this build ships
   POST /enumerate     { sourceType, connection } → inventory | honest gate
   POST /snowflake     { op, connection, params } → { ok, data, truncated, cappedBy? }
+  POST /copy          { connection, source, sink, cursor } → { ok, state, cursor, rows, ... }
 """
 
 from __future__ import annotations
@@ -41,6 +42,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+from . import copy_table
 from .caller import ConsoleOnly, take_key
 from .connectors import CONNECTORS, ConnectorError, ConnectorGateError
 from .redact import redact  # dependency-free; see redact.py
@@ -64,6 +66,13 @@ class SnowflakeRequest(BaseModel):
     op: str
     connection: dict = {}
     params: dict = {}
+
+
+class CopyRequest(BaseModel):
+    connection: dict = {}
+    source: dict = {}
+    sink: dict = {}
+    cursor: dict | None = None
 
 
 @app.exception_handler(RequestValidationError)
@@ -97,6 +106,24 @@ def snowflake_operation(body: SnowflakeRequest) -> JSONResponse:
     return JSONResponse(result, status_code=200 if result["ok"] else 502)
 
 
+@app.post("/copy")
+def copy_to_storage(body: CopyRequest) -> JSONResponse:
+    secrets = copy_table.secrets_of(body.connection, body.sink)
+    try:
+        result = copy_table.run_copy(body.connection, body.source, body.sink, body.cursor)
+    except ConnectorGateError as gate:
+        return JSONResponse({"ok": False, "error": gate.message, "code": "invalid_params"}, status_code=400)
+    except SnowflakeError as err:
+        return JSONResponse({"ok": False, "error": redact(str(err), secrets), "code": err.code}, status_code=err.status)
+    except Exception as exc:
+        # The class only: an unexpected message could quote the request.
+        log.error("copy failed: %s", type(exc).__name__)
+        return JSONResponse(
+            {"ok": False, "error": "The copy failed inside the reader.", "code": "reader_error"}, status_code=500
+        )
+    return JSONResponse(result)
+
+
 @app.get("/health")
 def health() -> dict[str, bool]:
     return {"ok": True}
@@ -110,6 +137,11 @@ def capabilities() -> dict[str, object]:
     return {
         "ok": True,
         "sources": [{"sourceType": s, "wired": True, "requiresConnection": True} for s in SOURCE_TYPES],
+        "copy": {
+            "maxRows": copy_table.MAX_ROWS,
+            "maxUncompressedBytes": copy_table.MAX_RESULT_BYTES,
+            "maxPartitionBytes": copy_table.MAX_PARTITION_BYTES,
+        },
     }
 
 

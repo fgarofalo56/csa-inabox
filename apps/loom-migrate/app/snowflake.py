@@ -25,8 +25,11 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Protocol
 
 from . import connectors
 from .redact import redact
@@ -252,6 +255,27 @@ class _TooLargeError(Exception):
     pass
 
 
+class Readable(Protocol):
+    def read(self, size: int = ..., /) -> bytes: ...
+
+
+class _Prefixed:
+    """A response with the bytes already taken from it put back in front."""
+
+    def __init__(self, head: bytes, rest: Any) -> None:
+        self.head = head
+        self.rest = rest
+
+    def read(self, size: int = -1) -> bytes:
+        if size < 0:
+            head, self.head = self.head, b""
+            return head + bytes(self.rest.read())
+        head, self.head = self.head[:size], self.head[size:]
+        if len(head) == size:
+            return head
+        return head + bytes(self.rest.read(size - len(head)))
+
+
 class Client:
     """One Snowflake account + bearer, for the life of one operation."""
 
@@ -283,7 +307,7 @@ class Client:
     def _error(self, message: str, status: int = 502, code: str = "snowflake_error") -> SnowflakeError:
         return SnowflakeError(redact(message, {"token": self.token}), status, code)
 
-    def _request(self, method: str, path: str, payload: dict[str, Any] | None = None) -> tuple[int, Any]:
+    def _build(self, method: str, path: str, payload: dict[str, Any] | None = None) -> urllib.request.Request:
         headers = {
             "Authorization": f"Bearer {self.token}",
             "Accept": "application/json",
@@ -296,7 +320,29 @@ class Client:
         if payload is not None:
             data = json.dumps(payload).encode("utf-8")
             headers["Content-Type"] = "application/json"
-        req = urllib.request.Request(f"{self.base}{path}", data=data, headers=headers, method=method)
+        return urllib.request.Request(f"{self.base}{path}", data=data, headers=headers, method=method)
+
+    @contextmanager
+    def stream(self, path: str) -> Iterator[tuple[int, Readable]]:
+        """GET ``path`` and yield the status and the gunzipped body, unread.
+
+        For a caller that parses a body too large to hold. It applies no size cap of its own.
+        """
+        timeout = max(1.0, min(45.0, self._remaining()))
+        try:
+            with connectors._OPENER.open(self._build("GET", path), timeout=timeout) as resp:
+                head = resp.read(2)
+                body: Readable = _Prefixed(head, resp)
+                if head == b"\x1f\x8b":
+                    body = gzip.GzipFile(fileobj=body)  # type: ignore[call-overload]
+                yield int(resp.status), body
+        except urllib.error.HTTPError as exc:
+            raise self._http_error(exc) from exc
+        except (OSError, EOFError, zlib.error, http.client.HTTPException) as exc:
+            raise self._error(f"The request to Snowflake did not complete: {exc}", code="unreachable") from exc
+
+    def _request(self, method: str, path: str, payload: dict[str, Any] | None = None) -> tuple[int, Any]:
+        req = self._build(method, path, payload)
         timeout = max(1.0, min(45.0, self._remaining()))
         try:
             with connectors._OPENER.open(req, timeout=timeout) as resp:
