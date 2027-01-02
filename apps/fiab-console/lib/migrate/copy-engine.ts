@@ -7,7 +7,7 @@
  *
  * NO SECOND ORCHESTRATOR: this reuses the SAME adf-client primitives the mirror
  * engine's ADF Copy path uses (upsertDataset / upsertPipeline / runPipeline /
- * listActivityRuns) — one delete-then-copy Copy activity per object in ONE
+ * listActivityRuns) — one Copy activity per object (then a Delete of its previous copy) in ONE
  * pipeline — and the SAME Synapse Livy path the Lakehouse "Load to Table" wizard
  * uses (buildLoadToTablePySpark → submitLivyBatch) for the Delta materialize.
  * It authors no new pipeline runner and reaches no new backend.
@@ -128,10 +128,17 @@ export function copyPipelineName(migrationId: string): string {
   return `loom_copyin_${label}_${shortHash(migrationId || '')}`;
 }
 
-/** {@link adfSafe}, but two long names that differ only past the cut stay apart. */
-function adfSafeUnique(s: string): string {
-  const uncut = s.replace(/[^A-Za-z0-9]/g, '_').replace(/_+/g, '_');
-  return uncut.length <= 120 ? adfSafe(s) : `${adfSafe(s).slice(0, 103)}_${shortHash(s)}`;
+/** Data Factory's limit for an activity name. */
+const ADF_MAX_ACTIVITY_NAME = 55;
+
+/**
+ * A readable, safe name that always ends in a hash of the exact input. Making a
+ * name safe maps `A.B_C.T` and `A.B.C_T` to one string, and Data Factory ignores
+ * letter case, so `"Orders"` and `ORDERS` would be one dataset without the hash.
+ */
+function adfSafeUnique(s: string, max = 120): string {
+  const hash = shortHash(s);
+  return `${adfSafe(s).slice(0, max - hash.length - 1)}_${hash}`;
 }
 
 /** Is the ADLS Bronze landing zone configured? */
@@ -495,12 +502,12 @@ function bronzeAbfssRoot(migrationId: string): string {
 
 /** The Copy activity name backing one object (monitor maps run output → row). */
 function copyActivityName(o: CopyObjectPlan): string {
-  return adfSafe(`Copy_${o.landingSegment}`);
+  return adfSafeUnique(`Copy_${o.landingSegment}`, ADF_MAX_ACTIVITY_NAME);
 }
 
 /** The Delete that retires the PREVIOUS generation once the Copy succeeded. */
 function deleteActivityName(o: CopyObjectPlan): string {
-  return adfSafe(`DeletePrev_${o.landingSegment}`);
+  return adfSafeUnique(`DeletePrev_${o.landingSegment}`, ADF_MAX_ACTIVITY_NAME);
 }
 
 /* ────────────────────────────────────────────────────────────────────────────

@@ -78,6 +78,16 @@ describe('landingSegmentFor / targetTableNameFor', () => {
     expect(landingSegmentFor({ schema: 's', name: 't' })).toBe('s.t');
   });
 
+  // Red if the number is cut off with the end of the name: the third table would
+  // take the second one's name, and its rows would replace them.
+  it('gives long names that start the same a table each', () => {
+    const used = new Set<string>();
+    const names = ['_one', '_two', '_three', '_four'].map((end) =>
+      targetTableNameFor({ schema: 'S', name: `${'T'.repeat(80)}${end}` }, used));
+    expect(new Set(names).size).toBe(4);
+    for (const n of names) expect(n).toMatch(/^[a-z][a-z0-9_]{0,63}$/);
+  });
+
   it('produces valid, unique Delta table names', () => {
     const used = new Set<string>();
     const a = targetTableNameFor({ schema: 'sales', name: 'Orders' }, used);

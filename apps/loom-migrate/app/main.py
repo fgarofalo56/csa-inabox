@@ -137,7 +137,8 @@ def enumerate_estate(body: EnumerateRequest) -> JSONResponse:
         # values (bearer token) in case the source echoed the auth header back.
         return JSONResponse({"ok": False, "error": redact(str(err), body.connection or {})}, status_code=err.status)
     except Exception as exc:  # pragma: no cover - defensive
-        log.exception("enumerate failed")
+        # Class name only: the text and the traceback can quote source data.
+        log.error("enumerate failed: %s", type(exc).__name__)
         return JSONResponse(
             {"ok": False, "error": f"Enumeration failed: {redact(str(exc), body.connection or {})}"},
             status_code=502,

@@ -255,7 +255,7 @@ export function CopyInTab({ report, assessError, onGoAssess, connection, onSelec
               </div>
             )}
           <Caption1 className={styles.tileLabel}>
-            Start authors a real Azure Data Factory Copy pipeline (delete-then-copy per table) that lands each table as Parquet in ADLS Bronze, then you can materialize managed Delta into the target Loom lakehouse. Views, stored procedures, semantic models, and reports are migrated by M3 / their own item migrators — not this data copy.
+            Start authors a real Azure Data Factory Copy pipeline (each table is copied first, and its previous copy is removed only after that succeeds) that lands each table as Parquet in ADLS Bronze, then you can materialize managed Delta into the target Loom lakehouse. Views, stored procedures, semantic models, and reports are migrated by M3 / their own item migrators — not this data copy.
           </Caption1>
         </div>
       )}

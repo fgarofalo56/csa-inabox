@@ -597,3 +597,21 @@ def test_202_gzip_and_422_through_the_real_opener() -> None:
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_enumerate_does_not_log_the_text_of_an_unexpected_error(monkeypatch, caplog) -> None:
+    """Red if the log carries the exception text or a traceback, which can quote data."""
+    marker = "SSN-987-65-4320"
+
+    def boom(_connection: dict) -> None:
+        raise RuntimeError(f"bad row {marker}")
+
+    pytest.importorskip("fastapi")
+    main = importlib.import_module(f"{_PKG}.main")
+    monkeypatch.setitem(main.CONNECTORS, "snowflake", boom)
+    with caplog.at_level("DEBUG"):
+        response = main.enumerate_estate(main.EnumerateRequest(sourceType="snowflake", connection={}))
+    assert response.status_code == 502
+    assert marker in response.body.decode()  # the caller still gets the reason
+    assert "RuntimeError" in caplog.text
+    assert marker not in caplog.text
