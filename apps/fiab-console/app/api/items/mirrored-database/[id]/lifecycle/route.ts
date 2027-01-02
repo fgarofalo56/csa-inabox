@@ -5,9 +5,9 @@
  * Unified replication lifecycle control with a before/after status receipt
  * (satisfying the acceptance criterion: "status before/after + ADF run state").
  *
- *   stop    → marks the mirror Stopped in Cosmos; the source change feed +
- *             already-landed snapshots remain. Subsequent source changes are NOT
- *             replicated until Start/Restart (confirmable via the Monitor tab).
+ *   stop    → lib/azure/mirror-stop: a Snowflake mirror's ADF trigger is stopped
+ *             first, and Stopped is saved only once that is established. Data
+ *             already landed remains.
  *   start   → runs the direct-engine snapshot (incremental when CT watermarks
  *             exist, full snapshot otherwise) and persists real per-table metrics.
  *   restart → clears all per-table change-tracking watermarks → full re-snapshot
@@ -33,6 +33,7 @@ import {
 // survived, and how this fix would have half-landed.
 import { withSourceAuth } from '@/lib/azure/connection-auth';
 import { updateItemState } from '@/lib/azure/item-state-update';
+import { stopMirror } from '@/lib/azure/mirror-stop';
 import { ownStoreResponse } from '@/lib/api/loom-own-store-response';
 
 export const runtime = 'nodejs';
@@ -87,17 +88,16 @@ export const POST = withSession(async (req, { session: s, params }) => {
     const before = { mirroringStatus: state.mirroringStatus || 'NotStarted' };
 
     if (action === 'stop') {
-      const saved = await updateItemState({ id: existing.id, workspaceId }, (now) => ({
-        ...now, mirroringStatus: 'Stopped', lastStateChange: new Date().toISOString(),
-      }));
+      const stop = await stopMirror(existing);
+      if (!stop.stopped) return apiError(stop.error, stop.httpStatus, { action, before, after: before });
+      const { saved } = stop;
       // Best-effort ADF telemetry so the receipt still carries the ADF run state.
       const monitor = await getMirrorStatus(existing.id, workspaceId, (saved.state || {}) as Record<string, any>, existing.displayName);
       return NextResponse.json({
         ok: true, action,
         before, after: { mirroringStatus: 'Stopped' },
         adfLastRun: monitor.adfLastRun,
-        note: 'Mirror stopped. The source change feed and landed snapshots remain; Start to resume. ' +
-          'New source changes are not replicated while stopped.',
+        note: stop.note,
       });
     }
 
@@ -128,7 +128,7 @@ export const POST = withSession(async (req, { session: s, params }) => {
       // `sourceAuth` is the NON-SECRET descriptor (identity + connection name +
       // auth method). No credential material is persisted here — the resolved
       // secret never leaves the in-memory MirrorSource for this request.
-      lastRun: { at: new Date().toISOString(), status: run.status, basePath: run.basePath, note: run.note, error: run.error, gate: run.gate, changeFeed: run.changeFeed, sourceAuth },
+      lastRun: { at: new Date().toISOString(), status: run.status, engine: run.engine, cdcName: run.cdcName, basePath: run.basePath, note: run.note, error: run.error, gate: run.gate, changeFeed: run.changeFeed, sourceAuth },
     }));
 
     const monitor = await getMirrorStatus(existing.id, workspaceId, (saved.state || {}) as Record<string, any>, existing.displayName);
