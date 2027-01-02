@@ -38,6 +38,9 @@ Measured at `29f1a9391`. Where these disagree with the text below, these win.
 - **Order.** W1.1 and W1.2 in parallel, then W1.3 and W1.4 in parallel, then W1.5 alone. At most 2 lanes.
 - **W1.2b added.** The assessment fetches object definitions through the reader and `/admin/migrate` shows the three verdicts. Runs after W1.1 and W1.2 merge.
 - **W1.6 added.** Snowflake mirroring lists tables from the mirror's database but copies from the connection's. Refuse to start when the two differ. Edits `lib/azure/mirror-adf-copy.ts`, by operator decision.
+- **W1.7 added.** Stop on a Snowflake mirror only saved the status; the Data Factory schedule kept running. Stop now has to turn the schedule off and may report Stopped only when that is confirmed (operator decision).
+- **W1.2 conditions.** Ordinary SQL keeps converting. Where a result depends on column types Loom cannot see, such as letter case in grouping and joins, the condition is shown next to the verdict (operator decision).
+- **W1.2b also covers the copy.** `/admin/migrate` gets a Snowflake connection picker and `app/api/migrate/copy/route.ts` passes the connection on, so a migration copy no longer needs `LOOM_MIRROR_SNOWFLAKE_LINKED_SERVICE` (operator decision).
 - **API tokens.** The Snowflake routes stay sign-in only (operator decision). The `loom-snowflake` MCP server therefore works for a signed-in tenant admin and not with a Loom API token. W1.5 must not widen this.
 - **Connection isolation.** Loom stores connections per user, so the cross-tenant criterion is met more strictly: only the caller's own connections resolve, and a session with no `tid` is refused.
 
@@ -58,7 +61,7 @@ Each names the value that would break it (assertion-design).
 ## Owns
 - W1.1: `apps/loom-migrate/**`, `apps/fiab-console/lib/migrate/migrate-client.ts`, `apps/fiab-console/lib/migrate/snowflake-reader.ts` (new), `apps/fiab-console/app/api/migrate/snowflake/**` (new).
 - W1.2: `apps/fiab-console/lib/migrate/sql-transpile.ts`, `assessment.ts`, `translate.ts`, `lib/migrate/__tests__/**`.
-- W1.2b: `apps/fiab-console/app/admin/migrate/**`, `apps/fiab-console/app/api/migrate/{assess,translate}/route.ts`, `apps/loom-migrate/app/**` (enumerate only), and their tests.
+- W1.2b: `apps/fiab-console/app/admin/migrate/**`, `apps/fiab-console/app/api/migrate/{assess,translate,copy}/route.ts`, `apps/loom-migrate/app/**` (enumerate only), and their tests.
 - W1.3: `apps/loom-mcp/src/servers/loom-snowflake/**` (new).
 - W1.4: `apps/fiab-console/lib/install/provisioners/snowflake-connection.ts` (new; the Snowflake connection provisioner only), `apps/fiab-console/app/api/connections/route.ts`, `apps/fiab-console/lib/migrate/copy-engine.ts`, and their tests.
 - W1.5: `apps/fiab-mcp-bridge/**`; `apps/loom-mcp/src/transport/**` (new, only if the bridge cannot carry it).
@@ -106,10 +109,11 @@ Bicep queue: see PRPs/reference/GLOBAL-SCHEDULE.md
 | Item | Status | Branch | Model | Evidence | Updated |
 |------|--------|--------|-------|----------|---------|
 | W1.1 Snowflake reader (in loom-migrate) | merged | feat/W1-extraction-spine | sonnet | merge cf49e862d; pytest, vitest, ruff pass; review blocker fixed and confirmed; no live run | 2027-01-01 |
-| W1.2 transpiler + assessment | review | | opus | 3f9e427c7; 527 tests pass | 2027-01-01 |
-| W1.2b assessment wiring + page | todo | | sonnet | | 2027-01-01 |
+| W1.2 transpiler + assessment | in-progress | | opus | second review: UNION NULL typing, hidden conditions; second round approved by operator | 2027-01-01 |
+| W1.2b assessment wiring, copy picker, page | todo | | sonnet | | 2027-01-01 |
 | W1.3 loom-snowflake MCP (stdio) | merged | feat/W1-extraction-spine | sonnet | merge 37e97977c; typecheck and 85 tests pass; review blocker fixed and confirmed; no live run | 2027-01-01 |
-| W1.4 auto-bind ADF linked service | in-progress | | sonnet | review blocker (browser times out first) being fixed | 2027-01-01 |
+| W1.4 auto-bind ADF linked service | merged | feat/W1-extraction-spine | sonnet | merge 8cda9b1fb; 1063 tests pass on the merged branch; review blocker fixed and confirmed; no live run | 2027-01-01 |
+| W1.7 Stop turns off the mirror schedule | in-progress | | sonnet | | 2027-01-01 |
 | W1.6 mirror database mismatch | merged | feat/W1-extraction-spine | sonnet | merge 814abf83f; 484 tests pass; review approved; no live run | 2027-01-01 |
 | W1.5 loom-mcp over HTTP (bridge) | todo | | opus | security crux: per-request auth | 2026-11-14 |
 
