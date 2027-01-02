@@ -25,7 +25,7 @@ vi.mock('@/lib/client-fetch', () => ({
   },
 }));
 vi.mock('@/lib/components/admin-shell', () => ({ AdminShell: ({ children }: { children: ReactNode }) => <main>{children}</main> }));
-vi.mock('@/lib/components/connections/connection-builder', () => ({ ConnectionBuilder: () => <div>builder</div> }));
+vi.mock('@/lib/components/connections/connection-builder', () => ({ ConnectionBuilder: (p: { preferredAuthMethod?: string }) => <div><span>builder</span><span data-testid="preferred">{p.preferredAuthMethod}</span></div> }));
 vi.mock('@/lib/api/workspaces', () => ({ listWorkspaces: async () => [], createItem: vi.fn(), updateItem: vi.fn() }));
 
 import MigratePage from '../page';
@@ -72,6 +72,8 @@ describe('/admin/migrate', () => {
     expect(assessButton().disabled).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Create a Snowflake connection' }));
     expect(screen.getByText('builder')).toBeTruthy();
+    // Red if the Assess flow does not ask for the key pair its reader needs.
+    expect(screen.getByTestId('preferred').textContent).toBe('key-pair');
   });
 
   it('does not preselect the only connection when it cannot assess, and marks it in the list', async () => {

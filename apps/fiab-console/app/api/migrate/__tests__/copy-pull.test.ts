@@ -360,7 +360,7 @@ describe('secrets', () => {
   });
 
   it('does not save a cursor that holds the token', async () => {
-    answer = (req) => running({ echoed: req.connection.token });
+    answer = (req, n) => (n === 1 ? running({ echoed: req.connection.token }) : done(3));
     await start();
     await settled();
     expect(h.writes.join('\n')).not.toContain(requests[0].connection.token);
