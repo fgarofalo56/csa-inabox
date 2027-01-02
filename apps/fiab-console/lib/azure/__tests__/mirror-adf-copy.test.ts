@@ -66,6 +66,7 @@ vi.mock('../adf-client', () => ({
   stopTrigger: (...a: any[]) => stopTrigger(...a),
   getPipeline: (...a: any[]) => getPipeline(...a),
   getTrigger: (...a: any[]) => getTrigger(...a),
+  getDefaultFactory: vi.fn(async () => ({ name: 'adf-loom' })),
   upsertLinkedService: (...a: any[]) => upsertLinkedService(...a),
   getLinkedService: (...a: any[]) => getLinkedService(...a),
   getPipelineRun: (...a: any[]) => getPipelineRun(...a),
@@ -408,7 +409,11 @@ describe('runMirrorAdfCopy (Snowflake)', () => {
 
     // The gate SAYS what it did, in countable terms.
     expect(r.gate?.message).toContain('3 delete-first activities were REMOVED');
-    expect(r.gate?.message).toContain('was STOPPED');
+    // Start does not read the trigger back, so it says requested, not stopped.
+    // Fails if the message claims STOPPED, or if Start waits on a read-back.
+    expect(r.gate?.message).toContain('a stop was requested for its schedule trigger');
+    expect(r.gate?.message).not.toContain('was STOPPED');
+    expect(getTrigger).toHaveBeenCalledTimes(1);
   });
 
   it('stops the trigger BEFORE rewriting the definition', async () => {
@@ -459,7 +464,7 @@ describe('runMirrorAdfCopy (Snowflake)', () => {
     // ...and because the stop ran FIRST, the still-dangerous definition is at
     // least unreachable from a schedule. That is the payoff of the ordering.
     expect(stopTrigger).toHaveBeenCalled();
-    expect(r.gate?.message).toContain('was STOPPED');
+    expect(r.gate?.message).toContain('a stop was requested for its schedule trigger');
   });
 
   it('does NOT claim a clean estate when it could not read the factory', async () => {
@@ -679,7 +684,9 @@ describe('runMirrorAdfCopy (Snowflake)', () => {
   });
 
   it('key-pair auth maps onto privateKey, not password', async () => {
-    loadConnection.mockResolvedValueOnce({ ...SNOW_CONN, authMethod: 'key-pair' } as any);
+    // Twice: the database check reads the connection, then the binding does.
+    const keyPairConn = { ...SNOW_CONN, authMethod: 'key-pair' } as any;
+    loadConnection.mockResolvedValueOnce(keyPairConn).mockResolvedValueOnce(keyPairConn);
     await runMirrorAdfCopy('abcd1234-ef', 'ws1', SNOW, TABLES, 'note');
     const snowLs = upsertLinkedService.mock.calls.find(
       ([, spec]: any[]) => spec?.properties?.type === 'SnowflakeV2',
@@ -742,7 +749,8 @@ describe('runMirrorAdfCopy (Snowflake)', () => {
     expect(r.ok).toBe(true);
     expect(upsertTrigger).not.toHaveBeenCalled();
     expect(stopTrigger).toHaveBeenCalledWith('loom_copy_id2_trg');
-    expect(r.note).toContain('was stopped');
+    // Fails if the accepted request is reported as a stop that happened.
+    expect(r.note).toContain('A stop was requested for a trigger left by a previous sync mode');
   });
 
   it('snapshot says so when it could NOT check for a stale trigger', async () => {
@@ -832,7 +840,8 @@ describe('runMirrorAdfCopy (Snowflake)', () => {
   it('gates when the bound connection is not a Snowflake connection', async () => {
     // The old wizard pointed Snowflake at `generic-sql`, which cannot carry an
     // account identifier or warehouse. Say so instead of failing at run time.
-    loadConnection.mockResolvedValueOnce({ ...SNOW_CONN, type: 'generic-sql' } as any);
+    const sqlConn = { ...SNOW_CONN, type: 'generic-sql' } as any;
+    loadConnection.mockResolvedValueOnce(sqlConn).mockResolvedValueOnce(sqlConn);
     const r = await runMirrorAdfCopy('id', 'ws', SNOW, TABLES, 'note');
     expect(r.ok).toBe(false);
     expect(r.gate?.missing).toBe('snowflake-connection');
@@ -840,7 +849,8 @@ describe('runMirrorAdfCopy (Snowflake)', () => {
   });
 
   it('gates naming the exact missing Snowflake coordinate', async () => {
-    loadConnection.mockResolvedValueOnce({ ...SNOW_CONN, warehouse: undefined } as any);
+    const noWarehouse = { ...SNOW_CONN, warehouse: undefined } as any;
+    loadConnection.mockResolvedValueOnce(noWarehouse).mockResolvedValueOnce(noWarehouse);
     const r = await runMirrorAdfCopy('id', 'ws', SNOW, TABLES, 'note');
     expect(r.ok).toBe(false);
     expect(r.gate?.missing).toContain('warehouse');
@@ -1289,5 +1299,146 @@ describe('#4025 the initial ADF Copy load is POLLED to a terminal state', () => 
     const orders = r.tables.find((t) => t.table === 'ORDERS')!;
     expect(orders.status).toBe('error');
     expect(orders.error).toContain('the sink rejected the write');
+  });
+});
+
+// W1.6 — the copy reads the linked service's database; `src.database` only
+// drives the table listing. Every fixture keeps the rest of the deployment
+// healthy, so the database comparison is the only thing that can gate.
+describe('Snowflake mirror database vs. the database the copy reads', () => {
+  const saved = { ...process.env };
+  const writes = [upsertLinkedService, upsertDataset, upsertPipeline, runPipeline, upsertTrigger, startTrigger, generateContainerWriteSasUri];
+  beforeEach(() => {
+    for (const f of [...writes, getLinkedService, loadConnection]) f.mockClear();
+    getLinkedService.mockImplementation(defaultLinkedServiceTypes);
+    getPipeline.mockImplementation(async (n: string) => { throw notFound(`getPipeline(${n})`); });
+    getTrigger.mockImplementation(async (n: string) => { throw notFound(`getTrigger(${n})`); });
+    loadConnection.mockImplementation(async () => SNOW_CONN as any);
+    Object.assign(process.env, {
+      LOOM_ADF_NAME: 'adf-loom', LOOM_SUBSCRIPTION_ID: 'sub', LOOM_DLZ_RG: 'rg',
+      LOOM_MIRROR_ADLS_LINKED_SERVICE: 'ls-adls', LOOM_MIRROR_STAGING_BLOB_LINKED_SERVICE: 'ls-stage-blob',
+      LOOM_BRONZE_URL: 'https://acct.dfs.core.windows.net/bronze',
+    });
+    delete process.env.LOOM_MIRROR_STAGING_ACCOUNT;
+    delete process.env.LOOM_MIRROR_SNOWFLAKE_LINKED_SERVICE;
+    delete process.env.LOOM_MIRROR_COPY_CADENCE;
+  });
+  afterEach(() => {
+    process.env = { ...saved };
+    loadConnection.mockImplementation(async () => SNOW_CONN as any);
+  });
+
+  const connOn = (database: string) =>
+    loadConnection.mockImplementation(async () => ({ ...SNOW_CONN, database }) as any);
+  const run = (database: string, tables = TABLES) =>
+    runMirrorAdfCopy('abcd1234-ef', 'ws1', { ...SNOW, database }, tables, 'note');
+  const pinnedWith = (typeProperties: Record<string, unknown> | null, type = 'SnowflakeV2') => {
+    process.env.LOOM_MIRROR_SNOWFLAKE_LINKED_SERVICE = 'ls-pinned';
+    getLinkedService.mockImplementation(async (n: string) => {
+      if (n !== 'ls-pinned') return defaultLinkedServiceTypes(n);
+      if (!typeProperties) throw notFound(n);
+      return { name: n, properties: { type, typeProperties } } as any;
+    });
+  };
+  const expectRefused = (r: Awaited<ReturnType<typeof run>>, ...names: string[]) => {
+    // ok:true or status Running is the defect itself.
+    expect(r.ok).toBe(false);
+    expect(r.status).toBe('Gated');
+    expect(r.gate?.missing).toBe('snowflake-database-mismatch');
+    for (const n of names) expect(r.gate?.message).toContain(n);
+    // Any one call here means the check ran too late.
+    for (const f of writes) expect(f).not.toHaveBeenCalled();
+  };
+
+  it.each([['an explicit table list', TABLES], ['no table list', []]])(
+    'refuses FINANCE on a SALES connection with %s, before any write',
+    async (_label, tables) => {
+      connOn('SALES');
+      expectRefused(await run('FINANCE', tables), 'FINANCE', 'SALES');
+    },
+  );
+
+  it('is reached through runMirrorSnapshot, the entry point every route uses', async () => {
+    connOn('SALES');
+    expectRefused(await runMirrorSnapshot('abcd1234-ef', 'ws1', { ...SNOW, database: 'FINANCE', tables: TABLES } as any), 'FINANCE', 'SALES');
+  });
+
+  it('stops the trigger an earlier mismatched Start left running', async () => {
+    connOn('SALES');
+    getTrigger.mockImplementation(startedTrigger);
+    stopTrigger.mockClear();
+    await run('FINANCE');
+    expect(stopTrigger).toHaveBeenCalledTimes(1);
+  });
+
+  // A case-sensitive comparison turns the first four red; folding quoted names
+  // turns the refusals below green.
+  it.each([
+    ['ANALYTICS', 'ANALYTICS'], ['analytics', 'ANALYTICS'], ['Analytics', ' analytics '],
+    ['ANALYTICS', '"ANALYTICS"'], ['"MyDb"', '"MyDb"'],
+  ])('copies when mirror %s and connection %s are one database', async (mirror, conn) => {
+    connOn(conn);
+    const r = await run(mirror);
+    expect(r.ok).toBe(true);
+    expect(runPipeline).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([['analytics', '"analytics"'], ['"MyDb"', 'MYDB'], ['my-db', 'My-Db']])(
+    'refuses mirror %s on connection %s, which are case-sensitive',
+    async (mirror, conn) => {
+      connOn(conn);
+      expectRefused(await run(mirror), mirror, conn);
+    },
+  );
+
+  it('leaves a connection with no database to the existing gate', async () => {
+    connOn('');
+    const r = await run('FINANCE');
+    expect(r.status).toBe('Gated');
+    expect(r.gate?.missing).toBe('database');
+  });
+
+  it.each([
+    ['SnowflakeV2', { database: 'SALES' }],
+    ['Snowflake', { connectionString: 'jdbc:snowflake://a.snowflakecomputing.com/?user=u&db=SALES&warehouse=w' }],
+  ])('refuses when a pinned %s linked service names another database', async (type, props) => {
+    pinnedWith(props, type);
+    // The connection agrees with the mirror: comparing IT would let this run.
+    connOn('FINANCE');
+    expectRefused(await run('FINANCE'), 'FINANCE', 'SALES', 'ls-pinned');
+  });
+
+  it('copies on a matching pinned linked service, whatever the connection says', async () => {
+    pinnedWith({ database: 'FINANCE' });
+    connOn('SALES');
+    const r = await run('finance');
+    expect(r.ok).toBe(true);
+    expect(r.note).not.toContain('has NOT confirmed');
+  });
+
+  it.each([
+    ['cannot be read', null],
+    ['parameterises the database', { database: '@{linkedService().db}' }],
+    ['has no database property', {}],
+  ])('says the match is unconfirmed when the pinned linked service %s', async (_label, props) => {
+    pinnedWith(props);
+    const r = await run('FINANCE');
+    expect(r.ok).toBe(true);
+    // Dropping the note from either the success note or the gate note fails one of these.
+    expect(r.note).toContain('has NOT confirmed');
+    delete process.env.LOOM_MIRROR_STAGING_BLOB_LINKED_SERVICE;
+    const gated = await run('FINANCE');
+    expect(gated.status).toBe('Gated');
+    expect(gated.note).toContain('has NOT confirmed');
+  });
+
+  // Fails if the comparison moves into the engine ahead of the family branches.
+  it('does not affect a non-Snowflake mirror', async () => {
+    connOn('SALES');
+    const r = await runMirrorSnapshot('abcd1234-ef', 'ws1', {
+      sourceType: 'GoogleBigQuery', server: 's', database: 'FINANCE', tenantId: 't1', connectionId: 'conn-1234abcd',
+    } as any);
+    expect(r.gate?.missing).not.toBe('snowflake-database-mismatch');
+    expect(loadConnection).not.toHaveBeenCalled();
   });
 });

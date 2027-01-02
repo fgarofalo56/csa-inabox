@@ -12,14 +12,16 @@ import { translateDaxMeasure, translateReport, buildCodeReportSource } from '@/l
 import { translateArtifact, translateBatch } from '@/lib/migrate/translate';
 
 describe('transpileSql — Snowflake → Loom SQL', () => {
-  it('translates a simple view: NVL→ISNULL + requoted identifiers', () => {
+  it('translates a simple view: NVL→COALESCE + requoted identifiers', () => {
     const r = transpileSql(
-      `CREATE OR REPLACE VIEW active AS SELECT "Id", NVL(name, 'n/a') AS name FROM customers WHERE active = TRUE`,
+      `CREATE OR REPLACE VIEW active AS SELECT "Id", NVL(name, 'n/a') AS name FROM customers WHERE active = 1`,
       'snowflake',
     );
     expect(r.supported).toBe(true);
     expect(r.needsReviewCount).toBe(0);
-    expect(r.loomSql).toContain('ISNULL(');
+    // ISNULL would take the first argument's type and could truncate 'n/a'.
+    expect(r.loomSql).toContain('COALESCE(');
+    expect(r.loomSql).not.toContain('ISNULL(');
     expect(r.loomSql).toContain('[Id]');
     expect(r.loomSql).toContain('CREATE OR ALTER VIEW');
     expect(r.loomSql).not.toContain('NVL(');

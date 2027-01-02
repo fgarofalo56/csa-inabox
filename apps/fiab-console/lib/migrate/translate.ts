@@ -18,14 +18,17 @@
  * — the route/UI creates them through the normal audited item-create path, so
  * draft/publish semantics are the platform's existing ones.
  */
-import { transpileSql, type SqlSourceDialect, type SqlConstructFlag } from './sql-transpile';
+import {
+  transpileSql,
+  type SqlSourceDialect, type SqlConstructFlag, type MigrationVerdict, type CannotMatchRef, type SqlCondition,
+} from './sql-transpile';
 import {
   translateDaxMeasure, translateReport,
   type SemanticContractMetricDraft, type ReportDescriptor,
 } from './artifact-transpile';
 import type { MigrationSourceType } from './assessment';
 
-export type { SqlConstructFlag } from './sql-transpile';
+export type { SqlConstructFlag, MigrationVerdict, CannotMatchRef, SqlCondition, SqlConditionCode } from './sql-transpile';
 
 /** The translatable-source kinds M3 handles (a subset of M1's SourceObjectKind
  * — the rows that carry re-expressible source: view SQL, routine SQL, a DAX
@@ -67,6 +70,10 @@ export interface ArtifactTranslation {
   kind: TranslateKind;
   name: string;
   status: 'supported' | 'needs-review';
+  /** Three-way verdict; `auto-convertible` exactly when `status` is `supported`. */
+  verdict: MigrationVerdict;
+  /** The section 6 rows behind a `cannot-match` verdict (SQL kinds only). */
+  cannotMatch: CannotMatchRef[];
   language: ArtifactLanguage;
   /** The source, verbatim (diff left pane). */
   source: string;
@@ -75,6 +82,10 @@ export interface ArtifactTranslation {
   generated: string | null;
   /** Per-construct supported / needs-review rows (reason each). */
   constructs: SqlConstructFlag[];
+  /** What `generated` depends on and the source text cannot show, one entry per code
+   * (SQL kinds only). Set only on a `supported` artifact that has any; never an
+   * empty list. Show each `message` beside `generated`. */
+  conditions?: SqlCondition[];
   /** A one-line summary reason (needs-review artifacts especially). */
   reason: string;
   /** The draft item to create on accept (absent when nothing is safely creatable). */
@@ -86,6 +97,8 @@ export interface ArtifactTranslation {
 export interface TranslationResult {
   artifacts: ArtifactTranslation[];
   totals: { total: number; supported: number; needsReview: number };
+  /** Artifacts per verdict. `totals.needsReview` still counts every unsupported one. */
+  verdictTotals: Record<MigrationVerdict, number>;
 }
 
 function migrationProvenance(input: TranslateInput, flags: SqlConstructFlag[]): Record<string, unknown> {
@@ -108,8 +121,14 @@ export function translateArtifact(input: TranslateInput, opts: { owner?: string 
     const r = transpileSql(String(input.sql ?? ''), dialect);
     const constructs = r.statements.flatMap((s) => s.flags);
     const supported = r.supported && input.kind === 'sql-view';
+    const cannotMatch = constructs.flatMap((f) => (f.cannotMatch ? [f.cannotMatch] : []));
+    const verdict: MigrationVerdict = supported
+      ? 'auto-convertible'
+      : cannotMatch.length ? 'cannot-match' : 'needs-review';
     const reason = supported
       ? `Translated ${r.statements.length} statement(s) to Loom SQL.`
+      : cannotMatch.length
+      ? `Cannot be matched one-for-one: section 6 row(s) ${[...new Set(cannotMatch.map((c) => c.row))].join(', ')}. See the per-construct reasons.`
       : input.kind === 'stored-routine'
         ? 'A stored routine has no 1:1 Loom item — re-implement it as a Loom user-data-function or notebook (mirrors M1 stored-routine → needs-review).'
         : `${r.needsReviewCount} statement(s) need review — see the per-construct reasons.`;
@@ -122,8 +141,9 @@ export function translateArtifact(input: TranslateInput, opts: { owner?: string 
         }
       : undefined;
     return {
-      kind: input.kind, name, status: supported ? 'supported' : 'needs-review', language: 'sql',
+      kind: input.kind, name, status: supported ? 'supported' : 'needs-review', verdict, cannotMatch, language: 'sql',
       source: String(input.sql ?? '').trim(), generated: r.loomSql, constructs, reason, draftItem,
+      ...(supported && r.conditions ? { conditions: r.conditions } : {}),
     };
   }
 
@@ -146,6 +166,7 @@ export function translateArtifact(input: TranslateInput, opts: { owner?: string 
       : undefined;
     return {
       kind: input.kind, name, status: t.supported ? 'supported' : 'needs-review', language: 'dax',
+      verdict: t.supported ? 'auto-convertible' : 'needs-review', cannotMatch: [],
       source: t.sourceDax, generated: t.loomNativeSql, constructs, reason: t.reason,
       draftItem, metricDraft: t.metricDraft,
     };
@@ -165,6 +186,7 @@ export function translateArtifact(input: TranslateInput, opts: { owner?: string 
     : undefined;
   return {
     kind: 'report', name, status: t.supported ? 'supported' : 'needs-review', language: 'code-report',
+    verdict: t.supported ? 'auto-convertible' : 'needs-review', cannotMatch: [],
     source: JSON.stringify(desc, null, 2), generated: t.source, constructs, reason: t.reason, draftItem,
   };
 }
@@ -173,8 +195,11 @@ export function translateArtifact(input: TranslateInput, opts: { owner?: string 
 export function translateBatch(inputs: TranslateInput[], opts: { owner?: string } = {}): TranslationResult {
   const artifacts = inputs.map((i) => translateArtifact(i, opts));
   const supported = artifacts.filter((a) => a.status === 'supported').length;
+  const verdictTotals: Record<MigrationVerdict, number> = { 'auto-convertible': 0, 'needs-review': 0, 'cannot-match': 0 };
+  for (const a of artifacts) verdictTotals[a.verdict] += 1;
   return {
     artifacts,
+    verdictTotals,
     totals: { total: artifacts.length, supported, needsReview: artifacts.length - supported },
   };
 }

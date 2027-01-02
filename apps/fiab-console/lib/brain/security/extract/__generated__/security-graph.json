@@ -25469,6 +25469,33 @@
           }
         },
         {
+          "id": "sec:authorizer:apps/fiab-console/app/api/migrate/snowflake/route.ts#POST",
+          "kind": "authorizer",
+          "provenance": "declared",
+          "label": "POST /api/migrate/snowflake",
+          "facet": {
+            "kind": "authorizer",
+            "fnName": "POST /api/migrate/snowflake",
+            "params": [],
+            "resourceScoped": false,
+            "callerNamedResourceInputs": [],
+            "allowPaths": [
+              {
+                "id": "post:admin-claim",
+                "conditionPredicates": [
+                  "isTenantAdmin"
+                ],
+                "scopeLiterals": [],
+                "mentionsVerdict": false,
+                "impliedByOwnsVerdict": false,
+                "ownsResolver": null
+              }
+            ],
+            "reachesPrivilegedSink": false,
+            "privilegedSinkKinds": []
+          }
+        },
+        {
           "id": "sec:authorizer:apps/fiab-console/app/api/migrate/translate/route.ts#POST",
           "kind": "authorizer",
           "provenance": "declared",
@@ -66185,6 +66212,11 @@
         {
           "nodeId": "sec:authorizer:apps/fiab-console/app/api/migrate/copy/route.ts#GET",
           "codeModuleId": "code:apps/fiab-console/app/api/migrate/copy/route.ts",
+          "deployedAs": "loom-console"
+        },
+        {
+          "nodeId": "sec:authorizer:apps/fiab-console/app/api/migrate/snowflake/route.ts#POST",
+          "codeModuleId": "code:apps/fiab-console/app/api/migrate/snowflake/route.ts",
           "deployedAs": "loom-console"
         },
         {

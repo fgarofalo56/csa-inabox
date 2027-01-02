@@ -8,8 +8,9 @@
 |---|---|---|---|---|---|
 | [loom-health-data-services](active/loom-health-data-services/PRP.md) | P1 | 1/22 (4%) | todo 16, in-progress 4, merged 1, blocked 1 | sonnet / sonnet | required |
 | [W01-control-plane-identity-stamp](active/loom-health-data-services/W01-control-plane-identity-stamp.md) | P1 | 9/9 (100%) | merged 9 | sonnet / sonnet | required |
+| [W1-extraction-spine](backlog/snowflake-parity/W1-extraction-spine.md) | P1 | 9/9 (100%) | merged 8, descoped 1 | opus / sonnet | required |
 | [W01b-close-deploy-receipts](active/loom-health-data-services/W01b-close-deploy-receipts.md) | P1 | 4/7 (57%) | in-progress 3, merged 4 | sonnet / sonnet | required |
-| [W02a-fhir-core-build](active/loom-health-data-services/W02a-fhir-core-build.md) | P1 | 3/4 (75%) | in-progress 1, merged 3 | sonnet / sonnet | required |
+| [W02a-fhir-core-build](active/loom-health-data-services/W02a-fhir-core-build.md) | P1 | 3/5 (60%) | in-progress 1, review 1, merged 3 | sonnet / sonnet | required |
 | [W03a-dicom-core-a](active/loom-health-data-services/W03a-dicom-core-a.md) | P1 | 4/4 (100%) | merged 4 | sonnet / sonnet | required |
 | [loom-api-gateway-plane](active/loom-api-gateway-plane/PRP.md) | P1 | 2/11 (18%) | todo 9, merged 2 | sonnet / sonnet | none |
 | [apim-W00-prerequisite-measurements](active/apim-ai-gateway/apim-W00-prerequisite-measurements.md) | P1 | 4/4 (100%) | merged 4 | opus / sonnet | none |
@@ -26,10 +27,8 @@
 
 | PRP | Priority | Order | Depends on | Blockers | Models | Review |
 |---|---|---|---|---|---|---|
-| [W0-arbitration-and-housekeeping](backlog/snowflake-parity/W0-arbitration-and-housekeeping.md) | P1 | 1 | - | - | opus / sonnet | none |
 | [estate-power-A-commercial-receipts](backlog/estate-power-receipts/estate-power-A-commercial-receipts.md) | P1 | 1 | - | - | sonnet / sonnet | none |
 | [estate-power-receipts](backlog/estate-power-receipts/PRP.md) | P1 | 1 | - | - | sonnet / sonnet | none |
-| [W1-extraction-spine](backlog/snowflake-parity/W1-extraction-spine.md) | P1 | 2 | W0-arbitration-and-housekeeping | W0-arbitration-and-housekeeping (backlog) | opus / sonnet | required |
 | [estate-power-B-gov-resume-path](backlog/estate-power-receipts/estate-power-B-gov-resume-path.md) | P1 | 2 | estate-power-A-commercial-receipts | estate-power-A-commercial-receipts (backlog) | sonnet / sonnet | required |
 | [brain-scan-restore](backlog/loom-brain/brain-scan-restore.md) | P1 | 3 | - | - | sonnet / sonnet | none |
 | [W02b-fhir-core-ops](active/loom-health-data-services/W02b-fhir-core-ops.md) | P1 | 5 | W02a-fhir-core-build | W02a-fhir-core-build (active) | sonnet / sonnet | required |
@@ -125,6 +124,7 @@
 
 | PRP | Shipped | PR |
 |---|---|---|
+| [W0-arbitration-and-housekeeping](backlog/snowflake-parity/W0-arbitration-and-housekeeping.md) | 2027-01-01 | #6036 |
 | [shared-by-default](shipped/shared-by-default.md) | 2026-12-16 |  |
 | [apigw-W01-gateway-registry-observe](active/loom-api-gateway-plane/apigw-W01-gateway-registry-observe.md) | 2026-11-02 | #5191 |
 | [apigw-W00-measurement-spike](active/loom-api-gateway-plane/apigw-W00-measurement-spike.md) | 2026-10-29 | #5188 |

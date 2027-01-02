@@ -44,6 +44,10 @@ export interface MigrateConnection {
   token?: string;
   /** Snowflake account identifier when host is not a full URL. */
   account?: string;
+  /** Snowflake session context and bearer type, from a saved Loom connection. */
+  tokenType?: string;
+  warehouse?: string;
+  role?: string;
 }
 
 /** Structured "connection prerequisite missing" reply from the reader — the
@@ -111,6 +115,8 @@ export async function enumerateEstate(
       headers,
       body: JSON.stringify({ sourceType, connection }),
       cache: 'no-store',
+      // The body carries a token, so a redirect is never followed.
+      redirect: 'error',
       signal: AbortSignal.timeout(60_000),
     });
   } catch (e) {
@@ -119,10 +125,10 @@ export async function enumerateEstate(
 
   const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   if (!res.ok) {
-    throw new MigrateReaderError(
-      `Estate reader error (${res.status}): ${String((json as { error?: string }).error || res.statusText).slice(0, 300)}`,
-      502,
-    );
+    // Redact BEFORE cutting, so a cut cannot leave part of an echoed token.
+    let said = String((json as { error?: string }).error || res.statusText);
+    if (connection.token) said = said.split(connection.token).join('[redacted]');
+    throw new MigrateReaderError(`Estate reader error (${res.status}): ${said.slice(0, 300)}`, 502);
   }
 
   // Honest connector gate: reader reachable but the source needs credentials.
@@ -146,4 +152,46 @@ export async function enumerateEstate(
   // Trust the reader's canonical kinds; the assessment engine falls back to the
   // `unknown` rule for anything it does not recognize (never a fake 1:1).
   return { ok: true, inventory: { ...inventory, sourceType } };
+}
+
+/** One Snowflake browse call. `connection.token` is a short-lived bearer. */
+export interface SnowflakeReaderRequest {
+  op: string;
+  connection: Record<string, string>;
+  params: Record<string, unknown>;
+}
+
+/**
+ * POST the reader's `/snowflake` route. Returns its status and JSON body as
+ * they are: a refused or failed statement is a normal, quoted answer. Throws
+ * {@link MigrateReaderError} only when there is no usable answer at all.
+ */
+export async function callSnowflakeReader(
+  request: SnowflakeReaderRequest,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const base = (process.env.LOOM_MIGRATE_URL || '').trim().replace(/\/+$/, '');
+  if (!base) throw new MigrateReaderError('LOOM_MIGRATE_URL is not configured', 503);
+  const headers: Record<string, string> = { 'content-type': 'application/json', ...serviceCallerHeader('loom-migrate') };
+  const bearer = await readerBearer();
+  if (bearer) headers.authorization = `Bearer ${bearer}`;
+
+  let res: Response;
+  try {
+    res = await fetch(`${base}/snowflake`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(request),
+      cache: 'no-store',
+      // The body carries a token, so a redirect is never followed.
+      redirect: 'error',
+      signal: AbortSignal.timeout(75_000),
+    });
+  } catch (e) {
+    throw new MigrateReaderError(`Estate reader unreachable: ${(e as Error)?.message || e}`);
+  }
+  const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!body || typeof body.ok !== 'boolean') {
+    throw new MigrateReaderError(`Estate reader answered ${res.status} without a result`);
+  }
+  return { status: res.status, body };
 }

@@ -4,8 +4,8 @@
  *
  * Start runs the REAL Azure-native mirror (no Fabric): it reads the mirror's
  * stored source config, enables the source change feed, snapshots each table to
- * ADLS Bronze, and persists real per-table metrics. Stop marks the mirror
- * Stopped (the change feed + landed data remain). See lib/azure/mirror-engine.ts.
+ * ADLS Bronze, and persists real per-table metrics. Stop is lib/azure/mirror-stop
+ * (shared with /lifecycle). See lib/azure/mirror-engine.ts.
  */
 import { NextResponse } from 'next/server';
 import { apiError, apiServerError } from '@/lib/api/respond';
@@ -20,6 +20,7 @@ import { runMirrorSnapshot, type MirrorSource, type MirrorTableSpec, type Mirror
 // whichever path the UI happens to call.
 import { withSourceAuth } from '@/lib/azure/connection-auth';
 import { updateItemState } from '@/lib/azure/item-state-update';
+import { stopMirror } from '@/lib/azure/mirror-stop';
 import { ownStoreResponse } from '@/lib/api/loom-own-store-response';
 
 export const runtime = 'nodejs';
@@ -66,10 +67,10 @@ export const POST = withSession(async (req, { session: s, params }) => {
     const state = (existing.state || {}) as Record<string, any>;
 
     if (action === 'stop') {
-      await updateItemState({ id: existing.id, workspaceId }, (now) => ({
-        ...now, mirroringStatus: 'Stopped', lastStateChange: new Date().toISOString(),
-      }));
-      return NextResponse.json({ ok: true, action, status: { mirroringStatus: 'Stopped' }, note: 'Mirror stopped. The change feed and landed snapshots remain; Start to re-sync.' });
+      const stop = await stopMirror(existing);
+      // No `status` on a failure: the editor reads its presence as "accepted".
+      if (!stop.stopped) return apiError(stop.error, stop.httpStatus, { action });
+      return NextResponse.json({ ok: true, action, status: { mirroringStatus: 'Stopped' }, note: stop.note });
     }
 
     // ---- start: run the real Azure-native mirror ----
