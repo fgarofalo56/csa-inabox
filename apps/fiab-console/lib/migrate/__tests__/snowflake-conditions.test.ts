@@ -183,7 +183,7 @@ describe('reasons are true for the statement they are on', () => {
     ["SELECT a FROM t WHERE UPPER(x) = 'us'", 'letter case and trailing spaces'],
   ])('%s → differs by %s', (sql, differs) => {
     expect(reasons(sql, 'string comparison')).toEqual([
-      `Snowflake keeps text that differs only by ${differs} apart. The serverless default collation treats it as equal.`]);
+      `Snowflake keeps text that differs only by ${differs} apart. Synapse serverless may treat it as equal, depending on the database or column collation.`]);
   });
 });
 
@@ -227,8 +227,9 @@ describe('conditions reach the assessment and the translation', () => {
         view('limited', 'SELECT DISTINCT a FROM t LIMIT 1'),
       ],
     }, 'T');
-    expect(objects.map((o) => o.conditions)).toEqual([[sum, equality], undefined, [equality], undefined]);
-    expect('conditions' in objects[1]).toBe(false);
+    const policies = { code: 'attached-policies', message: CONDITION_MESSAGES['attached-policies'] };
+    expect(objects.map((o) => o.conditions)).toEqual([[sum, equality, policies], [policies], [equality, policies], undefined]);
+    expect('conditions' in objects[3]).toBe(false);
     // The verdict does not change.
     expect(verdictTotals).toEqual({ 'auto-convertible': 3, 'needs-review': 1, 'cannot-match': 0 });
   });
@@ -249,5 +250,16 @@ describe('conditions reach the assessment and the translation', () => {
     expect(artifacts.map((a) => a.conditions)).toEqual([[equality], undefined]);
     expect(artifacts[0]).toMatchObject({ status: 'supported', verdict: 'auto-convertible', generated: 'SELECT DISTINCT a FROM t' });
     expect(translateArtifact({ kind: 'sql-view', name: 'c', dialect: 'tsql', sql: 'SELECT DISTINCT a FROM t' }).conditions).toBeUndefined();
+  });
+});
+
+describe('policies attached outside the definition', () => {
+  // Breaks if a view with no other condition can show as converted with nothing to
+  // check: ALTER VIEW ... ADD ROW ACCESS POLICY need not appear in its text.
+  it('every auto-convertible Snowflake view says they are not checked and must be recreated', () => {
+    const o = assessObject({ kind: 'sql-view', name: 'v', meta: { ddl: 'CREATE VIEW v AS SELECT a FROM t' } }, 'snowflake');
+    expect(o.verdict).toBe('auto-convertible');
+    expect(o.conditions?.map((c) => c.code)).toEqual(['attached-policies']);
+    expect(o.conditions?.[0].message).toMatch(/policy .*ALTER VIEW or ALTER TABLE.*not checked.*Recreate/);
   });
 });

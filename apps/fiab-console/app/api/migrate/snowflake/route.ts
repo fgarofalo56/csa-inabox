@@ -12,7 +12,9 @@
  *
  * AUDITED DATA-ACCESS: every call that reaches the connection store emits an
  * audit event and then writes a `_auditLog` row. SQL text is recorded as a
- * hash and a length, because it can carry data values. Results are not logged.
+ * hash and a length, because it can carry data values. A failure is recorded as
+ * a code and a status, never the source's error text, which can quote data
+ * values; the caller still gets the text. Results are not logged.
  *
  * 200 → { ok:true, data, truncated, cappedBy? }
  * 200 → { ok:false, gated:true, gate }        (connection cannot be used)
@@ -157,18 +159,22 @@ export const POST = withTenantAdmin(async (req: NextRequest, { session }) => {
       return apiOk({ ok: false, gated: true, gate: reply.gate });
     }
     const error = String(reply.error || 'The Snowflake operation failed.');
-    await emit('failure', { error: error.slice(0, 300) });
-    return apiError(error, result.status >= 400 ? result.status : 502, {
+    const status = result.status >= 400 ? result.status : 502;
+    // A code is kept only when it has the shape of one, so no text rides in it.
+    const readerCode = /^[a-z0-9_]{1,64}$/i.test(String(reply.code || '')) ? String(reply.code) : undefined;
+    await emit('failure', { code: 'reader_error', status, ...(readerCode ? { readerCode } : {}) });
+    return apiError(error, status, {
       code: 'reader_error',
       ...(reply.code ? { readerCode: reply.code } : {}),
       ...(reply.data ? { data: reply.data } : {}),
     });
   } catch (e) {
     if (e instanceof MigrateReaderError || e instanceof KeyVaultError) {
-      await emit('failure', { error: e.message.slice(0, 300) });
-      return apiError(e.message, e.status >= 500 ? e.status : 502, { code: 'reader_error' });
+      const status = e.status >= 500 ? e.status : 502;
+      await emit('failure', { code: e instanceof KeyVaultError ? 'key_vault_error' : 'reader_error', status });
+      return apiError(e.message, status, { code: 'reader_error' });
     }
-    await emit('failure', { error: 'unexpected' });
+    await emit('failure', { code: 'unexpected', status: 500 });
     return apiServerError(e, 'Snowflake browse failed', 'migrate_snowflake_failed');
   }
 });

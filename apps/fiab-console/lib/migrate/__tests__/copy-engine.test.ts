@@ -39,7 +39,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   buildCopyActivities, findUnsafeDeletes, assertSafeCopyPipeline,
-  planCopyTransfer, datasetNamesFor, MAX_COPY_OBJECTS, STAGING_BLOB_LINKED_SERVICE,
+  planCopyTransfer, datasetNamesFor, copyPipelineName, MAX_COPY_OBJECTS, STAGING_BLOB_LINKED_SERVICE,
 } from '@/lib/migrate/copy-engine';
 import type { CopyObjectPlan } from '@/lib/migrate/copy-plan';
 
@@ -570,5 +570,40 @@ describe('startCopyIn — gates before it authors', () => {
     if (res.ok) throw new Error('unreachable');
     expect(res.gate.missing).toBe('activity-budget');
     expect(arm.upsertPipeline).not.toHaveBeenCalled();
+  });
+});
+
+describe('copy pipeline and dataset names are per migration', () => {
+  const t = Date.UTC(2027, 0, 1);
+  // The default id the route mints, one second apart: they share their first 12
+  // alphanumerics, which is all the earlier name kept.
+  const first = `snowflake-${t.toString(36)}`;
+  const second = `snowflake-${(t + 1000).toString(36)}`;
+
+  it('two ids one second apart share no pipeline or dataset', () => {
+    expect(first.replace('-', '').slice(0, 12)).toBe(second.replace('-', '').slice(0, 12));
+    const a = copyPipelineName(first);
+    const b = copyPipelineName(second);
+    // Red if the name keeps only a prefix of the id.
+    expect(a).not.toBe(b);
+    const names = [a, b].flatMap((p) => TWO_TABLES.flatMap((o) => Object.values(datasetNamesFor(p, o))));
+    expect(new Set(names).size).toBe(8);
+    expect(copyPipelineName(first)).toBe(a);
+    // Data Factory: at most 140 characters, and none of . + ? / < > * % & : or backslash.
+    expect(a).toMatch(/^loom_copyin_snowflak_[0-9a-f]{16}$/);
+  });
+
+  // Red if a long name is only cut at 120: both tables would share one dataset.
+  it('keeps long table names apart inside the 120-character limit', () => {
+    const p = copyPipelineName(first);
+    const long = 'T'.repeat(130);
+    const one = datasetNamesFor(p, obj(`${long}_one`, 'sales'));
+    const two = datasetNamesFor(p, obj(`${long}_two`, 'sales'));
+    expect(one.sinkDs).not.toBe(two.sinkDs);
+    expect(one.srcDs).not.toBe(two.srcDs);
+    for (const n of [...Object.values(one), ...Object.values(two)]) {
+      expect(n.length).toBeLessThanOrEqual(120);
+      expect(n).toMatch(/^[A-Za-z][A-Za-z0-9_]*$/);
+    }
   });
 });

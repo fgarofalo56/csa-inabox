@@ -684,7 +684,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 | `connections/[id]/purview/route.ts` | POST | owner-scoped | ● | ADLS, ADX, ARM, Azure SQL, Azure Storage, Cosmos, PostgreSQL, Purview, Resource Graph, Synapse, Synapse SQL |
 | `connections/[id]/route.ts` | GET PATCH DELETE | owner-scoped | ● | ARM, Azure SQL, Cosmos, Key Vault, PostgreSQL, Synapse SQL |
 | `connections/[id]/test/route.ts` | POST | owner-scoped |  | ADLS, ADX, ARM, Azure AI Services, Azure Monitor, Azure SQL, Azure Storage, Cosmos, Databricks, Event Grid, Event Hubs, Event Hubs / Service Bus, Fabric, Key Vault, Managed Identity, Microsoft Graph, Service Bus, Synapse, Synapse SQL |
-| `connections/route.ts` | GET POST DELETE | session-only |  | ADLS, ADX, ARM, Azure SQL, Azure Storage, Cosmos, Key Vault, PostgreSQL, Purview, Resource Graph, Synapse, Synapse SQL |
+| `connections/route.ts` | GET POST DELETE | session-only |  | ADF, ADLS, ADX, ARM, Azure SQL, Azure Storage, Cosmos, Key Vault, PostgreSQL, Purview, Resource Graph, Synapse, Synapse SQL |
 | `connections/test/route.ts` | POST | owner-scoped |  | ADLS, ADX, ARM, Azure AI Services, Azure Monitor, Azure SQL, Azure Storage, Cosmos, Databricks, Event Grid, Event Hubs, Event Hubs / Service Bus, Fabric, Key Vault, Managed Identity, Microsoft Graph, Service Bus, Synapse, Synapse SQL |
 
 ## copilot
@@ -2060,8 +2060,8 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 
 | Route | Methods | Auth scope | Gated | Backends |
 | --- | --- | --- | :---: | --- |
-| `migrate/assess/route.ts` | POST | admin | ● | ADX, Azure Cache for Redis, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Log Analytics, Loom service |
-| `migrate/copy/route.ts` | GET POST | admin |  | ADF, ADLS, ARM, Azure Cache for Redis, Azure Monitor, Azure Storage, Cosmos, Resource Graph, Synapse |
+| `migrate/assess/route.ts` | POST | admin | ● | ADX, ARM, Azure Cache for Redis, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Key Vault, Log Analytics, Loom service |
+| `migrate/copy/route.ts` | GET POST | admin |  | ADF, ADLS, ARM, Azure Cache for Redis, Azure Monitor, Azure Storage, Cosmos, Key Vault, Resource Graph, Synapse |
 | `migrate/snowflake/route.ts` | POST | admin | ● | ADX, ARM, Azure Cache for Redis, Azure Monitor, Azure Networking, Container Apps, Cosmos, Cost Management, Key Vault, Log Analytics, Loom service |
 | `migrate/translate/route.ts` | POST | admin |  | Azure Cache for Redis, Azure Monitor, Cosmos |
 
@@ -2490,7 +2490,7 @@ dispatch is invisible to it. Full limits: `scripts/ci/_route-backends.mjs`.
 
 ## Authorization resolvers (derived)
 
-381 function(s) across 151 module(s) reach an owner / workspace-ACL
+385 function(s) across 152 module(s) reach an owner / workspace-ACL
 decision. Derived by `scripts/ci/_route-auth-scope.mjs` from the seeds above —
 nothing here is hand-maintained. A change to this list in a diff means the
 authorization surface moved.
@@ -2603,7 +2603,7 @@ authorization surface moved.
 | `apps/fiab-console/lib/azure/kusto-client.ts` | `loadKustoItem` |
 | `apps/fiab-console/lib/azure/linguistic-schema.ts` | `readSynonyms`, `writeSynonyms` |
 | `apps/fiab-console/lib/azure/mcp-config-store.ts` | `getMcpServer`, `updateMcpServerTestResult` |
-| `apps/fiab-console/lib/azure/mirror-adf-copy.ts` | `runMirrorAdfCopy` |
+| `apps/fiab-console/lib/azure/mirror-adf-copy.ts` | `checkSnowflakeDatabase`, `runMirrorAdfCopy` |
 | `apps/fiab-console/lib/azure/mirror-engine.ts` | `restartMirrorSnapshot`, `runMirrorSnapshot` |
 | `apps/fiab-console/lib/azure/model-binding.ts` | `loadModelItem`, `openModelItem`, `persistModelBinding`, `resolveModelBinding` |
 | `apps/fiab-console/lib/azure/model-serving-item.ts` | `loadServingItem`, `persistServingItem`, `resolveServingItem` |
@@ -2638,7 +2638,8 @@ authorization surface moved.
 | `apps/fiab-console/lib/governance/inventory.ts` | `resolveVisible` |
 | `apps/fiab-console/lib/insights/digest-store.ts` | `getDigest`, `requestRunNow` |
 | `apps/fiab-console/lib/install/provisioners/mirrored-databricks.ts` | `mirroredDatabricksProvisioner` |
-| `apps/fiab-console/lib/migrate/snowflake-reader.ts` | `runSnowflakeOp` |
+| `apps/fiab-console/lib/install/provisioners/snowflake-connection.ts` | `bindSource` |
+| `apps/fiab-console/lib/migrate/snowflake-reader.ts` | `enumerateSnowflake`, `openSnowflakeConnection`, `runSnowflakeOp` |
 | `apps/fiab-console/lib/notebook/synapse-notebook-write.ts` | `authorizeNotebookWrite` |
 | `apps/fiab-console/lib/report/console-read.ts` | `admitDatabricksRead`, `admitViewer` |
 | `apps/fiab-console/lib/scheduler/run-adapters.ts` | `runAdf`, `runAdx`, `triggerRun` |

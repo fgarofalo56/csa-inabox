@@ -8,6 +8,7 @@ import { describe, it, expect } from 'vitest';
 import { transpileSql, CANNOT_MATCH_ROWS, type MigrationVerdict } from '@/lib/migrate/sql-transpile';
 import { assessInventory, type SourceObject } from '@/lib/migrate/assessment';
 import { translateArtifact, translateBatch } from '@/lib/migrate/translate';
+import { escapeSqlLiteral } from '@/lib/sql/quoting';
 import { SNOWFLAKE_CORPUS } from './snowflake-ddl-corpus';
 
 const run = (sql: string) => transpileSql(sql, 'snowflake');
@@ -58,7 +59,7 @@ describe('named unsupported constructs', () => {
 
   // Breaks if masking of strings, comments or quoted identifiers is removed.
   it.each(named)('%s inside a literal or comment is not flagged', (_n, _c, sql) => {
-    const text = sql.replace(/'/g, "''");
+    const text = escapeSqlLiteral(sql);
     for (const wrapped of [
       `SELECT '${text}' AS note FROM t`,
       `SELECT a FROM t -- ${sql}`,

@@ -22,7 +22,9 @@
  *
  * AUDITED DATA-ACCESS: every assess — success or failure — emits an audit
  * event FIRST (synchronous fan-out) then writes a durable `_auditLog` row.
- * There is no unaudited path to the reader.
+ * There is no unaudited path to the reader. A failed Snowflake read is recorded
+ * as a code and a status, never the source's error text, which can quote data
+ * values; the caller still gets the text.
  *
  * 200 → { ok:true, report }                    (real readiness report)
  * 200 → { ok:false, gated:true, gate }         (honest connector gate)
@@ -187,8 +189,11 @@ export const POST = withTenantAdmin(async (req: NextRequest, { session }) => {
     return apiOk({ report });
   } catch (e) {
     if (e instanceof MigrateReaderError || e instanceof KeyVaultError) {
-      await emit('failure', { error: e.message.slice(0, 300) });
-      return apiError(e.message, e.status >= 500 ? e.status : 502, { code: 'reader_error' });
+      const status = e.status >= 500 ? e.status : 502;
+      await emit('failure', sourceType === 'snowflake'
+        ? { code: e instanceof KeyVaultError ? 'key_vault_error' : 'reader_error', status }
+        : { error: e.message.slice(0, 300) });
+      return apiError(e.message, status, { code: 'reader_error' });
     }
     await emit('failure', { error: 'unexpected' });
     return apiServerError(e, 'Estate assessment failed', 'migrate_assess_failed');

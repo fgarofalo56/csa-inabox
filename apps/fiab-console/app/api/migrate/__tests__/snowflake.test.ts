@@ -233,6 +233,26 @@ describe('POST /api/migrate/snowflake — what comes back', () => {
     expect(emitAuditEventMock.mock.calls[0][0].outcome).toBe('failure');
   });
 
+  it.each([
+    ['a failed statement', () => reader(502, { ok: false, error: "Numeric value 'SSN-987-65-4320' is not recognized", code: 'snowflake_error' })],
+    ['a transport failure', () => fetchMock.mockRejectedValue(new Error("reset near 'SSN-987-65-4320'"))],
+  ])("records %s without Snowflake's text", async (_label, arrange) => {
+    arrange();
+    const logged: string[] = [];
+    const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((level) =>
+      vi.spyOn(console, level).mockImplementation((...args: unknown[]) => { logged.push(args.map(String).join(' ')); }));
+    // A failing audit write, so that something is logged.
+    auditCreate.mockImplementationOnce(async () => { throw new Error('cosmos down'); });
+    const res = await post({ connectionId: 'conn-1', op: 'query', sql: 'SELECT 1' });
+    spies.forEach((s) => s.mockRestore());
+    expect(res.json.error).toContain('SSN-987-65-4320');
+    // Red if the route stores the message in the event, the row or a log line.
+    expect(logged.length).toBeGreaterThan(0);
+    expect(JSON.stringify([logged, auditCreate.mock.calls, emitAuditEventMock.mock.calls])).not.toContain('SSN-987-65-4320');
+    expect(auditCreate.mock.calls[0][0]).toMatchObject({ outcome: 'failure', code: 'reader_error', status: 502 });
+    expect(emitAuditEventMock.mock.calls[0][0].detail).toMatchObject({ code: 'reader_error', status: 502 });
+  });
+
   it('fails on a reader answer with no result', async () => {
     fetchMock.mockResolvedValue(new Response('<html>', { status: 200 }));
     expect((await post({ connectionId: 'conn-1', op: 'databases' })).status).toBe(502);

@@ -36,6 +36,9 @@ export function ReportView({ report, onCopyIn }: { report: ReadinessReport; onCo
   const verdicts = report.sourceType === 'snowflake';
   const conditional = report.objects.filter((o) => o.conditions?.length).length;
   const unreadViews = report.objects.filter((o) => o.sourceKind === 'sql-view' && !o.definitionRead).length;
+  // A table has no SQL to convert, so it is not counted as needing review.
+  const withSql = report.objects.filter((o) => o.sourceKind === 'sql-view' || o.definitionRead);
+  const count = (v: AssessedObject['verdict']) => withSql.filter((o) => o.verdict === v).length;
   const columns = verdicts ? 6 : 5;
 
   const toggle = (i: number) => setOpen((prev) => {
@@ -81,13 +84,14 @@ export function ReportView({ report, onCopyIn }: { report: ReadinessReport; onCo
         <div className={styles.section} data-testid="verdict-totals">
           <div className={styles.badgeRow}><Subtitle2>SQL conversion verdicts</Subtitle2></div>
           <div className={styles.badgeRow}>
-            <Badge appearance="tint" color="success">auto-convertible: {report.verdictTotals['auto-convertible']}</Badge>
+            <Badge appearance="tint" color="success">auto-convertible: {count('auto-convertible')}</Badge>
             {conditional > 0 && <Badge appearance="tint" color="warning">of those, with conditions: {conditional}</Badge>}
-            <Badge appearance="tint" color="warning">needs-review: {report.verdictTotals['needs-review']}</Badge>
-            <Badge appearance="tint" color="danger">cannot-match: {report.verdictTotals['cannot-match']}</Badge>
+            <Badge appearance="tint" color="warning">needs-review: {count('needs-review')}</Badge>
+            <Badge appearance="tint" color="danger">cannot-match: {count('cannot-match')}</Badge>
           </div>
           <Caption1 className={styles.tileLabel}>
-            Open a row to read its reasons. A condition is something to check before you rely on the converted SQL.
+            These counts cover the {withSql.length} object{withSql.length === 1 ? '' : 's'} here with SQL to
+            convert (views). Tables are not counted. Open a row to read its reasons. A condition is something to check before you rely on the converted SQL.
             {unreadViews > 0 && ` Loom could not read the definition of ${unreadViews} view${unreadViews === 1 ? '' : 's'}.`}
             {' '}Stored procedures and functions are not listed here. Paste them into the Translate tab.
           </Caption1>

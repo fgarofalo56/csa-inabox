@@ -35,6 +35,7 @@
  * the deployment's own ADLS Bronze. SaaS sources without a connector here stay
  * honest-gated.
  */
+import { createHash } from 'node:crypto';
 import {
   adfConfigGate, upsertDataset, upsertPipeline, runPipeline, listActivityRuns,
   getLinkedService,
@@ -113,10 +114,24 @@ function adfSafe(s: string): string {
   return /^[A-Za-z]/.test(safe) ? safe.slice(0, 120) : `x_${safe}`.slice(0, 120);
 }
 
-/** Stable, safe ADF pipeline name for a migration's copy-in run. */
+const shortHash = (s: string): string => createHash('sha256').update(s).digest('hex').slice(0, 16);
+
+/**
+ * Stable, safe ADF pipeline name for a migration's copy-in run. Two ids never
+ * share a pipeline (and so never share datasets): the readable prefix is only a
+ * label, and the hash covers the WHOLE id. Jobs started under an older naming
+ * are unaffected, because status and materialize read the stored run id and
+ * activity names and never derive this name again.
+ */
 export function copyPipelineName(migrationId: string): string {
-  const safe = (migrationId || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 12) || 'migrate';
-  return `loom_copyin_${safe}`;
+  const label = (migrationId || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 8) || 'migrate';
+  return `loom_copyin_${label}_${shortHash(migrationId || '')}`;
+}
+
+/** {@link adfSafe}, but two long names that differ only past the cut stay apart. */
+function adfSafeUnique(s: string): string {
+  const uncut = s.replace(/[^A-Za-z0-9]/g, '_').replace(/_+/g, '_');
+  return uncut.length <= 120 ? adfSafe(s) : `${adfSafe(s).slice(0, 103)}_${shortHash(s)}`;
 }
 
 /** Is the ADLS Bronze landing zone configured? */
@@ -904,8 +919,8 @@ export interface CopyActivityBuildOpts {
 /** The source/sink dataset names for one object (stable, ADF-safe). */
 export function datasetNamesFor(pipelineName: string, o: CopyObjectPlan): { srcDs: string; sinkDs: string } {
   return {
-    srcDs: adfSafe(`${pipelineName}_s_${o.landingSegment}`),
-    sinkDs: adfSafe(`${pipelineName}_k_${o.landingSegment}`),
+    srcDs: adfSafeUnique(`${pipelineName}_s_${o.landingSegment}`),
+    sinkDs: adfSafeUnique(`${pipelineName}_k_${o.landingSegment}`),
   };
 }
 

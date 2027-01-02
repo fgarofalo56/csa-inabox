@@ -168,7 +168,7 @@ describe('POST /api/migrate/assess with a saved Snowflake connection', () => {
     expect(res.status).toBe(200);
     const by = (n: string) => res.json.report.objects.find((o: any) => o.name === n);
     expect(by('PLAIN').verdict).toBe('auto-convertible');
-    expect(by('PLAIN').conditions).toBeUndefined();
+    expect(by('PLAIN').conditions.map((c: any) => c.code)).toEqual(['attached-policies']);
     expect(by('GROUPED').conditions.map((c: any) => c.code)).toContain('text-equality');
     expect(by('REVIEW').verdict).toBe('needs-review');
     expect(by('NOMATCH').verdict).toBe('cannot-match');
@@ -200,6 +200,26 @@ describe('POST /api/migrate/assess with a saved Snowflake connection', () => {
     expect(everything).not.toContain(token);
     expect(everything).not.toContain(keyLine);
     expect(everything).not.toContain('PRIVATE KEY');
+  });
+
+  it.each([
+    ['a refusal from the reader', () => reader({ ok: false, error: 'Numeric value SSN-987-65-4320 is not recognized' }, 502)],
+    ['a transport failure', () => fetchMock.mockImplementation(async () => { throw new Error('reset near SSN-987-65-4320'); })],
+  ])("records %s as a code and status, never Snowflake's text", async (_label, arrange) => {
+    arrange();
+    // A failing audit write, so that something is logged.
+    auditCreate.mockImplementationOnce(async () => { throw new Error('cosmos down'); });
+    const res = await ask();
+    // The caller still sees it.
+    expect(res.text).toContain('SSN-987-65-4320');
+    // Red if the route stores the message in the event, the row or a log line.
+    const kept = [...logged, JSON.stringify(auditCreate.mock.calls), JSON.stringify(emitAuditEventMock.mock.calls)].join('\n');
+    expect(logged.length).toBeGreaterThan(0);
+    expect(kept).not.toContain('SSN-987-65-4320');
+    expect(emitAuditEventMock.mock.calls[0][0]).toMatchObject({
+      outcome: 'failure', detail: { code: 'reader_error', status: 502 },
+    });
+    expect(auditCreate.mock.calls[0][0]).toMatchObject({ code: 'reader_error', status: 502 });
   });
 
   it('does not quote a secret that is not a key', async () => {

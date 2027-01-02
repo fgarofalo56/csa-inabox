@@ -199,7 +199,7 @@ const FUNCTION_REASONS: Readonly<Record<string, string>> = {
   LEN: 'T-SQL LEN ignores trailing spaces; Snowflake LEN counts them.',
   AVG: 'T-SQL AVG of an integer column returns an integer; Snowflake returns a decimal.',
   CONCAT: 'Snowflake CONCAT returns NULL if any argument is NULL; T-SQL treats NULL as an empty string.',
-  REPLACE: 'T-SQL REPLACE follows the collation (case-insensitive by default); Snowflake is case-sensitive.',
+  REPLACE: 'T-SQL REPLACE follows the collation, which may ignore letter case depending on the database or column collation; Snowflake is case-sensitive.',
   DATEADD: 'DATEADD differs in unit names and result type between the two engines.',
   DATEDIFF: 'DATEDIFF differs in unit names, week start and overflow behaviour between the two engines.',
   DECODE: 'DECODE matches NULL to NULL; a CASE rewrite needs IS NULL for that.',
@@ -230,6 +230,7 @@ export const CONDITION_MESSAGES = {
   'date-arithmetic': 'If the columns in this calculation are dates, the statement fails on Synapse, because T-SQL has no arithmetic operators for date, time or datetime2. Use DATEADD or DATEDIFF in that case.',
   'text-addition': 'If both columns added here hold text, Synapse may join them into one string where Snowflake adds them as numbers. CAST them to DECIMAL(p,s) in that case.',
   'multiplication-range': 'If the multiplied columns are integers, the result may overflow a T-SQL int; if they are decimals, it may keep a different number of decimal places. CAST them to the DECIMAL(p,s) you need before multiplying.',
+  'attached-policies': 'If a row access or masking policy is attached to this view or its tables with ALTER VIEW or ALTER TABLE, it may not show in the definition and is not checked here. Recreate any such policy on Synapse before you give readers access to the converted view.',
 } as const;
 
 export type SqlConditionCode = keyof typeof CONDITION_MESSAGES;
@@ -361,7 +362,7 @@ const DATE_TEXT = /^\s*(\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}|\d{8}\s*$)/;
 const DATE_ADVICE = 'If the column holds dates, write the quoted value as CAST(\'YYYY-MM-DD\' AS DATE), so that both engines read the same date.';
 
 /** For a comparison the parser did not read, so neither side is known. */
-export const STRING_COMPARISON_REASON = `If the column holds text, Snowflake keeps letter case and trailing spaces apart, and the serverless default collation ignores both. ${DATE_ADVICE}`;
+export const STRING_COMPARISON_REASON = `If the column holds text, Snowflake keeps letter case and trailing spaces apart. Synapse serverless ignores trailing spaces, and may ignore letter case depending on the database or column collation. ${DATE_ADVICE}`;
 
 class Parser {
   private at = 0;
@@ -918,7 +919,7 @@ class Parser {
     }
     const differs = [...(all.fold ? [] : ['letter case']), ...(all.trimmed ? [] : ['trailing spaces'])].join(' and ');
     this.issue('string comparison', differs
-      ? `Snowflake keeps text that differs only by ${differs} apart. The serverless default collation treats it as equal.`
+      ? `Snowflake keeps text that differs only by ${differs} apart. Synapse serverless may treat it as equal, depending on the database or column collation.`
       : 'Snowflake compares text by character code. The serverless default collation compares it by language rules.');
   }
 

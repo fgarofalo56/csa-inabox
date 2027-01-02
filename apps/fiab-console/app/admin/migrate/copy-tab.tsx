@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
-  Badge, Body1, Button, Caption1, MessageBar, MessageBarBody, MessageBarTitle, Spinner, Subtitle2,
+  Badge, Body1, Button, Caption1, Checkbox, MessageBar, MessageBarBody, MessageBarTitle, Spinner, Subtitle2,
   Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow,
 } from '@fluentui/react-components';
 import { ArrowSync20Regular, DatabaseArrowRight20Regular, TableSimple20Regular } from '@fluentui/react-icons';
@@ -17,6 +17,7 @@ import { buildCopyInPlan, type CopyInPlan } from '@/lib/migrate/copy-plan';
 import type { CopyJobDoc, CopyObjectResult, CopyObjectStatus, CopyJobStatus } from '@/lib/migrate/copy-job-model';
 import { SnowflakeConnectionField } from './snowflake-connection-field';
 import { useStyles } from './styles';
+import { GATE_REGISTRY_HREF, inAppHref } from './in-app-href';
 
 // ── Copy-in tab: plan preview → start → live monitor ────────────────────────
 
@@ -54,6 +55,16 @@ export function CopyInTab({ report, onGoAssess, connection, onSelectConnection, 
 
   const plan: CopyInPlan | null = report ? buildCopyInPlan(report) : null;
 
+  // The plan can be copied through another connection than the one it was read
+  // with (a loader role, say), but that can also be another account with tables
+  // of the same names. So it takes a confirmation naming both, and the
+  // confirmation holds for this report and this pair only.
+  const mismatch = report?.sourceType === 'snowflake' && assessedWith && connection && assessedWith.id !== connection.id
+    ? { read: assessedWith, copy: connection, key: `${report.generatedAt}|${assessedWith.id}|${connection.id}` }
+    : null;
+  const [confirmedKey, setConfirmedKey] = useState<string | null>(null);
+  const unconfirmed = !!mismatch && confirmedKey !== mismatch.key;
+
   const poll = useCallback(async (migrationId: string) => {
     try {
       const res = await clientFetch(`/api/migrate/copy?migrationId=${encodeURIComponent(migrationId)}`, { method: 'GET' }, 90_000);
@@ -72,7 +83,7 @@ export function CopyInTab({ report, onGoAssess, connection, onSelectConnection, 
   }, [job, poll]);
 
   async function start() {
-    if (!report) return;
+    if (!report || unconfirmed) return;
     setBusy(true); setError(null); setGate(null); setSourceNote(null);
     try {
       const { status, json } = await postCopy({
@@ -81,7 +92,7 @@ export function CopyInTab({ report, onGoAssess, connection, onSelectConnection, 
       });
       if (status === 503) { setError(json?.error || 'Copy-in is turned off.'); return; }
       if (json?.ok === false && json?.gated && json?.gate) {
-        setGate({ remediation: json.gate.remediation, missing: json.gate.missing || [], fixItHref: json.gate.fixItHref || '/admin/gates?gate=svc-loom-migrate' });
+        setGate({ remediation: json.gate.remediation, missing: json.gate.missing || [], fixItHref: inAppHref(json.gate.fixItHref, GATE_REGISTRY_HREF) });
         return;
       }
       if (json?.job) {
@@ -145,11 +156,23 @@ export function CopyInTab({ report, onGoAssess, connection, onSelectConnection, 
       {!job && report.sourceType === 'snowflake' && (
         <div className={styles.section}>
           <div className={styles.badgeRow}><Subtitle2>Copy from</Subtitle2></div>
-          <SnowflakeConnectionField value={connection} onSelect={onSelectConnection} />
-          {assessedWith && connection && assessedWith.id !== connection.id && (
-            <Caption1 className={styles.tileLabel}>
-              This plan was read with connection &quot;{assessedWith.name}&quot;, not &quot;{connection.name}&quot;.
-            </Caption1>
+          <SnowflakeConnectionField value={connection} onSelect={onSelectConnection} use="copy" />
+          {mismatch && (
+            <>
+              <MessageBar intent="warning" layout="multiline">
+                <MessageBarBody>
+                  <MessageBarTitle>A different connection</MessageBarTitle>
+                  This plan was read with connection &quot;{mismatch.read.name}&quot;, not &quot;{mismatch.copy.name}&quot;.
+                  The rows come from whatever &quot;{mismatch.copy.name}&quot; reaches. Confirm below, or assess the
+                  source again.
+                </MessageBarBody>
+              </MessageBar>
+              <Checkbox
+                checked={!unconfirmed}
+                onChange={(_, d) => setConfirmedKey(d.checked ? mismatch.key : null)}
+                label={`Copy through "${mismatch.copy.name}" a plan that was read with "${mismatch.read.name}"`}
+              />
+            </>
           )}
         </div>
       )}
@@ -185,7 +208,7 @@ export function CopyInTab({ report, onGoAssess, connection, onSelectConnection, 
             <TableSimple20Regular />
             <Subtitle2>Copy plan</Subtitle2>
             <Button appearance="primary" icon={busy ? <Spinner size="tiny" /> : <DatabaseArrowRight20Regular />}
-              onClick={start} disabled={busy || plan.totals.copyable === 0} className={styles.pushEnd}>
+              onClick={start} disabled={busy || unconfirmed || plan.totals.copyable === 0} className={styles.pushEnd}>
               {busy ? 'Starting…' : 'Start copy-in'}
             </Button>
           </div>
