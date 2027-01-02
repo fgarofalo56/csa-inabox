@@ -13,7 +13,9 @@ import { createHash, createPrivateKey, createPublicKey, sign, type KeyObject } f
 import { loadConnection, type LoomConnection } from '@/lib/azure/connections-store';
 import { getKeyVaultSecretValue } from '@/lib/azure/kv-secrets-client';
 import { normalizeSnowflakeAccount } from '@/lib/azure/snowflake-adf';
-import { callSnowflakeReader } from './migrate-client';
+import {
+  callSnowflakeReader, enumerateEstate, type EnumerateResult,
+} from './migrate-client';
 
 export const SNOWFLAKE_OPS = [
   'databases', 'schemas', 'tables', 'describe', 'routines', 'definition', 'warehouses',
@@ -88,11 +90,13 @@ function exactName(raw: string | undefined): string {
   return /^[A-Za-z_][A-Za-z0-9_$]*$/.test(value) ? value.toUpperCase() : value;
 }
 
-function gate(missing: string[], message: string): SnowflakeBrowseResult {
+type Gate = { kind: 'gate'; missing: string[]; message: string };
+
+function gate(missing: string[], message: string): Gate {
   return { kind: 'gate', missing, message };
 }
 
-function connectionGate(conn: LoomConnection): SnowflakeBrowseResult | null {
+function connectionGate(conn: LoomConnection): Gate | null {
   if (conn.type !== 'snowflake') {
     return gate(['snowflake-connection'], `Connection "${conn.name}" is not a Snowflake connection. Pick a Snowflake connection.`);
   }
@@ -112,19 +116,19 @@ function connectionGate(conn: LoomConnection): SnowflakeBrowseResult | null {
   return gate(missing, `Snowflake connection "${conn.name}" needs a valid ${missing.join(', ')}. Edit the connection.`);
 }
 
+type OpenedConnection =
+  | { kind: 'not-found' }
+  | { kind: 'gate'; missing: string[]; message: string }
+  | { kind: 'open'; name: string; connection: Record<string, string> };
+
 /**
- * Run one read op over the caller's own connection.
+ * Open the caller's own connection and sign a short-lived bearer for it.
  *
  * `ownerId` is the partition the connection store files connections under (the
  * signed-in user's object id), so a connection saved by anyone else, in this
  * tenant or another, is simply not found.
  */
-export async function runSnowflakeOp(
-  ownerId: string,
-  connectionId: string,
-  op: SnowflakeOp,
-  params: Record<string, unknown>,
-): Promise<SnowflakeBrowseResult> {
+async function openSnowflakeConnection(ownerId: string, connectionId: string): Promise<OpenedConnection> {
   const conn = await loadConnection(ownerId, connectionId);
   if (!conn) return { kind: 'not-found' };
   const blocked = connectionGate(conn);
@@ -150,6 +154,47 @@ export async function runSnowflakeOp(
     const value = exactName(conn[field]);
     if (value) connection[field] = value;
   }
-  const { status, body } = await callSnowflakeReader({ op, connection, params });
+  return { kind: 'open', name: conn.name, connection };
+}
+
+/** Run one read op over the caller's own connection. */
+export async function runSnowflakeOp(
+  ownerId: string,
+  connectionId: string,
+  op: SnowflakeOp,
+  params: Record<string, unknown>,
+): Promise<SnowflakeBrowseResult> {
+  const opened = await openSnowflakeConnection(ownerId, connectionId);
+  if (opened.kind !== 'open') return opened;
+  const { status, body } = await callSnowflakeReader({ op, connection: opened.connection, params });
   return { kind: 'reader', status, body };
+}
+
+export type SnowflakeEnumerateResult =
+  | { kind: 'not-found' }
+  | { kind: 'gate'; missing: string[]; message: string }
+  | { kind: 'enumerated'; result: EnumerateResult };
+
+/**
+ * Enumerate one database of the account behind the caller's own connection.
+ * `database` overrides the connection's and is read the same way: upper-cased
+ * unless it is written in double quotes.
+ */
+export async function enumerateSnowflake(
+  ownerId: string,
+  connectionId: string,
+  database?: string,
+): Promise<SnowflakeEnumerateResult> {
+  const opened = await openSnowflakeConnection(ownerId, connectionId);
+  if (opened.kind !== 'open') return opened;
+  const catalog = exactName(database) || opened.connection.database || '';
+  if (!catalog) {
+    return {
+      kind: 'gate',
+      missing: ['database'],
+      message: `Connection "${opened.name}" names no database. Type a database name, or add one to the connection.`,
+    };
+  }
+  const result = await enumerateEstate('snowflake', { ...opened.connection, catalog });
+  return { kind: 'enumerated', result };
 }

@@ -7,6 +7,11 @@
  * Loom item type with a `1:1` / `needs-review` effort flag (lib/migrate/
  * assessment.ts — the shared substrate M2/M3 consume).
  *
+ * Snowflake takes `{ sourceType:'snowflake', connectionId, database? }`: a saved
+ * Loom connection, opened for its owner only by the same code as
+ * `/api/migrate/snowflake`. No credential is accepted from, or returned to, the
+ * browser on that path. A session with no tenant id (`tid`) is refused.
+ *
  * Guards & gates:
  *   - withTenantAdmin — reading an external estate is a tenant-admin action.
  *   - FLAG0 n-migrate (`n-m1-estate-assess`) — kill-switch; OFF → honest 503.
@@ -21,7 +26,8 @@
  *
  * 200 → { ok:true, report }                    (real readiness report)
  * 200 → { ok:false, gated:true, gate }         (honest connector gate)
- * 401 → unauthenticated · 403 → not tenant admin
+ * 401 → unauthenticated · 403 → not tenant admin, or no tid with a connectionId
+ * 404 → connection not found among the caller's own
  * 503 → feature flag off / reader not configured (gate envelope)
  */
 import { NextRequest } from 'next/server';
@@ -36,7 +42,10 @@ import {
   isMigrateConfigured,
   MigrateReaderError,
   type MigrateConnection,
+  type EnumerateResult,
 } from '@/lib/migrate/migrate-client';
+import { enumerateSnowflake } from '@/lib/migrate/snowflake-reader';
+import { KeyVaultError } from '@/lib/azure/kv-secrets-client';
 import { assessInventory, type MigrationSourceType } from '@/lib/migrate/assessment';
 import { logSafe } from '@/lib/util/log-safe';
 
@@ -49,6 +58,8 @@ const SOURCE_TYPES: MigrationSourceType[] = ['snowflake', 'databricks-uc', 'fabr
 interface Body {
   sourceType?: unknown;
   connection?: unknown;
+  connectionId?: unknown;
+  database?: unknown;
 }
 
 /** Write the durable data-access audit row (best-effort; never fails the read). */
@@ -87,6 +98,21 @@ export const POST = withTenantAdmin(async (req: NextRequest, { session }) => {
   }
   const connection: MigrateConnection =
     body.connection && typeof body.connection === 'object' ? (body.connection as MigrateConnection) : {};
+  const connectionId = sourceType === 'snowflake' && body.connectionId !== undefined
+    ? String(body.connectionId)
+    : null;
+  if (connectionId !== null) {
+    // No fallback to the object id: without a tenant id the call is refused.
+    if (!session.claims.tid) {
+      return apiError('This session carries no tenant id. Sign out, sign in again and retry.', 403, {
+        code: 'tenant_required',
+      });
+    }
+    if (!/^[A-Za-z0-9-]{1,64}$/.test(connectionId)) {
+      return apiError('connectionId is not a connection id.', 400, { code: 'invalid_connection_id' });
+    }
+  }
+  const database = typeof body.database === 'string' ? body.database.slice(0, 255) : undefined;
 
   const tenantId = session.claims.tid || session.claims.oid;
   const auditBase = {
@@ -97,6 +123,7 @@ export const POST = withTenantAdmin(async (req: NextRequest, { session }) => {
     upn: session.claims.upn,
     actorOid: session.claims.oid,
     sourceType,
+    ...(connectionId !== null ? { connectionId } : {}),
     at: new Date().toISOString(),
   };
   const emit = (outcome: 'success' | 'failure' | 'denied', detail: Record<string, unknown>) => {
@@ -110,14 +137,30 @@ export const POST = withTenantAdmin(async (req: NextRequest, { session }) => {
       outcome,
       tenantId,
       timestamp: auditBase.at,
-      detail: { sourceType, ...detail },
+      detail: { sourceType, ...(connectionId !== null ? { connectionId } : {}), ...detail },
     });
     // … then persist the durable Cosmos row.
     return writeAuditRow({ ...auditBase, outcome, summary: `Estate assessment of ${sourceType} by ${session.claims.upn}`, ...detail });
   };
 
   try {
-    const result = await enumerateEstate(sourceType, connection);
+    let result: EnumerateResult;
+    let fixItHref = '/admin/gates?gate=svc-loom-migrate';
+    if (connectionId === null) {
+      result = await enumerateEstate(sourceType, connection);
+    } else {
+      const opened = await enumerateSnowflake(session.claims.oid, connectionId, database);
+      if (opened.kind === 'not-found') {
+        await emit('denied', { reason: 'connection_not_found' });
+        return apiError('Connection not found.', 404, { code: 'connection_not_found' });
+      }
+      if (opened.kind === 'gate') {
+        fixItHref = '/connections';
+        result = { ok: false, gate: { gated: true, sourceType, prerequisite: opened.missing, message: opened.message } };
+      } else {
+        result = opened.result;
+      }
+    }
 
     if (!result.ok) {
       // Honest connector gate — reader reachable, source needs a connection.
@@ -130,7 +173,7 @@ export const POST = withTenantAdmin(async (req: NextRequest, { session }) => {
           title: 'Source connection required',
           remediation: result.gate.message,
           missing: result.gate.prerequisite,
-          fixItHref: '/admin/gates?gate=svc-loom-migrate',
+          fixItHref,
         },
       });
     }
@@ -143,9 +186,9 @@ export const POST = withTenantAdmin(async (req: NextRequest, { session }) => {
     });
     return apiOk({ report });
   } catch (e) {
-    if (e instanceof MigrateReaderError) {
+    if (e instanceof MigrateReaderError || e instanceof KeyVaultError) {
       await emit('failure', { error: e.message.slice(0, 300) });
-      return apiError(e.message, e.status, { code: 'reader_error' });
+      return apiError(e.message, e.status >= 500 ? e.status : 502, { code: 'reader_error' });
     }
     await emit('failure', { error: 'unexpected' });
     return apiServerError(e, 'Estate assessment failed', 'migrate_assess_failed');

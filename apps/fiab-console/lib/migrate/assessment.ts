@@ -41,6 +41,8 @@ export type { CannotMatchRef, MigrationVerdict, SqlCondition, SqlConditionCode }
 
 /** The `SourceObject.meta` key holding the object's definition text. */
 export const DEFINITION_META_KEY = 'ddl';
+/** The `meta` key holding why the reader has no definition text. */
+export const DEFINITION_MISSING_META_KEY = 'ddlMissing';
 
 /** The four inbound-migration source estates M1 assesses. A Fabric / Power BI
  * estate is ONLY ever a migration SOURCE here — Loom itself has no Fabric
@@ -94,6 +96,8 @@ export interface EnumeratedInventory {
   /** Human label of the enumerated estate (workspace / account / catalog). */
   sourceLabel?: string;
   objects: SourceObject[];
+  /** What the reader did not read, in its words. */
+  notes?: string[];
 }
 
 /** Migration effort flag for one object. `1:1` = a direct Loom item exists and
@@ -141,6 +145,8 @@ export interface ReadinessReport {
    * `needs-review` bucket is keyed by the literal `needs-review`). */
   byLoomItemType: Record<string, number>;
   objects: AssessedObject[];
+  /** What the reader did not read. Set only when there is something to say. */
+  notes?: string[];
 }
 
 interface MappingRule {
@@ -243,7 +249,10 @@ function unread(why: string): VerdictFields {
 
 function judge(obj: SourceObject, sourceType: MigrationSourceType): VerdictFields {
   const ddl = obj.meta?.[DEFINITION_META_KEY];
-  if (typeof ddl !== 'string' || !ddl.trim()) return unread('definition not read');
+  if (typeof ddl !== 'string' || !ddl.trim()) {
+    const why = obj.meta?.[DEFINITION_MISSING_META_KEY];
+    return unread(typeof why === 'string' && why ? `Loom could not read the definition. ${why}` : 'definition not read');
+  }
   if (sourceType !== 'snowflake') return unread('definition not read: verdicts read Snowflake definitions only.');
 
   const r = transpileSql(ddl, 'snowflake');
@@ -258,6 +267,17 @@ function judge(obj: SourceObject, sourceType: MigrationSourceType): VerdictField
   if (verdict === 'auto-convertible' && obj.kind !== 'sql-view') {
     verdict = 'needs-review';
     reasons.push(`The definition parses, but a ${obj.kind} is more than its SQL text.`);
+  }
+  // Snowflake's VIEW_DEFINITION need not repeat SECURE or MATERIALIZED, so the
+  // listing's own flags decide.
+  const more = obj.meta?.secure === true
+    ? 'This is a secure view. Who can read it and see its definition must be set up again by hand.'
+    : /materialized/i.test(obj.rawType || '')
+      ? 'This is a materialized view. Its stored results and refresh do not move by converting SQL.'
+      : '';
+  if (more) {
+    if (verdict === 'auto-convertible') verdict = 'needs-review';
+    reasons.push(more);
   }
   if (verdict === 'auto-convertible') reasons.push('The view definition converts to Loom SQL.');
   return {
@@ -315,6 +335,7 @@ export function assessInventory(
     verdictTotals,
     byLoomItemType,
     objects,
+    ...(inventory.notes?.length ? { notes: inventory.notes } : {}),
   };
 }
 

@@ -16,74 +16,46 @@
  * no Fabric dependency; the default path reaches no Fabric host. Every
  * non-functional state is an HONEST gate (no fabricated counts) per no-vaporware.
  *
+ * Snowflake is read through one of the caller's saved Loom connections, so the
+ * page asks for no account URL and no token for it.
+ *
  * UX baseline: guided empty states (no red on first open), Fluent v9 + Loom
  * tokens only, TileGrid / EmptyState primitives, flexWrap badge rows.
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
+import {
+  Button, Caption1, Dropdown, Field, Input, MessageBar, MessageBarBody, MessageBarTitle, Option, Spinner,
+  Subtitle2, Tab, TabList,
+} from '@fluentui/react-components';
+import { ArrowSwap24Regular, DatabaseArrowRight20Regular, Search20Regular } from '@fluentui/react-icons';
 import { clientFetch } from '@/lib/client-fetch';
 import { AdminShell } from '@/lib/components/admin-shell';
-import { TileGrid } from '@/lib/components/ui/tile-grid';
 import { EmptyState } from '@/lib/components/empty-state';
+import type { SavedConnection } from '@/lib/components/connections/use-connections';
+import { MIGRATION_SOURCE_LABELS, type MigrationSourceType, type ReadinessReport } from '@/lib/migrate/assessment';
 import { TranslatePanel } from './translate-panel';
-import {
-  makeStyles, tokens, Subtitle2, Caption1, Body1, Badge, Spinner, Dropdown, Option,
-  Button, Input, Field, MessageBar, MessageBarBody, MessageBarTitle, Tooltip,
-  Table, TableHeader, TableRow, TableHeaderCell, TableBody, TableCell,
-  TabList, Tab,
-} from '@fluentui/react-components';
-import {
-  ArrowSwap24Regular, DatabaseArrowRight20Regular, Search20Regular, CheckmarkCircle20Regular,
-  Warning20Regular, ArrowSync20Regular, TableSimple20Regular,
-} from '@fluentui/react-icons';
-import {
-  MIGRATION_SOURCE_LABELS, effortBadgeColor,
-  type MigrationSourceType, type ReadinessReport, type AssessedObject,
-} from '@/lib/migrate/assessment';
-import { buildCopyInPlan, type CopyInPlan } from '@/lib/migrate/copy-plan';
-import type { CopyJobDoc, CopyObjectResult, CopyObjectStatus, CopyJobStatus } from '@/lib/migrate/copy-job-model';
+import { ReportView } from './report-view';
+import { CopyInTab } from './copy-tab';
+import { SnowflakeConnectionField, assessSignInProblem } from './snowflake-connection-field';
+import { useStyles } from './styles';
 
 const SOURCE_TYPES: MigrationSourceType[] = ['snowflake', 'databricks-uc', 'fabric', 'powerbi'];
 
-const useStyles = makeStyles({
-  root: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalL, minWidth: 0 },
-  section: {
-    display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalM,
-    padding: tokens.spacingVerticalL, borderRadius: tokens.borderRadiusLarge,
-    border: `1px solid ${tokens.colorNeutralStroke2}`, backgroundColor: tokens.colorNeutralBackground1,
-    boxShadow: tokens.shadow4, minWidth: 0,
-  },
-  toolbar: { display: 'flex', alignItems: 'flex-end', gap: tokens.spacingHorizontalM, flexWrap: 'wrap' },
-  formGrid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: tokens.spacingHorizontalM, flex: 1, minWidth: 0 },
-  tile: {
-    display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalXS,
-    padding: tokens.spacingVerticalL, borderRadius: tokens.borderRadiusLarge,
-    border: `1px solid ${tokens.colorNeutralStroke2}`, backgroundColor: tokens.colorNeutralBackground1,
-    boxShadow: tokens.shadow4, minWidth: 0,
-  },
-  tileValue: { fontSize: '28px', fontWeight: 700, lineHeight: 1.1, overflowWrap: 'anywhere' },
-  tileLabel: { color: tokens.colorNeutralForeground2 },
-  badgeRow: { display: 'flex', gap: tokens.spacingHorizontalS, flexWrap: 'wrap', minWidth: 0, alignItems: 'center' },
-  scroll: { overflowX: 'auto', minWidth: 0 },
-  reason: { color: tokens.colorNeutralForeground3, fontSize: '12px', maxWidth: '420px', overflowWrap: 'anywhere' },
-  mono: { fontFamily: tokens.fontFamilyMonospace, overflowWrap: 'anywhere' },
-  rowActions: { display: 'flex', gap: tokens.spacingHorizontalS, flexWrap: 'wrap', alignItems: 'center' },
-});
-
-// ── shared source-connection form (reused by the Assess tab) ────────────────
+// ── Assess tab state ────────────────────────────────────────────────────────
 
 interface AssessState {
   loading: boolean;
   report?: ReadinessReport;
   infraGate?: { title: string; remediation: string; fixItHref: string };
-  connectorGate?: { message: string; prerequisite: string[] };
+  connectorGate?: { message: string; prerequisite: string[]; fixItHref?: string };
   error?: string;
 }
 
-async function assess(sourceType: MigrationSourceType, connection: Record<string, string>) {
+async function assess(body: Record<string, unknown>) {
   const res = await clientFetch('/api/migrate/assess', {
     method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ sourceType, connection }),
+    body: JSON.stringify(body),
   }, 90_000);
   const json = await res.json().catch(() => ({}));
   return { status: res.status, json };
@@ -101,12 +73,16 @@ export default function MigratePage() {
   const [token, setToken] = useState('');
   const [state, setState] = useState<AssessState>({ loading: false });
 
+  // Snowflake: a saved connection, shared by the Assess and Copy in tabs.
+  const [sfConnection, setSfConnection] = useState<SavedConnection | null>(null);
+  const [sfDatabase, setSfDatabase] = useState('');
+  const [assessedWith, setAssessedWith] = useState<SavedConnection | null>(null);
+  const isSnowflake = sourceType === 'snowflake';
+  const signInProblem = isSnowflake && sfConnection ? assessSignInProblem(sfConnection) : null;
+
   // ── Databricks workspace DISCOVERY (#3586) ───────────────────────────────
   //
-  // The Workspace-URL field used to be free text for both source types. For
-  // SNOWFLAKE that is correct and stays: Loom holds no credential for a
-  // Snowflake account until the operator supplies one, so there is nothing to
-  // enumerate. For DATABRICKS it is not: `lib/azure/databricks-discovery.ts`
+  // The Workspace-URL field used to be free text. For DATABRICKS that was wrong: `lib/azure/databricks-discovery.ts`
   // walks every target subscription for Microsoft.Databricks/workspaces and
   // returns `properties.workspaceUrl` for each, and two BFF routes already
   // consume it. auto-bind-by-default.md says the platform supplies what it can
@@ -131,30 +107,51 @@ export default function MigratePage() {
   async function runAssess() {
     setState({ loading: true });
     try {
-      const connection: Record<string, string> = {};
-      if (host.trim()) connection.host = host.trim();
-      if (workspaceId.trim()) connection.workspaceId = workspaceId.trim();
-      if (catalog.trim()) connection.catalog = catalog.trim();
-      if (token.trim()) connection.token = token.trim();
-      const { status, json } = await assess(sourceType, connection);
+      let body: Record<string, unknown>;
+      if (isSnowflake) {
+        body = {
+          sourceType, connectionId: sfConnection?.id,
+          ...(sfDatabase.trim() ? { database: sfDatabase.trim() } : {}),
+        };
+      } else {
+        const connection: Record<string, string> = {};
+        if (host.trim()) connection.host = host.trim();
+        if (workspaceId.trim()) connection.workspaceId = workspaceId.trim();
+        if (catalog.trim()) connection.catalog = catalog.trim();
+        if (token.trim()) connection.token = token.trim();
+        body = { sourceType, connection };
+      }
+      const usedConnection = isSnowflake ? sfConnection : null;
+      const { status, json } = await assess(body);
       if (status === 503 && json?.gate) {
         setState({ loading: false, infraGate: { title: json.gate.title, remediation: json.gate.remediation, fixItHref: json.gate.fixItHref } });
         return;
       }
       if (json?.ok === false && json?.gated && json?.gate) {
-        setState({ loading: false, connectorGate: { message: json.gate.remediation || json.gate.message, prerequisite: json.gate.missing || json.gate.prerequisite || [] } });
+        setState({
+          loading: false,
+          connectorGate: {
+            message: json.gate.remediation || json.gate.message,
+            prerequisite: json.gate.missing || json.gate.prerequisite || [],
+            fixItHref: json.gate.fixItHref,
+          },
+        });
         return;
       }
-      if (json?.report) { setState({ loading: false, report: json.report as ReadinessReport }); return; }
+      if (json?.report) {
+        setAssessedWith(usedConnection);
+        setState({ loading: false, report: json.report as ReadinessReport });
+        return;
+      }
       setState({ loading: false, error: json?.error || `Assessment failed (${status}).` });
     } catch (e) {
       setState({ loading: false, error: (e as Error)?.message || 'Assessment failed.' });
     }
   }
 
-  const showHost = sourceType === 'snowflake' || sourceType === 'databricks-uc';
+  const showHost = sourceType === 'databricks-uc';
   const showWorkspace = sourceType === 'fabric' || sourceType === 'powerbi';
-  const showCatalog = sourceType === 'databricks-uc' || sourceType === 'snowflake';
+  const showCatalog = sourceType === 'databricks-uc';
 
   // Discover once, lazily, the first time Databricks is selected. The route is
   // the one two other surfaces already use; `discoverableWorkspaces` is a REAL
@@ -219,8 +216,22 @@ export default function MigratePage() {
                 <ArrowSwap24Regular />
                 <Subtitle2>Connect a source estate</Subtitle2>
               </div>
+              {isSnowflake && (
+                <SnowflakeConnectionField
+                  value={sfConnection}
+                  onSelect={(c) => { setSfConnection(c); setSfDatabase(''); }}
+                />
+              )}
+              {signInProblem && (
+                <MessageBar intent="warning" layout="multiline">
+                  <MessageBarBody>
+                    <MessageBarTitle>This connection cannot be used to assess</MessageBarTitle>
+                    {signInProblem}
+                  </MessageBarBody>
+                </MessageBar>
+              )}
               <div className={styles.toolbar}>
-                <Field label="Source type" style={{ minWidth: '220px' }}>
+                <Field label="Source type" className={styles.sourceType}>
                   <Dropdown
                     value={MIGRATION_SOURCE_LABELS[sourceType]}
                     selectedOptions={[sourceType]}
@@ -232,8 +243,7 @@ export default function MigratePage() {
                 </Field>
                 <div className={styles.formGrid}>
                   {showHost && (dbxPickable ? (
-                    /* #3586 — real discovery, plus an escape hatch. The Snowflake
-                       branch below is unchanged: nothing enumerates it. */
+                    /* #3586 — real discovery, plus an escape hatch. */
                     <Field
                       label="Workspace URL"
                       hint={`${dbxWorkspaces!.length} Databricks workspace(s) discovered in this estate.`}
@@ -257,21 +267,18 @@ export default function MigratePage() {
                     </Field>
                   ) : (
                     <Field
-                      label={sourceType === 'snowflake' ? 'Account URL' : 'Workspace URL'}
+                      label="Workspace URL"
                       hint={
-                        sourceType === 'databricks-uc'
-                          ? (dbxDiscovering
-                            ? 'Looking for Databricks workspaces in this estate…'
-                            : dbxDiscoveryError
-                              ? `Discovery could not run: ${dbxDiscoveryError} Enter the workspace URL directly.`
-                              : dbxWorkspaces && dbxWorkspaces.length === 0
-                                ? 'No Databricks workspaces are readable from this deployment — a source in another tenant or cloud is entered here.'
-                                : undefined)
-                          : undefined
+                        dbxDiscovering
+                          ? 'Looking for Databricks workspaces in this estate…'
+                          : dbxDiscoveryError
+                            ? `Discovery could not run: ${dbxDiscoveryError} Enter the workspace URL directly.`
+                            : dbxWorkspaces && dbxWorkspaces.length === 0
+                              ? 'No Databricks workspaces are readable from this deployment — a source in another tenant or cloud is entered here.'
+                              : undefined
                       }
                     >
-                      <Input value={host} onChange={(_, d) => setHost(d.value)}
-                        placeholder={sourceType === 'snowflake' ? 'https://<account>.snowflakecomputing.com' : 'https://adb-<id>.azuredatabricks.net'} />
+                      <Input value={host} onChange={(_, d) => setHost(d.value)} placeholder="https://adb-<id>.azuredatabricks.net" />
                     </Field>
                   ))}
                   {showWorkspace && (
@@ -280,15 +287,24 @@ export default function MigratePage() {
                     </Field>
                   )}
                   {showCatalog && (
-                    <Field label={sourceType === 'snowflake' ? 'Database' : 'Catalog'}>
-                      <Input value={catalog} onChange={(_, d) => setCatalog(d.value)} placeholder={sourceType === 'snowflake' ? 'ANALYTICS_DB' : 'main'} />
+                    <Field label="Catalog">
+                      <Input value={catalog} onChange={(_, d) => setCatalog(d.value)} placeholder="main" />
                     </Field>
                   )}
-                  <Field label="Access token / PAT (Key Vault ref)" hint="Stored + resolved server-side; never rendered back.">
-                    <Input type="password" value={token} onChange={(_, d) => setToken(d.value)} placeholder="@Microsoft.KeyVault(SecretUri=…) or a PAT" />
-                  </Field>
+                  {isSnowflake && (
+                    <Field label="Database" hint="Leave empty to use the connection's database. Use double quotes to keep letter case.">
+                      <Input value={sfDatabase} onChange={(_, d) => setSfDatabase(d.value)}
+                        placeholder={sfConnection?.database || 'ANALYTICS_DB'} />
+                    </Field>
+                  )}
+                  {!isSnowflake && (
+                    <Field label="Access token / PAT (Key Vault ref)" hint="Stored + resolved server-side; never rendered back.">
+                      <Input type="password" value={token} onChange={(_, d) => setToken(d.value)} placeholder="@Microsoft.KeyVault(SecretUri=…) or a PAT" />
+                    </Field>
+                  )}
                 </div>
-                <Button appearance="primary" icon={<Search20Regular />} onClick={runAssess} disabled={state.loading}>
+                <Button appearance="primary" icon={<Search20Regular />} onClick={runAssess}
+                  disabled={state.loading || (isSnowflake && (!sfConnection || !!signInProblem))}>
                   {state.loading ? <Spinner size="tiny" /> : 'Assess'}
                 </Button>
               </div>
@@ -311,6 +327,7 @@ export default function MigratePage() {
                 <MessageBarBody>
                   <MessageBarTitle>Source connection required</MessageBarTitle>
                   {state.connectorGate.message}
+                  {state.connectorGate.fixItHref === '/connections' && <> <Link href="/connections">Open Connections →</Link></>}
                   {state.connectorGate.prerequisite.length > 0 && (
                     <> Provide: <span className={styles.mono}>{state.connectorGate.prerequisite.join(', ')}</span>.</>
                   )}
@@ -324,9 +341,10 @@ export default function MigratePage() {
             )}
 
             {state.loading && <Spinner label="Enumerating the source estate…" />}
-            {state.report && <ReportView report={state.report} onCopyIn={() => setTab('copy')} />}
+            {state.report && <ReportView key={state.report.generatedAt} report={state.report} onCopyIn={() => setTab('copy')} />}
 
-            {!state.loading && !state.report && !state.infraGate && !state.connectorGate && !state.error && (
+            {/* With no Snowflake connection picked, the picker is the guide. */}
+            {(!isSnowflake || sfConnection) && !state.loading && !state.report && !state.infraGate && !state.connectorGate && !state.error && (
               <EmptyState
                 icon={<DatabaseArrowRight20Regular />}
                 title="Assess a source estate to begin"
@@ -336,317 +354,17 @@ export default function MigratePage() {
           </>
         )}
 
-        {tab === 'copy' && <CopyInTab report={state.report} onGoAssess={() => setTab('assess')} />}
+        {tab === 'copy' && (
+          <CopyInTab
+            report={state.report}
+            onGoAssess={() => setTab('assess')}
+            connection={sfConnection}
+            onSelectConnection={setSfConnection}
+            assessedWith={assessedWith}
+          />
+        )}
         {tab === 'translate' && <TranslatePanel />}
       </div>
     </AdminShell>
-  );
-}
-
-function ReportView({ report, onCopyIn }: { report: ReadinessReport; onCopyIn: () => void }) {
-  const styles = useStyles();
-  const itemTypeEntries = Object.entries(report.byLoomItemType).sort((a, b) => b[1] - a[1]);
-  return (
-    <>
-      <TileGrid minTileWidth={220}>
-        <div className={styles.tile}>
-          <Caption1 className={styles.tileLabel}>Objects enumerated</Caption1>
-          <div className={styles.tileValue}>{report.totals.objects.toLocaleString()}</div>
-          <Caption1 className={styles.tileLabel}>{report.sourceLabel || MIGRATION_SOURCE_LABELS[report.sourceType]}</Caption1>
-        </div>
-        <div className={styles.tile}>
-          <Caption1 className={styles.tileLabel}>1:1 mappings</Caption1>
-          <div className={styles.tileValue}>{report.totals.oneToOne.toLocaleString()}</div>
-          <div className={styles.badgeRow}>
-            <Badge appearance="tint" color="success" icon={<CheckmarkCircle20Regular />}>direct Loom item</Badge>
-          </div>
-        </div>
-        <div className={styles.tile}>
-          <Caption1 className={styles.tileLabel}>Needs review</Caption1>
-          <div className={styles.tileValue}>{report.totals.needsReview.toLocaleString()}</div>
-          <div className={styles.badgeRow}>
-            <Badge appearance="tint" color="warning" icon={<Warning20Regular />}>manual step</Badge>
-          </div>
-        </div>
-      </TileGrid>
-
-      <div className={styles.section}>
-        <div className={styles.badgeRow}>
-          <Subtitle2>Loom item types</Subtitle2>
-          <Button appearance="primary" size="small" icon={<DatabaseArrowRight20Regular />} onClick={onCopyIn}
-            style={{ marginInlineStart: 'auto' }}>Copy the data in →</Button>
-        </div>
-        {itemTypeEntries.length ? (
-          <div className={styles.badgeRow}>
-            {itemTypeEntries.map(([k, n]) => (
-              <Badge key={k} appearance="tint" color={k === 'needs-review' ? 'warning' : 'brand'}>{k}: {n}</Badge>
-            ))}
-          </div>
-        ) : <Body1>No objects were enumerated.</Body1>}
-      </div>
-
-      <div className={styles.section}>
-        <div className={styles.badgeRow}><Subtitle2>Per-object mapping</Subtitle2></div>
-        <div className={styles.scroll}>
-          <Table aria-label="Per-object migration mapping" size="small">
-            <TableHeader>
-              <TableRow>
-                <TableHeaderCell>Source object</TableHeaderCell>
-                <TableHeaderCell>Source kind</TableHeaderCell>
-                <TableHeaderCell>Loom item type</TableHeaderCell>
-                <TableHeaderCell>Effort</TableHeaderCell>
-                <TableHeaderCell>Notes</TableHeaderCell>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {report.objects.map((o: AssessedObject, i: number) => (
-                <TableRow key={`${o.name}-${i}`}>
-                  <TableCell><span className={styles.mono}>{[o.database, o.schema, o.name].filter(Boolean).join('.')}</span></TableCell>
-                  <TableCell>{o.rawType || o.sourceKind}</TableCell>
-                  <TableCell>
-                    {o.loomItemType === 'needs-review'
-                      ? <Badge appearance="tint" color="warning">needs-review</Badge>
-                      : <Badge appearance="tint" color="brand">{o.loomItemType}</Badge>}
-                  </TableCell>
-                  <TableCell><Badge appearance="tint" color={effortBadgeColor(o.effort)}>{o.effort}</Badge></TableCell>
-                  <TableCell><Tooltip content={o.reason} relationship="description"><span className={styles.reason}>{o.reason}</span></Tooltip></TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
-      </div>
-    </>
-  );
-}
-
-// ── Copy-in tab: plan preview → start → live monitor ────────────────────────
-
-const COPY_STATUS_COLOR: Record<CopyObjectStatus, 'success' | 'warning' | 'danger' | 'informative' | 'subtle'> = {
-  succeeded: 'success', running: 'informative', pending: 'subtle', failed: 'danger', skipped: 'warning',
-};
-const JOB_STATUS_COLOR: Record<CopyJobStatus, 'success' | 'warning' | 'danger' | 'informative'> = {
-  succeeded: 'success', partial: 'warning', running: 'informative', failed: 'danger', gated: 'warning',
-};
-
-async function postCopy(bodyObj: Record<string, unknown>) {
-  const res = await clientFetch('/api/migrate/copy', {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(bodyObj),
-  }, 90_000);
-  const json = await res.json().catch(() => ({}));
-  return { status: res.status, json };
-}
-
-function CopyInTab({ report, onGoAssess }: { report?: ReadinessReport; onGoAssess: () => void }) {
-  const styles = useStyles();
-  const [busy, setBusy] = useState(false);
-  const [gate, setGate] = useState<{ remediation: string; missing: string[]; fixItHref: string } | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [job, setJob] = useState<CopyJobDoc | null>(null);
-  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
-
-  const plan: CopyInPlan | null = report ? buildCopyInPlan(report) : null;
-
-  const poll = useCallback(async (migrationId: string) => {
-    try {
-      const res = await clientFetch(`/api/migrate/copy?migrationId=${encodeURIComponent(migrationId)}`, { method: 'GET' }, 90_000);
-      const json = await res.json().catch(() => ({}));
-      if (json?.job) setJob(json.job as CopyJobDoc);
-    } catch { /* transient — keep last known state */ }
-  }, []);
-
-  // Poll while the job is still running; stop when it settles.
-  useEffect(() => {
-    if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
-    if (job && job.status === 'running' && job.migrationId) {
-      pollRef.current = setInterval(() => poll(job.migrationId), 5000);
-    }
-    return () => { if (pollRef.current) clearInterval(pollRef.current); };
-  }, [job, poll]);
-
-  async function start() {
-    if (!report) return;
-    setBusy(true); setError(null); setGate(null);
-    try {
-      const { status, json } = await postCopy({ action: 'start', report });
-      if (status === 503) { setError(json?.error || 'Copy-in is turned off.'); return; }
-      if (json?.ok === false && json?.gated && json?.gate) {
-        setGate({ remediation: json.gate.remediation, missing: json.gate.missing || [], fixItHref: json.gate.fixItHref || '/admin/gates?gate=svc-loom-migrate' });
-        return;
-      }
-      if (json?.job) { setJob(json.job as CopyJobDoc); return; }
-      setError(json?.error || `Copy-in failed to start (${status}).`);
-    } catch (e) { setError((e as Error)?.message || 'Copy-in failed to start.'); }
-    finally { setBusy(false); }
-  }
-
-  async function materialize(source: string) {
-    if (!job) return;
-    setBusy(true); setError(null);
-    try {
-      const { json } = await postCopy({ action: 'materialize', migrationId: job.migrationId, source });
-      if (json?.job) setJob(json.job as CopyJobDoc);
-      else setError(json?.error || 'Materialize failed.');
-    } catch (e) { setError((e as Error)?.message || 'Materialize failed.'); }
-    finally { setBusy(false); }
-  }
-
-  if (!report) {
-    return (
-      <EmptyState
-        icon={<DatabaseArrowRight20Regular />}
-        title="Assess a source estate first"
-        body="Copy-in works from a migration-readiness report. Run an assessment on the Assess tab, then return here to land its tables into your lake."
-        primaryAction={{ label: 'Go to Assess', onClick: onGoAssess }}
-      />
-    );
-  }
-
-  return (
-    <>
-      {gate && (
-        <MessageBar intent="warning" layout="multiline">
-          <MessageBarBody>
-            <MessageBarTitle>Copy-in prerequisite required</MessageBarTitle>
-            {gate.remediation}
-            {gate.missing.length > 0 && <> Provide: <span className={styles.mono}>{gate.missing.join(', ')}</span>.</>}{' '}
-            <Link href={gate.fixItHref}>Fix it in the gate registry →</Link>
-          </MessageBarBody>
-        </MessageBar>
-      )}
-      {error && (
-        <MessageBar intent="error" layout="multiline">
-          <MessageBarBody><MessageBarTitle>Copy-in error</MessageBarTitle>{error}</MessageBarBody>
-        </MessageBar>
-      )}
-
-      {/* Plan KPIs */}
-      {plan && (
-        <TileGrid minTileWidth={220}>
-          <div className={styles.tile}>
-            <Caption1 className={styles.tileLabel}>Tables to copy</Caption1>
-            <div className={styles.tileValue}>{plan.totals.copyable.toLocaleString()}</div>
-            <div className={styles.badgeRow}>
-              <Badge appearance="tint" color="brand">lakehouse: {plan.totals.byTargetKind.lakehouse}</Badge>
-              <Badge appearance="tint" color="brand">warehouse: {plan.totals.byTargetKind.warehouse}</Badge>
-            </div>
-          </div>
-          <div className={styles.tile}>
-            <Caption1 className={styles.tileLabel}>Handled elsewhere</Caption1>
-            <div className={styles.tileValue}>{plan.totals.skipped.toLocaleString()}</div>
-            <Caption1 className={styles.tileLabel}>views / models / notebooks → M3 &amp; item migrators</Caption1>
-          </div>
-          <div className={styles.tile}>
-            <Caption1 className={styles.tileLabel}>Source</Caption1>
-            <Subtitle2>{plan.sourceLabel || MIGRATION_SOURCE_LABELS[plan.sourceType]}</Subtitle2>
-            <Caption1 className={styles.tileLabel}>Lands as managed Delta in ADLS Bronze (no Fabric)</Caption1>
-          </div>
-        </TileGrid>
-      )}
-
-      {/* Either the plan preview (pre-start) or the live monitor (post-start). */}
-      {!job && plan && (
-        <div className={styles.section}>
-          <div className={styles.badgeRow}>
-            <TableSimple20Regular />
-            <Subtitle2>Copy plan</Subtitle2>
-            <Button appearance="primary" icon={busy ? <Spinner size="tiny" /> : <DatabaseArrowRight20Regular />}
-              onClick={start} disabled={busy || plan.totals.copyable === 0} style={{ marginInlineStart: 'auto' }}>
-              {busy ? 'Starting…' : 'Start copy-in'}
-            </Button>
-          </div>
-          {plan.totals.copyable === 0
-            ? <Body1>No copyable tables in this assessment — every object is handled by M3 (code translation) or an item migrator.</Body1>
-            : (
-              <div className={styles.scroll}>
-                <Table aria-label="Copy-in plan" size="small">
-                  <TableHeader>
-                    <TableRow>
-                      <TableHeaderCell>Source table</TableHeaderCell>
-                      <TableHeaderCell>Target table</TableHeaderCell>
-                      <TableHeaderCell>Target</TableHeaderCell>
-                      <TableHeaderCell>Column mapping</TableHeaderCell>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {plan.objects.map((o) => (
-                      <TableRow key={o.landingSegment}>
-                        <TableCell><span className={styles.mono}>{o.landingSegment}</span></TableCell>
-                        <TableCell><span className={styles.mono}>{o.targetTable}</span></TableCell>
-                        <TableCell><Badge appearance="tint" color="brand">{o.targetKind}</Badge></TableCell>
-                        <TableCell><Badge appearance="outline">{o.columnMapping}</Badge></TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
-            )}
-          <Caption1 className={styles.tileLabel}>
-            Start authors a real Azure Data Factory Copy pipeline (delete-then-copy per table) that lands each table as Parquet in ADLS Bronze, then you can materialize managed Delta into the target Loom lakehouse. Views, stored procedures, semantic models, and reports are migrated by M3 / their own item migrators — not this data copy.
-          </Caption1>
-        </div>
-      )}
-
-      {job && <MonitorView job={job} busy={busy} onMaterialize={materialize} onRefresh={() => poll(job.migrationId)} />}
-    </>
-  );
-}
-
-function MonitorView({ job, busy, onMaterialize, onRefresh }: {
-  job: CopyJobDoc; busy: boolean; onMaterialize: (source: string) => void; onRefresh: () => void;
-}) {
-  const styles = useStyles();
-  return (
-    <div className={styles.section}>
-      <div className={styles.badgeRow}>
-        <TableSimple20Regular />
-        <Subtitle2>Copy progress</Subtitle2>
-        <Badge appearance="tint" color={JOB_STATUS_COLOR[job.status]}>{job.status}</Badge>
-        <Badge appearance="outline">{job.totals.rows.toLocaleString()} rows</Badge>
-        <Button appearance="subtle" size="small" icon={<ArrowSync20Regular />} onClick={onRefresh} disabled={busy}
-          style={{ marginInlineStart: 'auto' }}>Refresh</Button>
-      </div>
-      <Caption1 className={styles.tileLabel}>
-        Migration <span className={styles.mono}>{job.migrationId}</span>
-        {job.pipelineName && <> · ADF pipeline <span className={styles.mono}>{job.pipelineName}</span></>}
-        {job.adfRunId && <> · run <span className={styles.mono}>{job.adfRunId}</span></>}
-      </Caption1>
-      {job.error && <MessageBar intent="error"><MessageBarBody>{job.error}</MessageBarBody></MessageBar>}
-      <div className={styles.scroll}>
-        <Table aria-label="Copy progress" size="small">
-          <TableHeader>
-            <TableRow>
-              <TableHeaderCell>Source table</TableHeaderCell>
-              <TableHeaderCell>Target table</TableHeaderCell>
-              <TableHeaderCell>Status</TableHeaderCell>
-              <TableHeaderCell>Rows</TableHeaderCell>
-              <TableHeaderCell>Notes / actions</TableHeaderCell>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {job.objects.map((o: CopyObjectResult) => (
-              <TableRow key={o.source}>
-                <TableCell><span className={styles.mono}>{o.source}</span></TableCell>
-                <TableCell><span className={styles.mono}>{o.targetTable}</span> <Badge appearance="tint" color="brand">{o.targetKind}</Badge></TableCell>
-                <TableCell><Badge appearance="tint" color={COPY_STATUS_COLOR[o.status]}>{o.status}</Badge></TableCell>
-                <TableCell>{typeof o.rows === 'number' ? o.rows.toLocaleString() : '—'}</TableCell>
-                <TableCell>
-                  <div className={styles.rowActions}>
-                    {o.status === 'succeeded' && (
-                      <Button appearance="secondary" size="small" icon={<TableSimple20Regular />} disabled={busy}
-                        onClick={() => onMaterialize(o.source)}>Materialize Delta</Button>
-                    )}
-                    {o.note && <Tooltip content={o.note} relationship="description"><span className={styles.reason}>{o.note}</span></Tooltip>}
-                  </div>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </div>
-      <Caption1 className={styles.tileLabel}>
-        Rows are landed in ADLS Bronze by the ADF Copy pipeline (real row counts from the Copy activity). &quot;Materialize Delta&quot; runs a Synapse Spark job that writes a managed Delta table into the target Loom lakehouse so it opens in the lakehouse editor with a real count.
-      </Caption1>
-    </div>
   );
 }

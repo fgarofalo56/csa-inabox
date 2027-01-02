@@ -439,6 +439,7 @@ def test_enumerate_reads_every_partition(fake: Any) -> None:
         (202, {"statementHandle": "01ab-handle"}),
         (200, result([["s", "t", "BASE TABLE"]], total=2, parts=[1, 1])),
         (200, {"data": [["s", "v", "VIEW"]]}),
+        (200, result([["s", "v", "NO", "CREATE VIEW v AS SELECT 1"]])),
     )
     inventory = connectors.enumerate_snowflake({**CONN, "catalog": "D"}).to_json()
     # Red on the old connector: 202 gave [] and partition 1 was dropped.
@@ -450,6 +451,90 @@ def test_enumerate_refuses_to_return_a_partial_inventory(fake: Any, monkeypatch:
     fake((200, result([["s", "t", "TABLE"]], total=2, parts=[1, 1])))
     with pytest.raises(connectors.ConnectorError, match="cut off"):
         connectors.enumerate_snowflake({**CONN, "catalog": "D"})
+
+
+# ── view definitions ─────────────────────────────────────────────────────────
+
+
+def _views(*names: str) -> tuple[int, Any]:
+    return (200, result([["s", n, "VIEW"] for n in names]))
+
+
+def _enumerate() -> dict[str, Any]:
+    return connectors.enumerate_snowflake({**CONN, "catalog": 'my"db'}).to_json()
+
+
+def _meta(inventory: dict[str, Any]) -> dict[str, Any]:
+    return {o["name"]: o.get("meta") for o in inventory["objects"]}
+
+
+def test_definitions_are_read_in_one_statement_across_partitions(fake: Any) -> None:
+    seam = fake(
+        _views("a", "b"),
+        (200, result([["s", "a", "NO", "CREATE VIEW a AS SELECT 1"]], total=2, parts=[1, 1])),
+        (200, {"data": [["s", "b", "NO", "CREATE VIEW b AS SELECT 2"]]}),
+    )
+    inventory = _enumerate()
+    # Red if partition 1 is dropped: "b" would carry ddlMissing instead.
+    assert _meta(inventory) == {"a": {"ddl": "CREATE VIEW a AS SELECT 1"}, "b": {"ddl": "CREATE VIEW b AS SELECT 2"}}
+    assert "notes" not in inventory
+    # Red on one call per view: three requests, and only one of them names VIEWS.
+    assert len(seam.requests) == 3
+    assert '"my""db".INFORMATION_SCHEMA.VIEWS' in seam.sent(1)["statement"]
+
+
+def test_a_null_definition_says_why_and_is_never_empty_text(fake: Any) -> None:
+    rows = [["s", "nul", "NO", None], ["s", "blank", "NO", "  "], ["s", "sec", "YES", None]]
+    rows.append(["s", "mine", "YES", "CREATE SECURE VIEW mine AS SELECT 1"])
+    fake(_views("nul", "blank", "sec", "mine", "gone"), (200, result(rows)))
+    meta = _meta(_enumerate())
+    # Red if NULL becomes "": a "ddl" key would appear.
+    for name in ("nul", "blank", "sec", "gone"):
+        assert "ddl" not in meta[name]
+        assert meta[name]["ddlMissing"]
+    assert "secure view" in meta["sec"]["ddlMissing"]
+    assert meta["sec"]["secure"] is True
+    assert "secure" not in meta["nul"]["ddlMissing"]
+    assert "listed no row" in meta["gone"]["ddlMissing"]
+    # A readable secure view keeps the flag, so the Console cannot call it safe.
+    assert meta["mine"] == {"ddl": "CREATE SECURE VIEW mine AS SELECT 1", "secure": True}
+
+
+def test_a_refused_definition_read_keeps_the_inventory(fake: Any) -> None:
+    fake(_views("v"), (422, {"message": f"Insufficient privileges for {TOKEN}", "code": "003001"}))
+    inventory = _enumerate()
+    assert [o["name"] for o in inventory["objects"]] == ["v"]
+    assert "Insufficient privileges" in _meta(inventory)["v"]["ddlMissing"]
+    assert "read of INFORMATION_SCHEMA.VIEWS failed" in inventory["notes"][0]
+    assert TOKEN not in json.dumps(inventory)
+
+
+def test_the_view_cap_is_reported(fake: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sf, "DEFINITION_MAX_VIEWS", 1)
+    fake(_views("a", "b"), (200, result([["s", "a", "NO", "SELECT 1"]], total=2, parts=[1, 1])))
+    inventory = _enumerate()
+    # Red if the cap is silent: no "notes", and "b" blamed on a missing row.
+    assert "maxRows" in inventory["notes"][0]
+    assert "maxRows" in _meta(inventory)["b"]["ddlMissing"]
+
+
+def test_the_size_caps_are_reported(fake: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sf, "DEFINITION_MAX_CHARS", 10)
+    monkeypatch.setattr(sf, "DEFINITIONS_MAX_TOTAL_CHARS", 12)
+    rows = [["s", "long", "NO", "x" * 11], ["s", "a", "NO", "y" * 8], ["s", "b", "NO", "z" * 8]]
+    fake(_views("long", "a", "b"), (200, result(rows)))
+    inventory = _enumerate()
+    meta = _meta(inventory)
+    assert "longer than 10" in meta["long"]["ddlMissing"]
+    assert meta["a"] == {"ddl": "y" * 8}
+    assert "at most 12" in meta["b"]["ddlMissing"]
+    assert "12 characters" in inventory["notes"][0]
+
+
+def test_an_estate_with_no_views_reads_no_definitions(fake: Any) -> None:
+    seam = fake((200, result([["s", "t", "BASE TABLE"]])))
+    assert _meta(_enumerate()) == {"t": None}
+    assert len(seam.requests) == 1
 
 
 # ── over HTTP ────────────────────────────────────────────────────────────────

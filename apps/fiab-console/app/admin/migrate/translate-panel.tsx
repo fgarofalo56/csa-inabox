@@ -48,6 +48,8 @@ interface ArtifactTranslation {
   source: string;
   generated: string | null;
   constructs: ConstructFlag[];
+  /** What the generated SQL depends on that the source text cannot show. */
+  conditions?: { code: string; message: string }[];
   reason: string;
   draftItem?: DraftItemPayload;
   metricDraft?: unknown;
@@ -65,7 +67,7 @@ const useStyles = makeStyles({
   form: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: tokens.spacingHorizontalM, minWidth: 0 },
   badgeRow: { display: 'flex', gap: tokens.spacingHorizontalS, flexWrap: 'wrap', minWidth: 0, alignItems: 'center' },
   code: {
-    fontFamily: tokens.fontFamilyMonospace, fontSize: '12px', whiteSpace: 'pre-wrap',
+    fontFamily: tokens.fontFamilyMonospace, fontSize: tokens.fontSizeBase200, whiteSpace: 'pre-wrap',
     overflowWrap: 'anywhere', margin: 0, height: '100%', overflow: 'auto',
     padding: tokens.spacingVerticalM, minWidth: 0,
   },
@@ -76,9 +78,10 @@ const useStyles = makeStyles({
     backgroundColor: tokens.colorNeutralBackground2,
   },
   pane: { display: 'flex', flexDirection: 'column', height: '100%', minWidth: 0 },
-  constructReason: { color: tokens.colorNeutralForeground3, fontSize: '12px', overflowWrap: 'anywhere' },
+  constructReason: { color: tokens.colorNeutralForeground3, fontSize: tokens.fontSizeBase200, overflowWrap: 'anywhere' },
   reasonList: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalXS },
   inlineIcon: { verticalAlign: 'middle' },
+  list: { margin: 0, paddingInlineStart: tokens.spacingHorizontalXL },
   actions: { display: 'flex', gap: tokens.spacingHorizontalM, flexWrap: 'wrap', alignItems: 'flex-end' },
 });
 
@@ -271,13 +274,19 @@ function ReviewDiff({
 }) {
   const supported = artifact.status === 'supported';
   const unsupportedConstructs = artifact.constructs.filter((c) => !c.supported);
+  const conditions = artifact.conditions ?? [];
+  // A result with conditions is never shown as simply safe.
+  const clean = supported && conditions.length === 0;
+  const statusLabel = !supported
+    ? 'needs-review'
+    : conditions.length ? `supported, ${conditions.length} condition${conditions.length === 1 ? '' : 's'}` : 'supported';
   return (
     <div className={styles.section}>
       <div className={styles.header}>
         <Subtitle2>Review diff — {artifact.name}</Subtitle2>
-        <Badge appearance="tint" color={supported ? 'success' : 'warning'}
-          icon={supported ? <CheckmarkCircle20Regular /> : <Warning20Regular />}>
-          {supported ? 'supported' : 'needs-review'}
+        <Badge appearance="tint" color={clean ? 'success' : 'warning'}
+          icon={clean ? <CheckmarkCircle20Regular /> : <Warning20Regular />}>
+          {statusLabel}
         </Badge>
       </div>
 
@@ -291,6 +300,17 @@ function ReviewDiff({
       {!supported && <MessageBar intent="warning" layout="multiline">
         <MessageBarBody><MessageBarTitle>Needs review</MessageBarTitle>{artifact.reason}</MessageBarBody>
       </MessageBar>}
+
+      {conditions.length > 0 && (
+        <MessageBar intent="warning" layout="multiline">
+          <MessageBarBody>
+            <MessageBarTitle>Check these before you use the generated SQL</MessageBarTitle>
+            <ul className={styles.list}>
+              {conditions.map((c) => <li key={c.code}>{c.message}</li>)}
+            </ul>
+          </MessageBarBody>
+        </MessageBar>
+      )}
 
       <div className={styles.diffWrap}>
         <SplitPane direction="horizontal" defaultSize="50%" minSize={160} storageKey="migrate-translate-diff" dividerLabel="Resize the diff panes">

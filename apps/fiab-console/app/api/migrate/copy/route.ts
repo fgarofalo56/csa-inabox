@@ -23,7 +23,9 @@
  * (synchronous fan-out) then persists the durable `_auditLog` row + the copy-job
  * doc (migration-copy-jobs, PK /tenantId). No unaudited path writes to the lake.
  *
- * POST { action:'start', report, migrationId? }        → { ok:true, job }
+ * POST { action:'start', report, migrationId?, connectionId? } → { ok:true, job, sourceNote? }
+ *   `connectionId` is one of the CALLER's saved Snowflake connections; it is
+ *   looked up under their `oid`. A Snowflake start needs a session with a `tid`.
  * POST { action:'status', migrationId }                → { ok:true, job }   (refreshed from ADF)
  * POST { action:'materialize', migrationId, source }   → { ok:true, job }   (one object → managed Delta)
  * POST { … } (gated)                                   → { ok:false, gated:true, gate }
@@ -55,6 +57,7 @@ interface Body {
   report?: unknown;
   migrationId?: unknown;
   source?: unknown;
+  connectionId?: unknown;
 }
 
 /** Best-effort durable audit row (never fails the mutation). */
@@ -147,8 +150,25 @@ export const POST = withTenantAdmin(async (req: NextRequest, { session }) => {
         ? body.migrationId.trim().replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40) || `${report.sourceType}-${Date.now().toString(36)}`
         : `${report.sourceType}-${Date.now().toString(36)}`;
 
+      // Connections are filed under the caller's object id, never the tenant id.
+      let connection: { ownerOid: string; connectionId: string } | undefined;
+      if (report.sourceType === 'snowflake') {
+        if (!session.claims.tid) {
+          return apiError('This session carries no tenant id. Sign out, sign in again and retry.', 403, {
+            code: 'tenant_required',
+          });
+        }
+        if (body.connectionId !== undefined && body.connectionId !== '') {
+          const connectionId = String(body.connectionId);
+          if (!/^[A-Za-z0-9-]{1,64}$/.test(connectionId)) {
+            return apiError('connectionId is not a connection id.', 400, { code: 'invalid_connection_id' });
+          }
+          connection = { ownerOid: session.claims.oid, connectionId };
+        }
+      }
+
       const plan = buildCopyInPlan(report);
-      const started = await startCopyIn(plan, migrationId);
+      const started = await startCopyIn(plan, migrationId, connection);
 
       if (!started.ok) {
         await emit('start', 'denied', migrationId, { gated: true, missing: started.gate.missing });
@@ -159,7 +179,9 @@ export const POST = withTenantAdmin(async (req: NextRequest, { session }) => {
             title: 'Copy-in prerequisite required',
             remediation: started.gate.message,
             missing: [started.gate.missing],
-            fixItHref: '/admin/gates?gate=svc-loom-migrate',
+            fixItHref: started.gate.missing.startsWith('snowflake-')
+              ? '/connections'
+              : '/admin/gates?gate=svc-loom-migrate',
           },
         });
       }
@@ -175,8 +197,11 @@ export const POST = withTenantAdmin(async (req: NextRequest, { session }) => {
         schemaVersion: 1,
       };
       await writeJob(doc);
-      await emit('start', 'success', migrationId, { objects: totals.objects, pipeline: started.pipelineName, runId: started.adfRunId });
-      return apiOk({ job: doc });
+      await emit('start', 'success', migrationId, {
+        objects: totals.objects, pipeline: started.pipelineName, runId: started.adfRunId,
+        ...(connection ? { connectionId: connection.connectionId } : {}),
+      });
+      return apiOk({ job: doc, ...(started.sourceNote ? { sourceNote: started.sourceNote } : {}) });
     }
 
     if (action === 'status') {

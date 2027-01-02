@@ -44,6 +44,10 @@ export interface MigrateConnection {
   token?: string;
   /** Snowflake account identifier when host is not a full URL. */
   account?: string;
+  /** Snowflake session context and bearer type, from a saved Loom connection. */
+  tokenType?: string;
+  warehouse?: string;
+  role?: string;
 }
 
 /** Structured "connection prerequisite missing" reply from the reader — the
@@ -111,6 +115,8 @@ export async function enumerateEstate(
       headers,
       body: JSON.stringify({ sourceType, connection }),
       cache: 'no-store',
+      // The body carries a token, so a redirect is never followed.
+      redirect: 'error',
       signal: AbortSignal.timeout(60_000),
     });
   } catch (e) {
@@ -119,10 +125,10 @@ export async function enumerateEstate(
 
   const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   if (!res.ok) {
-    throw new MigrateReaderError(
-      `Estate reader error (${res.status}): ${String((json as { error?: string }).error || res.statusText).slice(0, 300)}`,
-      502,
-    );
+    // Redact BEFORE cutting, so a cut cannot leave part of an echoed token.
+    let said = String((json as { error?: string }).error || res.statusText);
+    if (connection.token) said = said.split(connection.token).join('[redacted]');
+    throw new MigrateReaderError(`Estate reader error (${res.status}): ${said.slice(0, 300)}`, 502);
   }
 
   // Honest connector gate: reader reachable but the source needs credentials.

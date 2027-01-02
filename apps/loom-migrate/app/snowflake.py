@@ -46,6 +46,12 @@ MAX_PARTITIONS = 64
 DEADLINE_SECONDS = 55.0
 STATEMENT_TIMEOUT_SECONDS = 50
 MAX_SQL_CHARS = 100_000
+#: Bounds on the view definitions one inventory carries.
+DEFINITION_MAX_VIEWS = 2_000
+DEFINITION_MAX_CHARS = MAX_SQL_CHARS
+DEFINITIONS_MAX_TOTAL_CHARS = 2_000_000
+#: One inventory reads tables and then definitions; the Console waits 60 s.
+ENUMERATE_DEADLINE_SECONDS = 50.0
 
 _HANDLE = re.compile(r"[A-Za-z0-9-]{1,128}")
 _TOKEN = re.compile(r"[\x21-\x7e]+")
@@ -747,13 +753,13 @@ def run_operation(op: str, conn: dict[str, Any], params: dict[str, Any]) -> dict
     return handler(Client(conn), params, default_db)
 
 
-def list_tables(conn: dict[str, Any], database: str) -> list[list[Any]]:
+def list_tables(conn: dict[str, Any], database: str, client: Client | None = None) -> list[list[Any]]:
     """``[schema, name, type]`` rows for the ``/enumerate`` inventory.
 
-    The inventory has no place to say it is partial, and the assessment would
-    count a partial one as the whole estate, so a capped read is an error.
+    A partial object list would be counted as the whole estate, so a capped
+    read is an error.
     """
-    result = Client(conn).execute(
+    result = (client or Client(conn)).execute(
         f"SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE FROM {quote_identifier(database)}.INFORMATION_SCHEMA.TABLES "
         "WHERE TABLE_SCHEMA <> 'INFORMATION_SCHEMA' ORDER BY TABLE_SCHEMA, TABLE_NAME",
         max_rows=ENUMERATE_MAX_ROWS,
@@ -764,3 +770,89 @@ def list_tables(conn: dict[str, Any], database: str) -> list[list[Any]]:
             "so no inventory is returned."
         )
     return result.rows
+
+
+@dataclass
+class ViewDefinition:
+    """One view's definition, or the reason there is none. Never an empty text."""
+
+    secure: bool = False
+    text: str | None = None
+    missing: str | None = None
+
+
+@dataclass
+class Definitions:
+    views: dict[tuple[str, str], ViewDefinition]
+    #: Why a view that is not in ``views`` has no definition.
+    absent: str
+    #: Set when the read failed or was bounded. Shown with the inventory.
+    note: str | None = None
+
+
+def view_definitions(client: Client, database: str) -> Definitions:
+    """Every view definition in ``database``, read in one statement.
+
+    A failed or bounded read is not an error for the inventory: each view it
+    did not cover says why. Snowflake shows a secure view's definition only to
+    a role that is granted the role that owns it.
+    https://docs.snowflake.com/en/user-guide/views-secure
+    """
+    try:
+        result = client.execute(
+            "SELECT TABLE_SCHEMA, TABLE_NAME, IS_SECURE, VIEW_DEFINITION "
+            f"FROM {quote_identifier(database)}.INFORMATION_SCHEMA.VIEWS "
+            "WHERE TABLE_SCHEMA <> 'INFORMATION_SCHEMA' ORDER BY TABLE_SCHEMA, TABLE_NAME",
+            max_rows=DEFINITION_MAX_VIEWS,
+        )
+    except SnowflakeError as exc:
+        why = f"The read of INFORMATION_SCHEMA.VIEWS failed: {str(exc)[:300]}"
+        return Definitions({}, why, why)
+
+    views: dict[tuple[str, str], ViewDefinition] = {}
+    total = 0
+    over_budget = False
+    for row in result.rows:
+        if not isinstance(row, list) or len(row) < 4:
+            continue
+        view = ViewDefinition(secure=str(row[2] or "").upper() in ("YES", "TRUE"))
+        text = row[3] if isinstance(row[3], str) else ""
+        if not text.strip():
+            view.missing = (
+                "It is a secure view, and Snowflake shows its definition only to a role that is granted the "
+                "role that owns it."
+                if view.secure
+                else "Snowflake returned no definition text for this view."
+            )
+        elif len(text) > DEFINITION_MAX_CHARS:
+            view.missing = (
+                f"The definition is longer than {DEFINITION_MAX_CHARS:,} characters, so Loom did not read it."
+            )
+        elif total + len(text) > DEFINITIONS_MAX_TOTAL_CHARS:
+            over_budget = True
+            view.missing = (
+                f"Loom reads at most {DEFINITIONS_MAX_TOTAL_CHARS:,} characters of definitions in one assessment, "
+                "and this view is past that limit."
+            )
+        else:
+            view.text = text
+            total += len(text)
+        views[(str(row[0]), str(row[1]))] = view
+
+    absent = "INFORMATION_SCHEMA.VIEWS listed no row for this view."
+    limits = []
+    if result.capped_by:
+        absent = f"The definition read stopped at a limit ({result.capped_by}) before it reached this view."
+        limits.append(f"it stopped at a limit ({result.capped_by}) after {len(result.rows):,} views")
+    if over_budget:
+        limits.append(f"it reached {DEFINITIONS_MAX_TOTAL_CHARS:,} characters of definition text")
+    note = f"Not every view definition was read: {' and '.join(limits)}." if limits else None
+    return Definitions(views, absent, note)
+
+
+def read_inventory(conn: dict[str, Any], database: str) -> tuple[list[list[Any]], Definitions | None]:
+    """The tables and views of ``database``, and the definitions of its views."""
+    client = Client(conn, ENUMERATE_DEADLINE_SECONDS)
+    rows = list_tables(conn, database, client)
+    has_views = any(isinstance(r, list) and len(r) > 2 and "VIEW" in str(r[2] or "").upper() for r in rows)
+    return rows, view_definitions(client, database) if has_views else None
