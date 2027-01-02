@@ -41,6 +41,8 @@ Measured at `29f1a9391`. Where these disagree with the text below, these win.
 - **W1.7 added.** Stop on a Snowflake mirror only saved the status; the Data Factory schedule kept running. Stop now has to turn the schedule off and may report Stopped only when that is confirmed (operator decision).
 - **W1.2 conditions.** Ordinary SQL keeps converting. Where a result depends on column types Loom cannot see, such as letter case in grouping and joins, the condition is shown next to the verdict (operator decision).
 - **W1.2b also covers the copy.** `/admin/migrate` gets a Snowflake connection picker and `app/api/migrate/copy/route.ts` passes the connection on, so a migration copy no longer needs `LOOM_MIRROR_SNOWFLAKE_LINKED_SERVICE` (operator decision).
+- **W1.5 descoped.** Moved to #6046 by operator decision: the bridge shares one process and one credential between callers, so this needs its own HTTP entry point, container app and Bicep. Its acceptance criterion moves with it.
+- **W1.8 added.** Cleanup of review follow-ups: unique copy pipeline names, no Snowflake error text in audit rows, verdict totals, a policy condition on views, and a check when the copy uses another connection than the assessment.
 - **API tokens.** The Snowflake routes stay sign-in only (operator decision). The `loom-snowflake` MCP server therefore works for a signed-in tenant admin and not with a Loom API token. W1.5 must not widen this.
 - **Connection isolation.** Loom stores connections per user, so the cross-tenant criterion is met more strictly: only the caller's own connections resolve, and a session with no `tid` is refused.
 
@@ -50,7 +52,7 @@ Each names the value that would break it (assertion-design).
 - [ ] **W1.2** A real customer-shaped Snowflake DDL corpus transpiled; the report gives a per-object verdict (auto-convertible / needs-review / cannot-match) and every cannot-match cites a REF s6 row number. Fails if a construct in the named-unsupported list (`LATERAL FLATTEN`, `::` casts, `PIVOT`, `GENERATOR`, `SECURE VIEW`) comes back "converted" without a needs-review marker.
 - [ ] **W1.3** `SELECT` returns rows; `CREATE TABLE` is refused at parse and never dispatched; a capped result shows `truncated:true` + `cappedBy`; a failed ADF run surfaces as failed not `Running` (the #4025 shape is forbidden); caller in tenant A against a connection in tenant B is refused, and refused again when `tid` is absent. No `credential.*` tool exists (assert the tool list lacks the prefix). Fails if apply defaults true.
 - [ ] **W1.4** Clean create: Snowflake connection -> ADF linked service created with the matching name -> pipeline running -> Parquet landing in ADLS Bronze, no user binding step. Two Snowflake connections get two linked services. Fails if `LOOM_MIRROR_SNOWFLAKE_LINKED_SERVICE` is given a value in `platform/fiab/bicep/params/`, if the migration copy gates on that variable, or if the linked-service name is not `snowflakeLinkedServiceName(conn)`.
-- [ ] **W1.5** A live `tools/list` against the deployed bridge URL; two concurrent HTTP callers with different credentials get different authorization outcomes from one process; mutation receipt: hoist the server instance to module scope in a sandbox copy and the cross-caller test goes RED (restore proven by `git hash-object` or by using a copy). `loom-admin` `rejectPat: true` still holds over HTTP.
+- [ ] **W1.5** (descoped to #6046) A live `tools/list` against the deployed bridge URL; two concurrent HTTP callers with different credentials get different authorization outcomes from one process; mutation receipt: hoist the server instance to module scope in a sandbox copy and the cross-caller test goes RED (restore proven by `git hash-object` or by using a copy). `loom-admin` `rejectPat: true` still holds over HTTP.
 
 ## Read first
 - Hub [`PRP.md`](./PRP.md), REF s5 (seams, #4025 shape, naming) and REF s7.2 in [`REFERENCE-2026-08-25-full-draft.md`](./REFERENCE-2026-08-25-full-draft.md), [`MCP-INTEGRATION.md`](./MCP-INTEGRATION.md), [`W0-DECISIONS.md`](./W0-DECISIONS.md) (D5 for the IL5 hosting answer).
@@ -110,12 +112,13 @@ Bicep queue: see PRPs/reference/GLOBAL-SCHEDULE.md
 |------|--------|--------|-------|----------|---------|
 | W1.1 Snowflake reader (in loom-migrate) | merged | feat/W1-extraction-spine | sonnet | merge cf49e862d; pytest, vitest, ruff pass; review blocker fixed and confirmed; no live run | 2027-01-01 |
 | W1.2 transpiler + assessment | merged | feat/W1-extraction-spine | opus | merge 663aab3e9; 641 tests pass; review blockers fixed and confirmed; no live engine run | 2027-01-01 |
-| W1.2b assessment wiring, copy picker, page | in-progress | | sonnet | | 2027-01-01 |
+| W1.2b assessment wiring, copy picker, page | merged | feat/W1-extraction-spine | sonnet | merge 8bfc28873; 1381 tests pass on the merged branch; review approved; not seen in a browser | 2027-01-01 |
 | W1.3 loom-snowflake MCP (stdio) | merged | feat/W1-extraction-spine | sonnet | merge 37e97977c; typecheck and 85 tests pass; review blocker fixed and confirmed; no live run | 2027-01-01 |
 | W1.4 auto-bind ADF linked service | merged | feat/W1-extraction-spine | sonnet | merge 8cda9b1fb; 1063 tests pass on the merged branch; review blocker fixed and confirmed; no live run | 2027-01-01 |
 | W1.7 Stop turns off the mirror schedule | merged | feat/W1-extraction-spine | sonnet | merge 740fab7f9; 566 tests pass; review blockers fixed and confirmed; no live Data Factory run | 2027-01-01 |
 | W1.6 mirror database mismatch | merged | feat/W1-extraction-spine | sonnet | merge 814abf83f; 484 tests pass; review approved; no live run | 2027-01-01 |
-| W1.5 loom-mcp over HTTP (bridge) | todo | | opus | security crux: per-request auth | 2026-11-14 |
+| W1.8 review follow-ups | in-progress | | sonnet | | 2027-01-01 |
+| W1.5 loom-mcp over HTTP | descoped | | opus | moved to #6046 | 2027-01-01 |
 
 ## Kickoff prompt
 Read PRPs/backlog/snowflake-parity/PRP.md, then this file, then W0-DECISIONS.md (confirm D5 is RATIFIED; if not, ask the operator and do not claim IL5).
