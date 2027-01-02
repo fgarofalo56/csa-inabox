@@ -606,7 +606,10 @@ export async function disarmExistingCopyPipeline(
       existing = await ask(() => getPipeline(pipelineName));
     } catch (e: any) {
       existing = null;
-      pipeline = e?.status === 404 ? 'absent' : 'unreadable';
+      // When the trigger read failed with anything but a 404, nothing has shown
+      // that the factory address is right, so a 404 here is not proof of absence.
+      const factoryAnswered = !readError || readError.status === 404;
+      pipeline = e?.status === 404 && factoryAnswered ? 'absent' : 'unreadable';
       if (pipeline === 'unreadable') pipelineDetail = message(e);
     }
   }

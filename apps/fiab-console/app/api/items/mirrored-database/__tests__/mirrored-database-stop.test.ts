@@ -84,6 +84,7 @@ vi.mock('@/lib/azure/cosmos-client', () => ({
 import { POST as lifecyclePOST } from '../[id]/lifecycle/route';
 import { POST as statePOST } from '../[id]/state/route';
 import { STOP_CONFIRM, STOP_TELEMETRY_CAP_MS } from '@/lib/azure/mirror-stop';
+import { disarmExistingCopyPipeline } from '@/lib/azure/mirror-adf-copy';
 import { CLIENT_FETCH_TIMEOUT_MS } from '@/lib/client-fetch';
 
 const ID = 'abcd1234-ef';
@@ -362,6 +363,18 @@ describe.each(ROUTES)('Stop confirmation via /%s', (...route) => {
     expect(r.body.error).toContain(code);
     // Fails if the same 404 is reported as "no pipeline exists".
     expect(r.body.error).not.toContain('no previously provisioned pipeline');
+  });
+
+  // Fails if a pipeline 404 is taken as proof of absence while the factory never answered.
+  it('does not claim there is no pipeline when the trigger read failed and the pipeline read is a 404', async () => {
+    adf.getTrigger.mockImplementation(async () => { throw failure('getTrigger', 500); });
+    adf.stopTrigger.mockImplementation(async () => { throw failure('stopTrigger', 500); });
+    adf.getPipeline.mockImplementation(async () => { throw failure('getPipeline', 404); });
+    const outcome = await disarmExistingCopyPipeline('mirror-404');
+    expect(outcome.trigger).toBe('unreadable');
+    expect(outcome.pipeline).toBe('unreadable');
+    expect(outcome.summary).toContain('the stored pipeline could NOT be read');
+    expect(outcome.summary).not.toContain('no previously provisioned pipeline exists');
   });
 
   it('stops a trigger that the second read finds', async () => {

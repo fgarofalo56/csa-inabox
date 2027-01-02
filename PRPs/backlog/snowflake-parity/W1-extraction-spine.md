@@ -113,7 +113,7 @@ Bicep queue: see PRPs/reference/GLOBAL-SCHEDULE.md
 | W1.2b assessment wiring, copy picker, page | in-progress | | sonnet | | 2027-01-01 |
 | W1.3 loom-snowflake MCP (stdio) | merged | feat/W1-extraction-spine | sonnet | merge 37e97977c; typecheck and 85 tests pass; review blocker fixed and confirmed; no live run | 2027-01-01 |
 | W1.4 auto-bind ADF linked service | merged | feat/W1-extraction-spine | sonnet | merge 8cda9b1fb; 1063 tests pass on the merged branch; review blocker fixed and confirmed; no live run | 2027-01-01 |
-| W1.7 Stop turns off the mirror schedule | in-progress | | sonnet | review blockers (stop not confirmed, any 404 taken as absent) being fixed | 2027-01-01 |
+| W1.7 Stop turns off the mirror schedule | merged | feat/W1-extraction-spine | sonnet | merge 740fab7f9; 566 tests pass; review blockers fixed and confirmed; no live Data Factory run | 2027-01-01 |
 | W1.6 mirror database mismatch | merged | feat/W1-extraction-spine | sonnet | merge 814abf83f; 484 tests pass; review approved; no live run | 2027-01-01 |
 | W1.5 loom-mcp over HTTP (bridge) | todo | | opus | security crux: per-request auth | 2026-11-14 |
 
