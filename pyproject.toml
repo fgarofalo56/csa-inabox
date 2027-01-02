@@ -376,7 +376,8 @@ serving = [
     # file: an unbounded floor lets a major bump land in CI unannounced, which
     # is the failure mode this extra exists to close.
     "duckdb>=1.1.0,<2.0.0",
-    "pyarrow>=18.0.0,<26.0.0",
+    # <27 admits 26.0.1 (GHSA-9v8h-qqgm-4m35), which apps/loom-migrate pins.
+    "pyarrow>=18.0.0,<27.0.0",
     # The HTTP tier is FastAPI; TestClient needs httpx. Both are already on the
     # bff/portal extras — re-declared so `pip install -e .[serving]` alone is
     # enough to run tests/loom_duckdb.

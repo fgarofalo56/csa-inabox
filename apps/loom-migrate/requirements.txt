@@ -6,3 +6,6 @@ pydantic==2.10.3
 # resolve in-boundary. Source REST calls use the Python standard library
 # (urllib) — no third-party HTTP client — so every embed stays license-reviewed.
 azure-identity==1.19.0
+# Writes the Parquet files of the reader copy (POST /copy). License: Apache-2.0.
+# 26.0.1 is the first release past GHSA-9v8h-qqgm-4m35 (critical, bundled Brotli).
+pyarrow==26.0.1
