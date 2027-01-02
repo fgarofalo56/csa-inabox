@@ -46,12 +46,44 @@ Measured at `29f1a9391`. Where these disagree with the text below, these win.
 - **API tokens.** The Snowflake routes stay sign-in only (operator decision). The `loom-snowflake` MCP server therefore works for a signed-in tenant admin and not with a Loom API token. W1.5 must not widen this.
 - **Connection isolation.** Loom stores connections per user, so the cross-tenant criterion is met more strictly: only the caller's own connections resolve, and a session with no `tid` is refused.
 
+## Amendment approved by the operator, 2027-01-02: copy on a private deployment
+
+Measured live in Azure Government on `619d2f0a2`: saving a key-pair connection, the Data Factory linked service and the assessment all work. Start copy-in stops at its gate. Snowflake's unload needs a Blob account it can reach from the internet, and `landing-zone/main.bicep` leaves that account out when `privateEstate` is true. Operator decision: **pull the rows through the reader; nothing becomes public.**
+
+- **W1.9 reader copy.** `loom-migrate` reads one table and writes Parquet to the lake with a write-only token the console sends per request.
+- **W1.10 console route.** The console picks the pull when the staging linked service is absent, and drives it. Where staging exists, the Data Factory copy is unchanged.
+- No Bicep, role or environment change: the console already holds Storage Blob Delegator and Data Contributor on the lake.
+- Snowflake **mirroring** keeps its limit on private deployments (#4086). Very large tables need a Spark route later.
+
+### Contract: `POST /copy` on `loom-migrate` (same caller key as the other routes)
+
+Request:
+
+```json
+{
+  "connection": { "host": "...", "token": "...", "tokenType": "KEYPAIR_JWT", "warehouse": "...", "role": "..." },
+  "source": { "database": "DB", "schema": "S", "table": "T" },
+  "sink": { "folderUrl": "https://<account>.blob.<suffix>/bronze/migrations/<id>/<segment>/run-<nonce>", "sas": "<query string, no leading ?>" },
+  "cursor": null
+}
+```
+
+Response, HTTP 200: `{ "ok": true, "state": "running" | "done", "cursor": { ... } | null, "rows": 123, "totalRows": 456 | null, "files": 2, "notes": ["..."] }`
+
+- `cursor` is opaque to the console: store it and send it back unchanged. The reader keeps no state between calls.
+- `rows` is the running total written so far. `notes` lists conversions that lose something, per column.
+- One call works for at most 40 seconds, then returns `running`.
+- Errors: `{ "ok": false, "error": "...", "code": "..." }` with a 4xx or 5xx. Codes: `table_too_large`, `table_changed`, `sink_rejected`, `sink_unreachable`, `invalid_sink`, `invalid_cursor`, `result_expired`, `row_count_mismatch`, plus the existing Snowflake codes. Retryable: `rate_limited`, `unreachable`, `sink_unreachable`, `deadline`, `still_running`.
+- Files are `part-00000.parquet`, `part-00001.parquet` and so on, one per result partition. Each is written by a single Put Blob, so a repeated call overwrites the same file and a failed one leaves nothing partial.
+- `done` is returned only when the rows written equal the row count Snowflake reported. An empty table writes one file with the columns and no rows.
+
 ## Acceptance criteria
 Each names the value that would break it (assertion-design).
 - [ ] **W1.1** Live browse of a real Snowflake account through the deployed app: database -> schema -> table -> describe, real response body in the PR, `LOOM_DEFAULT_FABRIC_WORKSPACE` unset. Fails if the response is empty/mock, or if the Container App has `external: true` or any secret besides the caller key. Gov: a GitHub Actions receipt (never local `az`); if no Gov deploy runs, state "Gov supported-in-code, unverified".
 - [ ] **W1.2** A real customer-shaped Snowflake DDL corpus transpiled; the report gives a per-object verdict (auto-convertible / needs-review / cannot-match) and every cannot-match cites a REF s6 row number. Fails if a construct in the named-unsupported list (`LATERAL FLATTEN`, `::` casts, `PIVOT`, `GENERATOR`, `SECURE VIEW`) comes back "converted" without a needs-review marker.
 - [ ] **W1.3** `SELECT` returns rows; `CREATE TABLE` is refused at parse and never dispatched; a capped result shows `truncated:true` + `cappedBy`; a failed ADF run surfaces as failed not `Running` (the #4025 shape is forbidden); caller in tenant A against a connection in tenant B is refused, and refused again when `tid` is absent. No `credential.*` tool exists (assert the tool list lacks the prefix). Fails if apply defaults true.
 - [ ] **W1.4** Clean create: Snowflake connection -> ADF linked service created with the matching name -> pipeline running -> Parquet landing in ADLS Bronze, no user binding step. Two Snowflake connections get two linked services. Fails if `LOOM_MIRROR_SNOWFLAKE_LINKED_SERVICE` is given a value in `platform/fiab/bicep/params/`, if the migration copy gates on that variable, or if the linked-service name is not `snowflakeLinkedServiceName(conn)`.
+- [ ] **W1.9 / W1.10** Live in Azure Government, with no public storage account added: the 4 test tables (9 rows, including `ORDERS` and `"orders"` in one schema) land as Parquet in Bronze, row counts match Snowflake, and values read back equal. A killed console replica does not lose the job. Fails if a table over the limit starts copying, if `done` is reported with fewer rows than Snowflake counted, or if a token or SAS appears in a log, an error or the job document.
 - [ ] **W1.5** (descoped to #6046) A live `tools/list` against the deployed bridge URL; two concurrent HTTP callers with different credentials get different authorization outcomes from one process; mutation receipt: hoist the server instance to module scope in a sandbox copy and the cross-caller test goes RED (restore proven by `git hash-object` or by using a copy). `loom-admin` `rejectPat: true` still holds over HTTP.
 
 ## Read first
@@ -66,6 +98,8 @@ Each names the value that would break it (assertion-design).
 - W1.2b: `apps/fiab-console/app/admin/migrate/**`, `apps/fiab-console/app/api/migrate/{assess,translate,copy}/route.ts`, `apps/loom-migrate/app/**` (enumerate only), `apps/fiab-console/lib/migrate/{migrate-client,snowflake-reader,assessment,translate}.ts`, and their tests.
 - W1.3: `apps/loom-mcp/src/servers/loom-snowflake/**` (new).
 - W1.4: `apps/fiab-console/lib/install/provisioners/snowflake-connection.ts` (new; the Snowflake connection provisioner only), `apps/fiab-console/app/api/connections/route.ts`, `apps/fiab-console/lib/migrate/copy-engine.ts`, and their tests.
+- W1.9: `apps/loom-migrate/**`, `tests/csa_platform/test_loom_migrate_*.py`, the test dependency entry for `pyarrow` if one is needed.
+- W1.10: `apps/fiab-console/lib/migrate/**`, `apps/fiab-console/app/api/migrate/copy/route.ts`, `apps/fiab-console/app/admin/migrate/**`, `apps/fiab-console/lib/components/connections/connection-builder.tsx`, `apps/fiab-console/lib/azure/adls-client.ts` (new SAS helper only), and the tests next to them.
 - W1.5: `apps/fiab-mcp-bridge/**`; `apps/loom-mcp/src/transport/**` (new, only if the bridge cannot carry it).
 
 ## Must NOT touch
@@ -118,6 +152,8 @@ Bicep queue: see PRPs/reference/GLOBAL-SCHEDULE.md
 | W1.7 Stop turns off the mirror schedule | merged | feat/W1-extraction-spine | sonnet | merge 740fab7f9; 566 tests pass; review blockers fixed and confirmed; no live Data Factory run | 2027-01-01 |
 | W1.6 mirror database mismatch | merged | feat/W1-extraction-spine | sonnet | merge 814abf83f; 484 tests pass; review approved; no live run | 2027-01-01 |
 | W1.8 review follow-ups | merged | feat/W1-extraction-spine | sonnet | merge b0bbb6b3d + 43ba1c3bd; 1401 tests pass on the merged branch; diff read by the orchestrator; not seen in a browser | 2027-01-01 |
+| W1.9 reader copies a table to the lake | in-progress | feat/snowflake-private-copy | sonnet | dispatched | 2027-01-02 |
+| W1.10 console drives the private copy | in-progress | feat/snowflake-private-copy | sonnet | dispatched | 2027-01-02 |
 | W1.5 loom-mcp over HTTP | descoped | | opus | moved to #6046 | 2027-01-01 |
 
 ## Kickoff prompt
