@@ -32,6 +32,7 @@
  * the engine stays free of the (React/icon-bearing) catalog import graph.
  */
 
+import { CONDITION_MESSAGES } from './snowflake-subset';
 import {
   transpileSql,
   type CannotMatchRef, type MigrationVerdict, type SqlCondition, type SqlConstructFlag,
@@ -127,8 +128,8 @@ export interface AssessedObject {
   cannotMatch: CannotMatchRef[];
   definitionRead: boolean;
   /** What may differ on Synapse for THIS object, one entry per code. Set only on an
-   * `auto-convertible` object that has any; never an empty list. Show each `message`
-   * beside the verdict. */
+   * `auto-convertible` object; never an empty list, because a view always carries
+   * `attached-policies`. Show each `message` beside the verdict. */
   conditions?: SqlCondition[];
 }
 
@@ -282,7 +283,16 @@ function judge(obj: SourceObject, sourceType: MigrationSourceType): VerdictField
   if (verdict === 'auto-convertible') reasons.push('The view definition converts to Loom SQL.');
   return {
     verdict, verdictReasons: reasons, constructs, cannotMatch, definitionRead: true,
-    ...(verdict === 'auto-convertible' && r.conditions ? { conditions: r.conditions } : {}),
+    // A policy attached with ALTER is not in the text, so every view that
+    // converts says so.
+    ...(verdict === 'auto-convertible'
+      ? {
+          conditions: [
+            ...(r.conditions ?? []),
+            { code: 'attached-policies' as const, message: CONDITION_MESSAGES['attached-policies'] },
+          ],
+        }
+      : {}),
   };
 }
 

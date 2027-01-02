@@ -5,7 +5,7 @@
  * in tabs render the same control over the same state, so one choice covers both.
  */
 import { useEffect, useState } from 'react';
-import { Button, Dropdown, Field, MessageBar, MessageBarBody, Option, Spinner } from '@fluentui/react-components';
+import { Button, Caption1, Dropdown, Field, MessageBar, MessageBarBody, Option, Spinner } from '@fluentui/react-components';
 import { Add16Regular, PlugConnected20Regular } from '@fluentui/react-icons';
 import { EmptyState } from '@/lib/components/empty-state';
 import { ConnectionBuilder } from '@/lib/components/connections/connection-builder';
@@ -25,22 +25,32 @@ export function assessSignInProblem(conn: SavedConnection): string | null {
   );
 }
 
-export function SnowflakeConnectionField({ value, onSelect }: {
+/** Data Factory signs in to Snowflake with a password or a key pair. */
+const USABLE: Record<'assess' | 'copy', (conn: SavedConnection) => boolean> = {
+  assess: (c) => !assessSignInProblem(c),
+  copy: (c) => c.authMethod === 'sql-password' || c.authMethod === 'key-pair',
+};
+
+export function SnowflakeConnectionField({ value, onSelect, use = 'assess' }: {
   value: SavedConnection | null;
   onSelect: (conn: SavedConnection | null) => void;
+  /** What the connection is picked for; it decides which ones are usable. */
+  use?: 'assess' | 'copy';
 }) {
   const styles = useStyles();
   const { connections, error, reload } = useConnections(['snowflake']);
   const [builderOpen, setBuilderOpen] = useState(false);
   const [createdId, setCreatedId] = useState<string | null>(null);
 
-  // Select a just-created connection, or the only one there is.
+  const usable = USABLE[use];
+
+  // Select a just-created connection, or the only one there is if it can be used.
   useEffect(() => {
     if (!connections) return;
     const created = createdId ? connections.find((c) => c.id === createdId) : undefined;
     if (created) { setCreatedId(null); onSelect(created); return; }
-    if (!value && connections.length === 1) onSelect(connections[0]);
-  }, [connections, createdId, value, onSelect]);
+    if (!value && connections.length === 1 && usable(connections[0])) onSelect(connections[0]);
+  }, [connections, createdId, value, onSelect, usable]);
 
   if (connections === null) return <Spinner size="tiny" label="Loading connections…" />;
 
@@ -68,12 +78,23 @@ export function SnowflakeConnectionField({ value, onSelect }: {
               selectedOptions={value ? [value.id] : []}
               onOptionSelect={(_, d) => onSelect(connections.find((c) => c.id === d.optionValue) || null)}
             >
-              {connections.map((c) => <Option key={c.id} value={c.id} text={c.name}>{c.name}</Option>)}
+              {connections.map((c) => (
+                <Option key={c.id} value={c.id} text={c.name}>
+                  {usable(c) ? c.name : `${c.name} (cannot ${use}: sign-in method)`}
+                </Option>
+              ))}
             </Dropdown>
           </Field>
           <Button appearance="secondary" icon={<Add16Regular />} onClick={() => setBuilderOpen(true)}>
             New connection
           </Button>
+          {connections.length > 0 && !connections.some(usable) && (
+            <Caption1 className={styles.tileLabel}>
+              {use === 'assess'
+                ? 'None of your Snowflake connections signs in with a key pair. Create one to assess.'
+                : 'None of your Snowflake connections signs in with a password or a key pair. Create one to copy.'}
+            </Caption1>
+          )}
         </div>
       )}
       {builderOpen && (

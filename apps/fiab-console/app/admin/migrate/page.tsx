@@ -39,6 +39,7 @@ import { ReportView } from './report-view';
 import { CopyInTab } from './copy-tab';
 import { SnowflakeConnectionField, assessSignInProblem } from './snowflake-connection-field';
 import { useStyles } from './styles';
+import { GATE_REGISTRY_HREF, inAppHref } from './in-app-href';
 
 const SOURCE_TYPES: MigrationSourceType[] = ['snowflake', 'databricks-uc', 'fabric', 'powerbi'];
 
@@ -124,7 +125,7 @@ export default function MigratePage() {
       const usedConnection = isSnowflake ? sfConnection : null;
       const { status, json } = await assess(body);
       if (status === 503 && json?.gate) {
-        setState({ loading: false, infraGate: { title: json.gate.title, remediation: json.gate.remediation, fixItHref: json.gate.fixItHref } });
+        setState({ loading: false, infraGate: { title: json.gate.title, remediation: json.gate.remediation, fixItHref: inAppHref(json.gate.fixItHref, GATE_REGISTRY_HREF) } });
         return;
       }
       if (json?.ok === false && json?.gated && json?.gate) {
