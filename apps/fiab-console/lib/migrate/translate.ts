@@ -83,7 +83,7 @@ export interface ArtifactTranslation {
   /** Per-construct supported / needs-review rows (reason each). */
   constructs: SqlConstructFlag[];
   /** What `generated` depends on and the source text cannot show, one entry per code
-   * (SQL kinds only). Set only when `generated` holds SQL and there are any; never an
+   * (SQL kinds only). Set only on a `supported` artifact that has any; never an
    * empty list. Show each `message` beside `generated`. */
   conditions?: SqlCondition[];
   /** A one-line summary reason (needs-review artifacts especially). */
@@ -143,7 +143,7 @@ export function translateArtifact(input: TranslateInput, opts: { owner?: string 
     return {
       kind: input.kind, name, status: supported ? 'supported' : 'needs-review', verdict, cannotMatch, language: 'sql',
       source: String(input.sql ?? '').trim(), generated: r.loomSql, constructs, reason, draftItem,
-      ...(r.conditions ? { conditions: r.conditions } : {}),
+      ...(supported && r.conditions ? { conditions: r.conditions } : {}),
     };
   }
 

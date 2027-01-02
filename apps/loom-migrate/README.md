@@ -148,9 +148,23 @@ connection's Snowflake role is the real limit on writes.
 
 ### `/enumerate` for Snowflake
 
-Unchanged shape. It now polls a 202, reads every partition and applies the same
-host rule. Past 100,000 tables and views it returns an error, because a partial
-inventory would be counted as the whole estate.
+It polls a 202, reads every partition and applies the same host rule. Past
+100,000 tables and views it returns an error, because a partial inventory would
+be counted as the whole estate. `connection` also takes `tokenType`,
+`warehouse` and `role`, as `/snowflake` does.
+
+Each view carries `meta`, read from `INFORMATION_SCHEMA.VIEWS` in one
+statement:
+
+- `ddl`: the `VIEW_DEFINITION` text, never empty
+- `ddlMissing`: why there is no text (never both). Snowflake shows a secure
+  view's definition only to a role granted the role that owns it.
+- `secure: true` for a secure view
+
+Definitions are bounded: 2,000 views, 100,000 characters each, 2,000,000
+characters in total. A failed or bounded read still returns the inventory, and
+`inventory.notes` says what was not read. Stored procedures and functions are
+not in the inventory.
 
 ## Security
 

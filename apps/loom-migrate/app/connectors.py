@@ -62,12 +62,15 @@ class Inventory:
     sourceType: str  # noqa: N815
     sourceLabel: str | None = None  # noqa: N815
     objects: list[SourceObject] = field(default_factory=list)
+    #: What was not read, for the report. Empty when nothing was left out.
+    notes: list[str] = field(default_factory=list)
 
     def to_json(self) -> dict[str, Any]:
         return {
             "sourceType": self.sourceType,
             "sourceLabel": self.sourceLabel,
             "objects": [o.to_json() for o in self.objects],
+            **({"notes": self.notes} if self.notes else {}),
         }
 
 
@@ -426,17 +429,28 @@ def enumerate_snowflake(conn: dict[str, Any]) -> Inventory:
             "Provide the Snowflake account URL (host), an OAuth/key-pair bearer token (token, stored as a Key Vault secret), and the database to enumerate (catalog).",
         )
     # Imported here because `snowflake` imports this module for the opener.
-    from .snowflake import list_tables
+    from .snowflake import read_inventory
 
-    rows = list_tables(conn, database)
+    rows, definitions = read_inventory(conn, database)
     inv = Inventory(sourceType="snowflake", sourceLabel=f"{host} · {database}")
+    if definitions and definitions.note:
+        inv.notes.append(definitions.note)
     for row in rows:
         if not isinstance(row, list) or len(row) < 3:
             continue
         schema, name, ttype = str(row[0]), str(row[1]), str(row[2] or "")
         kind = "sql-view" if "VIEW" in ttype.upper() else "relational-table"
+        meta: dict[str, Any] | None = None
+        if kind == "sql-view" and definitions:
+            view = definitions.views.get((schema, name))
+            if view is None:
+                meta = {"ddlMissing": definitions.absent}
+            else:
+                meta = {"ddl": view.text} if view.text else {"ddlMissing": view.missing}
+                if view.secure:
+                    meta["secure"] = True
         inv.objects.append(
-            SourceObject(kind=kind, name=name, schema=schema, database=database, rawType=ttype or "TABLE")
+            SourceObject(kind=kind, name=name, schema=schema, database=database, rawType=ttype or "TABLE", meta=meta)
         )
     return inv
 
