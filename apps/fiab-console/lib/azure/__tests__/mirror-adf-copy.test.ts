@@ -66,6 +66,7 @@ vi.mock('../adf-client', () => ({
   stopTrigger: (...a: any[]) => stopTrigger(...a),
   getPipeline: (...a: any[]) => getPipeline(...a),
   getTrigger: (...a: any[]) => getTrigger(...a),
+  getDefaultFactory: vi.fn(async () => ({ name: 'adf-loom' })),
   upsertLinkedService: (...a: any[]) => upsertLinkedService(...a),
   getLinkedService: (...a: any[]) => getLinkedService(...a),
   getPipelineRun: (...a: any[]) => getPipelineRun(...a),
@@ -408,7 +409,11 @@ describe('runMirrorAdfCopy (Snowflake)', () => {
 
     // The gate SAYS what it did, in countable terms.
     expect(r.gate?.message).toContain('3 delete-first activities were REMOVED');
-    expect(r.gate?.message).toContain('was STOPPED');
+    // Start does not read the trigger back, so it says requested, not stopped.
+    // Fails if the message claims STOPPED, or if Start waits on a read-back.
+    expect(r.gate?.message).toContain('a stop was requested for its schedule trigger');
+    expect(r.gate?.message).not.toContain('was STOPPED');
+    expect(getTrigger).toHaveBeenCalledTimes(1);
   });
 
   it('stops the trigger BEFORE rewriting the definition', async () => {
@@ -459,7 +464,7 @@ describe('runMirrorAdfCopy (Snowflake)', () => {
     // ...and because the stop ran FIRST, the still-dangerous definition is at
     // least unreachable from a schedule. That is the payoff of the ordering.
     expect(stopTrigger).toHaveBeenCalled();
-    expect(r.gate?.message).toContain('was STOPPED');
+    expect(r.gate?.message).toContain('a stop was requested for its schedule trigger');
   });
 
   it('does NOT claim a clean estate when it could not read the factory', async () => {
@@ -744,7 +749,8 @@ describe('runMirrorAdfCopy (Snowflake)', () => {
     expect(r.ok).toBe(true);
     expect(upsertTrigger).not.toHaveBeenCalled();
     expect(stopTrigger).toHaveBeenCalledWith('loom_copy_id2_trg');
-    expect(r.note).toContain('was stopped');
+    // Fails if the accepted request is reported as a stop that happened.
+    expect(r.note).toContain('A stop was requested for a trigger left by a previous sync mode');
   });
 
   it('snapshot says so when it could NOT check for a stale trigger', async () => {

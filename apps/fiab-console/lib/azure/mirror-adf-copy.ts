@@ -13,7 +13,7 @@
  */
 import {
   adfCdcConfigGate, upsertDataset, upsertPipeline, runPipeline, upsertTrigger, startTrigger,
-  getLinkedService, getPipeline, getTrigger, stopTrigger, upsertLinkedService,
+  getLinkedService, getPipeline, getTrigger, stopTrigger, upsertLinkedService, getDefaultFactory,
 } from './adf-client';
 import { pathToHttpsUrl, generateContainerWriteSasUri } from './adls-client';
 import {
@@ -372,11 +372,50 @@ function deleteIsGatedOnCopySuccess(act: any, byName: Map<string, any>): boolean
  * something the calls did not establish (deploy-integrity.md R7).
  */
 export interface CopyDisarmOutcome {
-  trigger: 'stopped' | 'already-stopped' | 'absent' | 'stop-failed' | 'unreadable' | 'not-checked';
+  /**
+   * `stopped` is read back from the factory. `stop-requested` is an accepted
+   * request nobody waited on; `unconfirmed` is one that was waited on and never
+   * read back as `Stopped`.
+   */
+  trigger:
+    | 'stopped' | 'already-stopped' | 'absent' | 'stop-requested' | 'unconfirmed'
+    | 'stop-failed' | 'unreadable' | 'not-checked';
   pipeline: 'absent' | 'already-safe' | 'rewritten' | 'rewrite-failed' | 'unreadable' | 'not-checked';
   /** Delete-first activities actually removed from the STORED definition. */
   deletesRemoved: number;
   summary: string;
+}
+
+/**
+ * How long a caller that must KNOW the schedule is off is prepared to wait.
+ * Only Stop passes this. The refusal paths of Start do not: they report nothing
+ * as stopped that they did not read, so waiting would only slow Start down.
+ */
+export interface CopyDisarmConfirm {
+  /** Longest wait for any one Data Factory call. */
+  callCapMs: number;
+  /** Pause between read-backs of the trigger. */
+  pollMs: number;
+  /** From the start of the disarm: give up on seeing `Stopped`. */
+  confirmWithinMs: number;
+  /** From the start of the disarm: wait on no Data Factory call past this. */
+  finishWithinMs: number;
+}
+
+/** No answer in time. The request may still be applied by Data Factory. */
+class AdfNoAnswer extends Error {}
+
+/** `work`, or a rejection once `ms` has passed. `work` itself is not cancelled. */
+export function answerWithin<T>(work: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(
+      () => reject(new AdfNoAnswer(`Data Factory did not answer within ${Math.round(ms / 1000)}s`)), ms,
+    );
+    work.then(
+      (v) => { clearTimeout(timer); resolve(v); },
+      (e) => { clearTimeout(timer); reject(e); },
+    );
+  });
 }
 
 /**
@@ -422,7 +461,9 @@ export interface CopyDisarmOutcome {
  * is still delete-first. That is why the rewrite is still attempted after the
  * stop, and why a failed rewrite is REPORTED rather than swallowed.
  */
-export async function disarmExistingCopyPipeline(mirrorId: string): Promise<CopyDisarmOutcome> {
+export async function disarmExistingCopyPipeline(
+  mirrorId: string, confirm?: CopyDisarmConfirm,
+): Promise<CopyDisarmOutcome> {
   const pipelineName = adfCopyName(mirrorId);
   const triggerName = adfCopyTriggerName(pipelineName);
 
@@ -439,39 +480,110 @@ export async function disarmExistingCopyPipeline(mirrorId: string): Promise<Copy
     };
   }
 
+  const began = Date.now();
+  const left = (within: number) => began + within - Date.now();
+  /** One Data Factory call, waited on no longer than `confirm` allows. */
+  const ask = <T>(call: () => Promise<T>): Promise<T> => {
+    if (!confirm) return call();
+    const ms = Math.min(confirm.callCapMs, left(confirm.finishWithinMs));
+    if (ms <= 0) return Promise.reject(new AdfNoAnswer('Loom ran out of time before asking Data Factory'));
+    return answerWithin(call(), ms);
+  };
+  const message = (e: any): string => e?.message || String(e);
+
   // ── 1. Remove reachability: stop the schedule ─────────────────────────────
+  /** Read `runtimeState` back until it is `Stopped` or the time is up. */
+  const readBack = async (c: CopyDisarmConfirm): Promise<{ off: boolean; seen: string }> => {
+    let seen = 'there was no time left to read the trigger back';
+    while (left(c.confirmWithinMs) > 0) {
+      try {
+        const trg = await answerWithin(getTrigger(triggerName), Math.min(c.callCapMs, left(c.confirmWithinMs)));
+        const state = trg?.properties?.runtimeState;
+        if (state === 'Stopped') return { off: true, seen: state };
+        seen = state ? `it still read ${state}` : 'it was read back with no runtimeState';
+      } catch (e: any) {
+        seen = `it could not be read back: ${message(e)}`;
+      }
+      if (left(c.confirmWithinMs) <= c.pollMs) break;
+      await new Promise((resolve) => setTimeout(resolve, c.pollMs));
+    }
+    return { off: false, seen };
+  };
+
   let trigger: CopyDisarmOutcome['trigger'] = 'absent';
   let triggerDetail = '';
-  try {
-    const trg = await getTrigger(triggerName);
-    const state = trg?.properties?.runtimeState;
-    if (state === 'Started' || !state) {
-      // Started, or present-but-state-unreadable. Stopping an already-stopped
-      // trigger is a no-op in ADF, so when the state is UNKNOWN the safe move is
-      // to stop it rather than to assume it is idle.
-      try {
-        await stopTrigger(triggerName);
-        trigger = 'stopped';
-      } catch (e: any) {
+  /**
+   * Ask for the stop. Data Factory may accept it (200 or 202) before the trigger
+   * is off, so acceptance alone is never reported as `stopped`.
+   */
+  const requestStop = async (): Promise<void> => {
+    try {
+      await ask(() => stopTrigger(triggerName));
+    } catch (e: any) {
+      // With `confirm`, no answer is not a refusal: the read-back decides.
+      if (!(e instanceof AdfNoAnswer)) {
         trigger = 'stop-failed';
-        triggerDetail = e?.message || String(e);
+        triggerDetail = message(e);
+        return;
       }
-    } else {
-      trigger = 'already-stopped';
     }
+    if (!confirm) {
+      trigger = 'stop-requested';
+      return;
+    }
+    const result = await readBack(confirm);
+    trigger = result.off ? 'stopped' : 'unconfirmed';
+    if (!result.off) triggerDetail = result.seen;
+  };
+
+  /** Set when a 404 could not be told apart from an unreachable factory. */
+  let factoryUnreachable = '';
+  let trg: Awaited<ReturnType<typeof getTrigger>> | null = null;
+  let readError: any = null;
+  try {
+    trg = await ask(() => getTrigger(triggerName));
   } catch (e: any) {
-    if (e?.status === 404) {
-      trigger = 'absent';
-    } else {
-      // Could not READ the trigger. That is not evidence it is idle, so attempt
-      // the stop regardless rather than leave a possibly-armed schedule running.
+    readError = e;
+  }
+  if (readError?.status === 404) {
+    // ARM also answers 404 for a factory, resource group or subscription that is
+    // not there. The trigger is absent only if the factory itself answers and
+    // the trigger is still missing when read again.
+    try {
+      await ask(() => getDefaultFactory());
+    } catch (e: any) {
+      factoryUnreachable = message(e);
+    }
+    if (!factoryUnreachable) {
       try {
-        await stopTrigger(triggerName);
-        trigger = 'stopped';
-      } catch {
-        trigger = 'unreadable';
-        triggerDetail = e?.message || String(e);
+        trg = await ask(() => getTrigger(triggerName));
+        readError = null;
+      } catch (e: any) {
+        readError = e;
       }
+    }
+  }
+
+  if (factoryUnreachable) {
+    trigger = 'unreadable';
+    triggerDetail =
+      'Data Factory answered 404 for the trigger, and Loom could not read the factory itself to tell a missing ' +
+      `trigger from a wrong factory address: ${factoryUnreachable}`;
+  } else if (!readError) {
+    const state = trg?.properties?.runtimeState;
+    // Stopping an already-stopped trigger is a no-op in ADF, so when the state is
+    // UNKNOWN the safe move is to stop it rather than to assume it is idle.
+    // A caller waiting for proof accepts only the two states that are off.
+    const off = confirm ? state === 'Stopped' || state === 'Disabled' : !!state && state !== 'Started';
+    if (off) trigger = 'already-stopped';
+    else await requestStop();
+  } else if (readError.status !== 404) {
+    // Could not READ the trigger. That is not evidence it is idle, so attempt
+    // the stop regardless rather than leave a possibly-armed schedule running.
+    await requestStop();
+    if ((trigger as CopyDisarmOutcome['trigger']) === 'stop-failed') {
+      trigger = 'unreadable';
+      triggerDetail = message(readError);
     }
   }
 
@@ -483,13 +595,20 @@ export async function disarmExistingCopyPipeline(mirrorId: string): Promise<Copy
   let pipeline: CopyDisarmOutcome['pipeline'] = 'absent';
   let deletesRemoved = 0;
   let pipelineDetail = '';
+  let rewriteUnanswered = false;
   let existing: any = null;
-  try {
-    existing = await getPipeline(pipelineName);
-  } catch (e: any) {
-    existing = null;
-    pipeline = e?.status === 404 ? 'absent' : 'unreadable';
-    if (pipeline === 'unreadable') pipelineDetail = e?.message || String(e);
+  if (factoryUnreachable) {
+    // A 404 from an unreachable factory would read as "no pipeline".
+    pipeline = 'unreadable';
+    pipelineDetail = 'the factory could not be read';
+  } else {
+    try {
+      existing = await ask(() => getPipeline(pipelineName));
+    } catch (e: any) {
+      existing = null;
+      pipeline = e?.status === 404 ? 'absent' : 'unreadable';
+      if (pipeline === 'unreadable') pipelineDetail = message(e);
+    }
   }
   if (existing) {
     const acts: any[] = Array.isArray(existing?.properties?.activities) ? existing.properties.activities : [];
@@ -507,15 +626,16 @@ export async function disarmExistingCopyPipeline(mirrorId: string): Promise<Copy
           return pruned.length === deps.length ? a : { ...a, dependsOn: pruned };
         });
       try {
-        await upsertPipeline(pipelineName, {
+        await ask(() => upsertPipeline(pipelineName, {
           name: pipelineName,
           properties: { ...existing.properties, activities: kept },
-        } as any);
+        } as any));
         deletesRemoved = armed.length;
         pipeline = 'rewritten';
       } catch (e: any) {
         pipeline = 'rewrite-failed';
-        pipelineDetail = e?.message || String(e);
+        rewriteUnanswered = e instanceof AdfNoAnswer;
+        pipelineDetail = message(e);
       }
     }
   }
@@ -524,6 +644,11 @@ export async function disarmExistingCopyPipeline(mirrorId: string): Promise<Copy
   const triggerPhrase = {
     'stopped': `its schedule trigger ${triggerName} was STOPPED`,
     'already-stopped': `its schedule trigger ${triggerName} was already stopped`,
+    'stop-requested':
+      `a stop was requested for its schedule trigger ${triggerName}; Loom did not wait to confirm that it is off`,
+    'unconfirmed':
+      `a stop was requested for its schedule trigger ${triggerName} but not confirmed (${triggerDetail}), ` +
+      'so it may still be firing',
     'absent': 'it has no schedule trigger',
     'stop-failed': `its schedule trigger ${triggerName} could NOT be stopped (${triggerDetail}) and may still be firing`,
     'unreadable': `its schedule trigger ${triggerName} could NOT be read or stopped (${triggerDetail}), so whether it is still firing is UNKNOWN`,
@@ -533,7 +658,9 @@ export async function disarmExistingCopyPipeline(mirrorId: string): Promise<Copy
     'absent': 'no previously provisioned pipeline exists in the factory',
     'already-safe': 'the stored pipeline has no delete-first activity',
     'rewritten': `${deletesRemoved} delete-first activit${deletesRemoved === 1 ? 'y was' : 'ies were'} REMOVED from the stored pipeline`,
-    'rewrite-failed': `the stored pipeline still holds delete-first activities and could NOT be rewritten (${pipelineDetail})`,
+    'rewrite-failed': rewriteUnanswered
+      ? `a rewrite removing delete-first activities from the stored pipeline was not confirmed (${pipelineDetail})`
+      : `the stored pipeline still holds delete-first activities and could NOT be rewritten (${pipelineDetail})`,
     'unreadable': `the stored pipeline could NOT be read (${pipelineDetail}), so whether it holds a delete-first activity is UNKNOWN`,
     'not-checked': 'the stored pipeline was not checked',
   }[pipeline];
@@ -1111,7 +1238,7 @@ export async function runMirrorAdfCopy(
       const trg = await getTrigger(triggerName);
       if (trg?.properties?.runtimeState === 'Started') {
         await stopTrigger(triggerName);
-        stopped = ` A trigger left by a previous sync mode (${triggerName}) was stopped.`;
+        stopped = ` A stop was requested for a trigger left by a previous sync mode (${triggerName}).`;
       }
     } catch (e: any) {
       // 404 = there was never a trigger, which is the expected case. Anything
