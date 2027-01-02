@@ -9,6 +9,11 @@
  * synapse-dev-client orchestration paths (lib/migrate/copy-engine.ts). No second
  * orchestrator.
  *
+ * PRIVATE DEPLOYMENTS: with no staging account, a Snowflake copy takes the PULL
+ * route (lib/migrate/copy-pull.ts). `start` returns a `running` job at once and a
+ * server-side driver copies table by table; a status read resumes it after a
+ * restart, for the person who started it only.
+ *
  * Guards & gates:
  *   - withTenantAdmin — bulk-copying an external estate into the lake is a
  *     tenant-admin action.
@@ -43,6 +48,9 @@ import { startCopyIn, refreshCopyStatus, materializeDelta } from '@/lib/migrate/
 import {
   copyJobId, summarizeCopyJob, type CopyJobDoc, type CopyObjectResult,
 } from '@/lib/migrate/copy-job-model';
+import {
+  launchPullDriver, mutatePullJob, newLease, publicCopyJob, pullJobStatus,
+} from '@/lib/migrate/copy-pull';
 import type { ReadinessReport, MigrationSourceType } from '@/lib/migrate/assessment';
 import { logSafe } from '@/lib/util/log-safe';
 
@@ -102,6 +110,47 @@ function coerceReport(raw: unknown): ReadinessReport | null {
   return r as ReadinessReport;
 }
 
+type Session = { claims: { oid: string; upn?: string; tid?: string } };
+
+/** AUDITED MUTATION: the SIEM event first, then the durable row. */
+function audit(
+  session: Session,
+  verb: 'start' | 'status' | 'materialize' | 'finish',
+  outcome: 'success' | 'failure' | 'denied',
+  migrationId: string,
+  detail: Record<string, unknown>,
+): Promise<void> {
+  const tenantId = session.claims.tid || session.claims.oid;
+  const upn = session.claims.upn as string;
+  // AUDIT: emit FIRST (synchronous fan-out to SIEM + webhooks) …
+  emitAuditEvent({
+    actorOid: session.claims.oid,
+    actorUpn: upn,
+    action: `migrate.copy.${verb}`,
+    targetType: 'migration-copy-job',
+    targetId: copyJobId(migrationId),
+    outcome,
+    tenantId,
+    timestamp: new Date().toISOString(),
+    detail,
+  });
+  // … then persist the durable Cosmos row.
+  return writeAuditRow({
+    tenantId, itemType: 'migration-copy-job', itemId: copyJobId(migrationId),
+    action: `migrate.copy.${verb}`, upn, actorOid: session.claims.oid,
+    outcome, at: new Date().toISOString(), summary: `Migration copy-in ${verb} (${migrationId}) by ${upn}`, ...detail,
+  });
+}
+
+/** What the pull driver records when a job finishes. Counts only, no source error text. */
+function pullDriverOptions(session: Session) {
+  return {
+    onFinished: (doc: CopyJobDoc) => audit(session, 'finish', doc.totals.failed ? 'failure' : 'success', doc.migrationId, {
+      route: 'pull', status: doc.status, ...doc.totals,
+    }),
+  };
+}
+
 export const POST = withTenantAdmin(async (req: NextRequest, { session }) => {
   // FLAG0 — kill-switch. OFF reverts the copy step (no prior behavior → honest 503).
   if (!(await runtimeFlag('n-m2-copy-in'))) {
@@ -120,26 +169,7 @@ export const POST = withTenantAdmin(async (req: NextRequest, { session }) => {
     outcome: 'success' | 'failure' | 'denied',
     migrationId: string,
     detail: Record<string, unknown>,
-  ) => {
-    // AUDIT: emit FIRST (synchronous fan-out to SIEM + webhooks) …
-    emitAuditEvent({
-      actorOid: session.claims.oid,
-      actorUpn: session.claims.upn,
-      action: `migrate.copy.${verb}`,
-      targetType: 'migration-copy-job',
-      targetId: copyJobId(migrationId),
-      outcome,
-      tenantId,
-      timestamp: new Date().toISOString(),
-      detail,
-    });
-    // … then persist the durable Cosmos row.
-    return writeAuditRow({
-      tenantId, itemType: 'migration-copy-job', itemId: copyJobId(migrationId),
-      action: `migrate.copy.${verb}`, upn: session.claims.upn, actorOid: session.claims.oid,
-      outcome, at: new Date().toISOString(), summary: `Migration copy-in ${verb} (${migrationId}) by ${session.claims.upn}`, ...detail,
-    });
-  };
+  ) => audit(session, verb, outcome, migrationId, detail);
 
   try {
     if (action === 'start') {
@@ -188,6 +218,25 @@ export const POST = withTenantAdmin(async (req: NextRequest, { session }) => {
 
       const { status, totals } = summarizeCopyJob(started.objects);
       const nowIso = new Date().toISOString();
+      if (started.route === 'pull') {
+        const holder = crypto.randomUUID();
+        const pullDoc: CopyJobDoc = {
+          id: copyJobId(migrationId), tenantId, docType: 'migration-copy-job', migrationId,
+          sourceType: report.sourceType, sourceLabel: report.sourceLabel, basePath: started.basePath,
+          status, objects: started.objects, totals, route: 'pull',
+          pull: { connectionId: started.connectionId, ownerOid: session.claims.oid, lease: newLease(holder) },
+          startedAt: nowIso, updatedAt: nowIso, startedBy: session.claims.upn || session.claims.oid,
+          schemaVersion: 1,
+        };
+        await writeJob(pullDoc);
+        await emit('start', 'success', migrationId, {
+          objects: totals.objects, route: 'pull', connectionId: started.connectionId,
+        });
+        const job = publicCopyJob(pullDoc);
+        // Not awaited: the browser polls the job.
+        launchPullDriver(tenantId, migrationId, holder, pullDriverOptions(session));
+        return apiOk({ job });
+      }
       const doc: CopyJobDoc = {
         id: copyJobId(migrationId), tenantId, docType: 'migration-copy-job', migrationId,
         sourceType: report.sourceType, sourceLabel: report.sourceLabel,
@@ -209,6 +258,7 @@ export const POST = withTenantAdmin(async (req: NextRequest, { session }) => {
       if (!migrationId) return apiError('migrationId is required.', 400, { code: 'missing_migration_id' });
       const doc = await readJob(tenantId, migrationId);
       if (!doc) return apiError('No copy-in job for that migration id.', 404, { code: 'job_not_found' });
+      if (doc.route === 'pull') return apiOk({ job: await pullJobStatus(doc, session.claims.oid, pullDriverOptions(session)) });
       if (!doc.adfRunId) return apiOk({ job: doc });
 
       const objects = await refreshCopyStatus(doc.adfRunId, doc.objects);
@@ -230,6 +280,21 @@ export const POST = withTenantAdmin(async (req: NextRequest, { session }) => {
       if (target.status !== 'succeeded') return apiError('Copy the object to Bronze first — materialize needs the completed Parquet.', 409, { code: 'copy_incomplete' });
 
       const materialized = await materializeDelta(target);
+      if (doc.route === 'pull') {
+        // The driver may be writing other tables: change this one only, under IfMatch.
+        const saved = await mutatePullJob(tenantId, migrationId, (current) => {
+          const o = current.objects.find((x) => x.source === source);
+          if (!o) return false;
+          Object.assign(o, {
+            status: materialized.status, rows: materialized.rows,
+            readBack: materialized.readBack, note: materialized.note,
+          });
+          return true;
+        });
+        if (!saved) return apiError('The copy job changed while materializing. Refresh and try again.', 409, { code: 'job_changed' });
+        await emit('materialize', 'success', migrationId, { source, rows: materialized.rows });
+        return apiOk({ job: publicCopyJob(saved) });
+      }
       const objects: CopyObjectResult[] = doc.objects.map((o) => (o.source === source ? materialized : o));
       const { status, totals } = summarizeCopyJob(objects);
       const updated: CopyJobDoc = { ...doc, objects, status, totals, updatedAt: new Date().toISOString() };
@@ -254,6 +319,7 @@ export const GET = withTenantAdmin(async (req: NextRequest, { session }) => {
   try {
     const doc = await readJob(tenantId, migrationId);
     if (!doc) return apiError('No copy-in job for that migration id.', 404, { code: 'job_not_found' });
+    if (doc.route === 'pull') return apiOk({ job: await pullJobStatus(doc, session.claims.oid, pullDriverOptions(session)) });
     if (!doc.adfRunId) return apiOk({ job: doc });
     const objects = await refreshCopyStatus(doc.adfRunId, doc.objects);
     const { status, totals } = summarizeCopyJob(objects);

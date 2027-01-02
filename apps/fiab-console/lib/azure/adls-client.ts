@@ -19,6 +19,9 @@ import { type TokenCredential } from '@azure/identity';
 import { workspaceScopedCredential } from '@/lib/azure/workspace-credential-factory';
 import {
   DataLakeServiceClient,
+  DirectorySASPermissions,
+  generateDataLakeSASQueryParameters,
+  SASProtocol as DataLakeSASProtocol,
   type DataLakeFileSystemClient,
   type PathAccessControlItem,
 } from '@azure/storage-file-datalake';
@@ -350,6 +353,59 @@ export async function generateContainerWriteSasUri(
 
   const containerUrl = svc.getContainerClient(container).url;
   return { containerSasUri: `${containerUrl}?${sas}`, expiresAt: expiresOn.toISOString() };
+}
+
+export interface DirectoryWriteSas {
+  /** The SAS query string, without a leading `?`. A bearer secret: never store or log it. */
+  sas: string;
+  expiresAt: string;
+}
+
+/**
+ * Mint a write-only user-delegation SAS for ONE DIRECTORY of an ADLS Gen2
+ * container (`sr=d`). The Snowflake pull copy hands it to the internal reader so
+ * it can put the Parquet files of one run folder and nothing else.
+ *
+ * Permissions are `c` (create) and `w` (write): no read, list or delete. HTTPS
+ * only, about one hour. Signed with the Console UAMI's delegation key, never an
+ * account key. `sdd` (the directory depth) has to match the path, or storage
+ * rejects the signature.
+ */
+export async function generateDirectoryWriteSas(
+  container: string,
+  directory: string,
+  ttlMinutes = 60,
+  account?: string,
+): Promise<DirectoryWriteSas> {
+  const acct = account ?? resolveAccountName();
+  const segments = trimSlashes(directory).split('/');
+  // An empty or dot segment would widen the scope to a parent folder.
+  if (segments.some((s) => s === '' || s === '.' || s === '..')) {
+    throw new Error('A directory SAS needs a directory below the container root.');
+  }
+
+  const now = Date.now();
+  // Start a few minutes in the past to tolerate clock skew.
+  const startsOn = new Date(now - 5 * 60 * 1000);
+  const expiresOn = new Date(now + Math.min(Math.max(ttlMinutes, 5), 60) * 60 * 1000);
+  const delegationKey = await getServiceClientFor(acct).getUserDelegationKey(startsOn, expiresOn);
+
+  const sas = generateDataLakeSASQueryParameters(
+    {
+      fileSystemName: container,
+      pathName: segments.join('/'),
+      isDirectory: true,
+      directoryDepth: segments.length,
+      permissions: DirectorySASPermissions.parse('cw'),
+      startsOn,
+      expiresOn,
+      protocol: DataLakeSASProtocol.Https,
+    },
+    delegationKey,
+    acct,
+  ).toString();
+
+  return { sas, expiresAt: expiresOn.toISOString() };
 }
 
 /** Read the current access tier of a single blob via Get Blob Properties. */

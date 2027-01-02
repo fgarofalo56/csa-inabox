@@ -116,7 +116,7 @@ function connectionGate(conn: LoomConnection): Gate | null {
   return gate(missing, `Snowflake connection "${conn.name}" needs a valid ${missing.join(', ')}. Edit the connection.`);
 }
 
-type OpenedConnection =
+export type OpenedConnection =
   | { kind: 'not-found' }
   | { kind: 'gate'; missing: string[]; message: string }
   | { kind: 'open'; name: string; connection: Record<string, string> };
@@ -128,7 +128,7 @@ type OpenedConnection =
  * signed-in user's object id), so a connection saved by anyone else, in this
  * tenant or another, is simply not found.
  */
-async function openSnowflakeConnection(ownerId: string, connectionId: string): Promise<OpenedConnection> {
+export async function openSnowflakeConnection(ownerId: string, connectionId: string): Promise<OpenedConnection> {
   const conn = await loadConnection(ownerId, connectionId);
   if (!conn) return { kind: 'not-found' };
   const blocked = connectionGate(conn);

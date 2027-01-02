@@ -211,7 +211,7 @@ export function CopyInTab({ report, assessError, onGoAssess, connection, onSelec
           </div>
           <div className={styles.tile}>
             <Caption1 className={styles.tileLabel}>Source</Caption1>
-            <Subtitle2>{plan.sourceLabel || MIGRATION_SOURCE_LABELS[plan.sourceType]}</Subtitle2>
+            <Subtitle2 block className={styles.tileSubject}>{plan.sourceLabel || MIGRATION_SOURCE_LABELS[plan.sourceType]}</Subtitle2>
             <Caption1 className={styles.tileLabel}>Lands as managed Delta in ADLS Bronze (no Fabric)</Caption1>
           </div>
         </TileGrid>
@@ -255,7 +255,7 @@ export function CopyInTab({ report, assessError, onGoAssess, connection, onSelec
               </div>
             )}
           <Caption1 className={styles.tileLabel}>
-            Start authors a real Azure Data Factory Copy pipeline (each table is copied first, and its previous copy is removed only after that succeeds) that lands each table as Parquet in ADLS Bronze, then you can materialize managed Delta into the target Loom lakehouse. Views, stored procedures, semantic models, and reports are migrated by M3 / their own item migrators — not this data copy.
+            Start lands each table as Parquet in ADLS Bronze, then you can materialize managed Delta into the target Loom lakehouse. Where the deployment has a staging account, an Azure Data Factory Copy pipeline does the copy (a table&apos;s previous copy is removed only after the new one succeeds). On a private deployment Loom&apos;s internal reader copies each table into a new run folder, through a Snowflake connection that signs in with a key pair. Views, stored procedures, semantic models, and reports are migrated by M3 / their own item migrators, not this data copy.
           </Caption1>
         </div>
       )}
@@ -283,8 +283,14 @@ function MonitorView({ job, busy, onMaterialize, onRefresh }: {
         Migration <span className={styles.mono}>{job.migrationId}</span>
         {job.pipelineName && <> · ADF pipeline <span className={styles.mono}>{job.pipelineName}</span></>}
         {job.adfRunId && <> · run <span className={styles.mono}>{job.adfRunId}</span></>}
+        {job.route === 'pull' && <> · copied by Loom&apos;s internal reader (no Data Factory pipeline)</>}
       </Caption1>
       {job.error && <MessageBar intent="error"><MessageBarBody>{job.error}</MessageBarBody></MessageBar>}
+      {job.paused && (
+        <MessageBar intent="warning" layout="multiline">
+          <MessageBarBody><MessageBarTitle>Paused</MessageBarTitle>{job.paused}</MessageBarBody>
+        </MessageBar>
+      )}
       <div className={styles.scroll}>
         <Table aria-label="Copy progress" size="small">
           <TableHeader>
@@ -302,7 +308,10 @@ function MonitorView({ job, busy, onMaterialize, onRefresh }: {
                 <TableCell><span className={styles.mono}>{o.source}</span></TableCell>
                 <TableCell><span className={styles.mono}>{o.targetTable}</span> <Badge appearance="tint" color="brand">{o.targetKind}</Badge></TableCell>
                 <TableCell><Badge appearance="tint" color={COPY_STATUS_COLOR[o.status]}>{o.status}</Badge></TableCell>
-                <TableCell>{typeof o.rows === 'number' ? o.rows.toLocaleString() : '—'}</TableCell>
+                <TableCell>
+                  {typeof o.rows === 'number' ? o.rows.toLocaleString() : '—'}
+                  {o.status === 'running' && typeof o.totalRows === 'number' && ` of ${o.totalRows.toLocaleString()}`}
+                </TableCell>
                 <TableCell>
                   <div className={styles.rowActions}>
                     {o.status === 'succeeded' && (
@@ -311,6 +320,11 @@ function MonitorView({ job, busy, onMaterialize, onRefresh }: {
                     )}
                     {o.note && <span className={styles.reason}>{o.note}</span>}
                   </div>
+                  {o.notes && o.notes.length > 0 && (
+                    <ul className={styles.list} aria-label={`Conversion notes for ${o.source}`}>
+                      {o.notes.map((n) => <li key={n} className={styles.reason}>{n}</li>)}
+                    </ul>
+                  )}
                 </TableCell>
               </TableRow>
             ))}
@@ -318,7 +332,10 @@ function MonitorView({ job, busy, onMaterialize, onRefresh }: {
         </Table>
       </div>
       <Caption1 className={styles.tileLabel}>
-        Rows are landed in ADLS Bronze by the ADF Copy pipeline (real row counts from the Copy activity). &quot;Materialize Delta&quot; runs a Synapse Spark job that writes a managed Delta table into the target Loom lakehouse so it opens in the lakehouse editor with a real count.
+        {job.route === 'pull'
+          ? 'Loom’s internal reader writes each table as Parquet into its own run folder in ADLS Bronze; the counts are the rows it wrote. The copy runs on the server. If the console restarts, it resumes when the person who started it next reads its status here. '
+          : 'Rows are landed in ADLS Bronze by the ADF Copy pipeline (real row counts from the Copy activity). '}
+        &quot;Materialize Delta&quot; runs a Synapse Spark job that writes a managed Delta table into the target Loom lakehouse so it opens in the lakehouse editor with a real count.
       </Caption1>
     </div>
   );

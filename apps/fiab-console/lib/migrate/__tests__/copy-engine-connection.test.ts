@@ -212,7 +212,7 @@ describe('startCopyIn — source from the caller\'s Snowflake connection', () =>
     arm.listActivityRuns.mockResolvedValueOnce([
       { activityType: 'Copy', activityName: res.objects[0].activityName, status: 'Succeeded', output: { rowsCopied: 1 } },
     ]);
-    const [after] = await refreshCopyStatus(res.adfRunId, res.objects);
+    const [after] = await refreshCopyStatus(res.adfRunId!, res.objects);
     expect(after.status).toBe('succeeded');
     expect(after.note).toContain(res.sourceNote!);
   });

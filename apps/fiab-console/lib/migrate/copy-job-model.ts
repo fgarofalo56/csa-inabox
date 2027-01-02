@@ -54,6 +54,40 @@ export interface CopyObjectResult {
   readBack?: string;
   /** Honest detail (skip reason, ADF error, materialize note). */
   note?: string;
+  /** Conversions that lose something, per column (pull route). */
+  notes?: string[];
+  /** Rows Snowflake counted for the table, when the reader knows it (pull route). */
+  totalRows?: number | null;
+  /** Parquet files written (pull route). */
+  files?: number;
+  /** Server-only progress of the pull route. Never sent to the browser. */
+  pull?: CopyPullObjectState;
+}
+
+/** What the server needs to continue one table of a pull copy. Holds no secret. */
+export interface CopyPullObjectState {
+  database?: string;
+  schema?: string;
+  table: string;
+  /** Folder of this object inside the migration, safe as a path segment. */
+  segment: string;
+  /** This run's folder inside the Bronze container. */
+  folder: string;
+  /** The reader's opaque cursor, sent back unchanged. */
+  cursor?: unknown;
+  /** Failed tries of the current step. */
+  attempts?: number;
+  /** Restarts after `result_expired`. */
+  restarts?: number;
+}
+
+/** Server-only state of a pull job. Never sent to the browser. */
+export interface CopyPullState {
+  connectionId: string;
+  /** Object id of the person who started the job; only they may resume it. */
+  ownerOid: string;
+  /** Held by the one driver allowed to advance the job. */
+  lease?: { holder: string; expiresAt: string };
 }
 
 /** The `migration-copy-jobs` doc. */
@@ -82,6 +116,11 @@ export interface CopyJobDoc {
   updatedAt: string;
   startedBy: string;
   schemaVersion: number;
+  /** `pull` = the internal reader copies the rows. Absent = the Data Factory copy. */
+  route?: 'pull';
+  pull?: CopyPullState;
+  /** Set on a response only: why a running job is not advancing. */
+  paused?: string;
 }
 
 /** Cosmos id for a migration's copy-job doc. */

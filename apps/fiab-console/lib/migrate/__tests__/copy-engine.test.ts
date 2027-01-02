@@ -392,12 +392,14 @@ describe('planCopyTransfer', () => {
       .toEqual({ kind: 'staged', stagingLinkedService: STAGING_BLOB_LINKED_SERVICE });
   });
 
-  it('gates when the staging linked service is not in the factory, naming the deploy issue', () => {
+  it('gates when the staging linked service is not in the factory, saying what to do', () => {
     const p = planCopyTransfer({ kind: 'absent' });
     expect(p.kind).toBe('unsupported');
     if (p.kind !== 'unsupported') throw new Error('unreachable');
     expect(p.missing).toBe('staging-linked-service-absent');
-    expect(p.message).toMatch(/#4086/);
+    // Red on the old text, which cited an issue and promised Loom would provision it.
+    expect(p.message).not.toMatch(/#\d|provisions that itself/);
+    expect(p.message).toMatch(/signs in with a key pair/);
     // auto-bind-by-default: the remediation is a DEPLOY, never "set LOOM_X".
     expect(p.message).not.toMatch(/\bSet LOOM_/);
   });

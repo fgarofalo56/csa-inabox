@@ -85,6 +85,9 @@ const useStyles = makeStyles({
   actions: { display: 'flex', gap: tokens.spacingHorizontalM, flexWrap: 'wrap', alignItems: 'flex-end' },
 });
 
+/** The example in the empty SQL box. A test runs it through the converter. */
+export const SQL_PLACEHOLDER = "CREATE OR REPLACE VIEW active_customers AS\nSELECT id, NVL(name, 'n/a') AS name FROM customers WHERE region_id = 1";
+
 const REPORT_PLACEHOLDER = `{
   "name": "Sales overview",
   "narrative": "Monthly sales by region.",
@@ -218,7 +221,7 @@ export function TranslatePanel() {
         {isSql && (
           <Field label="Source SQL" hint="One or more ;-separated statements. Each is classified independently.">
             <Textarea value={sql} onChange={(_, d) => setSql(d.value)} rows={8}
-              placeholder={"CREATE OR REPLACE VIEW active_customers AS\nSELECT id, NVL(name, 'n/a') AS name FROM customers WHERE active = TRUE"} />
+              placeholder={SQL_PLACEHOLDER} />
           </Field>
         )}
         {kind === 'dax-measure' && (

@@ -164,7 +164,7 @@ const useStyles = makeStyles({
 });
 
 export function ConnectionBuilder({
-  open, onClose, onCreated, onSaved, lockType, editConnection,
+  open, onClose, onCreated, onSaved, lockType, editConnection, preferredAuthMethod,
 }: {
   open: boolean;
   onClose: () => void;
@@ -175,12 +175,14 @@ export function ConnectionBuilder({
   lockType?: string;
   /** When set, the dialog is in edit mode: fields are prefilled and the submit PATCHes. */
   editConnection?: ConnectionView;
+  /** The sign-in method a new connection starts on, when the type supports it. */
+  preferredAuthMethod?: string;
 }) {
   const isEdit = !!editConnection;
   const s = useStyles();
   const [name, setName] = useState('');
   const [type, setType] = useState(lockType || 'azure-sql');
-  const [authMethod, setAuthMethod] = useState('entra-mi');
+  const [authMethod, setAuthMethod] = useState(preferredAuthMethod || 'entra-mi');
   const [host, setHost] = useState('');
   const [database, setDatabase] = useState('');
   const [username, setUsername] = useState('');
@@ -222,12 +224,12 @@ export function ConnectionBuilder({
       setSecret('');
       setErr(null);
     } else {
-      setName(''); setType(lockType || 'azure-sql'); setAuthMethod('entra-mi');
+      setName(''); setType(lockType || 'azure-sql'); setAuthMethod(preferredAuthMethod || 'entra-mi');
       setHost(''); setDatabase(''); setUsername(''); setSpnTenantId(''); setSpnClientId('');
       setWarehouse(''); setRole(''); setSchema(''); setServiceName(''); setGateway('');
       setSecret(''); setErr(null);
     }
-  }, [open, editConnection, lockType]);
+  }, [open, editConnection, lockType, preferredAuthMethod]);
 
 
   const needsSecret = ['sql-password', 'connection-string', 'account-key', 'service-principal', 'key-pair'].includes(authMethod);
@@ -247,9 +249,10 @@ export function ConnectionBuilder({
   useEffect(() => {
     if (isEdit) return;
     if (!methodsForType.some((m) => m.value === authMethod)) {
-      setAuthMethod(methodsForType[0]?.value || 'entra-mi');
+      const preferred = methodsForType.find((m) => m.value === preferredAuthMethod);
+      setAuthMethod((preferred || methodsForType[0])?.value || 'entra-mi');
     }
-  }, [methodsForType, authMethod, isEdit]);
+  }, [methodsForType, authMethod, isEdit, preferredAuthMethod]);
 
   const isSnowflake = type === SNOWFLAKE;
   const isOracle = type === 'oracle';

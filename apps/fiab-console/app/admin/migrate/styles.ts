@@ -28,6 +28,8 @@ export const useStyles = makeStyles({
     lineHeight: tokens.lineHeightHero800, overflowWrap: 'anywhere',
   },
   tileLabel: { color: tokens.colorNeutralForeground2 },
+  // An account address has no spaces to wrap at.
+  tileSubject: { minWidth: 0, overflowWrap: 'anywhere' },
   badgeRow: { display: 'flex', gap: tokens.spacingHorizontalS, flexWrap: 'wrap', minWidth: 0, alignItems: 'center' },
   pushEnd: { marginInlineStart: 'auto' },
   scroll: { overflowX: 'auto', minWidth: 0 },

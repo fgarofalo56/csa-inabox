@@ -22,6 +22,11 @@
  *               so it appears in the Loom lakehouse editor and reads back with a
  *               real count. Gated honestly on LOOM_SYNAPSE_WORKSPACE + a pool.
  *
+ * PRIVATE DEPLOYMENTS: Snowflake's unload needs a Blob staging account it can
+ * reach, which a private deployment does not have. When the staging linked
+ * service is ABSENT and a saved connection was picked, the copy takes the PULL
+ * route instead (`copy-pull.ts`): the internal reader writes the Parquet.
+ *
  * HONEST GATES (no-vaporware / no-fabric-dependency): the copy needs the env-
  * pinned ADF factory + a source ADF linked service + the ADLS sink linked
  * service. Snowflake's is built from the caller's own Loom Snowflake connection
@@ -58,6 +63,7 @@ import { buildLoadToTablePySpark, parseLoadRowCount } from '@/lib/azure/load-to-
 import type { MigrationSourceType } from './assessment';
 import type { CopyInPlan, CopyObjectPlan } from './copy-plan';
 import type { CopyObjectResult } from './copy-job-model';
+import { preparePullCopy } from './copy-pull';
 import { trimSlashes } from '@/lib/util/trim';
 
 /** Bronze landing container (the deployment's own ADLS Gen2). */
@@ -94,7 +100,12 @@ export interface CopyGate {
 
 export type CopyStartResult =
   | {
-    ok: true; pipelineName: string; adfRunId: string; basePath: string; objects: CopyObjectResult[];
+    /** The private route: nothing was authored in Data Factory. */
+    ok: true; route: 'pull'; basePath: string; objects: CopyObjectResult[]; connectionId: string;
+    pipelineName?: undefined; adfRunId?: undefined; sourceNote?: undefined;
+  }
+  | {
+    ok: true; route?: undefined; pipelineName: string; adfRunId: string; basePath: string; objects: CopyObjectResult[];
     /** What was NOT checked about where the rows come from. Also on each object's note. */
     sourceNote?: string;
   }
@@ -378,14 +389,11 @@ export function planCopyTransfer(probe: StagingProbe): CopyTransferPlan {
       kind: 'unsupported',
       missing: 'staging-linked-service-absent',
       message:
-        "Snowflake's COPY INTO unload can only write to an Azure Blob endpoint, so Azure Data Factory rejects a " +
-        'Snowflake source paired with an ADLS Gen2 (AzureBlobFS) Bronze sink: "Snowflake copy command not ' +
-        'support Connector type as \'not Azure Blob Storage\'". The documented path is a staged copy through an ' +
-        `interim Azure Blob Storage linked service. Loom provisions that itself — the "${STAGING_BLOB_LINKED_SERVICE}" ` +
-        'linked service and the storage account behind it are deployed by platform bicep (issue #4086) — and it ' +
-        'is NOT in this factory yet, so there is nothing for the copy to stage through. Until then the copy is ' +
-        'gated rather than authoring a pipeline ADF would reject on every run — which is what made this defect ' +
-        'destroy Bronze before the Delete was gated (#4083 / #4087).',
+        `This data factory has no "${STAGING_BLOB_LINKED_SERVICE}" staging linked service, so Data Factory cannot ` +
+        'copy from Snowflake: Snowflake unloads through a Blob storage account that it can reach from the internet, ' +
+        'and a private deployment has none. Pick a saved Snowflake connection that signs in with a key pair, and ' +
+        'Loom copies the tables through its internal reader instead. If this deployment is meant to have public ' +
+        'staging, redeploy the landing zone so the linked service is created.',
     };
   }
 
@@ -487,8 +495,8 @@ export function copyGate(sourceType: MigrationSourceType, connectionId?: string)
     return {
       missing: 'snowflake-connection',
       message:
-        'Pick a Snowflake connection to copy from. Loom builds the Data Factory linked service from the connection, ' +
-        'so nothing has to be created by hand.',
+        'Pick a Snowflake connection to copy from. Loom reads the source through that saved connection, so nothing ' +
+        'has to be created by hand.',
     };
   }
   return null;
@@ -1042,6 +1050,12 @@ export async function startCopyIn(
   if (!plan.objects.length) {
     return { ok: false, gate: { missing: 'objects', message: 'No copyable table objects in this plan. Assess a source estate with at least one table first.' } };
   }
+  // Asked first (a read), because it decides the route.
+  const probe = await probeStagingLinkedService();
+  if (probe.kind === 'absent' && plan.sourceType === 'snowflake' && connection?.connectionId) {
+    return preparePullCopy(plan, migrationId, connection);
+  }
+
   if (plan.objects.length > MAX_COPY_OBJECTS) {
     return {
       ok: false,
@@ -1077,7 +1091,7 @@ export async function startCopyIn(
   // Can this deployment actually MOVE a row? Decided before anything is
   // authored: the pre-#4087 engine authored an invalid pairing unconditionally,
   // ADF rejected every RUN, and the root Delete had already cleared Bronze.
-  const transfer = planCopyTransfer(await probeStagingLinkedService());
+  const transfer = planCopyTransfer(probe);
   if (transfer.kind === 'unsupported') {
     return { ok: false, gate: { missing: transfer.missing, message: transfer.message } };
   }

@@ -101,6 +101,8 @@ export function SnowflakeConnectionField({ value, onSelect, use = 'assess' }: {
         <ConnectionBuilder
           open
           lockType="snowflake"
+          // The reader behind Assess signs in with a key pair only.
+          preferredAuthMethod={use === 'assess' ? 'key-pair' : undefined}
           onClose={() => setBuilderOpen(false)}
           onCreated={(c) => { setBuilderOpen(false); setCreatedId(c.id); void reload(); }}
         />

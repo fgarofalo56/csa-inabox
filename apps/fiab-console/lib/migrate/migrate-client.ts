@@ -169,6 +169,33 @@ export interface SnowflakeReaderRequest {
 export async function callSnowflakeReader(
   request: SnowflakeReaderRequest,
 ): Promise<{ status: number; body: Record<string, unknown> }> {
+  return postReader('/snowflake', request, 75_000);
+}
+
+/** One step of the private Snowflake copy. `connection.token` and `sink.sas` are secrets. */
+export interface ReaderCopyRequest {
+  connection: Record<string, string>;
+  source: { database: string; schema: string; table: string };
+  sink: { folderUrl: string; sas: string };
+  /** Opaque: exactly what the previous step returned, or null to start. */
+  cursor: unknown;
+}
+
+/** One step works for up to 40 s, after a cold start of up to 60 s. */
+export const READER_COPY_TIMEOUT_MS = 150_000;
+
+/** POST the reader's `/copy` route. Same contract on status and body as above. */
+export async function callReaderCopy(
+  request: ReaderCopyRequest,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  return postReader('/copy', request, READER_COPY_TIMEOUT_MS);
+}
+
+async function postReader(
+  route: '/snowflake' | '/copy',
+  request: unknown,
+  timeoutMs: number,
+): Promise<{ status: number; body: Record<string, unknown> }> {
   const base = (process.env.LOOM_MIGRATE_URL || '').trim().replace(/\/+$/, '');
   if (!base) throw new MigrateReaderError('LOOM_MIGRATE_URL is not configured', 503);
   const headers: Record<string, string> = { 'content-type': 'application/json', ...serviceCallerHeader('loom-migrate') };
@@ -177,14 +204,14 @@ export async function callSnowflakeReader(
 
   let res: Response;
   try {
-    res = await fetch(`${base}/snowflake`, {
+    res = await fetch(`${base}${route}`, {
       method: 'POST',
       headers,
       body: JSON.stringify(request),
       cache: 'no-store',
       // The body carries a token, so a redirect is never followed.
       redirect: 'error',
-      signal: AbortSignal.timeout(75_000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (e) {
     throw new MigrateReaderError(`Estate reader unreachable: ${(e as Error)?.message || e}`);
