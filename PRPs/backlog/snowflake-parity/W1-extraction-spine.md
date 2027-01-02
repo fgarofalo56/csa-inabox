@@ -61,7 +61,7 @@ Each names the value that would break it (assertion-design).
 ## Owns
 - W1.1: `apps/loom-migrate/**`, `apps/fiab-console/lib/migrate/migrate-client.ts`, `apps/fiab-console/lib/migrate/snowflake-reader.ts` (new), `apps/fiab-console/app/api/migrate/snowflake/**` (new).
 - W1.2: `apps/fiab-console/lib/migrate/sql-transpile.ts`, `assessment.ts`, `translate.ts`, `lib/migrate/__tests__/**`.
-- W1.2b: `apps/fiab-console/app/admin/migrate/**`, `apps/fiab-console/app/api/migrate/{assess,translate,copy}/route.ts`, `apps/loom-migrate/app/**` (enumerate only), and their tests.
+- W1.2b: `apps/fiab-console/app/admin/migrate/**`, `apps/fiab-console/app/api/migrate/{assess,translate,copy}/route.ts`, `apps/loom-migrate/app/**` (enumerate only), `apps/fiab-console/lib/migrate/{migrate-client,snowflake-reader,assessment,translate}.ts`, and their tests.
 - W1.3: `apps/loom-mcp/src/servers/loom-snowflake/**` (new).
 - W1.4: `apps/fiab-console/lib/install/provisioners/snowflake-connection.ts` (new; the Snowflake connection provisioner only), `apps/fiab-console/app/api/connections/route.ts`, `apps/fiab-console/lib/migrate/copy-engine.ts`, and their tests.
 - W1.5: `apps/fiab-mcp-bridge/**`; `apps/loom-mcp/src/transport/**` (new, only if the bridge cannot carry it).
@@ -109,11 +109,11 @@ Bicep queue: see PRPs/reference/GLOBAL-SCHEDULE.md
 | Item | Status | Branch | Model | Evidence | Updated |
 |------|--------|--------|-------|----------|---------|
 | W1.1 Snowflake reader (in loom-migrate) | merged | feat/W1-extraction-spine | sonnet | merge cf49e862d; pytest, vitest, ruff pass; review blocker fixed and confirmed; no live run | 2027-01-01 |
-| W1.2 transpiler + assessment | in-progress | | opus | second review: UNION NULL typing, hidden conditions; second round approved by operator | 2027-01-01 |
-| W1.2b assessment wiring, copy picker, page | todo | | sonnet | | 2027-01-01 |
+| W1.2 transpiler + assessment | merged | feat/W1-extraction-spine | opus | merge 663aab3e9; 641 tests pass; review blockers fixed and confirmed; no live engine run | 2027-01-01 |
+| W1.2b assessment wiring, copy picker, page | in-progress | | sonnet | | 2027-01-01 |
 | W1.3 loom-snowflake MCP (stdio) | merged | feat/W1-extraction-spine | sonnet | merge 37e97977c; typecheck and 85 tests pass; review blocker fixed and confirmed; no live run | 2027-01-01 |
 | W1.4 auto-bind ADF linked service | merged | feat/W1-extraction-spine | sonnet | merge 8cda9b1fb; 1063 tests pass on the merged branch; review blocker fixed and confirmed; no live run | 2027-01-01 |
-| W1.7 Stop turns off the mirror schedule | in-progress | | sonnet | | 2027-01-01 |
+| W1.7 Stop turns off the mirror schedule | in-progress | | sonnet | review blockers (stop not confirmed, any 404 taken as absent) being fixed | 2027-01-01 |
 | W1.6 mirror database mismatch | merged | feat/W1-extraction-spine | sonnet | merge 814abf83f; 484 tests pass; review approved; no live run | 2027-01-01 |
 | W1.5 loom-mcp over HTTP (bridge) | todo | | opus | security crux: per-request auth | 2026-11-14 |
 
