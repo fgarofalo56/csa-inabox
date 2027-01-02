@@ -26,10 +26,19 @@
  * NULLS FIRST / LAST gets the same treatment. (An account that changed
  * Snowflake's DEFAULT_NULL_ORDERING parameter is not visible in the text.)
  *
- * NOT VISIBLE IN TEXT, and so not detected: the type of a column. That covers
- * string columns compared, grouped or sorted under a case-insensitive collation,
- * date or string columns under `+`, boolean columns in SUM / MIN / MAX, integer
- * overflow, and decimal scale after `*`.
+ * NOT VISIBLE IN TEXT: the type of a column. A statement still converts when the
+ * result depends on one, and carries a {@link SqlCondition} that says so. Each is
+ * raised where the parser reads the construct, so a plain SELECT has none. Limits
+ * that carry no condition: overflow of `+`, `-` and COUNT beyond 2^31, and a
+ * column whose type is known only inside a CTE or derived table.
+ *
+ * DATE ARITHMETIC: `a - b` is days between two dates in Snowflake and an error for
+ * date, time and datetime2 in T-SQL. An operand that is recognisably a date (a
+ * CAST to DATE, a date literal, a date function, or MIN / COALESCE / CASE over one)
+ * goes to review. Two bare columns do not: `price - discount` and
+ * `closed_on - opened_on` have the same shape, and a column name is not a type.
+ * They convert with the `date-arithmetic` condition. That is safe to allow because
+ * the wrong case fails on Synapse with an error and never returns a wrong number.
  *
  * PURE. Time is linear in the input: one pass to lex, one to parse, nesting
  * bounded by {@link MAX_DEPTH}, and no backtracking.
@@ -153,6 +162,12 @@ const BRACKETED = new Set([...NOT_BARE_ALIASES, ...words(`ADD APPLY AUTHORIZATIO
   SYSTEM_USER TEXTSIZE THROW TOP TRAN TRANSACTION TRUNCATE TRY_CONVERT TSEQUAL UPDATETEXT USE USER VARYING WAITFOR WHILE
   WRITETEXT`)]);
 
+/** Snowflake context functions. Any other `CURRENT_…` word is an ordinary name. */
+const CONTEXT_FUNCTIONS = words(`CURRENT_ACCOUNT CURRENT_ACCOUNT_NAME CURRENT_AVAILABLE_ROLES CURRENT_CLIENT CURRENT_DATABASE
+  CURRENT_DATE CURRENT_IP_ADDRESS CURRENT_ORGANIZATION_NAME CURRENT_ORGANIZATION_USER CURRENT_REGION CURRENT_ROLE
+  CURRENT_ROLE_TYPE CURRENT_SCHEMA CURRENT_SCHEMAS CURRENT_SECONDARY_ROLES CURRENT_SESSION CURRENT_STATEMENT CURRENT_TIME
+  CURRENT_TIMESTAMP CURRENT_TRANSACTION CURRENT_USER CURRENT_VERSION CURRENT_WAREHOUSE`);
+
 /** Functions with the same name and meaning on serverless T-SQL, at the listed
  * argument counts. The parser also checks the arguments of several of them. */
 export const SAME_MEANING_FUNCTIONS: Readonly<Record<string, number[]>> = {
@@ -203,6 +218,33 @@ export function unlistedFunction(name: string, qualified: boolean): SubsetIssue 
   };
 }
 
+// ── Conditions ────────────────────────────────────────────────────────────────
+
+/** What a converted statement depends on and its text cannot show. */
+export const CONDITION_MESSAGES = {
+  'text-equality': 'If a column compared, grouped or made distinct here holds text, values that differ only by letter case or trailing spaces may be treated as equal on Synapse (US and us merge). A case-sensitive collation on that column keeps letter case apart; no collation keeps trailing spaces apart, so check the data for them.',
+  'text-order': 'If a column sorted, ranged or passed to MIN or MAX here holds text, Synapse may order its values differently, so other rows or values may come back. A Latin1_General_100_BIN2_UTF8 collation on that column sorts by character code, as Snowflake does by default.',
+  'integer-sum-overflow': 'If the summed values are integers, the total may not fit the T-SQL int or bigint result, and the query then fails. CAST the value to DECIMAL(38, 0) inside SUM if totals can be large.',
+  'boolean-min-max': 'If a column in MIN or MAX here is a boolean, the statement fails on Synapse, because T-SQL does not accept bit columns there. CAST the column to INT in that case.',
+  'text-as-date': 'If a value read as a date here is stored as text, the two engines may read it as different dates, or one may fail: T-SQL follows the session language and Snowflake detects the format. Check that the text is always YYYY-MM-DD.',
+  'date-arithmetic': 'If the columns in this calculation are dates, the statement fails on Synapse, because T-SQL has no arithmetic operators for date, time or datetime2. Use DATEADD or DATEDIFF in that case.',
+  'text-addition': 'If both columns added here hold text, Synapse may join them into one string where Snowflake adds them as numbers. CAST them to DECIMAL(p,s) in that case.',
+  'multiplication-range': 'If the multiplied columns are integers, the result may overflow a T-SQL int; if they are decimals, it may keep a different number of decimal places. CAST them to the DECIMAL(p,s) you need before multiplying.',
+} as const;
+
+export type SqlConditionCode = keyof typeof CONDITION_MESSAGES;
+
+/**
+ * Something that may make a CONVERTED statement behave differently on Synapse,
+ * depending on a column type that SQL text does not show. It never changes the
+ * verdict. Show `message` beside the converted SQL; `code` is stable and is unique
+ * within one list.
+ */
+export interface SqlCondition {
+  code: SqlConditionCode;
+  message: string;
+}
+
 // ── Parser ────────────────────────────────────────────────────────────────────
 
 export interface SubsetIssue { construct: string; reason: string }
@@ -219,6 +261,8 @@ export interface SubsetResult {
   sql: string;
   /** Labels of the rewrites made in `sql`. */
   rewrites: string[];
+  /** What `sql` depends on. Meaningful only when `ok`. */
+  conditions: SqlCondition[];
 }
 
 /** Nesting of parentheses, CASE and subqueries this parser follows. */
@@ -230,8 +274,20 @@ const MAX_COLUMNS = 1024;
 const MAX_NAME = 128;
 const INT_MAX = 2147483647;
 
-/** What the text shows about a value's type. `any` is a column: unknown. */
-type ValueType = 'any' | 'num' | 'str' | 'date' | 'null';
+/** What the text shows about a value's type. `any` is a column: unknown. `calc` is
+ * arithmetic on such columns: a number or a date, so not text or a boolean. */
+type ValueType = 'any' | 'calc' | 'num' | 'str' | 'date' | 'null';
+
+/** What is known about a value that is text. */
+interface Text {
+  type: ValueType;
+  /** UPPER() or LOWER() was applied, so letter case no longer differs. */
+  fold?: 'UPPER' | 'LOWER';
+  /** Trailing spaces were removed. */
+  trimmed?: boolean;
+  /** Set when the expression is one plain string literal. */
+  text?: string;
+}
 
 interface Name { canon: string; lower: string }
 
@@ -258,9 +314,8 @@ interface Scope {
   aggregate: boolean;
 }
 
-interface Expr {
+interface Expr extends Text {
   predicate: boolean;
-  type: ValueType;
   /** Depends on rows: mentions a column, or is COUNT(*). */
   column: boolean;
   aggregate: boolean;
@@ -268,20 +323,29 @@ interface Expr {
   subquery: boolean;
   /** Set when the expression is one plain column reference. */
   ref?: Ref;
+  /** Like `ref`, and also set when the column is in parentheses. */
+  column1?: Ref;
   /** Set when the expression is a constant integer. */
   int?: number;
-  /** Set when the expression is one plain string literal. */
-  text?: string;
+  /** Known not to be an integer type (decimal or float). */
+  wide?: boolean;
   /** The whole expression is a parenthesized query. */
   isQuery?: boolean;
 }
 
-interface Column { star: boolean; name?: Name; type: ValueType }
+interface Column extends Text {
+  star: boolean;
+  name?: Name;
+  /** NULL in every branch of a finished UNION, which T-SQL has typed as int. */
+  nullInt?: boolean;
+}
 
 interface QueryShape {
   columns: Column[];
   /** One `*` over one table, in every branch. */
   loneStar: boolean;
+  /** A UNION with a `*` left some column NULL; which one cannot be told. */
+  nullInt?: boolean;
 }
 
 class Stop {
@@ -289,6 +353,15 @@ class Stop {
 }
 
 const COMPARISONS = words('= <> != < > <= >=');
+const EQUALITY = words('= <> !=');
+
+const isNull = (c: Column) => c.type === 'null';
+/** A quoted value that starts like a date, such as 2024-01-01 or 1/2/2024. */
+const DATE_TEXT = /^\s*(\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}|\d{8}\s*$)/;
+const DATE_ADVICE = 'If the column holds dates, write the quoted value as CAST(\'YYYY-MM-DD\' AS DATE), so that both engines read the same date.';
+
+/** For a comparison the parser did not read, so neither side is known. */
+export const STRING_COMPARISON_REASON = `If the column holds text, Snowflake keeps letter case and trailing spaces apart, and the serverless default collation ignores both. ${DATE_ADVICE}`;
 
 class Parser {
   private at = 0;
@@ -299,6 +372,7 @@ class Parser {
   private isView = false;
   private readonly issues = new Map<string, SubsetIssue>();
   private readonly rewrites = new Set<string>();
+  private readonly conditions = new Set<SqlConditionCode>();
   /** Token index → new text ('' drops the token). */
   private readonly replaced = new Map<number, string>();
   /** Token index → text inserted in front of it. */
@@ -332,6 +406,7 @@ class Parser {
       stoppedAt,
       sql: this.render(0, this.tokens.length, this.from, this.to),
       rewrites: [...this.rewrites],
+      conditions: [...this.conditions].map((code) => ({ code, message: CONDITION_MESSAGES[code] })),
     };
   }
 
@@ -374,7 +449,7 @@ class Parser {
     const t = this.tokens[this.at];
     if (!t) return false;
     if (t.kind === 'ident') return true;
-    return t.kind === 'word' && !NEVER_NAMES.has(t.up) && !/^(CURRENT_|METADATA\$)/.test(t.up)
+    return t.kind === 'word' && !NEVER_NAMES.has(t.up) && !CONTEXT_FUNCTIONS.has(t.up) && !t.up.startsWith('METADATA$')
       && !(bare && NOT_BARE_ALIASES.has(t.up));
   }
 
@@ -512,22 +587,39 @@ class Parser {
     this.queryDepth += 1;
     if (this.queryDepth > MAX_SUBQUERIES) this.stop('deep nesting', `T-SQL allows ${MAX_SUBQUERIES} levels of subquery; this statement has more`);
     const star = (s: QueryShape) => s.columns.some((c) => c.star);
-    const text = (s: QueryShape) => s.columns.some((c) => c.type === 'str');
     const shape = this.term(parent, parens);
     let open = star(shape);
-    let hasText = text(shape);
+    let text = this.allText(shape.columns);
+    // With a `*` the columns cannot be paired, so NULL is tracked for the branch as a whole.
+    let someNull = shape.columns.some(isNull);
+    if (open) shape.nullInt ||= shape.columns.some((c) => c.nullInt);
     while (this.accept('UNION')) {
       const all = this.accept('ALL');
       const next = this.term(parent, true);
+      const paired = !open;
       open ||= star(next);
-      hasText ||= text(next);
+      text = this.allText([...(text ? [text] : []), ...next.columns]);
       if (!open && shape.columns.length !== next.columns.length) {
         this.issue('UNION', 'The branches of this UNION do not have the same number of columns.');
         open = true;
       }
-      if (!open) shape.columns = shape.columns.map((c, i) => ({ ...c, type: this.merge([c.type, next.columns[i].type], true) }));
+      if (open && paired) shape.nullInt ||= shape.columns.some((c) => c.nullInt);
+      // T-SQL types NULL UNION NULL as int, and every other branch is converted to that.
+      const late = shape.nullInt || next.nullInt || next.columns.some((c) => c.nullInt)
+        || (!open && shape.columns.some((c) => c.nullInt));
+      if (late) this.issue('untyped NULL', 'A column is NULL in two or more branches of a UNION before another branch is added. T-SQL has made it an integer by then, so text or a date in the other branch fails. CAST the NULL to the type of the column.');
+      someNull &&= next.columns.some(isNull);
+      if (open) {
+        shape.nullInt = someNull;
+      } else {
+        shape.columns = shape.columns.map((c, i) => {
+          const type = this.merge([c.type, next.columns[i].type], true);
+          return { ...c, type, nullInt: type === 'null' };
+        });
+      }
       shape.loneStar &&= next.loneStar;
-      if (!all && hasText) this.noText(['str']);
+      if (!all && text) this.noText([text]);
+      if (!all && (open || shape.columns.some((c) => c.type === 'any'))) this.conditions.add('text-equality');
     }
     this.queryDepth -= 1;
     return shape;
@@ -575,10 +667,15 @@ class Parser {
         if (this.accept('AS')) name = this.name();
         else if (this.atName(true)) name = this.name(true);
         if (name) named.push({ name, item: scope.item, expr });
-        columns.push({ star: false, name, type: expr.type });
+        columns.push({ star: false, name, type: expr.type, fold: expr.fold, trimmed: expr.trimmed, text: expr.text });
       }
     } while (this.accept(','));
-    if (distinct) this.noText(columns.map((c) => c.type));
+    if (distinct) {
+      this.noText(columns);
+      if (columns.some((c) => c.type === 'any')) this.conditions.add('text-equality');
+      // Whether DISTINCT already fixes the type of a NULL is not documented, so assume it does.
+      for (const c of columns) c.nullInt = isNull(c);
+    }
 
     if (this.accept('FROM')) {
       this.sources();
@@ -607,7 +704,8 @@ class Parser {
       const e = this.scalar();
       if (!e.column) this.issue(e.int === undefined ? 'GROUP BY constant' : 'GROUP BY position', 'T-SQL cannot group by a column position or a constant.');
       if (e.aggregate || e.window || e.subquery) this.issue('GROUP BY expression', 'T-SQL cannot group by an aggregate, a window function or a subquery.');
-      this.noText([e.type]);
+      this.noText([e]);
+      if (e.type === 'any') this.conditions.add('text-equality');
     } while (this.accept(','));
   }
 
@@ -795,26 +893,56 @@ class Parser {
     if (e.aggregate || e.window) this.issue(`aggregate in ${where}`, `An aggregate or window function cannot be used in ${where}.`);
   }
 
-  /** Flag an operation that compares values, when one is known to be text. */
-  private noText(types: ValueType[]): void {
-    if (types.includes('str')) this.issue('string comparison', 'Snowflake compares strings case-sensitively and keeps trailing spaces. The serverless default collation is case-insensitive and ignores them.');
+  /** What holds for every text value in the list; undefined when there is none. */
+  private allText(values: Text[]): Text | undefined {
+    const texts = values.filter((v) => v.type === 'str');
+    if (texts.length === 0) return undefined;
+    // A literal that is already in upper case cannot differ from UPPER(x) by case.
+    const folded = (by: 'UPPER' | 'LOWER') => texts.every((v) => v.fold === by
+      || (v.text !== undefined && v.text === (by === 'UPPER' ? v.text.toUpperCase() : v.text.toLowerCase())));
+    return {
+      type: 'str',
+      fold: folded('UPPER') ? 'UPPER' : folded('LOWER') ? 'LOWER' : undefined,
+      trimmed: texts.every((v) => v.trimmed || (v.text !== undefined && !v.text.endsWith(' '))),
+    };
+  }
+
+  /** Flag an operation that compares values, when one is known to be text. The
+   * reason names only the differences that the expression leaves possible. */
+  private noText(values: Text[], sorted = false): void {
+    const all = this.allText(values);
+    if (!all) return;
+    if (sorted) {
+      this.issue('string comparison', 'Snowflake sorts text by character code. The serverless default collation sorts it by language rules, so other rows or values can come first.');
+      return;
+    }
+    const differs = [...(all.fold ? [] : ['letter case']), ...(all.trimmed ? [] : ['trailing spaces'])].join(' and ');
+    this.issue('string comparison', differs
+      ? `Snowflake keeps text that differs only by ${differs} apart. The serverless default collation treats it as equal.`
+      : 'Snowflake compares text by character code. The serverless default collation compares it by language rules.');
   }
 
   /** The common type of values that end up in one column. */
   private merge(types: ValueType[], allowNull = false): ValueType {
-    const known = new Set(types.filter((t) => t !== 'any' && t !== 'null'));
+    const known = new Set(types.filter((t) => t !== 'any' && t !== 'calc' && t !== 'null'));
     if (known.size > 1) this.issue('mixed types', 'Text, number and date values are mixed in one column. T-SQL converts them by its own order of types, and can fail.');
     if (known.size > 0) return [...known][0];
     if (types.includes('any')) return 'any';
+    if (types.includes('calc')) return 'calc';
     if (!allowNull) this.issue('untyped NULL', 'T-SQL needs at least one value here that is not a plain NULL.');
     return 'null';
   }
 
-  private compare(a: Expr, b: Expr): void {
+  private compare(a: Expr, b: Expr, sorted = false): void {
     this.needScalar(a);
     this.needScalar(b);
     const types = [a.type, b.type];
-    this.noText(types);
+    const quotedDate = [a, b].some((e) => e.text !== undefined && DATE_TEXT.test(e.text));
+    if (types.includes('any') && quotedDate) this.issue('string comparison', STRING_COMPARISON_REASON);
+    // The side that is not known to be text is compared as text all the same.
+    else if (types.includes('str')) this.noText([a, b].map((e) => ({ ...e, type: 'str' })), sorted);
+    if (a.type === 'any' && b.type === 'any') this.conditions.add(sorted ? 'text-order' : 'text-equality');
+    if (types.includes('any') && types.includes('date')) this.conditions.add('text-as-date');
     if (types.includes('num') && types.includes('date')) this.issue('mixed types', 'A date is compared with a number.');
   }
 
@@ -849,10 +977,11 @@ class Parser {
 
   private predicate(): Expr {
     const left = this.additive();
-    if (COMPARISONS.has(this.tokens[this.at]?.up ?? '')) {
+    const op = this.tokens[this.at]?.up ?? '';
+    if (COMPARISONS.has(op)) {
       this.at += 1;
       const right = this.additive();
-      this.compare(left, right);
+      this.compare(left, right, !EQUALITY.has(op));
       return this.join('any', true, [left, right]);
     }
     if (this.accept('IS')) {
@@ -865,8 +994,8 @@ class Parser {
       const low = this.additive();
       this.expect('AND');
       const high = this.additive();
-      this.compare(left, low);
-      this.compare(left, high);
+      this.compare(left, low, true);
+      this.compare(left, high, true);
       return this.join('any', true, [left, low, high]);
     }
     if (!this.accept('IN')) return left;
@@ -914,7 +1043,15 @@ class Parser {
     if (types.includes('str')) this.issue(op === '+' ? 'string +' : 'mixed types', 'Arithmetic on text: T-SQL `+` joins two strings, and Snowflake turns them into numbers.');
     if (types.includes('date')) this.issue('date arithmetic', 'Adding to or subtracting from a DATE is not valid T-SQL. Use DATEADD / DATEDIFF.');
     if (types.includes('null')) this.issue('untyped NULL', 'Arithmetic on a plain NULL needs review.');
-    const out = this.join(types.includes('num') ? 'num' : 'any', false, [a, b]);
+    if (types.includes('any')) {
+      this.conditions.add('date-arithmetic');
+      if (op === '+' && a.type === 'any' && b.type === 'any') this.conditions.add('text-addition');
+      if (op === '*') this.conditions.add('multiplication-range');
+    } else if (op === '*' && types.includes('calc')) {
+      this.conditions.add('multiplication-range');
+    }
+    const out = this.join(types.includes('num') ? 'num' : 'calc', false, [a, b]);
+    out.wide = a.wide || b.wide;
     if (a.int !== undefined && b.int !== undefined) {
       out.int = op === '+' ? a.int + b.int : op === '-' ? a.int - b.int : a.int * b.int;
       if (Math.abs(out.int) > INT_MAX) this.issue('integer overflow', 'This constant does not fit a T-SQL int, so the calculation fails there.');
@@ -925,8 +1062,8 @@ class Parser {
   private unary(): Expr {
     if (!this.accept('-')) return this.primary();
     const e = this.needScalar(this.primary());
-    if (e.type !== 'num' && e.type !== 'any') this.issue('mixed types', 'A minus sign in front of a value that is not a number.');
-    return { ...this.join(e.type, false, [e]), int: e.int === undefined ? undefined : -e.int };
+    if (!['num', 'any', 'calc'].includes(e.type)) this.issue('mixed types', 'A minus sign in front of a value that is not a number.');
+    return { ...this.join(e.type === 'any' ? 'calc' : e.type, false, [e]), wide: e.wide, int: e.int === undefined ? undefined : -e.int };
   }
 
   private primary(): Expr {
@@ -935,7 +1072,7 @@ class Parser {
     if (t.kind === 'number') {
       this.at += 1;
       if (t.text.replace('.', '').length > 38) this.issue('number literal', 'This number has more digits than a T-SQL decimal can hold.');
-      return { ...this.join('num', false, []), int: /^\d{1,15}$/.test(t.text) ? Number(t.text) : undefined };
+      return { ...this.join('num', false, []), wide: t.text.includes('.'), int: /^\d{1,15}$/.test(t.text) ? Number(t.text) : undefined };
     }
     if (t.kind === 'string') {
       // Without N, characters outside the database code page can be lost.
@@ -977,7 +1114,7 @@ class Parser {
     if (parts.length > 2) this.stop('column name', 'A column written with more than a table name in front needs review');
     const ref = parts.length === 2 ? this.newRef(parts[1], parts[0]) : this.newRef(parts[0]);
     this.scope.refs.push(ref);
-    return { ...this.join('any', false, []), column: true, ref };
+    return { ...this.join('any', false, []), column: true, ref, column1: ref };
   }
 
   /** A query used as one value, or as the set after IN. The `(` is already read. */
@@ -985,6 +1122,7 @@ class Parser {
     const { columns } = this.query(this.scope);
     this.expect(')');
     if (columns.length !== 1 || columns[0].star) this.issue('subquery columns', 'A subquery used as a value or after IN must select exactly one named column.');
+    if (isNull(columns[0])) this.issue('untyped NULL', 'A subquery that returns only NULL is an integer in T-SQL and text in Snowflake. CAST it.');
     return { ...this.join(columns[0].type, false, []), subquery: true, isQuery: true };
   }
 
@@ -1000,23 +1138,23 @@ class Parser {
     return this.deeperCase(() => {
       const operand = this.is('WHEN') ? undefined : this.scalar();
       const parts: Expr[] = operand ? [operand] : [];
-      const results: ValueType[] = [];
+      const results: Expr[] = [];
       this.expect('WHEN');
       do {
         const when = operand ? this.expr() : this.condition();
         if (operand) this.compare(operand, when);
         this.expect('THEN');
         const then = this.scalar();
-        results.push(then.type);
+        results.push(then);
         parts.push(when, then);
       } while (this.accept('WHEN'));
       if (this.accept('ELSE')) {
         const other = this.scalar();
-        results.push(other.type);
+        results.push(other);
         parts.push(other);
       }
       this.expect('END');
-      return this.join(this.merge(results), false, parts);
+      return { ...this.join(this.merge(results.map((r) => r.type)), false, parts), wide: results.some((r) => r.wide) };
     });
   }
 
@@ -1039,8 +1177,9 @@ class Parser {
     } else if (type === 'num' && (e.type === 'str' || e.type === 'date')) {
       this.issue('CAST source value', 'Text and dates do not turn into numbers the same way in both engines.');
     }
+    if (type === 'date' && e.type === 'any') this.conditions.add('text-as-date');
     this.expect(')');
-    return this.join(type ?? 'any', false, [e]);
+    return { ...this.join(type ?? 'any', false, [e]), wide: type === 'num' };
   }
 
   /** DATE, DECIMAL(p[,s]) or NUMERIC(p[,s]) right before the closing `)`; else undefined. */
@@ -1104,7 +1243,13 @@ class Parser {
       if (distinct && over) this.issue('DISTINCT in a window', 'T-SQL does not allow DISTINCT in an aggregate with OVER.');
       if (args.some((a) => a.subquery)) bad(`T-SQL does not allow a subquery inside ${name}().`);
       if (args.some((a) => a.window || (!over && a.aggregate))) bad(`${name}() over another aggregate or window function needs review.`);
-      if (distinct || name === 'MIN' || name === 'MAX') this.noText(args.map((a) => a.type));
+      const extreme = name === 'MIN' || name === 'MAX';
+      if (distinct || extreme) this.noText(args, extreme);
+      if (args[0]?.type === 'any') {
+        if (extreme) this.conditions.add('text-order').add('boolean-min-max');
+        else if (distinct && name === 'COUNT') this.conditions.add('text-equality');
+      }
+      if (name === 'SUM' && !args[0]?.wide) this.conditions.add('integer-sum-overflow');
     }
     if (aggregate && !over) {
       scope.aggregate = true;
@@ -1112,6 +1257,15 @@ class Parser {
     }
 
     const out = this.join(this.callType(name, args, star, bad), false, [...args, ...keys]);
+    if (out.type === 'str') {
+      const [first] = args;
+      // COALESCE, MIN, … return one of their arguments.
+      const all = args.every((a) => a.type === 'str' || a.type === 'null') ? this.allText(args) : undefined;
+      out.fold = name === 'UPPER' || name === 'LOWER' ? name : TEXT_FUNCTIONS.has(name) ? first?.fold : all?.fold;
+      out.trimmed = name === 'TRIM' || name === 'RTRIM' || (['UPPER', 'LOWER', 'LTRIM', 'RIGHT'].includes(name) ? first?.trimmed : all?.trimmed);
+    }
+    // SQRT returns a float; the rest return the type of an argument.
+    out.wide = out.type !== 'str' && (name === 'SQRT' || (name !== 'COUNT' && args.some((a) => a.wide)));
     if (star) out.column = true;
     if (aggregate && !over) out.aggregate = true;
     if (over) out.window = true;
@@ -1122,13 +1276,13 @@ class Parser {
   private callType(name: string, args: Expr[], star: boolean, bad: (why: string) => void): ValueType {
     const [first, second, third] = args;
     const types = args.map((a) => a.type);
-    const firstIs = (...ok: ValueType[]) => !first || ok.includes(first.type);
+    const firstIs = (...ok: ValueType[]) => !first || ok.includes(first.type === 'calc' ? 'any' : first.type);
     const whole = (e: Expr | undefined, min: number) => e?.int !== undefined && e.int >= min;
 
     if (name === 'IFF') return this.merge(types.slice(1));
     if (['COALESCE', 'NVL', 'IFNULL', 'MIN', 'MAX', 'FIRST_VALUE'].includes(name)) return this.merge(types);
     if (name === 'NULLIF') {
-      this.noText(types);
+      if (args.length === 2) this.compare(first, second);
       if (!firstIs('any', 'num', 'date', 'str')) this.issue('untyped NULL', 'NULLIF needs a first value that is not a plain NULL.');
       return this.merge(types);
     }
@@ -1152,6 +1306,7 @@ class Parser {
     }
     if (DATE_FUNCTIONS.has(name)) {
       if (!firstIs('any', 'date')) bad(`${name}() on a value that is not a date depends on the language setting.`);
+      if (first?.type === 'any') this.conditions.add('text-as-date');
       return 'num';
     }
     if (name === 'COUNT') {
@@ -1166,23 +1321,28 @@ class Parser {
   private window(name: string, aggregate: boolean, ranking: boolean): Expr[] {
     this.expect('(');
     const keys: Expr[] = [];
-    const check = (e: Expr) => {
+    const check = (e: Expr, sorted: boolean) => {
       if (e.window || e.subquery || !e.column) this.issue('window key', 'A PARTITION BY or ORDER BY key in OVER must use a column, and no subquery or other window function.');
-      this.noText([e.type]);
+      this.noText([e], sorted);
+      if (e.type === 'any') this.conditions.add(sorted ? 'text-order' : 'text-equality');
       keys.push(e);
     };
     if (this.accept('PARTITION')) {
       this.expect('BY');
-      do check(this.scalar()); while (this.accept(','));
+      do check(this.scalar(), false); while (this.accept(','));
     }
     const ordered = this.accept('ORDER');
     if (ordered) {
       this.expect('BY');
       const seen = new Set<string>();
       do {
-        const key = this.orderKey(check);
-        if (seen.has(key)) this.issue('window key', 'The same ORDER BY key appears twice in one OVER.');
-        seen.add(key);
+        let column: Ref | undefined;
+        const key = this.orderKey((e) => { check(e, true); column = e.column1; });
+        // `a` is the same column as `t.a`, and also as `u.a`: it would be ambiguous otherwise.
+        const same = column ? [`column ${column.name.lower}`, `${column.qual?.lower ?? ''}.${column.name.lower}`] : [key];
+        const bare = column && (!column.qual || seen.has(`.${column.name.lower}`));
+        if (seen.has(same[bare ? 0 : same.length - 1])) this.issue('window key', 'The same ORDER BY key appears twice in one OVER.');
+        same.forEach((k) => seen.add(k));
       } while (this.accept(','));
     } else if (ranking) {
       this.issue('window without ORDER BY', `T-SQL needs ORDER BY in the OVER clause of ${name}().`);

@@ -20,7 +20,7 @@
  */
 import {
   transpileSql,
-  type SqlSourceDialect, type SqlConstructFlag, type MigrationVerdict, type CannotMatchRef,
+  type SqlSourceDialect, type SqlConstructFlag, type MigrationVerdict, type CannotMatchRef, type SqlCondition,
 } from './sql-transpile';
 import {
   translateDaxMeasure, translateReport,
@@ -28,7 +28,7 @@ import {
 } from './artifact-transpile';
 import type { MigrationSourceType } from './assessment';
 
-export type { SqlConstructFlag, MigrationVerdict, CannotMatchRef } from './sql-transpile';
+export type { SqlConstructFlag, MigrationVerdict, CannotMatchRef, SqlCondition, SqlConditionCode } from './sql-transpile';
 
 /** The translatable-source kinds M3 handles (a subset of M1's SourceObjectKind
  * — the rows that carry re-expressible source: view SQL, routine SQL, a DAX
@@ -82,6 +82,10 @@ export interface ArtifactTranslation {
   generated: string | null;
   /** Per-construct supported / needs-review rows (reason each). */
   constructs: SqlConstructFlag[];
+  /** What `generated` depends on and the source text cannot show, one entry per code
+   * (SQL kinds only). Set only when `generated` holds SQL and there are any; never an
+   * empty list. Show each `message` beside `generated`. */
+  conditions?: SqlCondition[];
   /** A one-line summary reason (needs-review artifacts especially). */
   reason: string;
   /** The draft item to create on accept (absent when nothing is safely creatable). */
@@ -139,6 +143,7 @@ export function translateArtifact(input: TranslateInput, opts: { owner?: string 
     return {
       kind: input.kind, name, status: supported ? 'supported' : 'needs-review', verdict, cannotMatch, language: 'sql',
       source: String(input.sql ?? '').trim(), generated: r.loomSql, constructs, reason, draftItem,
+      ...(r.conditions ? { conditions: r.conditions } : {}),
     };
   }
 

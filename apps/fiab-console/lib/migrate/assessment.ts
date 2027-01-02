@@ -34,10 +34,10 @@
 
 import {
   transpileSql,
-  type CannotMatchRef, type MigrationVerdict, type SqlConstructFlag,
+  type CannotMatchRef, type MigrationVerdict, type SqlCondition, type SqlConstructFlag,
 } from './sql-transpile';
 
-export type { CannotMatchRef, MigrationVerdict } from './sql-transpile';
+export type { CannotMatchRef, MigrationVerdict, SqlCondition, SqlConditionCode } from './sql-transpile';
 
 /** The `SourceObject.meta` key holding the object's definition text. */
 export const DEFINITION_META_KEY = 'ddl';
@@ -122,6 +122,10 @@ export interface AssessedObject {
   /** The section 6 rows behind a `cannot-match` verdict. */
   cannotMatch: CannotMatchRef[];
   definitionRead: boolean;
+  /** What may differ on Synapse for THIS object, one entry per code. Set only on an
+   * `auto-convertible` object that has any; never an empty list. Show each `message`
+   * beside the verdict. */
+  conditions?: SqlCondition[];
 }
 
 /** The migration-readiness report — the SHARED SUBSTRATE (M2/M3 consume this). */
@@ -231,7 +235,7 @@ const MAPPING: Record<SourceObjectKind, MappingRule> = {
   },
 };
 
-type VerdictFields = Pick<AssessedObject, 'verdict' | 'verdictReasons' | 'constructs' | 'cannotMatch' | 'definitionRead'>;
+type VerdictFields = Pick<AssessedObject, 'verdict' | 'verdictReasons' | 'constructs' | 'cannotMatch' | 'definitionRead' | 'conditions'>;
 
 function unread(why: string): VerdictFields {
   return { verdict: 'needs-review', verdictReasons: [why], constructs: [], cannotMatch: [], definitionRead: false };
@@ -256,7 +260,10 @@ function judge(obj: SourceObject, sourceType: MigrationSourceType): VerdictField
     reasons.push(`The definition parses, but a ${obj.kind} is more than its SQL text.`);
   }
   if (verdict === 'auto-convertible') reasons.push('The view definition converts to Loom SQL.');
-  return { verdict, verdictReasons: reasons, constructs, cannotMatch, definitionRead: true };
+  return {
+    verdict, verdictReasons: reasons, constructs, cannotMatch, definitionRead: true,
+    ...(verdict === 'auto-convertible' && r.conditions ? { conditions: r.conditions } : {}),
+  };
 }
 
 /**

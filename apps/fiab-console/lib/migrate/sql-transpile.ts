@@ -18,7 +18,8 @@
  * `snowflake-subset.ts` reads every token of it and raises no issue. That file
  * documents the grammar and what text cannot show (column types). The regex
  * tables below never permit a conversion. They run on statements the parser has
- * already rejected, to name what a reviewer will meet.
+ * already rejected, to name what a reviewer will meet. A converted statement whose
+ * result may depend on a column type carries {@link SqlCondition} entries.
  *
  * Every statement also carries a {@link MigrationVerdict}. `cannot-match` is used
  * only where a numbered row of section 6 of
@@ -30,11 +31,12 @@
  * the client editor's live diff and the server route with zero drift.
  */
 import {
-  SAME_MEANING_FUNCTIONS, lexSnowflake, parseSubset, unlistedFunction,
-  type SnowComment, type SnowToken, type SubsetIssue, type SubsetResult,
+  SAME_MEANING_FUNCTIONS, STRING_COMPARISON_REASON, lexSnowflake, parseSubset, unlistedFunction,
+  type SnowComment, type SnowToken, type SqlCondition, type SubsetIssue, type SubsetResult,
 } from './snowflake-subset';
 
 export { SAME_MEANING_FUNCTIONS };
+export type { SqlCondition, SqlConditionCode } from './snowflake-subset';
 
 /** The two inbound SQL dialects M3 transpiles from. */
 export type SqlSourceDialect = 'snowflake' | 'tsql';
@@ -103,6 +105,10 @@ export interface SqlStatementResult {
   flags: SqlConstructFlag[];
   /** `auto-convertible` exactly when `supported`. */
   verdict: MigrationVerdict;
+  /** What may differ on Synapse, depending on column types the text does not show.
+   * Set only on a converted statement that has any; never an empty list. Show each
+   * `message` beside `loomSql`. */
+  conditions?: SqlCondition[];
 }
 
 /** Whole-input transpile result across every statement in the source. */
@@ -118,6 +124,9 @@ export interface SqlTranspileResult {
   cannotMatchCount: number;
   /** The joined Loom SQL when `supported`; `null` when any statement needs review. */
   loomSql: string | null;
+  /** The conditions of every statement, one per code. Set only when `supported` and
+   * there are any, because they describe `loomSql`. */
+  conditions?: SqlCondition[];
 }
 
 // ── T-SQL literal / comment masking (so detection never fires inside a string) ─
@@ -252,6 +261,8 @@ const SNOWFLAKE_UNSUPPORTED: Array<{ re: RegExp; construct: string; reason: stri
   { re: /\bCONNECT\s+BY\b/i, construct: 'CONNECT BY', reason: 'Hierarchical CONNECT BY — re-express with a recursive CTE (WITH … UNION ALL).' },
 ];
 
+const STRING_COMPARISON = 'string comparison';
+
 /** Syntax that does not run, or means something else, on serverless T-SQL. Names
  * only: used on queries and view bodies the parser has already rejected. */
 const SNOWFLAKE_QUERY_HAZARDS: Array<{ re: RegExp; construct: string; reason: string }> = [
@@ -259,7 +270,7 @@ const SNOWFLAKE_QUERY_HAZARDS: Array<{ re: RegExp; construct: string; reason: st
   { re: /\bORDER\s+BY\b/i, construct: 'ORDER BY', reason: 'Snowflake sorts NULLs last in ascending order, T-SQL sorts them first. A view also cannot keep ORDER BY without TOP.' },
   { re: /\bNULLS\s+(FIRST|LAST)\b/i, construct: 'NULLS FIRST/LAST', reason: 'T-SQL has no NULLS FIRST / NULLS LAST.' },
   { re: /\bI?LIKE\b|\bRLIKE\b|\bREGEXP\b/i, construct: 'pattern match', reason: 'Snowflake LIKE is case-sensitive and ILIKE / RLIKE / REGEXP do not exist in T-SQL. Serverless LIKE follows the collation.' },
-  { re: /(<>|!=|<=|>=|(?<![-=])[<>]|=(?!>))\s*''|''\s*(<>|!=|<=|>=|[<>]|=(?!>))|\bIN\s*\(\s*''|\b(BETWEEN|WHEN)\s+''/i, construct: 'string comparison', reason: 'Snowflake compares strings case-sensitively and keeps trailing spaces. The serverless default collation is case-insensitive and ignores them.' },
+  { re: /(<>|!=|<=|>=|(?<![-=])[<>]|=(?!>))\s*''|''\s*(<>|!=|<=|>=|[<>]|=(?!>))|\bIN\s*\(\s*''|\b(BETWEEN|WHEN)\s+''/i, construct: STRING_COMPARISON, reason: STRING_COMPARISON_REASON },
   { re: /''\s*\+|\+\s*''/, construct: 'string +', reason: 'T-SQL `+` between strings concatenates; Snowflake `+` adds numbers.' },
   { re: /\|\|/, construct: '|| concatenation', reason: '`||` is not valid serverless T-SQL, and CONCAT treats NULL as an empty string, which `||` does not.' },
   { re: /\//, construct: 'division', reason: 'T-SQL divides two integers to an integer; Snowflake returns a decimal. Check the operand types.' },
@@ -485,7 +496,9 @@ function snowflakeBlockers(piece: Piece, parts: string[], parsed: SubsetResult |
     all.push(...SNOWFLAKE_UNSUPPORTED.filter((u) => windows.some((w) => u.re.test(w))));
     if (piece.tokens[0].up === 'CREATE') all.push(...VIEW_OPTIONS.filter((o) => windows.some((w) => o.re.test(w))));
     if (parsed) {
-      all.push(...SNOWFLAKE_QUERY_HAZARDS.filter((h) => conditions.some((w) => h.re.test(w))), ...parsed.issues);
+      // Where the parser read everything, it gives a more exact reason itself.
+      const hazards = SNOWFLAKE_QUERY_HAZARDS.filter((h) => h.construct !== STRING_COMPARISON || parsed.stoppedAt >= 0);
+      all.push(...hazards.filter((h) => conditions.some((w) => h.re.test(w))), ...parsed.issues);
       if (parsed.stoppedAt >= 0) all.push(...unreachedFunctions(piece.tokens, parsed.stoppedAt));
     }
   }
@@ -533,6 +546,7 @@ function transpileSnowflake(piece: Piece, sql: string, alone: boolean): SqlState
 
   return {
     source, supported: true, loomSql: parsed.sql.trim(), verdict: 'auto-convertible',
+    ...(parsed.conditions.length > 0 ? { conditions: parsed.conditions } : {}),
     flags: parsed.rewrites.map((construct) => ({
       construct, supported: true, reason: REWRITE_REASONS[construct] ?? 'Function rename to the Loom SQL (T-SQL) equivalent.',
     })),
@@ -595,5 +609,9 @@ export function transpileSql(sql: string, dialect: SqlSourceDialect): SqlTranspi
     ? statements.map((s, i) => s.loomSql + (i < statements.length - 1 ? `${ends(i)}\n\n` : '')).join('')
     : null;
   const verdict = worstVerdict(statements.map((s) => s.verdict));
-  return { dialect, statements, supported, needsReviewCount, cannotMatchCount, verdict, loomSql };
+  const conditions = [...new Map(statements.flatMap((s) => s.conditions ?? []).map((c) => [c.code, c])).values()];
+  return {
+    dialect, statements, supported, needsReviewCount, cannotMatchCount, verdict, loomSql,
+    ...(supported && conditions.length > 0 ? { conditions } : {}),
+  };
 }
