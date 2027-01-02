@@ -121,15 +121,17 @@ export function targetTableNameFor(o: Pick<AssessedObject, 'schema' | 'name'>, u
   if (used.has(candidate) && o.schema) {
     candidate = suggestTableName(`${o.schema}_${o.name}`);
   }
+  // Shorten the name, never the number that tells two tables apart.
+  const numbered = (i: number) => `${candidate.slice(0, 64 - `_${i}`.length)}_${i}`;
   let n = 2;
   let final = candidate;
   while (used.has(final) || validateLoadTableName(final) !== null) {
     // validateLoadTableName only rejects on a genuinely bad slug; suggestTableName
     // already guarantees a valid base, so this loop almost always runs only for
     // de-dup. Cap the suffix so an adversarial estate can't spin here.
-    final = `${candidate}_${n}`.slice(0, 64);
+    final = numbered(n);
     n += 1;
-    if (n > 10_000) { final = `${candidate}_${used.size}`.slice(0, 64); break; }
+    if (n > 10_000) { final = numbered(used.size); break; }
   }
   used.add(final);
   return final;

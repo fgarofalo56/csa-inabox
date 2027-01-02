@@ -593,6 +593,32 @@ describe('copy pipeline and dataset names are per migration', () => {
     expect(a).toMatch(/^loom_copyin_snowflak_[0-9a-f]{16}$/);
   });
 
+  // Data Factory compares names without letter case. Red if any pair is told apart
+  // only by case, by where the dots fall, or past the cut.
+  const LONG = 'T'.repeat(130);
+  it.each([
+    ['letter case', 'DB.S.Orders', 'DB.S.ORDERS'],
+    ['where the dots fall', 'A.B_C.T', 'A.B.C_T'],
+    ['the end of a long name', `DB.S.${LONG}_one`, `DB.S.${LONG}_two`],
+  ])('tables that differ only by %s share no dataset or activity', (_why, one, two) => {
+    const p = copyPipelineName(first);
+    const plans = [one, two].map((landingSegment) => ({ ...obj('T', 's'), landingSegment }));
+    const datasets = plans.flatMap((o) => Object.values(datasetNamesFor(p, o)));
+    const activities = (buildCopyActivities(plans, { ...BUILD_OPTS, pipelineName: p }) as Act[]).map((a) => String(a.name));
+    expect(new Set(datasets.map((n) => n.toLowerCase())).size).toBe(4);
+    expect(new Set(activities.map((n) => n.toLowerCase())).size).toBe(4);
+    for (const n of [...datasets, ...activities]) expect(n).toMatch(/^[A-Za-z][A-Za-z0-9_]*$/);
+  });
+
+  // Red at 120: Data Factory allows 55 characters in an activity name.
+  it('keeps activity names within 55 characters for an ordinary long table name', () => {
+    const o = { ...obj('T', 's'), landingSegment: 'ENTERPRISE_ANALYTICS.CUSTOMER_REPORTING.MONTHLY_ACCOUNT_BALANCES' };
+    const names = (buildCopyActivities([o], BUILD_OPTS) as Act[]).map((a) => String(a.name));
+    expect(names).toHaveLength(2);
+    for (const n of names) expect(n.length).toBeLessThanOrEqual(55);
+    expect(names.some((n) => n.startsWith('Copy_ENTERPRISE_ANALYTICS'))).toBe(true);
+  });
+
   // Red if a long name is only cut at 120: both tables would share one dataset.
   it('keeps long table names apart inside the 120-character limit', () => {
     const p = copyPipelineName(first);

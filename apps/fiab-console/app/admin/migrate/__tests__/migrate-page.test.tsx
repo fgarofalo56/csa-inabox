@@ -159,7 +159,7 @@ describe('/admin/migrate', () => {
     await waitFor(() => expect(bodyOf('/api/migrate/copy')?.connectionId).toBe('second'));
   });
 
-  it.each(['javascript:alert(1)', '//evil.example/x', '/\\evil.example', '/\t/evil.example', 'https://evil.example'])(
+  it.each(['javascript:alert(1)', '//evil.example/x', '/\\evil.example', '/\t/evil.example', 'https://evil.example', '/.//evil.example', '/%2e//evil.example', '/a/..//evil.example'])(
     'replaces the link target %j with the default', (href) => {
       expect(inAppHref(href, '/fallback')).toBe('/fallback');
     },
