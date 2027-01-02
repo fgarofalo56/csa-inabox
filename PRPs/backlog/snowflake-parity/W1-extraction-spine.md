@@ -117,7 +117,7 @@ Bicep queue: see PRPs/reference/GLOBAL-SCHEDULE.md
 | W1.4 auto-bind ADF linked service | merged | feat/W1-extraction-spine | sonnet | merge 8cda9b1fb; 1063 tests pass on the merged branch; review blocker fixed and confirmed; no live run | 2027-01-01 |
 | W1.7 Stop turns off the mirror schedule | merged | feat/W1-extraction-spine | sonnet | merge 740fab7f9; 566 tests pass; review blockers fixed and confirmed; no live Data Factory run | 2027-01-01 |
 | W1.6 mirror database mismatch | merged | feat/W1-extraction-spine | sonnet | merge 814abf83f; 484 tests pass; review approved; no live run | 2027-01-01 |
-| W1.8 review follow-ups | in-progress | | sonnet | | 2027-01-01 |
+| W1.8 review follow-ups | merged | feat/W1-extraction-spine | sonnet | merge b0bbb6b3d + 43ba1c3bd; 1401 tests pass on the merged branch; diff read by the orchestrator; not seen in a browser | 2027-01-01 |
 | W1.5 loom-mcp over HTTP | descoped | | opus | moved to #6046 | 2027-01-01 |
 
 ## Kickoff prompt
