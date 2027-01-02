@@ -4,15 +4,37 @@
  *
  * An ADF Copy (Snowflake) mirror re-runs on a Data Factory trigger, so
  * `Stopped` is saved only once that trigger is known to be off or absent.
+ *
+ * The confirmation lives in `disarmExistingCopyPipeline`, and only Stop asks
+ * for it (`STOP_CONFIRM`). The browser gives up at `CLIENT_FETCH_TIMEOUT_MS`,
+ * so the Data Factory work and the telemetry that follows it are each bounded.
  */
 import { MIRROR_ADF_COPY_FAMILY } from './mirror-engine';
-import { disarmExistingCopyPipeline, type CopyDisarmOutcome } from './mirror-adf-copy';
+import {
+  answerWithin, disarmExistingCopyPipeline, type CopyDisarmConfirm, type CopyDisarmOutcome,
+} from './mirror-adf-copy';
 import { updateItemState } from './item-state-update';
 import type { WorkspaceItem } from '@/lib/types/workspace';
 
 export type MirrorStopResult =
   | { stopped: true; saved: WorkspaceItem; note: string }
   | { stopped: false; httpStatus: 502 | 503; error: string };
+
+/**
+ * `confirmWithinMs` ends before `finishWithinMs` so that an unconfirmed stop
+ * still leaves time to repair a delete-first pipeline.
+ */
+export const STOP_CONFIRM: CopyDisarmConfirm = {
+  callCapMs: 4_000, pollMs: 1_000, confirmWithinMs: 8_000, finishWithinMs: 12_000,
+};
+
+/** Longest /lifecycle waits for run telemetry after `Stopped` is saved. */
+export const STOP_TELEMETRY_CAP_MS = 3_000;
+
+/** Run telemetry for the Stop receipt, or null: it never decides the result. */
+export function stopTelemetry<T>(work: Promise<T>): Promise<T | null> {
+  return answerWithin(work, STOP_TELEMETRY_CAP_MS).catch(() => null);
+}
 
 /** The trigger outcomes that establish the schedule is off. Any other fails Stop. */
 const SCHEDULE_OFF: Partial<Record<CopyDisarmOutcome['trigger'], string>> = {
@@ -53,7 +75,7 @@ export async function stopMirror(item: WorkspaceItem): Promise<MirrorStopResult>
 
   let note: string;
   if (isCopy) {
-    const disarm = await disarmExistingCopyPipeline(item.id);
+    const disarm = await disarmExistingCopyPipeline(item.id, STOP_CONFIRM);
     const off = SCHEDULE_OFF[disarm.trigger];
     if (!off) {
       const notChecked = disarm.trigger === 'not-checked';

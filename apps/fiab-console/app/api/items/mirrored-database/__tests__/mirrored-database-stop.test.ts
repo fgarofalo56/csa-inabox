@@ -24,7 +24,7 @@ vi.mock('@/lib/azure/adf-client', () => {
   const names = [
     'upsertAdfCdc', 'startAdfCdc', 'statusAdfCdc', 'upsertDataset', 'upsertPipeline', 'runPipeline',
     'upsertTrigger', 'startTrigger', 'stopTrigger', 'getPipeline', 'getTrigger', 'upsertLinkedService',
-    'getLinkedService', 'getPipelineRun', 'listActivityRuns', 'listPipelineRuns',
+    'getLinkedService', 'getPipelineRun', 'listActivityRuns', 'listPipelineRuns', 'getDefaultFactory',
   ];
   for (const n of names) adf[n] = vi.fn();
   return {
@@ -83,6 +83,8 @@ vi.mock('@/lib/azure/cosmos-client', () => ({
 
 import { POST as lifecyclePOST } from '../[id]/lifecycle/route';
 import { POST as statePOST } from '../[id]/state/route';
+import { STOP_CONFIRM, STOP_TELEMETRY_CAP_MS } from '@/lib/azure/mirror-stop';
+import { CLIENT_FETCH_TIMEOUT_MS } from '@/lib/client-fetch';
 
 const ID = 'abcd1234-ef';
 const TRIGGER = 'loom_copy_abcd1234_trg';
@@ -122,6 +124,7 @@ beforeEach(() => {
     stopTrigger: async () => { trigger = { runtimeState: 'Stopped' }; },
     upsertTrigger: async () => { trigger = { runtimeState: 'Stopped' }; return {}; },
     startTrigger: async () => { trigger = { runtimeState: 'Started' }; },
+    getDefaultFactory: async () => ({ name: 'adf-loom' }),
     getPipeline: async (n) => { throw failure(`getPipeline(${n})`, 404); },
     getLinkedService: async (n) => ({
       name: n, properties: { type: n === 'ls-stage-blob' ? 'AzureBlobStorage' : 'SnowflakeV2' },
@@ -264,5 +267,147 @@ describe.each(ROUTES)('Stop via /%s', (...route) => {
     expect(adfCalls).toContain(`startTrigger:${TRIGGER}`);
     expect(trigger).toEqual({ runtimeState: 'Started' });
     expect(doc.state.mirroringStatus).toBe('Running');
+  });
+});
+
+const never = () => new Promise<never>(() => {});
+
+/** Drive the fake clock until the route answers; `ms` is the fake time it took. */
+async function timed(route: (typeof ROUTES)[number]) {
+  const began = Date.now();
+  let done: Awaited<ReturnType<typeof call>> | undefined;
+  let ms = 0;
+  const pending = call(route, 'stop').then((r) => { done = r; ms = Date.now() - began; });
+  while (!done && Date.now() - began < CLIENT_FETCH_TIMEOUT_MS * 3) await vi.advanceTimersByTimeAsync(250);
+  expect(done, 'the route never answered').toBeDefined();
+  await pending;
+  return { ...done!, ms };
+}
+
+/** Answered with this much of the browser's limit to spare. */
+const MARGIN_MS = 4_000;
+
+describe('the Stop time limits', () => {
+  it('fit inside the browser fetch limit', () => {
+    // Fails if either bound is raised, or the browser limit lowered, until they
+    // no longer leave the margin.
+    expect(STOP_CONFIRM.finishWithinMs + STOP_TELEMETRY_CAP_MS).toBeLessThanOrEqual(CLIENT_FETCH_TIMEOUT_MS - MARGIN_MS);
+    expect(STOP_CONFIRM.confirmWithinMs).toBeLessThan(STOP_CONFIRM.finishWithinMs);
+  });
+});
+
+describe.each(ROUTES)('Stop confirmation via /%s', (...route) => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  const notConfirmed = (r: { status: number; body: any }) => {
+    expect(saved).toEqual([]);
+    expect(doc.state.mirroringStatus).toBe('Running');
+    expect(r.status).toBe(502);
+    expect(r.body.ok).toBe(false);
+    expect(r.body.error).toContain('Stop did not complete');
+    expect(r.body.error).toContain('a stop was requested');
+    expect(r.body.error).toContain('not confirmed');
+    expect(r.body.status).toBeUndefined();
+  };
+
+  // `stopTrigger` resolves the same way for a 200 and a 202, so one fake covers
+  // both: the request is accepted and the trigger is left Started.
+  it('does not save Stopped when the stop is accepted (200 or 202) and the trigger stays Started', async () => {
+    adf.stopTrigger.mockImplementation(async () => {});
+    const r = await timed(route);
+    // Fails if an accepted request is saved as Stopped.
+    notConfirmed(r);
+    expect(r.body.error).toContain('it still read Started');
+    expect(r.ms).toBeLessThanOrEqual(CLIENT_FETCH_TIMEOUT_MS - MARGIN_MS);
+  });
+
+  it('succeeds when the trigger reads Stopped only on a later read', async () => {
+    let reads = 0;
+    adf.stopTrigger.mockImplementation(async () => {});
+    adf.getTrigger.mockImplementation(async () => ({ properties: { runtimeState: ++reads < 4 ? 'Started' : 'Stopped' } }));
+    const r = await timed(route);
+    // Fails if only one read-back is made.
+    expect(r.status).toBe(200);
+    expect(saved).toEqual(['Stopped']);
+    expect(reads).toBe(4);
+  });
+
+  it.each([
+    ['errors', async () => { throw failure('getTrigger', 500); }, 'could not be read back'],
+    ['lacks runtimeState', async () => ({ properties: {} }), 'no runtimeState'],
+    ['is a 404', async () => { throw failure('getTrigger', 404); }, 'could not be read back'],
+  ])('does not save Stopped when the read-back %s', async (_why, readBack, says) => {
+    adf.getTrigger.mockImplementation(readBack);
+    adf.getTrigger.mockImplementationOnce(async () => ({ properties: { runtimeState: 'Started' } }));
+    const r = await timed(route);
+    // Each fails if an unreadable state counts as off.
+    notConfirmed(r);
+    expect(r.body.error).toContain(says);
+  });
+
+  it.each([
+    ['ResourceGroupNotFound'],
+    ['ParentResourceNotFound (factory)'],
+  ])('does not save Stopped on a 404 from %s', async (code) => {
+    const gone = async () => { throw failure(code, 404); };
+    adf.getTrigger.mockImplementation(gone);
+    adf.getDefaultFactory.mockImplementation(gone);
+    adf.getPipeline.mockImplementation(gone);
+    const r = await timed(route);
+    // Fails if any 404 is read as "no schedule".
+    expect(saved).toEqual([]);
+    expect(r.status).toBe(502);
+    expect(r.body.error).toContain('could not read the factory itself');
+    expect(r.body.error).toContain(code);
+    // Fails if the same 404 is reported as "no pipeline exists".
+    expect(r.body.error).not.toContain('no previously provisioned pipeline');
+  });
+
+  it('stops a trigger that the second read finds', async () => {
+    // The first 404 came from a wrong factory address that the factory read corrects.
+    adf.getTrigger.mockImplementationOnce(async () => { throw failure('getTrigger', 404); });
+    const r = await timed(route);
+    // Fails if `absent` is accepted without reading the trigger again.
+    expect(adf.stopTrigger).toHaveBeenCalledTimes(1);
+    expect(r.body.note).toContain('schedule was stopped');
+    expect(saved).toEqual(['Stopped']);
+  });
+
+  it('succeeds for a missing trigger once the factory has answered', async () => {
+    trigger = null;
+    const r = await timed(route);
+    // Fails if a genuine missing trigger is no longer accepted, or is accepted
+    // without the factory read and the second trigger read.
+    expect(r.status).toBe(200);
+    expect(saved).toEqual(['Stopped']);
+    expect(adfCalls.filter((c) => c.startsWith('getDefaultFactory'))).toHaveLength(1);
+    expect(adfCalls.filter((c) => c === `getTrigger:${TRIGGER}`)).toHaveLength(2);
+  });
+
+  it.each([
+    ['every Data Factory call', ['getTrigger', 'stopTrigger', 'getDefaultFactory', 'getPipeline', 'listPipelineRuns']],
+    ['the stop request', ['stopTrigger']],
+    ['the trigger read', ['getTrigger']],
+  ])('answers inside the limit when %s never settles', async (_which, names) => {
+    for (const n of names) adf[n].mockImplementation(never);
+    // With only the stop request hung, the trigger is left Started.
+    const r = await timed(route);
+    // Fails (no answer, or too late) if any of these calls is awaited unbounded.
+    expect(r.ms).toBeLessThanOrEqual(CLIENT_FETCH_TIMEOUT_MS - MARGIN_MS);
+    expect(saved).toEqual([]);
+    expect(r.status).toBe(502);
+  });
+
+  it.each([
+    ['the pipeline read', 'getPipeline'],
+    ['run telemetry', 'listPipelineRuns'],
+  ])('still reports a confirmed stop when %s never settles', async (_which, name) => {
+    adf[name].mockImplementation(never);
+    const r = await timed(route);
+    // Fails if a slow call after the confirmation delays or reverses the result.
+    expect(r.ms).toBeLessThanOrEqual(CLIENT_FETCH_TIMEOUT_MS - MARGIN_MS);
+    expect(r.status).toBe(200);
+    expect(saved).toEqual(['Stopped']);
   });
 });

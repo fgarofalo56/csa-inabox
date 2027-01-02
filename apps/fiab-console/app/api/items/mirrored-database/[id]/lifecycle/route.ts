@@ -33,7 +33,7 @@ import {
 // survived, and how this fix would have half-landed.
 import { withSourceAuth } from '@/lib/azure/connection-auth';
 import { updateItemState } from '@/lib/azure/item-state-update';
-import { stopMirror } from '@/lib/azure/mirror-stop';
+import { stopMirror, stopTelemetry } from '@/lib/azure/mirror-stop';
 import { ownStoreResponse } from '@/lib/api/loom-own-store-response';
 
 export const runtime = 'nodejs';
@@ -92,11 +92,13 @@ export const POST = withSession(async (req, { session: s, params }) => {
       if (!stop.stopped) return apiError(stop.error, stop.httpStatus, { action, before, after: before });
       const { saved } = stop;
       // Best-effort ADF telemetry so the receipt still carries the ADF run state.
-      const monitor = await getMirrorStatus(existing.id, workspaceId, (saved.state || {}) as Record<string, any>, existing.displayName);
+      const monitor = await stopTelemetry(
+        getMirrorStatus(existing.id, workspaceId, (saved.state || {}) as Record<string, any>, existing.displayName),
+      );
       return NextResponse.json({
         ok: true, action,
         before, after: { mirroringStatus: 'Stopped' },
-        adfLastRun: monitor.adfLastRun,
+        adfLastRun: monitor?.adfLastRun,
         note: stop.note,
       });
     }
